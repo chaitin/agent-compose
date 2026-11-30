@@ -187,6 +187,9 @@ func crossFamilyBridge(inbound, upstream protocolbridge.Protocol) (protocolbridg
 func EncodeRuntimeUpstreamRequest(inboundProtocol, upstreamProtocol protocolbridge.Protocol, target ResolvedTarget, req *protocolbridge.LLMRequest) ([]byte, error) {
 	options := protocolbridge.EncodeRequestOptions{Model: target.Model.Name}
 	normalized := normalizeRuntimeRequestForUpstream(req, upstreamProtocol)
+	if inboundProtocol == protocolbridge.ProtocolOpenAIResponses && upstreamProtocol == protocolbridge.ProtocolOpenAIChat {
+		normalized = mergeRuntimeLeadingSystemMessages(normalized)
+	}
 	if inboundProtocol == upstreamProtocol {
 		adapter, err := ProtocolAdapter(upstreamProtocol)
 		if err != nil {
