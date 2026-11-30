@@ -1421,7 +1421,7 @@ func (r *cgoSandboxRuntime) buildBoxOptions(ctx context.Context, sandbox *Sandbo
 		}
 	}
 	baseEnv["GOPATH"] = "/usr/local/go"
-	baseEnv["PATH"] = "/root/.local/bin:/usr/local/go/bin:/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	baseEnv["PATH"] = appconfig.GuestExecPath(r.config.GuestWorkspacePath)
 	baseEnv["SANDBOX_ID"] = sandbox.Summary.ID
 	baseEnv["WORKSPACE"] = r.config.GuestWorkspacePath
 	baseEnv["STATE_ROOT"] = r.config.GuestStateRoot

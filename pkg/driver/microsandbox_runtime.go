@@ -1329,7 +1329,7 @@ func (r *microsandboxRuntime) createSandbox(ctx context.Context, session *Sandbo
 		}
 	}
 	env["GOPATH"] = "/usr/local/go"
-	env["PATH"] = "/root/.local/bin:/usr/local/go/bin:/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	env["PATH"] = appconfig.GuestExecPath(r.config.GuestWorkspacePath)
 	env["SANDBOX_ID"] = session.Summary.ID
 	env["WORKSPACE"] = r.config.GuestWorkspacePath
 	env["STATE_ROOT"] = r.config.GuestStateRoot

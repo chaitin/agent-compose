@@ -10,6 +10,7 @@ describe("system-context", () => {
     const mpiFormatted = formatMpiContext("# Email tools\n", "/data/runtime/mpi/resources");
     const combined = buildSystemContext("Reply only in Chinese", mpiFormatted);
 
+    expect(combined.indexOf("## Agent Compose Runtime")).toBeLessThan(combined.indexOf("## Agent Identity"));
     expect(combined.indexOf("## Agent Identity")).toBeLessThan(combined.indexOf("## MPI Catalog"));
     expect(combined).toContain("Reply only in Chinese");
     expect(combined).toContain("# Email tools");
@@ -22,13 +23,23 @@ describe("system-context", () => {
     expect(combined).not.toContain("## MPI Catalog");
   });
 
-  it("buildSystemContext returns mpi-only context when agent prompt is empty", () => {
+  it("buildSystemContext keeps defaults and mpi when agent prompt is empty", () => {
     const mpiFormatted = formatMpiContext("# Email tools\n", "/data/runtime/mpi/resources");
-    expect(buildSystemContext("", mpiFormatted)).toBe(mpiFormatted);
+    const combined = buildSystemContext("", mpiFormatted);
+    expect(combined).toContain("## Agent Compose Runtime");
+    expect(combined).toContain(mpiFormatted.trim());
+    expect(combined).not.toContain("## Agent Identity");
   });
 
-  it("buildSystemContext returns empty string when both layers are empty", () => {
-    expect(buildSystemContext("   ", "\n")).toBe("");
+  it("buildSystemContext always includes workspace persistence instructions", () => {
+    const combined = buildSystemContext("   ", "\n");
+    expect(combined).toContain("/tmp");
+    expect(combined).toContain("$HOME");
+    expect(combined).toContain("not guaranteed to persist between conversation turns");
+    expect(combined).toContain("must be saved in $WORKSPACE");
+    expect(combined).toContain("$WORKSPACE/bin");
+    expect(combined).not.toContain("## Agent Identity");
+    expect(combined).not.toContain("## MPI Catalog");
   });
 
   it("agentSystemPromptPath resolves under state root", () => {

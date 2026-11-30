@@ -7,6 +7,7 @@ import { decodeBinary, decodeFrame, encodeBinary, encodeFrame, FRAME_VERSION, ty
 import { OpenCodeRunner } from "../src/runners/opencode.js";
 import { PiRunner } from "../src/runners/pi.js";
 import { runStreamCommand } from "../src/stream.js";
+import { buildSystemContext } from "../src/system-context.js";
 import { withTempSession } from "./helpers.js";
 
 const runInputs: string[] = [];
@@ -152,7 +153,7 @@ describe("runStreamCommand", () => {
       const stored = JSON.parse(await fs.readFile(path.join(root, "state", "agents", "providers", "codex.json"), "utf8"));
       expect(stored).toMatchObject({
         threadId: "thread-1",
-        systemContextHash: hashSystemContext(""),
+        systemContextHash: hashSystemContext(buildSystemContext("", "")),
         systemContextHashVersion: CODEX_SYSTEM_CONTEXT_HASH_VERSION,
       });
     });
@@ -328,7 +329,7 @@ describe("runStreamCommand", () => {
       await fs.writeFile(path.join(providerRoot, "codex.json"), JSON.stringify({
         provider: "codex",
         threadId: "stored-thread",
-        systemContextHash: hashSystemContext(""),
+        systemContextHash: hashSystemContext(buildSystemContext("", "")),
         systemContextHashVersion: CODEX_SYSTEM_CONTEXT_HASH_VERSION,
       }), "utf8");
       const stdout = new MemoryWritable();

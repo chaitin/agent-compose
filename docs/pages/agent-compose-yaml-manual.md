@@ -590,6 +590,8 @@ agents:
 
 ### `enabled`, `provider`, `model`, and `system_prompt`
 
+Every agent invocation includes AC's default runtime instructions, even when `system_prompt` is empty. These explain that directories such as `/tmp` and `$HOME` are not guaranteed to persist between conversation turns, files that must survive across turns must be saved in `$WORKSPACE`, and executable programs should be installed in `$WORKSPACE/bin`. AC prepends the resolved workspace's `bin` directory to the guest execution `PATH` by default. Custom `system_prompt` instructions are added alongside these defaults; they do not replace them. This also applies to interactive sessions and workflow agents.
+
 ```yaml
 agents:
   reviewer:

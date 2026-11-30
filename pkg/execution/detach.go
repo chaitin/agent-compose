@@ -191,6 +191,7 @@ func BuildDetachStartSpec(config *appconfig.Config, executionID string, opts Det
 	startArgs = append(startArgs, taskArgs...)
 	command := strings.Join([]string{
 		"set -e",
+		"export PATH=" + ShellQuote(appconfig.GuestExecPath(config.GuestWorkspacePath)),
 		"cd " + ShellQuote(config.GuestWorkspacePath),
 		"mkdir -p " + ShellQuote(config.GuestHomePath),
 		strings.Join(shellQuoteAll(startArgs), " "),

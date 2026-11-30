@@ -3,11 +3,49 @@ package execution
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
+
+func TestBuildSandboxExecEnvIncludesWorkspaceBin(t *testing.T) {
+	for _, workspace := range []string{"", "/custom/workspace"} {
+		t.Run(workspace, func(t *testing.T) {
+			cfg := &appconfig.Config{GuestWorkspacePath: workspace}
+			env := BuildSandboxExecEnv(context.Background(), cfg, &domain.Sandbox{}, "/root")
+			want := filepath.Join(env["WORKSPACE"], "bin")
+			if first, _, _ := strings.Cut(env["PATH"], ":"); first != want {
+				t.Fatalf("PATH = %q, want workspace bin %q first", env["PATH"], want)
+			}
+			if !strings.Contains(env["PATH"], ":/usr/bin:/sbin:/bin") {
+				t.Fatalf("PATH lost system directories: %q", env["PATH"])
+			}
+		})
+	}
+}
+
+func TestIntegrationSandboxExecFindsWorkspaceExecutable(t *testing.T) {
+	workspace := filepath.Join(t.TempDir(), "workspace with spaces")
+	bin := filepath.Join(workspace, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "ac-persistent-tool"), []byte("#!/bin/sh\nprintf workspace-tool"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := BuildSandboxExecEnv(context.Background(), &appconfig.Config{GuestWorkspacePath: workspace}, &domain.Sandbox{}, "/root")
+	command := exec.CommandContext(context.Background(), "/bin/sh", "-c", "ac-persistent-tool")
+	command.Env = []string{"PATH=" + env["PATH"]}
+	output, err := command.CombinedOutput()
+	if err != nil || string(output) != "workspace-tool" {
+		t.Fatalf("workspace executable: output=%q err=%v", output, err)
+	}
+}
 
 // The exec command path reaches the guest environment through
 // BuildRuntimeCommandExecSpec, while the agent path reaches it through
@@ -19,6 +57,9 @@ func TestRuntimeCommandExecSpecRelaysTraceContext(t *testing.T) {
 
 	ctx := domain.NewContextWithTraceContext(context.Background(), domain.TraceContext{Traceparent: testTraceparent, Tracestate: testTracestate})
 	spec := BuildRuntimeCommandExecSpec(ctx, cfg, sandbox, "/request.json", "/root")
+	if !strings.Contains(spec.Args[1], "export PATH="+ShellQuote(spec.Env["PATH"])) {
+		t.Fatal("runtime command does not restore PATH after login shell initialization")
+	}
 	var payload struct {
 		Traceparent string `json:"traceparent"`
 		Tracestate  string `json:"tracestate"`

@@ -36,6 +36,26 @@ import (
 // this constant.
 const testK8sPodIP = "10.42.0.7"
 
+func TestK8sRuntimeContainerEnvIncludesWorkspaceBin(t *testing.T) {
+	for _, existingPath := range []string{"", "/custom/tools:/usr/bin"} {
+		t.Run(existingPath, func(t *testing.T) {
+			r := &k8sRuntime{config: &appconfig.Config{GuestWorkspacePath: "/custom/workspace"}}
+			sandbox := &Sandbox{EnvItems: []SandboxEnvVar{{Name: "PATH", Value: existingPath}}}
+			env, err := r.containerEnv(context.Background(), sandbox)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first, rest, _ := strings.Cut(env["PATH"], ":")
+			if first != "/custom/workspace/bin" || !strings.Contains(rest, "/usr/bin") {
+				t.Fatalf("PATH = %q, want workspace bin followed by tool directories", env["PATH"])
+			}
+			if existingPath != "" && rest != existingPath {
+				t.Fatalf("PATH = %q, lost configured path %q", env["PATH"], existingPath)
+			}
+		})
+	}
+}
+
 // newTestK8sRuntime builds a k8sRuntime backed by a fake clientset, bypassing
 // the lazy clientcmd-based client() construction entirely. The fake clientset
 // does not simulate a kubelet transitioning a Pod to Running, so a reactor

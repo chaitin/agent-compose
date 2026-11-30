@@ -100,7 +100,9 @@ When the host binds a run to an agent definition with non-empty `system_prompt`,
 <state-root>/agents/system-prompts/system-prompt.txt
 ```
 
-The `prompt` command reads that convention path, combines it with the MPI catalog via `buildSystemContext` in `src/system-context.ts`, and passes the result to provider runners as `systemContext`. Per-turn user text stays in `--message-file` only.
+Every invocation includes AC's default runtime instructions: directories such as `/tmp` and `$HOME` are not guaranteed to persist between conversation turns; files that must survive across turns must be saved in `$WORKSPACE`; executable programs should be installed in `$WORKSPACE/bin`, which AC prepends to the guest execution `PATH` by default.
+
+The `prompt` command reads that convention path, combines the default instructions, optional agent identity, and MPI catalog via `buildSystemContext` in `src/system-context.ts`, and passes the result to provider runners as `systemContext`. The same defaults apply to interactive sessions and workflow agents. Per-turn user text stays in `--message-file` only.
 
 ## Development
 

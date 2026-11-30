@@ -309,6 +309,7 @@ func TestDockerRuntimeContainerEnvUsesRuntimeWorkspaceVariable(t *testing.T) {
 		}
 	}
 	for key, want := range map[string]string{
+		"PATH":          "/workspace/bin:/root/.local/bin:/usr/local/go/bin:/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 		"WORKSPACE":     "/workspace",
 		"STATE_ROOT":    "/data/state",
 		"RUNTIME_ROOT":  "/data/runtime",

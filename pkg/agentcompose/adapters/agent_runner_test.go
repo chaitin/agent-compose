@@ -602,6 +602,10 @@ func TestBuildAgentExecSpecRelaysTraceContext(t *testing.T) {
 	ctx := domain.NewContextWithTraceContext(context.Background(), domain.TraceContext{Traceparent: traceparent, Tracestate: tracestate})
 
 	spec := BuildAgentExecSpec(ctx, config, AgentExecSpecRequest{Session: session, Agent: "codex", PromptPath: "/prompt"})
+	if !strings.HasPrefix(spec.Env["PATH"], "/workspace/bin:") ||
+		!strings.Contains(spec.Args[1], "export PATH="+execution.ShellQuote(spec.Env["PATH"])) {
+		t.Fatal("agent command does not restore workspace PATH after login shell initialization")
+	}
 	var payload struct {
 		Traceparent string `json:"traceparent"`
 		Tracestate  string `json:"tracestate"`

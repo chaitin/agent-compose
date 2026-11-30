@@ -588,6 +588,8 @@ agents:
 
 ### `enabled`、`provider`、`model` 和 `system_prompt`
 
+每次运行 Agent 都会包含 AC 的默认提示词，即使 `system_prompt` 为空也会添加。提示词说明：默认情况下，`/tmp`、`$HOME` 等目录不保证跨对话轮次持久存在；需要跨对话保留的文件必须保存到 `$WORKSPACE`；安装可执行程序时建议放在 `$WORKSPACE/bin`。AC 默认将实际工作区下的 `bin` 目录添加到 guest 执行环境的 `PATH` 最前面。自定义 `system_prompt` 会与默认提示词一同添加，不会替换默认提示词。交互会话和 workflow 中的 Agent 同样适用。
+
 ```yaml
 agents:
   reviewer:

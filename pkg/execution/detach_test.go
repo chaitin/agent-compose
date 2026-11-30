@@ -135,6 +135,9 @@ func TestBuildDetachSpecs(t *testing.T) {
 			t.Fatalf("command got %q", spec.Command)
 		}
 		joined := strings.Join(spec.Args, " ")
+		if !strings.Contains(joined, "export PATH="+ShellQuote(appconfig.GuestExecPath(config.GuestWorkspacePath))) {
+			t.Fatal("detached command does not restore PATH after login shell initialization")
+		}
 		for _, want := range []string{"start", "--detach", "--execution-id", "exec-1", "exec", "--request-file"} {
 			if !strings.Contains(joined, want) {
 				t.Fatalf("args %q missing %q", joined, want)

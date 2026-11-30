@@ -89,6 +89,7 @@ func BuildRuntimeCommandExecSpec(ctx context.Context, config *appconfig.Config, 
 	env := BuildSandboxExecEnv(ctx, config, session, home)
 	command := strings.Join([]string{
 		"set -e",
+		"export PATH=" + ShellQuote(env["PATH"]),
 		"cd " + ShellQuote(config.GuestWorkspacePath),
 		"mkdir -p " + ShellQuote(home),
 		"agent-compose-runtime exec" +
@@ -144,7 +145,7 @@ func BuildSandboxExecEnv(ctx context.Context, config *appconfig.Config, session 
 		env["AGENT_COMPOSE_RUNTIME_BASE_URL"] = base
 	}
 	env["GOPATH"] = "/usr/local/go"
-	env["PATH"] = "/root/.local/bin:/usr/local/go/bin:/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	env["PATH"] = appconfig.GuestExecPath(config.GuestWorkspacePath)
 	env["SANDBOX_ID"] = session.Summary.ID
 	env["WORKSPACE"] = config.GuestWorkspacePath
 	env["STATE_ROOT"] = config.GuestStateRoot

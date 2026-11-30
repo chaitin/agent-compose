@@ -612,6 +612,7 @@ func BuildAgentExecSpec(ctx context.Context, config *appconfig.Config, req Agent
 	promptCommand := "agent-compose-runtime " + strings.Join(words, " ")
 	command := strings.Join([]string{
 		"set -e",
+		"export PATH=" + execution.ShellQuote(env["PATH"]),
 		"cd " + execution.ShellQuote(config.GuestWorkspacePath),
 		"mkdir -p " + execution.ShellQuote(agentHome),
 		promptCommand,

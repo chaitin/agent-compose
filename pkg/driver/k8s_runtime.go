@@ -658,6 +658,11 @@ func (r *k8sRuntime) containerEnv(ctx context.Context, sandbox *Sandbox) (map[st
 	if env == nil {
 		env = map[string]string{}
 	}
+	if env["PATH"] == "" {
+		env["PATH"] = appconfig.GuestExecPath(r.config.GuestWorkspacePath)
+	} else {
+		env["PATH"] = filepath.Join(r.config.GuestWorkspacePath, "bin") + ":" + env["PATH"]
+	}
 	env["SANDBOX_ID"] = sandbox.Summary.ID
 	env["WORKSPACE"] = r.config.GuestWorkspacePath
 	env["STATE_ROOT"] = r.config.GuestStateRoot
