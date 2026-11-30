@@ -331,6 +331,10 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 }
 
 func (c *Controller) pendingCompletionForSandbox(ctx context.Context, sandboxID string) (string, bool, error) {
+	if c.completion != nil {
+		// Retained results still own cleanup before a completion row exists.
+		return c.completion.PendingForSandbox(ctx, sandboxID)
+	}
 	store, ok := c.configDB.(CompletionStore)
 	if !ok {
 		return "", false, nil
