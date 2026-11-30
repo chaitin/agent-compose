@@ -487,3 +487,40 @@ func TestEventStreamExplicitLogTypeDoesNotRequireIncludeLogs(t *testing.T) {
 		t.Fatalf("event = %+v", got)
 	}
 }
+
+func TestSendGapCarriesSafeCursor(t *testing.T) {
+	cfg := eventStreamTestConfig()
+	cfg.SubscriberBuffer = 1
+	broker := eventstream.NewBroker(cfg)
+	defer broker.Close()
+	filter, err := eventstream.NewFilter(nil, nil, eventstream.SeverityInfo, false)
+	if err != nil {
+		t.Fatalf("filter: %v", err)
+	}
+	sub, _, err := broker.Subscribe(filter, "")
+	if err != nil {
+		t.Fatalf("activate broker: %v", err)
+	}
+	defer sub.Close()
+	broker.Publish(&eventstream.Event{Type: eventstream.TypeRunStatus, ProjectID: "p1", RunStatus: &eventstream.RunStatusEvent{}})
+	broker.Publish(&eventstream.Event{Type: eventstream.TypeRunStatus, ProjectID: "p1", RunStatus: &eventstream.RunStatusEvent{}})
+	epoch, head, _ := broker.Head()
+	safe := eventstream.EncodeCursor(epoch, 1)
+	if head == safe {
+		t.Fatal("test needs head to differ from the safe cursor")
+	}
+	stream := &recordingWatchStream{}
+	if err := NewEventStreamHandler(broker).sendGap(stream, sub, safe); err != nil {
+		t.Fatalf("sendGap: %v", err)
+	}
+	if len(stream.frames) != 1 {
+		t.Fatalf("frames = %+v", stream.frames)
+	}
+	frame := stream.frames[0]
+	if frame.GetNextCursor() != safe || frame.GetControl().GetCursor() != safe {
+		t.Fatalf("gap frame = %+v, want safe cursor %q", frame, safe)
+	}
+	if frame.GetControl().GetDroppedEvents() != 1 {
+		t.Fatalf("dropped events = %d, want 1", frame.GetControl().GetDroppedEvents())
+	}
+}

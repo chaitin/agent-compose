@@ -200,7 +200,7 @@ func (h *EventStreamHandler) follow(ctx context.Context, sub *eventstream.Subscr
 					break drain
 				}
 			}
-			if err := h.sendGap(stream, sub); err != nil {
+			if err := h.sendGap(stream, sub, *opts.lastSentCursor); err != nil {
 				return err
 			}
 			if err := h.sendEventBatches(stream, batch, opts.maxBatch, opts.lastSentCursor); err != nil {
@@ -210,7 +210,7 @@ func (h *EventStreamHandler) follow(ctx context.Context, sub *eventstream.Subscr
 				return nil
 			}
 		case <-ticker.C:
-			if err := h.sendGap(stream, sub); err != nil {
+			if err := h.sendGap(stream, sub, *opts.lastSentCursor); err != nil {
 				return err
 			}
 			if err := h.sendHeartbeat(stream, *opts.lastSentCursor); err != nil {
@@ -220,14 +220,20 @@ func (h *EventStreamHandler) follow(ctx context.Context, sub *eventstream.Subscr
 	}
 }
 
-func (h *EventStreamHandler) sendGap(stream watchEventsStream, sub *eventstream.Subscription) error {
+func (h *EventStreamHandler) sendGap(stream watchEventsStream, sub *eventstream.Subscription, cursor string) error {
 	count, first, last := sub.TakeDropped()
 	if count == 0 {
 		return nil
 	}
+	// GAP is a control frame, but it still carries the connection's safe resume
+	// point. A client that persists NextCursor from every frame must not reset it
+	// to empty here, or a reconnect would start at the head and silently skip
+	// events it never received.
 	if err := stream.Send(&agentcomposev2.WatchEventsResponse{
+		NextCursor: cursor,
 		Control: &agentcomposev2.StreamControl{
 			Kind:               agentcomposev2.StreamControl_KIND_GAP,
+			Cursor:             cursor,
 			DroppedEvents:      count,
 			FirstDroppedCursor: first,
 			LastDroppedCursor:  last,
