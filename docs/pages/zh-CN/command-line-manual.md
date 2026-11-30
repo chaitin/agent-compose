@@ -1016,8 +1016,6 @@ agent-compose llm provider rm <id>
 | `--enabled` | provider 是否启用；默认 `true`。 |
 | `--auth <mode>` | 凭据呈现方式覆盖：`x-api-key`、`bearer` 或 `protocol-default`；`protocol-default` 清除该项。 |
 
-运行时 facade 将 Responses 请求转换为 `chat_completions` 上游请求时，会将开头连续的 system/developer 指令（包括 Responses 的 `instructions` 字段）合并为一条 system 消息。指令内容块保持原顺序，消息之间以空行分隔。这用于兼容仅允许索引 0 出现 system 消息的上游聊天模板，并非 Chat Completions API 的通用要求。首条对话消息之后的指令保留原位置，因此仍可能被这类模板拒绝。Responses 直通及其他协议路径保持既有行为。
-
 ## `status`：检查 daemon 状态
 
 检查当前选择的 daemon 状态和版本。

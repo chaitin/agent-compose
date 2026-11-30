@@ -1044,8 +1044,6 @@ Options:
 | `--enabled` | Whether the provider is enabled; defaults to `true`. |
 | `--auth <mode>` | Credential presentation override: `x-api-key`, `bearer`, or `protocol-default`; `protocol-default` clears the override. |
 
-When the runtime facade converts Responses requests to a `chat_completions` upstream, it combines consecutive leading system/developer instructions, including the Responses `instructions` field, into one system message. Instruction content blocks keep their order, with a blank line between messages. This supports upstream chat templates that accept a system message only at index zero; it is not a general Chat Completions API requirement. Instructions after the first conversation message stay in their original positions and may still be rejected by such templates. Responses passthrough and other protocol paths keep their existing behavior.
-
 ## `status`: Query Daemon Status
 
 Check the selected daemon status and version.
