@@ -19,54 +19,6 @@ import (
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 )
 
-// RunMessageStore pages the conversation messages of runs.
-type RunMessageStore interface {
-	ListProjectRunMessagesPage(ctx context.Context, runID, sandboxID string, offset, limit int) ([]domain.ProjectRunEventRecord, error)
-	CountProjectRunMessages(ctx context.Context, runID, sandboxID string) (int, error)
-}
-
-func (h *RunHandler) ListRunMessages(ctx context.Context, req *connect.Request[agentcomposev2.ListRunMessagesRequest]) (*connect.Response[agentcomposev2.ListRunMessagesResponse], error) {
-	runID := strings.TrimSpace(req.Msg.GetRunId())
-	sandboxID := strings.TrimSpace(req.Msg.GetSandboxId())
-	switch {
-	case runID == "" && sandboxID == "":
-		return nil, ErrorForCode(connect.CodeInvalidArgument, ResourceRun, fmt.Errorf("one of run_id and sandbox_id is required"))
-	case runID != "" && sandboxID != "":
-		return nil, ErrorForCode(connect.CodeInvalidArgument, ResourceRun, fmt.Errorf("run_id and sandbox_id are mutually exclusive"))
-	}
-	if runID != "" {
-		if _, err := h.store.GetProjectRun(ctx, runID); err != nil {
-			if errors.Is(err, sql.ErrNoRows) || errors.Is(err, domain.ErrNotFound) {
-				return nil, ErrorForCode(connect.CodeNotFound, ResourceRun, err)
-			}
-			return nil, ConnectErrorForDomainKind(err, ResourceRun)
-		}
-	} else if err := validateSandboxID(sandboxID); err != nil {
-		return nil, err
-	}
-	offset, limit, err := listPagination(req.Msg.GetOffset(), req.Msg.GetLimit())
-	if err != nil {
-		return nil, err
-	}
-	store, ok := h.store.(RunMessageStore)
-	if !ok {
-		return nil, ErrorForCode(connect.CodeInternal, ResourceRun, fmt.Errorf("run message store is required"))
-	}
-	messages, err := store.ListProjectRunMessagesPage(ctx, runID, sandboxID, offset, limit)
-	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceRun)
-	}
-	total, err := store.CountProjectRunMessages(ctx, runID, sandboxID)
-	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceRun)
-	}
-	response := &agentcomposev2.ListRunMessagesResponse{Total: uint32(total)}
-	for _, message := range messages {
-		response.Messages = append(response.Messages, runMessageToProto(message))
-	}
-	return connect.NewResponse(response), nil
-}
-
 func runMessageToProto(event domain.ProjectRunEventRecord) *agentcomposev2.RunMessage {
 	role := agentcomposev2.RunMessageRole_RUN_MESSAGE_ROLE_UNSPECIFIED
 	switch event.Kind {
@@ -194,7 +146,7 @@ func sendRunLogEntries(stream *connect.ServerStream[agentcomposev2.RunLogChunk],
 			return nil
 		}
 		chunk := &agentcomposev2.RunLogChunk{CreatedAt: FormatProjectTime(time.Now().UTC())}
-		// A scheduler step has no Agent Run status; leave it unset rather
+		// A scheduler cell has no Agent Run status; leave it unset rather
 		// than let an empty status normalize to pending.
 		if strings.TrimSpace(run.Status) != "" {
 			chunk.RunStatus = ProjectRunStatusToProto(run.Status)
@@ -266,46 +218,46 @@ type SchedulerRunGetter interface {
 	GetSchedulerRunByID(ctx context.Context, runID string) (domain.SchedulerRunSummary, error)
 }
 
-type schedulerStepLogs struct {
+type schedulerCellLogs struct {
 	dataRoot string
 	runs     SchedulerRunGetter
 }
 
-// WithSchedulerStepLogs lets FollowRunLogs serve the step logs scheduler
+// WithSchedulerCellLogs lets FollowRunLogs serve the cell logs scheduler
 // runs keep under dataRoot.
-func (h *RunHandler) WithSchedulerStepLogs(dataRoot string, schedulerRuns SchedulerRunGetter) *RunHandler {
-	h.steps = schedulerStepLogs{dataRoot: strings.TrimSpace(dataRoot), runs: schedulerRuns}
+func (h *RunHandler) WithSchedulerCellLogs(dataRoot string, schedulerRuns SchedulerRunGetter) *RunHandler {
+	h.cells = schedulerCellLogs{dataRoot: strings.TrimSpace(dataRoot), runs: schedulerRuns}
 	return h
 }
 
-// followSchedulerStepLog serves the log of one shell/exec step of a scheduler
+// followSchedulerCellLog serves the log of one shell/exec cell of a scheduler
 // run, in text or structured form, as it stands.
-func (h *RunHandler) followSchedulerStepLog(ctx context.Context, req *connect.Request[agentcomposev2.FollowRunLogsRequest], stream *connect.ServerStream[agentcomposev2.RunLogChunk]) error {
+func (h *RunHandler) followSchedulerCellLog(ctx context.Context, req *connect.Request[agentcomposev2.FollowRunLogsRequest], stream *connect.ServerStream[agentcomposev2.RunLogChunk]) error {
 	schedulerRunID := strings.TrimSpace(req.Msg.GetSchedulerRunId())
 	cellID := strings.TrimSpace(req.Msg.GetCellId())
 	if schedulerRunID == "" || cellID == "" {
-		return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("scheduler_run_id and cell_id are both required for a scheduler step"))
+		return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("scheduler_run_id and cell_id are both required for a scheduler cell"))
 	}
 	if strings.ContainsAny(cellID, `/\`) || cellID == "." || cellID == ".." {
 		return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid cell id %q", cellID))
 	}
-	if h.steps.dataRoot == "" || h.steps.runs == nil {
-		return connect.NewError(connect.CodeUnimplemented, fmt.Errorf("scheduler step logs are not available"))
+	if h.cells.dataRoot == "" || h.cells.runs == nil {
+		return connect.NewError(connect.CodeUnimplemented, fmt.Errorf("scheduler cell logs are not available"))
 	}
-	schedulerRun, err := h.steps.runs.GetSchedulerRunByID(ctx, schedulerRunID)
+	schedulerRun, err := h.cells.runs.GetSchedulerRunByID(ctx, schedulerRunID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, domain.ErrNotFound) {
 			return connect.NewError(connect.CodeNotFound, fmt.Errorf("scheduler run %s not found", schedulerRunID))
 		}
 		return ConnectErrorForDomainKind(err, ResourceRun)
 	}
-	path, pathErr := runlog.SchedulerCellPath(h.steps.dataRoot, schedulerRun.SchedulerID, schedulerRunID, cellID)
+	path, pathErr := runlog.SchedulerCellPath(h.cells.dataRoot, schedulerRun.SchedulerID, schedulerRunID, cellID)
 	if pathErr != nil {
 		return connect.NewError(connect.CodeInternal, pathErr)
 	}
 	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return connect.NewError(connect.CodeNotFound, fmt.Errorf("scheduler step %s has no log", cellID))
+			return connect.NewError(connect.CodeNotFound, fmt.Errorf("scheduler cell %s has no log", cellID))
 		}
 		return connect.NewError(connect.CodeInternal, err)
 	}

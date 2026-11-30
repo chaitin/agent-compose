@@ -313,7 +313,6 @@ var (
 		{Name: "detach_kind", Type: field.TypeString, Nullable: true},
 		{Name: "log_format", Type: field.TypeString, Nullable: true},
 		{Name: "summary_json", Type: field.TypeString, Nullable: true},
-		{Name: "agent_cell_id", Type: field.TypeString, Nullable: true},
 		{Name: "log_incomplete", Type: field.TypeInt, Nullable: true},
 		{Name: "agent_provider", Type: field.TypeString, Nullable: true},
 	}

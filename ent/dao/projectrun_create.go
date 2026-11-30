@@ -480,20 +480,6 @@ func (_c *ProjectRunCreate) SetNillableSummaryJSON(v *string) *ProjectRunCreate 
 	return _c
 }
 
-// SetAgentCellID sets the "agent_cell_id" field.
-func (_c *ProjectRunCreate) SetAgentCellID(v string) *ProjectRunCreate {
-	_c.mutation.SetAgentCellID(v)
-	return _c
-}
-
-// SetNillableAgentCellID sets the "agent_cell_id" field if the given value is not nil.
-func (_c *ProjectRunCreate) SetNillableAgentCellID(v *string) *ProjectRunCreate {
-	if v != nil {
-		_c.SetAgentCellID(*v)
-	}
-	return _c
-}
-
 // SetLogIncomplete sets the "log_incomplete" field.
 func (_c *ProjectRunCreate) SetLogIncomplete(v int) *ProjectRunCreate {
 	_c.mutation.SetLogIncomplete(v)
@@ -749,10 +735,6 @@ func (_c *ProjectRunCreate) createSpec() (*ProjectRun, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.SummaryJSON(); ok {
 		_spec.SetField(projectrun.FieldSummaryJSON, field.TypeString, value)
 		_node.SummaryJSON = value
-	}
-	if value, ok := _c.mutation.AgentCellID(); ok {
-		_spec.SetField(projectrun.FieldAgentCellID, field.TypeString, value)
-		_node.AgentCellID = value
 	}
 	if value, ok := _c.mutation.LogIncomplete(); ok {
 		_spec.SetField(projectrun.FieldLogIncomplete, field.TypeInt, value)
@@ -1477,24 +1459,6 @@ func (u *ProjectRunUpsert) UpdateSummaryJSON() *ProjectRunUpsert {
 // ClearSummaryJSON clears the value of the "summary_json" field.
 func (u *ProjectRunUpsert) ClearSummaryJSON() *ProjectRunUpsert {
 	u.SetNull(projectrun.FieldSummaryJSON)
-	return u
-}
-
-// SetAgentCellID sets the "agent_cell_id" field.
-func (u *ProjectRunUpsert) SetAgentCellID(v string) *ProjectRunUpsert {
-	u.Set(projectrun.FieldAgentCellID, v)
-	return u
-}
-
-// UpdateAgentCellID sets the "agent_cell_id" field to the value that was provided on create.
-func (u *ProjectRunUpsert) UpdateAgentCellID() *ProjectRunUpsert {
-	u.SetExcluded(projectrun.FieldAgentCellID)
-	return u
-}
-
-// ClearAgentCellID clears the value of the "agent_cell_id" field.
-func (u *ProjectRunUpsert) ClearAgentCellID() *ProjectRunUpsert {
-	u.SetNull(projectrun.FieldAgentCellID)
 	return u
 }
 
@@ -2362,27 +2326,6 @@ func (u *ProjectRunUpsertOne) UpdateSummaryJSON() *ProjectRunUpsertOne {
 func (u *ProjectRunUpsertOne) ClearSummaryJSON() *ProjectRunUpsertOne {
 	return u.Update(func(s *ProjectRunUpsert) {
 		s.ClearSummaryJSON()
-	})
-}
-
-// SetAgentCellID sets the "agent_cell_id" field.
-func (u *ProjectRunUpsertOne) SetAgentCellID(v string) *ProjectRunUpsertOne {
-	return u.Update(func(s *ProjectRunUpsert) {
-		s.SetAgentCellID(v)
-	})
-}
-
-// UpdateAgentCellID sets the "agent_cell_id" field to the value that was provided on create.
-func (u *ProjectRunUpsertOne) UpdateAgentCellID() *ProjectRunUpsertOne {
-	return u.Update(func(s *ProjectRunUpsert) {
-		s.UpdateAgentCellID()
-	})
-}
-
-// ClearAgentCellID clears the value of the "agent_cell_id" field.
-func (u *ProjectRunUpsertOne) ClearAgentCellID() *ProjectRunUpsertOne {
-	return u.Update(func(s *ProjectRunUpsert) {
-		s.ClearAgentCellID()
 	})
 }
 
@@ -3423,27 +3366,6 @@ func (u *ProjectRunUpsertBulk) UpdateSummaryJSON() *ProjectRunUpsertBulk {
 func (u *ProjectRunUpsertBulk) ClearSummaryJSON() *ProjectRunUpsertBulk {
 	return u.Update(func(s *ProjectRunUpsert) {
 		s.ClearSummaryJSON()
-	})
-}
-
-// SetAgentCellID sets the "agent_cell_id" field.
-func (u *ProjectRunUpsertBulk) SetAgentCellID(v string) *ProjectRunUpsertBulk {
-	return u.Update(func(s *ProjectRunUpsert) {
-		s.SetAgentCellID(v)
-	})
-}
-
-// UpdateAgentCellID sets the "agent_cell_id" field to the value that was provided on create.
-func (u *ProjectRunUpsertBulk) UpdateAgentCellID() *ProjectRunUpsertBulk {
-	return u.Update(func(s *ProjectRunUpsert) {
-		s.UpdateAgentCellID()
-	})
-}
-
-// ClearAgentCellID clears the value of the "agent_cell_id" field.
-func (u *ProjectRunUpsertBulk) ClearAgentCellID() *ProjectRunUpsertBulk {
-	return u.Update(func(s *ProjectRunUpsert) {
-		s.ClearAgentCellID()
 	})
 }
 

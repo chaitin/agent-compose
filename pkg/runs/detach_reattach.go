@@ -148,8 +148,9 @@ func (c *Controller) reattachDetachedAgentRun(transitionCtx, runCtx context.Cont
 	if !ok {
 		return fail("detached agent run cannot be resumed: executor does not support resume")
 	}
-	cellID := strings.TrimSpace(run.AgentCellID)
-	if cellID == "" && !usesRunLog(run) {
+	// Compatibility cell notifications identify a run-log Agent Run by run ID.
+	cellID := run.RunID
+	if !usesRunLog(run) {
 		// Older runs persisted the cell identity only in their transcript path.
 		cellID = agentCellIDFromLogsPath(run.LogsPath)
 	}

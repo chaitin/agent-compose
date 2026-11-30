@@ -10,12 +10,12 @@ import (
 	"github.com/chaitin/agent-compose/pkg/runlog"
 )
 
-type stepRecoveryStoreFake struct {
+type cellRecoveryStoreFake struct {
 	schedulerRunPruneStoreFake
 	runEvents []domain.SchedulerEvent
 }
 
-func (s *stepRecoveryStoreFake) ListSchedulerEventsPage(_ context.Context, filter SchedulerEventPageFilter) ([]domain.SchedulerEvent, error) {
+func (s *cellRecoveryStoreFake) ListSchedulerEventsPage(_ context.Context, filter SchedulerEventPageFilter) ([]domain.SchedulerEvent, error) {
 	var out []domain.SchedulerEvent
 	for _, event := range s.runEvents {
 		if event.RunID == filter.RunID {
@@ -28,9 +28,9 @@ func (s *stepRecoveryStoreFake) ListSchedulerEventsPage(_ context.Context, filte
 	return out[filter.Offset:], nil
 }
 
-func TestRecoverInterruptedRunsFailsTheStepsTheyLeftStarted(t *testing.T) {
+func TestRecoverInterruptedRunsFailsTheCellsTheyLeftStarted(t *testing.T) {
 	startedAt := time.Date(2026, 7, 22, 9, 0, 0, 0, time.UTC)
-	store := &stepRecoveryStoreFake{
+	store := &cellRecoveryStoreFake{
 		schedulerRunPruneStoreFake: schedulerRunPruneStoreFake{interrupted: []domain.SchedulerRunSummary{
 			{ID: "run-a", SchedulerID: "scheduler-a", TriggerID: "trigger-a", Status: domain.SchedulerRunStatusRunning, StartedAt: startedAt},
 		}},
@@ -49,18 +49,18 @@ func TestRecoverInterruptedRunsFailsTheStepsTheyLeftStarted(t *testing.T) {
 	if len(store.events) != 2 {
 		t.Fatalf("events = %#v", store.events)
 	}
-	step := store.events[0]
-	if step.Type != "scheduler.command.failed" || step.LinkedCellID != "interrupted" || step.LinkedSandboxID != "sandbox-1" || step.RunID != "run-a" {
-		t.Fatalf("step event = %#v", step)
+	cell := store.events[0]
+	if cell.Type != "scheduler.command.failed" || cell.LinkedCellID != "interrupted" || cell.LinkedSandboxID != "sandbox-1" || cell.RunID != "run-a" {
+		t.Fatalf("cell event = %#v", cell)
 	}
 	if store.events[1].Type != "scheduler.run.failed" {
 		t.Fatalf("run event = %#v", store.events[1])
 	}
-	entries, err := runlog.ReadEntries(artifacts.StepLogPath("scheduler-a", "run-a", "interrupted"), 0)
+	entries, err := runlog.ReadEntries(artifacts.CellLogPath("scheduler-a", "run-a", "interrupted"), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(entries) != 1 || entries[0].Type != runlog.EntryError || !strings.Contains(entries[0].Text, "interrupted") {
-		t.Fatalf("step log = %#v", entries)
+		t.Fatalf("cell log = %#v", entries)
 	}
 }

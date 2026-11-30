@@ -13829,7 +13829,6 @@ type ProjectRunMutation struct {
 	detach_kind         *string
 	log_format          *string
 	summary_json        *string
-	agent_cell_id       *string
 	log_incomplete      *int
 	addlog_incomplete   *int
 	agent_provider      *string
@@ -15814,55 +15813,6 @@ func (m *ProjectRunMutation) ResetSummaryJSON() {
 	delete(m.clearedFields, projectrun.FieldSummaryJSON)
 }
 
-// SetAgentCellID sets the "agent_cell_id" field.
-func (m *ProjectRunMutation) SetAgentCellID(s string) {
-	m.agent_cell_id = &s
-}
-
-// AgentCellID returns the value of the "agent_cell_id" field in the mutation.
-func (m *ProjectRunMutation) AgentCellID() (r string, exists bool) {
-	v := m.agent_cell_id
-	if v == nil {
-		return
-	}
-	return *v, true
-}
-
-// OldAgentCellID returns the old "agent_cell_id" field's value of the ProjectRun entity.
-// If the ProjectRun object wasn't provided to the builder, the object is fetched from the database.
-// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
-func (m *ProjectRunMutation) OldAgentCellID(ctx context.Context) (v string, err error) {
-	if !m.op.Is(OpUpdateOne) {
-		return v, errors.New("OldAgentCellID is only allowed on UpdateOne operations")
-	}
-	if m.id == nil || m.oldValue == nil {
-		return v, errors.New("OldAgentCellID requires an ID field in the mutation")
-	}
-	oldValue, err := m.oldValue(ctx)
-	if err != nil {
-		return v, fmt.Errorf("querying old value for OldAgentCellID: %w", err)
-	}
-	return oldValue.AgentCellID, nil
-}
-
-// ClearAgentCellID clears the value of the "agent_cell_id" field.
-func (m *ProjectRunMutation) ClearAgentCellID() {
-	m.agent_cell_id = nil
-	m.clearedFields[projectrun.FieldAgentCellID] = struct{}{}
-}
-
-// AgentCellIDCleared returns if the "agent_cell_id" field was cleared in this mutation.
-func (m *ProjectRunMutation) AgentCellIDCleared() bool {
-	_, ok := m.clearedFields[projectrun.FieldAgentCellID]
-	return ok
-}
-
-// ResetAgentCellID resets all changes to the "agent_cell_id" field.
-func (m *ProjectRunMutation) ResetAgentCellID() {
-	m.agent_cell_id = nil
-	delete(m.clearedFields, projectrun.FieldAgentCellID)
-}
-
 // SetLogIncomplete sets the "log_incomplete" field.
 func (m *ProjectRunMutation) SetLogIncomplete(i int) {
 	m.log_incomplete = &i
@@ -16016,7 +15966,7 @@ func (m *ProjectRunMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ProjectRunMutation) Fields() []string {
-	fields := make([]string, 0, 38)
+	fields := make([]string, 0, 37)
 	if m.project_id != nil {
 		fields = append(fields, projectrun.FieldProjectID)
 	}
@@ -16122,9 +16072,6 @@ func (m *ProjectRunMutation) Fields() []string {
 	if m.summary_json != nil {
 		fields = append(fields, projectrun.FieldSummaryJSON)
 	}
-	if m.agent_cell_id != nil {
-		fields = append(fields, projectrun.FieldAgentCellID)
-	}
 	if m.log_incomplete != nil {
 		fields = append(fields, projectrun.FieldLogIncomplete)
 	}
@@ -16209,8 +16156,6 @@ func (m *ProjectRunMutation) Field(name string) (ent.Value, bool) {
 		return m.LogFormat()
 	case projectrun.FieldSummaryJSON:
 		return m.SummaryJSON()
-	case projectrun.FieldAgentCellID:
-		return m.AgentCellID()
 	case projectrun.FieldLogIncomplete:
 		return m.LogIncomplete()
 	case projectrun.FieldAgentProvider:
@@ -16294,8 +16239,6 @@ func (m *ProjectRunMutation) OldField(ctx context.Context, name string) (ent.Val
 		return m.OldLogFormat(ctx)
 	case projectrun.FieldSummaryJSON:
 		return m.OldSummaryJSON(ctx)
-	case projectrun.FieldAgentCellID:
-		return m.OldAgentCellID(ctx)
 	case projectrun.FieldLogIncomplete:
 		return m.OldLogIncomplete(ctx)
 	case projectrun.FieldAgentProvider:
@@ -16553,13 +16496,6 @@ func (m *ProjectRunMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetSummaryJSON(v)
-		return nil
-	case projectrun.FieldAgentCellID:
-		v, ok := value.(string)
-		if !ok {
-			return fmt.Errorf("unexpected type %T for field %s", value, name)
-		}
-		m.SetAgentCellID(v)
 		return nil
 	case projectrun.FieldLogIncomplete:
 		v, ok := value.(int)
@@ -16833,9 +16769,6 @@ func (m *ProjectRunMutation) ClearedFields() []string {
 	if m.FieldCleared(projectrun.FieldSummaryJSON) {
 		fields = append(fields, projectrun.FieldSummaryJSON)
 	}
-	if m.FieldCleared(projectrun.FieldAgentCellID) {
-		fields = append(fields, projectrun.FieldAgentCellID)
-	}
 	if m.FieldCleared(projectrun.FieldLogIncomplete) {
 		fields = append(fields, projectrun.FieldLogIncomplete)
 	}
@@ -16948,9 +16881,6 @@ func (m *ProjectRunMutation) ClearField(name string) error {
 		return nil
 	case projectrun.FieldSummaryJSON:
 		m.ClearSummaryJSON()
-		return nil
-	case projectrun.FieldAgentCellID:
-		m.ClearAgentCellID()
 		return nil
 	case projectrun.FieldLogIncomplete:
 		m.ClearLogIncomplete()
@@ -17070,9 +17000,6 @@ func (m *ProjectRunMutation) ResetField(name string) error {
 		return nil
 	case projectrun.FieldSummaryJSON:
 		m.ResetSummaryJSON()
-		return nil
-	case projectrun.FieldAgentCellID:
-		m.ResetAgentCellID()
 		return nil
 	case projectrun.FieldLogIncomplete:
 		m.ResetLogIncomplete()

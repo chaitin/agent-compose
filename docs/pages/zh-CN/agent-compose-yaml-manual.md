@@ -1316,6 +1316,12 @@ Scheduler 可以使用声明式 `triggers`，也可以使用 JavaScript `script`
 
 `new` 为每次调用创建新 sandbox；`sticky` 允许 Scheduler 绑定并复用 sandbox。单个 Trigger 的 `sandbox_policy` 可覆盖执行 Agent 时的策略。
 
+每次 `scheduler.agent()` 调用（包括带覆盖选项的调用）都会创建 Agent Run。
+`agent_id` 仍指向项目中的 agent 定义，实际覆盖的 provider 保存在
+`agent_provider`。使用 `agent` 选项切换 provider 会丢弃定义中的 `model` 和
+`env`，包括 `CODEX_MODEL` 之类的配置。不推荐此选项；建议在 YAML 中为另一个
+provider 单独定义 agent，分别配置 model 和环境变量。
+
 `concurrency_policy` 作用于整个 Agent Scheduler，包括全部声明式或脚本注册的 Trigger，以及手动 Scheduler 调用。`skip` 会把与同一 Scheduler 既有运行重叠的新 run 记录为 `skipped`，且不会排队补跑；`parallel` 允许重叠 run 并行执行。它不是 Trigger 级策略。
 
 脚本型 scheduler 可以用 `scheduler.llm.async` 和 `scheduler.agent.async` 并行发起 host 调用。两个 scheduler env 用于限制同时进行的数量：

@@ -19,6 +19,7 @@ service ProjectService {
   rpc WatchProject(WatchProjectRequest) returns (stream WatchProjectResponse);
   rpc GetScheduler(GetSchedulerRequest) returns (GetSchedulerResponse);
   rpc ListSchedulers(ListSchedulersRequest) returns (ListSchedulersResponse);
+  // Deprecated: use ListProjectSchedulerEvents with agent_name.
   rpc ListSchedulerEvents(ListSchedulerEventsRequest) returns (ListSchedulerEventsResponse);
   rpc ListProjectSchedulerEvents(ListProjectSchedulerEventsRequest) returns (ListProjectSchedulerEventsResponse);
   rpc StreamProjectSchedulerEvents(StreamProjectSchedulerEventsRequest) returns (stream StreamProjectSchedulerEventsResponse);
@@ -85,8 +86,9 @@ service RunService {
   rpc ListSandboxRunEvents(ListSandboxRunEventsRequest) returns (ListSandboxRunEventsResponse);
   // Lists the conversation of Agent Runs: what the user sent and the agent's
   // final reply for each turn. Exactly one of run_id and sandbox_id selects
-  // the runs; a sandbox lists the runs it hosted, oldest message first. The
-  // complete history of a run, including what happened between messages, is
+  // the runs. A sandbox lists its runs ordered by run creation time and ID,
+  // then by message sequence within each run. The complete history, including
+  // what happened between messages, is
   // its log (FollowRunLogs); log_seq points each message at its entry there.
   rpc ListRunMessages(ListRunMessagesRequest) returns (ListRunMessagesResponse);
   // Stages one file for a later AgentInputFile.upload reference in the same
@@ -147,6 +149,11 @@ service SandboxService {
   rpc StopSandbox(StopSandboxRequest) returns (StopSandboxResponse);
   rpc ResumeSandbox(ResumeSandboxRequest) returns (ResumeSandboxResponse);
   rpc ListSandboxes(ListSandboxesRequest) returns (ListSandboxesResponse);
+  // Deprecated: frozen compatibility view of stored notebook cells and
+  // sandbox lifecycle events only. No Agent Runs or scheduler cells are rebuilt.
+  // Use ListRuns and ListRunMessages for Agent Runs; locate scheduler cells
+  // with ListProjectSchedulerEvents(sandbox_id), then read FollowRunLogs.
+  // Sandbox lifecycle history remains here until a replacement is available.
   rpc ListSandboxHistory(ListSandboxHistoryRequest) returns (ListSandboxHistoryResponse);
   rpc WatchSandbox(WatchSandboxRequest) returns (stream WatchSandboxResponse);
   // Lists one directory below the sandbox workspace root. The call is
@@ -841,6 +848,8 @@ message SchedulerEvent {
   string id = 1;
   string type = 2;
   string level = 3;
+  // Completed command output is a UTF-8 tail preview of at most 16 KiB,
+  // including a truncation marker. Read full output with FollowRunLogs.
   string message = 4;
   string payload_json = 5;
   string run_id = 6;
@@ -868,7 +877,7 @@ message ListProjectSchedulerEventsRequest {
   uint32 limit = 5;
   // Number of matching resources to skip. Values at or above total return an empty page.
   uint32 offset = 6;
-  // Only events linked to this sandbox, such as the shell/exec steps
+  // Only events linked to this sandbox, such as the shell/exec cells
   // scheduler runs ran in it.
   string sandbox_id = 7;
 }
@@ -1515,10 +1524,10 @@ message FollowRunLogsRequest {
   bool structured = 8;
   // With structured, returns entries whose seq is greater than start_seq.
   uint64 start_seq = 9;
-  // Address the output log of one shell/exec step of a scheduler run instead
+  // Address the output log of one shell/exec cell of a scheduler run instead
   // of an Agent Run: both are required and run_id must be empty. They match a
-  // scheduler event's run_id and linked_cell_id; a step's started event names
-  // it, so a running step can be read too. The log is returned as it stands;
+  // scheduler event's run_id and linked_cell_id; a cell's started event names
+  // it, so a running cell can be read too. The log is returned as it stands;
   // follow is ignored.
   string scheduler_run_id = 10;
   string cell_id = 11;
@@ -1611,7 +1620,7 @@ message RunLogToolResult {
 }
 
 message RunLogUsage {
-  // step, turn or run. Records of different scopes must not be summed.
+  // cell, turn or run. Records of different scopes must not be summed.
   string scope = 1;
   string model = 2;
   // Excludes cached tokens.
@@ -1642,7 +1651,7 @@ message RunLogTurnEnd {
   string final_text = 2;
 }
 
-// Part of the log is missing here. Either a capped log (a scheduler step's)
+// Part of the log is missing here. Either a capped log (a scheduler cell's)
 // reached its size limit and the output and prose before this marker were
 // dropped, or the guest journal discarded records before the host read them.
 message RunLogTruncated {
@@ -1741,8 +1750,8 @@ message ListRunMessagesRequest {
   string sandbox_id = 2;
   // Maximum resources to return. Zero uses the server default; values above 500 are rejected.
   uint32 limit = 3;
-  // Number of matching resources to skip. Values at or above total return an empty page.
-  uint32 offset = 4;
+  // Opaque continuation from the preceding page with the same selector.
+  string page_token = 4;
 }
 
 message RunMessage {
@@ -1761,8 +1770,9 @@ message RunMessage {
 
 message ListRunMessagesResponse {
   repeated RunMessage messages = 1;
-  // Total matching resources before offset and limit are applied.
-  uint32 total = 2;
+  // Empty when this scan has reached the end. This is a continuation, not a
+  // snapshot: refresh from the first page to see new messages in earlier runs.
+  string next_page_token = 2;
 }
 
 message RemoveSandboxRequest {

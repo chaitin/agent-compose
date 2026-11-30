@@ -335,6 +335,7 @@ type ProjectServiceClient interface {
 	WatchProject(context.Context, *connect.Request[v2.WatchProjectRequest]) (*connect.ServerStreamForClient[v2.WatchProjectResponse], error)
 	GetScheduler(context.Context, *connect.Request[v2.GetSchedulerRequest]) (*connect.Response[v2.GetSchedulerResponse], error)
 	ListSchedulers(context.Context, *connect.Request[v2.ListSchedulersRequest]) (*connect.Response[v2.ListSchedulersResponse], error)
+	// Deprecated: use ListProjectSchedulerEvents with agent_name.
 	ListSchedulerEvents(context.Context, *connect.Request[v2.ListSchedulerEventsRequest]) (*connect.Response[v2.ListSchedulerEventsResponse], error)
 	ListProjectSchedulerEvents(context.Context, *connect.Request[v2.ListProjectSchedulerEventsRequest]) (*connect.Response[v2.ListProjectSchedulerEventsResponse], error)
 	StreamProjectSchedulerEvents(context.Context, *connect.Request[v2.StreamProjectSchedulerEventsRequest]) (*connect.ServerStreamForClient[v2.StreamProjectSchedulerEventsResponse], error)
@@ -678,6 +679,7 @@ type ProjectServiceHandler interface {
 	WatchProject(context.Context, *connect.Request[v2.WatchProjectRequest], *connect.ServerStream[v2.WatchProjectResponse]) error
 	GetScheduler(context.Context, *connect.Request[v2.GetSchedulerRequest]) (*connect.Response[v2.GetSchedulerResponse], error)
 	ListSchedulers(context.Context, *connect.Request[v2.ListSchedulersRequest]) (*connect.Response[v2.ListSchedulersResponse], error)
+	// Deprecated: use ListProjectSchedulerEvents with agent_name.
 	ListSchedulerEvents(context.Context, *connect.Request[v2.ListSchedulerEventsRequest]) (*connect.Response[v2.ListSchedulerEventsResponse], error)
 	ListProjectSchedulerEvents(context.Context, *connect.Request[v2.ListProjectSchedulerEventsRequest]) (*connect.Response[v2.ListProjectSchedulerEventsResponse], error)
 	StreamProjectSchedulerEvents(context.Context, *connect.Request[v2.StreamProjectSchedulerEventsRequest], *connect.ServerStream[v2.StreamProjectSchedulerEventsResponse]) error
@@ -1051,8 +1053,9 @@ type RunServiceClient interface {
 	ListSandboxRunEvents(context.Context, *connect.Request[v2.ListSandboxRunEventsRequest]) (*connect.Response[v2.ListSandboxRunEventsResponse], error)
 	// Lists the conversation of Agent Runs: what the user sent and the agent's
 	// final reply for each turn. Exactly one of run_id and sandbox_id selects
-	// the runs; a sandbox lists the runs it hosted, oldest message first. The
-	// complete history of a run, including what happened between messages, is
+	// the runs. A sandbox lists its runs ordered by run creation time and ID,
+	// then by message sequence within each run. The complete history, including
+	// what happened between messages, is
 	// its log (FollowRunLogs); log_seq points each message at its entry there.
 	ListRunMessages(context.Context, *connect.Request[v2.ListRunMessagesRequest]) (*connect.Response[v2.ListRunMessagesResponse], error)
 	// Stages one file for a later AgentInputFile.upload reference in the same
@@ -1281,8 +1284,9 @@ type RunServiceHandler interface {
 	ListSandboxRunEvents(context.Context, *connect.Request[v2.ListSandboxRunEventsRequest]) (*connect.Response[v2.ListSandboxRunEventsResponse], error)
 	// Lists the conversation of Agent Runs: what the user sent and the agent's
 	// final reply for each turn. Exactly one of run_id and sandbox_id selects
-	// the runs; a sandbox lists the runs it hosted, oldest message first. The
-	// complete history of a run, including what happened between messages, is
+	// the runs. A sandbox lists its runs ordered by run creation time and ID,
+	// then by message sequence within each run. The complete history, including
+	// what happened between messages, is
 	// its log (FollowRunLogs); log_seq points each message at its entry there.
 	ListRunMessages(context.Context, *connect.Request[v2.ListRunMessagesRequest]) (*connect.Response[v2.ListRunMessagesResponse], error)
 	// Stages one file for a later AgentInputFile.upload reference in the same
@@ -2117,6 +2121,11 @@ type SandboxServiceClient interface {
 	StopSandbox(context.Context, *connect.Request[v2.StopSandboxRequest]) (*connect.Response[v2.StopSandboxResponse], error)
 	ResumeSandbox(context.Context, *connect.Request[v2.ResumeSandboxRequest]) (*connect.Response[v2.ResumeSandboxResponse], error)
 	ListSandboxes(context.Context, *connect.Request[v2.ListSandboxesRequest]) (*connect.Response[v2.ListSandboxesResponse], error)
+	// Deprecated: frozen compatibility view of stored notebook cells and
+	// sandbox lifecycle events only. No Agent Runs or scheduler cells are rebuilt.
+	// Use ListRuns and ListRunMessages for Agent Runs; locate scheduler cells
+	// with ListProjectSchedulerEvents(sandbox_id), then read FollowRunLogs.
+	// Sandbox lifecycle history remains here until a replacement is available.
 	ListSandboxHistory(context.Context, *connect.Request[v2.ListSandboxHistoryRequest]) (*connect.Response[v2.ListSandboxHistoryResponse], error)
 	WatchSandbox(context.Context, *connect.Request[v2.WatchSandboxRequest]) (*connect.ServerStreamForClient[v2.WatchSandboxResponse], error)
 	// Lists one directory below the sandbox workspace root. The call is
@@ -2289,6 +2298,11 @@ type SandboxServiceHandler interface {
 	StopSandbox(context.Context, *connect.Request[v2.StopSandboxRequest]) (*connect.Response[v2.StopSandboxResponse], error)
 	ResumeSandbox(context.Context, *connect.Request[v2.ResumeSandboxRequest]) (*connect.Response[v2.ResumeSandboxResponse], error)
 	ListSandboxes(context.Context, *connect.Request[v2.ListSandboxesRequest]) (*connect.Response[v2.ListSandboxesResponse], error)
+	// Deprecated: frozen compatibility view of stored notebook cells and
+	// sandbox lifecycle events only. No Agent Runs or scheduler cells are rebuilt.
+	// Use ListRuns and ListRunMessages for Agent Runs; locate scheduler cells
+	// with ListProjectSchedulerEvents(sandbox_id), then read FollowRunLogs.
+	// Sandbox lifecycle history remains here until a replacement is available.
 	ListSandboxHistory(context.Context, *connect.Request[v2.ListSandboxHistoryRequest]) (*connect.Response[v2.ListSandboxHistoryResponse], error)
 	WatchSandbox(context.Context, *connect.Request[v2.WatchSandboxRequest], *connect.ServerStream[v2.WatchSandboxResponse]) error
 	// Lists one directory below the sandbox workspace root. The call is

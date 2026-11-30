@@ -54,7 +54,6 @@ func (ProjectRun) Fields() []ent.Field {
 		field.String("detach_kind").Optional(),
 		field.String("log_format").Optional(),
 		field.String("summary_json").Optional(),
-		field.String("agent_cell_id").Optional(),
 		field.Int("log_incomplete").Optional(),
 		field.String("agent_provider").Optional(),
 	}

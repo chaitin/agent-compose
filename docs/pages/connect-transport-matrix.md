@@ -43,3 +43,21 @@ Limits come from `EngineInputLimits`: `max_upload_file_bytes` per file and `max_
 The upload source needs a driver that shares the sandbox workspace with the daemon (Docker and the microVM drivers do; K8s does not). `EngineInputLimits` describes the daemon's default driver, so a deployment that mixes drivers can accept a reference for a run whose driver then cannot materialize it; that run fails explicitly before the agent starts.
 
 Errors report `effect = NOT_APPLIED` when nothing was stored: `INVALID_ARGUMENT` for a malformed stream, a size or digest mismatch, or a chunk over `max_upload_chunk_bytes`; `RESOURCE_EXHAUSTED` for a frame that exceeds the daemon's per-message limit, when the staging area or the project share is full, or when the filesystem is below its free-space floor at admission; `NOT_FOUND` for an unknown project. A run whose opening turn references an unknown, expired, or other-project upload fails with `NOT_FOUND` and `NOT_APPLIED` before the run is created, so the client can upload again and retry with the same `client_request_id`. A continuation turn with such a reference is invalid input and cancels the interactive run, like any other invalid `AttachHumanMessage.input`.
+
+`ListRunMessages` uses `limit` and an opaque `page_token`; continue with
+`next_page_token` and the same `run_id` or `sandbox_id` selector. It has no
+`offset` or `total`. Messages are grouped by `(run.created_at, run_id)` and
+ordered by message sequence within each run. The scan is not a snapshot:
+restart it to see messages appended to earlier runs. A sandbox with no Agent
+Runs returns an empty conversation; shell/exec cells are not messages.
+
+`ListSandboxHistory` is deprecated and frozen: it returns only stored notebook
+cells and sandbox lifecycle events. Use `ListRuns` plus `ListRunMessages` for
+Agent Runs, and `ListProjectSchedulerEvents(sandbox_id)` to discover scheduler
+cells, then `FollowRunLogs(scheduler_run_id, cell_id)` for their output.
+`WatchSandbox` retains its real-time compatibility notifications; for new
+Agent Runs their compatibility cell ID is the run ID. These notifications do
+not change the run log format. Completed command events contain only a tail
+preview, at most 16 KiB including the truncation marker; complete output is
+read through `FollowRunLogs`. Prefer `ListProjectSchedulerEvents` over the
+also-deprecated `ListSchedulerEvents`.

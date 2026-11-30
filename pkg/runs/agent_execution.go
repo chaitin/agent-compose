@@ -107,10 +107,9 @@ func projectRunAgentExecutionStream(ctx context.Context, req agentExecutionStrea
 				}
 				if strings.TrimSpace(logsPath) != "" {
 					if _, err := coordinator.TransitionRun(ctx, TransitionRequest{
-						RunID:       run.RunID,
-						Status:      domain.ProjectRunStatusRunning,
-						LogsPath:    logsPath,
-						AgentCellID: cell.ID,
+						RunID:    run.RunID,
+						Status:   domain.ProjectRunStatusRunning,
+						LogsPath: logsPath,
 					}); err != nil {
 						return err
 					}

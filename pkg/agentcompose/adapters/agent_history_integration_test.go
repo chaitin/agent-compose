@@ -52,7 +52,7 @@ func TestIntegrationAgentRunLogSkipsNotebookAndTraceStorage(t *testing.T) {
 			var assistant domain.SandboxEvent
 			if resume {
 				cell, _, assistant, err = executor.ResumeAgentRequest(ctx, f.session, execution.ResumeAgentRequest{
-					History: execution.AgentHistoryRunLog, Agent: "claude", Message: "hello", CellID: "step-1", RunID: "run-1", ExecutionID: "exec-1", Stream: stream,
+					History: execution.AgentHistoryRunLog, Agent: "claude", Message: "hello", CellID: "run-1", RunID: "run-1", ExecutionID: "exec-1", Stream: stream,
 				})
 			} else {
 				cell, _, assistant, err = executor.ExecuteAgentRequest(ctx, f.session, execution.ExecuteAgentRequest{
@@ -60,7 +60,7 @@ func TestIntegrationAgentRunLogSkipsNotebookAndTraceStorage(t *testing.T) {
 					Detach: &execution.AgentDetach{ExecutionID: "exec-1"},
 				})
 			}
-			if err != nil || !cell.Success || cell.ID == "" || cell.Running || assistant.Message != "done" || !strings.Contains(strings.Join(chunks, ""), "visible output") {
+			if err != nil || !cell.Success || cell.ID != "run-1" || cell.Running || assistant.Message != "done" || !strings.Contains(strings.Join(chunks, ""), "visible output") {
 				t.Fatalf("cell=%+v assistant=%+v chunks=%q err=%v", cell, assistant, chunks, err)
 			}
 			after, err := f.store.ListEvents(ctx, f.session.Summary.ID)
@@ -97,6 +97,9 @@ func TestIntegrationAgentRunLogStillReachesSandboxWatchers(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if cell.ID != "run-1" {
+		t.Fatalf("compatibility cell ID = %q, want run ID", cell.ID)
 	}
 	seen := map[sandboxes.WatchEventType]int{}
 	var output strings.Builder

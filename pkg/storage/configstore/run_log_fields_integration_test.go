@@ -10,17 +10,17 @@ import (
 	storagesqlite "github.com/chaitin/agent-compose/pkg/storage/sqlite"
 )
 
-func TestIntegrationAgentRunCellSurvivesDatabaseReopen(t *testing.T) {
+func TestIntegrationRunLogFieldsSurviveDatabaseReopen(t *testing.T) {
 	for _, withEvents := range []bool{false, true} {
 		name := "single"
 		if withEvents {
 			name = "with_events"
 		}
-		t.Run(name, func(t *testing.T) { testAgentRunCellReopen(t, withEvents) })
+		t.Run(name, func(t *testing.T) { testRunLogFieldsReopen(t, withEvents) })
 	}
 }
 
-func testAgentRunCellReopen(t *testing.T, withEvents bool) {
+func testRunLogFieldsReopen(t *testing.T, withEvents bool) {
 	t.Helper()
 	ctx := context.Background()
 	root := t.TempDir()
@@ -43,7 +43,7 @@ func testAgentRunCellReopen(t *testing.T, withEvents bool) {
 	}
 	run := domain.ProjectRunRecord{
 		RunID: "run-cells", ProjectID: project.ID, AgentName: "worker", AgentID: agentID,
-		Status: domain.ProjectRunStatusRunning, AgentCellID: "cell-before",
+		Status:    domain.ProjectRunStatusRunning,
 		LogFormat: runlog.FormatJSONL, LogsPath: logsPath,
 		ExecutionID: "exec-before", DetachKind: domain.DetachKindAgent, Detach: true,
 		SummaryJSON: `{"turns":1}`, AgentProvider: "claude",
@@ -56,10 +56,9 @@ func testAgentRunCellReopen(t *testing.T, withEvents bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run.AgentCellID != "cell-before" || run.LogFormat != runlog.FormatJSONL || run.ExecutionID != "exec-before" || !run.Detach || run.SummaryJSON != `{"turns":1}` {
+	if run.LogFormat != runlog.FormatJSONL || run.ExecutionID != "exec-before" || !run.Detach || run.SummaryJSON != `{"turns":1}` {
 		t.Fatalf("created run=%+v", run)
 	}
-	run.AgentCellID = "cell-live"
 	run.ExecutionID, run.DetachKind, run.Detach = "exec-live", domain.DetachKindAgent, true
 	run.SummaryJSON = `{"turns":2}`
 	if withEvents {
@@ -83,7 +82,7 @@ func testAgentRunCellReopen(t *testing.T, withEvents bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if recovered.AgentProvider != "claude" || recovered.AgentCellID != "cell-live" || recovered.ExecutionID != "exec-live" || recovered.LogsPath != run.LogsPath || !recovered.Detach || recovered.LogFormat != runlog.FormatJSONL || recovered.SummaryJSON != run.SummaryJSON {
+	if recovered.AgentProvider != "claude" || recovered.ExecutionID != "exec-live" || recovered.LogsPath != run.LogsPath || !recovered.Detach || recovered.LogFormat != runlog.FormatJSONL || recovered.SummaryJSON != run.SummaryJSON {
 		t.Fatalf("recovered run=%+v", recovered)
 	}
 	if withEvents {
@@ -93,7 +92,7 @@ func testAgentRunCellReopen(t *testing.T, withEvents bool) {
 		}
 	}
 	page, err := store.ListProjectRunsByOptions(ctx, domain.ProjectRunListOptions{ProjectID: project.ID})
-	if err != nil || len(page.Runs) != 1 || page.Runs[0].AgentCellID != "cell-live" {
+	if err != nil || len(page.Runs) != 1 || page.Runs[0].ExecutionID != "exec-live" {
 		t.Fatalf("listed runs=%+v err=%v", page, err)
 	}
 }

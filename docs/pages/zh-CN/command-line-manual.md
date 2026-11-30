@@ -497,6 +497,7 @@ agent-compose scheduler inspect <scheduler-or-trigger-or-run-ref> [--scheduler <
 - `scheduler runs` 只列出外层 trigger run；`scheduler.agent()` 创建的内层 agent run 仍由普通 run 命令管理。默认返回全部匹配记录，只有显式设置 `--limit` 才限制最终数量；status 可选 `running`、`succeeded`、`failed`、`canceled`、`skipped`。
 - `scheduler runs` 的 TRIGGER 列会显示声明式 trigger 的名称并附带短 trigger id（`hourly-status (8fdd8df0d707)`）。脚本式 trigger 仍显示其注册 trigger id（该 id 本身即可读）；trigger 已从当前定义中删除的历史 run 回退显示完整 trigger id。`scheduler runs --json` 用 `trigger_name` 输出同一个名称，`trigger_id` 保持原值不变。
 - `scheduler logs` 默认输出当前所有 scheduler 的全部 trigger run 外层结构化事件。`--tail N` 选择全局最新 N 条匹配事件并按从旧到新输出；`--tail -1` 表示全部，`--tail 0` 表示不输出。这里不包含 Invocation 日志或内层 agent transcript。
+- 命令完成事件的 message 只提供最多 16 KiB 的尾部预览（含截断提示）。`scheduler logs --tail` 限制事件条数，不会展开预览；完整命令 cell 输出使用 `logs --sandbox` 或 `FollowRunLogs(scheduler_run_id, cell_id)` 读取。
 - 命令输出中不是合法 UTF-8 的字节，在 `scheduler logs` 的事件 message 以及持久化的 message 文本中都会以 U+FFFD（`�`）替换字符呈现。单个坏字节不会导致整条响应失败；run artifacts 仍保留原始字节。
 - `scheduler runs/logs --trigger` 会优先按当前定义解析名称和短 ID。Trigger 被删除或改名后，只要仍有持久化的 trigger run 历史，就可以继续用其精确 ID 查询；同一历史 ID 属于多个 Scheduler 时，`runs` 需要增加 Scheduler 位置参数，`logs` 需要增加 `--scheduler`。
 - `scheduler prune` 清理外层 trigger run 历史及其直属 scheduler event、event delivery/link 和规范 run artifacts。默认匹配当前 project 中全部 `succeeded`、`failed`、`canceled`、`skipped` 终态 trigger run；可用 `--scheduler`、`--trigger`、`--status`、`--older-than` 缩小范围。命令默认只 dry-run，只有 `--force` 才真正删除。running run、Invocation、内层 agent run、topic event、sandbox、scheduler state 和 sticky binding 都会保留。历史 Trigger ID 与 `runs`/`logs` 使用相同的“当前定义优先”解析规则。
@@ -746,7 +747,7 @@ agent-compose logs -t
 | `-t, --timestamp` | 文本输出显示 run 级时间戳。当前没有逐 chunk 时间戳，会使用该 run 的 `completed_at`、`updated_at`、`started_at` 中最合适的可用时间。 |
 | `--agent <agent>` | 按 agent 过滤。 |
 | `--run <run-id>` | 按 run 过滤。 |
-| `--sandbox <sandbox>` | 显示在这个 sandbox 里执行过的内容：它的 run，以及 scheduler run 的 shell/exec 步骤，按开始时间从旧到新排列，各自带行前缀（步骤为 `<agent>-step-<id>`）。`--tail` 对每一项分别生效。步骤日志按当前内容输出，`--follow` 只跟随 run。 |
+| `--sandbox <sandbox>` | 显示在这个 sandbox 里执行过的内容：它的 run，以及 scheduler run 的 shell/exec cell，按开始时间从旧到新排列，各自带行前缀（步骤为 `<agent>-cell-<id>`）。`--tail` 对每一项分别生效。cell 日志按当前内容输出，`--follow` 只跟随 run。 |
 | `--event <evt-id>` | 按事件总线事件 ID（`evt_...`）过滤，展示该事件及其关联事件触发的 run。 |
 
 `--run` 和 `--sandbox` 是互斥的资源选择器。同时指定二者会返回用法错误，且不会发送日志请求。
@@ -938,7 +939,7 @@ sandbox retention 归档包含 metadata、VM/proxy 状态、logs、home、state�
 
 归档以 `tar.zst` 和 SHA-256 JSON sidecar 写入 `SANDBOX_ARCHIVE_ROOT`，默认位置为 `<data-root>/archives/sandboxes`。daemon 会拒绝与 `SANDBOX_ROOT` 相同、位于其下或经 symlink 解析后进入其中的归档根目录。归档位于 sandbox ownership tree 之外并在自动删除后继续存在；当前版本不提供归档 list、download、restore、retention 或 delete API。归档可能包含 provider 状态、凭据、prompt 和日志，运维方必须保护并显式管理该目录。workspace source、声明的外部 volume（包括 BoxLite bind-mounted volume bridge）和 driver 私有 runtime 磁盘不会复制进归档；归档完成后由各 runtime 所有者的正式边界删除 driver 资源。
 
-使用 run log 的 run 把日志存放在 `<data-root>/runs/<run_id>/`，这个目录属于 run，而不属于它的 sandbox：上面的 sandbox 策略都不会归档或删除它，只有删除这个 run 的历史时才会一起删除。`RUN_LOG_RETENTION_TTL` 可选开启：run 结束超过这段时间后，把它的日志压缩移到 `RUN_LOG_ARCHIVE_ROOT`（默认 `<data-root>/archives/logs`）下的 `runs/<run_id>/run.log.jsonl.zst`，即日志相对数据根目录的原路径，格式是单个标准 zstd 流，可以直接用 `zstd -d` 解压。时长从 run 完成时算起，与 sandbox 的生命周期无关。归档文件落盘并校验通过后才删除原文件，并在 run 目录留下记录归档路径和 SHA-256 的 `archived.json`。此后对该 run 调用 `FollowRunLogs` 返回 `FAILED_PRECONDITION`，而保存在数据库里的 `ListRunMessages` 和 run 摘要仍然可用。删除这个 run 的历史时会一并删除它的归档日志。该配置接受非负 Go duration，默认 `0` 表示不归档；daemon 会拒绝归档根目录或其 `runs` 子目录解析后等于或位于 `<data-root>/runs` 之内的配置（包括通过符号链接指向的路径），因此 `RUN_LOG_ARCHIVE_ROOT` 不能等于 `DATA_ROOT`。scheduler shell/exec step 的日志不参与归档，它们随所属的 scheduler run 一起删除。
+使用 run log 的 run 把日志存放在 `<data-root>/runs/<run_id>/`，这个目录属于 run，而不属于它的 sandbox：上面的 sandbox 策略都不会归档或删除它，只有删除这个 run 的历史时才会一起删除。`RUN_LOG_RETENTION_TTL` 可选开启：run 结束超过这段时间后，把它的日志压缩移到 `RUN_LOG_ARCHIVE_ROOT`（默认 `<data-root>/archives/logs`）下的 `runs/<run_id>/run.log.jsonl.zst`，即日志相对数据根目录的原路径，格式是单个标准 zstd 流，可以直接用 `zstd -d` 解压。时长从 run 完成时算起，与 sandbox 的生命周期无关。归档文件落盘并校验通过后才删除原文件，并在 run 目录留下记录归档路径和 SHA-256 的 `archived.json`。此后对该 run 调用 `FollowRunLogs` 返回 `FAILED_PRECONDITION`，而保存在数据库里的 `ListRunMessages` 和 run 摘要仍然可用。删除这个 run 的历史时会一并删除它的归档日志。该配置接受非负 Go duration，默认 `0` 表示不归档；daemon 会拒绝归档根目录或其 `runs` 子目录解析后等于或位于 `<data-root>/runs` 之内的配置（包括通过符号链接指向的路径），因此 `RUN_LOG_ARCHIVE_ROOT` 不能等于 `DATA_ROOT`。scheduler shell/exec cell 的日志不参与归档，它们随所属的 scheduler run 一起删除。
 
 `IMAGE_CACHE_CLEANUP_TTL` 独立清理 `IMAGE_CACHE_ROOT` 自有且未被引用的 OCI 与 materialized 数据，优先使用最后使用时间，没有时回退到拉取时间或文件修改时间；默认 `0`，即关闭该 cleaner。`CLEANUP_INTERVAL` 默认 `1h`，因此 duration 清理最多可能延迟一个 interval。自动清理不会处理 Docker daemon 镜像、BoxLite home 或 Microsandbox SDK cache，也不实现磁盘空间水位策略。
 

@@ -86,8 +86,6 @@ type ProjectRun struct {
 	LogFormat string `json:"log_format,omitempty"`
 	// SummaryJSON holds the value of the "summary_json" field.
 	SummaryJSON string `json:"summary_json,omitempty"`
-	// AgentCellID holds the value of the "agent_cell_id" field.
-	AgentCellID string `json:"agent_cell_id,omitempty"`
 	// LogIncomplete holds the value of the "log_incomplete" field.
 	LogIncomplete int `json:"log_incomplete,omitempty"`
 	// AgentProvider holds the value of the "agent_provider" field.
@@ -102,7 +100,7 @@ func (*ProjectRun) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case projectrun.FieldProjectRevision, projectrun.FieldExitCode, projectrun.FieldSandboxCreated, projectrun.FieldStartedAt, projectrun.FieldCompletedAt, projectrun.FieldDurationMs, projectrun.FieldCreatedAt, projectrun.FieldUpdatedAt, projectrun.FieldDetach, projectrun.FieldDeadline, projectrun.FieldLogIncomplete:
 			values[i] = new(sql.NullInt64)
-		case projectrun.FieldID, projectrun.FieldProjectID, projectrun.FieldProjectName, projectrun.FieldAgentName, projectrun.FieldAgentID, projectrun.FieldSource, projectrun.FieldSchedulerID, projectrun.FieldSchedulerRunID, projectrun.FieldTriggerID, projectrun.FieldStatus, projectrun.FieldSandboxID, projectrun.FieldError, projectrun.FieldErrorStack, projectrun.FieldPrompt, projectrun.FieldOutput, projectrun.FieldResultJSON, projectrun.FieldLogsPath, projectrun.FieldArtifactsDir, projectrun.FieldCleanupError, projectrun.FieldCleanupPolicy, projectrun.FieldDriver, projectrun.FieldImageRef, projectrun.FieldExecutionID, projectrun.FieldDetachKind, projectrun.FieldLogFormat, projectrun.FieldSummaryJSON, projectrun.FieldAgentCellID, projectrun.FieldAgentProvider:
+		case projectrun.FieldID, projectrun.FieldProjectID, projectrun.FieldProjectName, projectrun.FieldAgentName, projectrun.FieldAgentID, projectrun.FieldSource, projectrun.FieldSchedulerID, projectrun.FieldSchedulerRunID, projectrun.FieldTriggerID, projectrun.FieldStatus, projectrun.FieldSandboxID, projectrun.FieldError, projectrun.FieldErrorStack, projectrun.FieldPrompt, projectrun.FieldOutput, projectrun.FieldResultJSON, projectrun.FieldLogsPath, projectrun.FieldArtifactsDir, projectrun.FieldCleanupError, projectrun.FieldCleanupPolicy, projectrun.FieldDriver, projectrun.FieldImageRef, projectrun.FieldExecutionID, projectrun.FieldDetachKind, projectrun.FieldLogFormat, projectrun.FieldSummaryJSON, projectrun.FieldAgentProvider:
 			values[i] = new(sql.NullString)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -336,12 +334,6 @@ func (_m *ProjectRun) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.SummaryJSON = value.String
 			}
-		case projectrun.FieldAgentCellID:
-			if value, ok := values[i].(*sql.NullString); !ok {
-				return fmt.Errorf("unexpected type %T for field agent_cell_id", values[i])
-			} else if value.Valid {
-				_m.AgentCellID = value.String
-			}
 		case projectrun.FieldLogIncomplete:
 			if value, ok := values[i].(*sql.NullInt64); !ok {
 				return fmt.Errorf("unexpected type %T for field log_incomplete", values[i])
@@ -496,9 +488,6 @@ func (_m *ProjectRun) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("summary_json=")
 	builder.WriteString(_m.SummaryJSON)
-	builder.WriteString(", ")
-	builder.WriteString("agent_cell_id=")
-	builder.WriteString(_m.AgentCellID)
 	builder.WriteString(", ")
 	builder.WriteString("log_incomplete=")
 	builder.WriteString(fmt.Sprintf("%v", _m.LogIncomplete))

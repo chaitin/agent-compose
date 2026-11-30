@@ -549,9 +549,9 @@ func hasEchoRoute(app *echo.Echo, method string, path string) bool {
 	return false
 }
 
-// The daemon's RunService must serve scheduler step logs: an unknown
+// The daemon's RunService must serve scheduler cell logs: an unknown
 // scheduler run is NOT_FOUND, never UNIMPLEMENTED.
-func TestRunServiceRouteServesSchedulerStepLogs(t *testing.T) {
+func TestRunServiceRouteServesSchedulerCellLogs(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("DATA_ROOT", root)
 	t.Setenv("SANDBOX_ROOT", filepath.Join(root, "sandboxes"))
@@ -586,6 +586,6 @@ func TestRunServiceRouteServesSchedulerStepLogs(t *testing.T) {
 	for stream.Receive() {
 	}
 	if code := connect.CodeOf(stream.Err()); code != connect.CodeNotFound {
-		t.Fatalf("scheduler step FollowRunLogs = %v (%s), want not_found", stream.Err(), code)
+		t.Fatalf("scheduler cell FollowRunLogs = %v (%s), want not_found", stream.Err(), code)
 	}
 }

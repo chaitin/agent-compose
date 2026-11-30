@@ -774,26 +774,6 @@ func (_u *ProjectRunUpdate) ClearSummaryJSON() *ProjectRunUpdate {
 	return _u
 }
 
-// SetAgentCellID sets the "agent_cell_id" field.
-func (_u *ProjectRunUpdate) SetAgentCellID(v string) *ProjectRunUpdate {
-	_u.mutation.SetAgentCellID(v)
-	return _u
-}
-
-// SetNillableAgentCellID sets the "agent_cell_id" field if the given value is not nil.
-func (_u *ProjectRunUpdate) SetNillableAgentCellID(v *string) *ProjectRunUpdate {
-	if v != nil {
-		_u.SetAgentCellID(*v)
-	}
-	return _u
-}
-
-// ClearAgentCellID clears the value of the "agent_cell_id" field.
-func (_u *ProjectRunUpdate) ClearAgentCellID() *ProjectRunUpdate {
-	_u.mutation.ClearAgentCellID()
-	return _u
-}
-
 // SetLogIncomplete sets the "log_incomplete" field.
 func (_u *ProjectRunUpdate) SetLogIncomplete(v int) *ProjectRunUpdate {
 	_u.mutation.ResetLogIncomplete()
@@ -1115,12 +1095,6 @@ func (_u *ProjectRunUpdate) sqlSave(ctx context.Context) (_node int, err error) 
 	}
 	if _u.mutation.SummaryJSONCleared() {
 		_spec.ClearField(projectrun.FieldSummaryJSON, field.TypeString)
-	}
-	if value, ok := _u.mutation.AgentCellID(); ok {
-		_spec.SetField(projectrun.FieldAgentCellID, field.TypeString, value)
-	}
-	if _u.mutation.AgentCellIDCleared() {
-		_spec.ClearField(projectrun.FieldAgentCellID, field.TypeString)
 	}
 	if value, ok := _u.mutation.LogIncomplete(); ok {
 		_spec.SetField(projectrun.FieldLogIncomplete, field.TypeInt, value)
@@ -1905,26 +1879,6 @@ func (_u *ProjectRunUpdateOne) ClearSummaryJSON() *ProjectRunUpdateOne {
 	return _u
 }
 
-// SetAgentCellID sets the "agent_cell_id" field.
-func (_u *ProjectRunUpdateOne) SetAgentCellID(v string) *ProjectRunUpdateOne {
-	_u.mutation.SetAgentCellID(v)
-	return _u
-}
-
-// SetNillableAgentCellID sets the "agent_cell_id" field if the given value is not nil.
-func (_u *ProjectRunUpdateOne) SetNillableAgentCellID(v *string) *ProjectRunUpdateOne {
-	if v != nil {
-		_u.SetAgentCellID(*v)
-	}
-	return _u
-}
-
-// ClearAgentCellID clears the value of the "agent_cell_id" field.
-func (_u *ProjectRunUpdateOne) ClearAgentCellID() *ProjectRunUpdateOne {
-	_u.mutation.ClearAgentCellID()
-	return _u
-}
-
 // SetLogIncomplete sets the "log_incomplete" field.
 func (_u *ProjectRunUpdateOne) SetLogIncomplete(v int) *ProjectRunUpdateOne {
 	_u.mutation.ResetLogIncomplete()
@@ -2276,12 +2230,6 @@ func (_u *ProjectRunUpdateOne) sqlSave(ctx context.Context) (_node *ProjectRun, 
 	}
 	if _u.mutation.SummaryJSONCleared() {
 		_spec.ClearField(projectrun.FieldSummaryJSON, field.TypeString)
-	}
-	if value, ok := _u.mutation.AgentCellID(); ok {
-		_spec.SetField(projectrun.FieldAgentCellID, field.TypeString, value)
-	}
-	if _u.mutation.AgentCellIDCleared() {
-		_spec.ClearField(projectrun.FieldAgentCellID, field.TypeString)
 	}
 	if value, ok := _u.mutation.LogIncomplete(); ok {
 		_spec.SetField(projectrun.FieldLogIncomplete, field.TypeInt, value)

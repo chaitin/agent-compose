@@ -65,7 +65,7 @@ type RunHandler struct {
 	store    RunStore
 	runLogs  *runs.RunLogHub
 	uploads  RunInputUploadStore
-	steps    schedulerStepLogs
+	cells    schedulerCellLogs
 }
 
 func NewRunHandler(delegate RunAgentDelegate, store RunStore, stoppers ...ActiveRunStopper) *RunHandler {
@@ -282,10 +282,10 @@ func (h *RunHandler) FollowRunLogs(ctx context.Context, req *connect.Request[age
 	runID := strings.TrimSpace(req.Msg.GetRunId())
 	if req.Msg.GetSchedulerRunId() != "" || req.Msg.GetCellId() != "" {
 		if runID != "" {
-			return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("run id and scheduler step are mutually exclusive"))
+			return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("run id and scheduler cell are mutually exclusive"))
 		}
 		PrepareStreamingHeaders(stream.ResponseHeader())
-		return h.followSchedulerStepLog(ctx, req, stream)
+		return h.followSchedulerCellLog(ctx, req, stream)
 	}
 	if runID == "" {
 		return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("run id is required"))

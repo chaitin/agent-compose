@@ -237,11 +237,6 @@ func SummaryJSON(v string) predicate.ProjectRun {
 	return predicate.ProjectRun(sql.FieldEQ(FieldSummaryJSON, v))
 }
 
-// AgentCellID applies equality check predicate on the "agent_cell_id" field. It's identical to AgentCellIDEQ.
-func AgentCellID(v string) predicate.ProjectRun {
-	return predicate.ProjectRun(sql.FieldEQ(FieldAgentCellID, v))
-}
-
 // LogIncomplete applies equality check predicate on the "log_incomplete" field. It's identical to LogIncompleteEQ.
 func LogIncomplete(v int) predicate.ProjectRun {
 	return predicate.ProjectRun(sql.FieldEQ(FieldLogIncomplete, v))
@@ -2585,81 +2580,6 @@ func SummaryJSONEqualFold(v string) predicate.ProjectRun {
 // SummaryJSONContainsFold applies the ContainsFold predicate on the "summary_json" field.
 func SummaryJSONContainsFold(v string) predicate.ProjectRun {
 	return predicate.ProjectRun(sql.FieldContainsFold(FieldSummaryJSON, v))
-}
-
-// AgentCellIDEQ applies the EQ predicate on the "agent_cell_id" field.
-func AgentCellIDEQ(v string) predicate.ProjectRun {
-	return predicate.ProjectRun(sql.FieldEQ(FieldAgentCellID, v))
-}
-
-// AgentCellIDNEQ applies the NEQ predicate on the "agent_cell_id" field.
-func AgentCellIDNEQ(v string) predicate.ProjectRun {
-	return predicate.ProjectRun(sql.FieldNEQ(FieldAgentCellID, v))
-}
-
-// AgentCellIDIn applies the In predicate on the "agent_cell_id" field.
-func AgentCellIDIn(vs ...string) predicate.ProjectRun {
-	return predicate.ProjectRun(sql.FieldIn(FieldAgentCellID, vs...))
-}
-
-// AgentCellIDNotIn applies the NotIn predicate on the "agent_cell_id" field.
-func AgentCellIDNotIn(vs ...string) predicate.ProjectRun {
-	return predicate.ProjectRun(sql.FieldNotIn(FieldAgentCellID, vs...))
-}
-
-// AgentCellIDGT applies the GT predicate on the "agent_cell_id" field.
-func AgentCellIDGT(v string) predicate.ProjectRun {
-	return predicate.ProjectRun(sql.FieldGT(FieldAgentCellID, v))
-}
-
-// AgentCellIDGTE applies the GTE predicate on the "agent_cell_id" field.
-func AgentCellIDGTE(v string) predicate.ProjectRun {
-	return predicate.ProjectRun(sql.FieldGTE(FieldAgentCellID, v))
-}
-
-// AgentCellIDLT applies the LT predicate on the "agent_cell_id" field.
-func AgentCellIDLT(v string) predicate.ProjectRun {
-	return predicate.ProjectRun(sql.FieldLT(FieldAgentCellID, v))
-}
-
-// AgentCellIDLTE applies the LTE predicate on the "agent_cell_id" field.
-func AgentCellIDLTE(v string) predicate.ProjectRun {
-	return predicate.ProjectRun(sql.FieldLTE(FieldAgentCellID, v))
-}
-
-// AgentCellIDContains applies the Contains predicate on the "agent_cell_id" field.
-func AgentCellIDContains(v string) predicate.ProjectRun {
-	return predicate.ProjectRun(sql.FieldContains(FieldAgentCellID, v))
-}
-
-// AgentCellIDHasPrefix applies the HasPrefix predicate on the "agent_cell_id" field.
-func AgentCellIDHasPrefix(v string) predicate.ProjectRun {
-	return predicate.ProjectRun(sql.FieldHasPrefix(FieldAgentCellID, v))
-}
-
-// AgentCellIDHasSuffix applies the HasSuffix predicate on the "agent_cell_id" field.
-func AgentCellIDHasSuffix(v string) predicate.ProjectRun {
-	return predicate.ProjectRun(sql.FieldHasSuffix(FieldAgentCellID, v))
-}
-
-// AgentCellIDIsNil applies the IsNil predicate on the "agent_cell_id" field.
-func AgentCellIDIsNil() predicate.ProjectRun {
-	return predicate.ProjectRun(sql.FieldIsNull(FieldAgentCellID))
-}
-
-// AgentCellIDNotNil applies the NotNil predicate on the "agent_cell_id" field.
-func AgentCellIDNotNil() predicate.ProjectRun {
-	return predicate.ProjectRun(sql.FieldNotNull(FieldAgentCellID))
-}
-
-// AgentCellIDEqualFold applies the EqualFold predicate on the "agent_cell_id" field.
-func AgentCellIDEqualFold(v string) predicate.ProjectRun {
-	return predicate.ProjectRun(sql.FieldEqualFold(FieldAgentCellID, v))
-}
-
-// AgentCellIDContainsFold applies the ContainsFold predicate on the "agent_cell_id" field.
-func AgentCellIDContainsFold(v string) predicate.ProjectRun {
-	return predicate.ProjectRun(sql.FieldContainsFold(FieldAgentCellID, v))
 }
 
 // LogIncompleteEQ applies the EQ predicate on the "log_incomplete" field.

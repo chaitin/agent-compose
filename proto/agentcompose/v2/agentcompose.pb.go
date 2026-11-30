@@ -4781,10 +4781,12 @@ func (x *ListSchedulerEventsRequest) GetOffset() uint32 {
 }
 
 type SchedulerEvent struct {
-	state               protoimpl.MessageState `protogen:"open.v1"`
-	Id                  string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Type                string                 `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"`
-	Level               string                 `protobuf:"bytes,3,opt,name=level,proto3" json:"level,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Type  string                 `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"`
+	Level string                 `protobuf:"bytes,3,opt,name=level,proto3" json:"level,omitempty"`
+	// Completed command output is a UTF-8 tail preview of at most 16 KiB,
+	// including a truncation marker. Read full output with FollowRunLogs.
 	Message             string                 `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
 	PayloadJson         string                 `protobuf:"bytes,5,opt,name=payload_json,json=payloadJson,proto3" json:"payload_json,omitempty"`
 	RunId               string                 `protobuf:"bytes,6,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
@@ -4983,7 +4985,7 @@ type ListProjectSchedulerEventsRequest struct {
 	Limit uint32 `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
 	// Number of matching resources to skip. Values at or above total return an empty page.
 	Offset uint32 `protobuf:"varint,6,opt,name=offset,proto3" json:"offset,omitempty"`
-	// Only events linked to this sandbox, such as the shell/exec steps
+	// Only events linked to this sandbox, such as the shell/exec cells
 	// scheduler runs ran in it.
 	SandboxId     string `protobuf:"bytes,7,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -9881,10 +9883,10 @@ type FollowRunLogsRequest struct {
 	Structured bool `protobuf:"varint,8,opt,name=structured,proto3" json:"structured,omitempty"`
 	// With structured, returns entries whose seq is greater than start_seq.
 	StartSeq uint64 `protobuf:"varint,9,opt,name=start_seq,json=startSeq,proto3" json:"start_seq,omitempty"`
-	// Address the output log of one shell/exec step of a scheduler run instead
+	// Address the output log of one shell/exec cell of a scheduler run instead
 	// of an Agent Run: both are required and run_id must be empty. They match a
-	// scheduler event's run_id and linked_cell_id; a step's started event names
-	// it, so a running step can be read too. The log is returned as it stands;
+	// scheduler event's run_id and linked_cell_id; a cell's started event names
+	// it, so a running cell can be read too. The log is returned as it stands;
 	// follow is ignored.
 	SchedulerRunId string `protobuf:"bytes,10,opt,name=scheduler_run_id,json=schedulerRunId,proto3" json:"scheduler_run_id,omitempty"`
 	CellId         string `protobuf:"bytes,11,opt,name=cell_id,json=cellId,proto3" json:"cell_id,omitempty"`
@@ -10696,7 +10698,7 @@ func (x *RunLogToolResult) GetError() string {
 
 type RunLogUsage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// step, turn or run. Records of different scopes must not be summed.
+	// cell, turn or run. Records of different scopes must not be summed.
 	Scope string `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	Model string `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
 	// Excludes cached tokens.
@@ -10963,7 +10965,7 @@ func (x *RunLogTurnEnd) GetFinalText() string {
 	return ""
 }
 
-// Part of the log is missing here. Either a capped log (a scheduler step's)
+// Part of the log is missing here. Either a capped log (a scheduler cell's)
 // reached its size limit and the output and prose before this marker were
 // dropped, or the guest journal discarded records before the host read them.
 type RunLogTruncated struct {
@@ -11727,8 +11729,8 @@ type ListRunMessagesRequest struct {
 	SandboxId string `protobuf:"bytes,2,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
 	// Maximum resources to return. Zero uses the server default; values above 500 are rejected.
 	Limit uint32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
-	// Number of matching resources to skip. Values at or above total return an empty page.
-	Offset        uint32 `protobuf:"varint,4,opt,name=offset,proto3" json:"offset,omitempty"`
+	// Opaque continuation from the preceding page with the same selector.
+	PageToken     string `protobuf:"bytes,4,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -11784,11 +11786,11 @@ func (x *ListRunMessagesRequest) GetLimit() uint32 {
 	return 0
 }
 
-func (x *ListRunMessagesRequest) GetOffset() uint32 {
+func (x *ListRunMessagesRequest) GetPageToken() string {
 	if x != nil {
-		return x.Offset
+		return x.PageToken
 	}
-	return 0
+	return ""
 }
 
 type RunMessage struct {
@@ -11897,8 +11899,9 @@ func (x *RunMessage) GetCreatedAt() *timestamppb.Timestamp {
 type ListRunMessagesResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Messages []*RunMessage          `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`
-	// Total matching resources before offset and limit are applied.
-	Total         uint32 `protobuf:"varint,2,opt,name=total,proto3" json:"total,omitempty"`
+	// Empty when this scan has reached the end. This is a continuation, not a
+	// snapshot: refresh from the first page to see new messages in earlier runs.
+	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -11940,11 +11943,11 @@ func (x *ListRunMessagesResponse) GetMessages() []*RunMessage {
 	return nil
 }
 
-func (x *ListRunMessagesResponse) GetTotal() uint32 {
+func (x *ListRunMessagesResponse) GetNextPageToken() string {
 	if x != nil {
-		return x.Total
+		return x.NextPageToken
 	}
-	return 0
+	return ""
 }
 
 type RemoveSandboxRequest struct {
@@ -26657,13 +26660,14 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\x1cListSandboxRunEventsResponse\x121\n" +
 	"\x06events\x18\x01 \x03(\v2\x19.agentcompose.v2.RunEventR\x06events\x12\x14\n" +
 	"\x05total\x18\x02 \x01(\rR\x05total\x129\n" +
-	"\x19history_available_run_ids\x18\x03 \x03(\tR\x16historyAvailableRunIds\"|\n" +
+	"\x19history_available_run_ids\x18\x03 \x03(\tR\x16historyAvailableRunIds\"\x83\x01\n" +
 	"\x16ListRunMessagesRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x02 \x01(\tR\tsandboxId\x12\x14\n" +
-	"\x05limit\x18\x03 \x01(\rR\x05limit\x12\x16\n" +
-	"\x06offset\x18\x04 \x01(\rR\x06offset\"\x87\x02\n" +
+	"\x05limit\x18\x03 \x01(\rR\x05limit\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x04 \x01(\tR\tpageToken\"\x87\x02\n" +
 	"\n" +
 	"RunMessage\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x15\n" +
@@ -26675,10 +26679,10 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\vstop_reason\x18\a \x01(\tR\n" +
 	"stopReason\x129\n" +
 	"\n" +
-	"created_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"h\n" +
+	"created_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"z\n" +
 	"\x17ListRunMessagesResponse\x127\n" +
-	"\bmessages\x18\x01 \x03(\v2\x1b.agentcompose.v2.RunMessageR\bmessages\x12\x14\n" +
-	"\x05total\x18\x02 \x01(\rR\x05total\"K\n" +
+	"\bmessages\x18\x01 \x03(\v2\x1b.agentcompose.v2.RunMessageR\bmessages\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"K\n" +
 	"\x14RemoveSandboxRequest\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x14\n" +

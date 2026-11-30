@@ -103,9 +103,9 @@ func (e *SchedulerCommandExecutor) ExecuteSchedulerCommand(ctx context.Context, 
 			}
 		}()
 	}
-	// A step's history is its step log; the sandbox keeps no notebook cell or
-	// event for it. Watchers of the sandbox still see the step live, and
-	// ListSandboxHistory rebuilds it from the step log.
+	// A cell's history is its cell log; the sandbox keeps no notebook cell or
+	// event for it. Watchers of the sandbox still see the cell live, and
+	// ListSandboxHistory rebuilds it from the cell log.
 	e.Streams.PublishCellStarted(session.Summary.ID, cell)
 
 	artifacts := map[string]string{
@@ -179,23 +179,23 @@ func (e *SchedulerCommandExecutor) ExecuteSchedulerCommand(ctx context.Context, 
 		}
 	}
 
-	stepLog := e.openStepLog(request, cellID)
-	if stepLog != nil {
-		defer func() { _ = stepLog.Close() }()
+	cellLog := e.openCellLog(request, cellID)
+	if cellLog != nil {
+		defer func() { _ = cellLog.Close() }()
 	}
 	streamWriter := func(chunk domain.ExecChunk) {
 		filtered, visible := execution.FilterCommandStreamChunk(chunk)
 		if !visible {
 			return
 		}
-		if stepLog != nil {
+		if cellLog != nil {
 			stream := "stdout"
 			if domain.NormalizeStdioStream(filtered.Stream) == domain.StdioStderr {
 				stream = "stderr"
 			}
-			// The step log is history; failing to write it must not fail
+			// The cell log is history; failing to write it must not fail
 			// the command the script is waiting for.
-			_ = stepLog.AppendOutput(stream, filtered.Text)
+			_ = cellLog.AppendOutput(stream, filtered.Text)
 		}
 		cellMu.Lock()
 		streamed.WriteChunk(filtered)
@@ -312,11 +312,11 @@ func commandFacadeStoreFor(configDB *configstore.ConfigStore) runtimefacade.Comm
 	return configDB
 }
 
-// openStepLog opens the log of one shell/exec step of a persisted scheduler
-// run, inside the directory that run owns, so the step's output outlives the
+// openCellLog opens the log of one shell/exec cell of a persisted scheduler
+// run, inside the directory that run owns, so the cell's output outlives the
 // sandbox it ran in. It returns nil when the command is not a scheduler run
-// step or the log cannot be opened.
-func (e *SchedulerCommandExecutor) openStepLog(request domain.SchedulerCommandRequest, cellID string) *runlog.Writer {
+// cell or the log cannot be opened.
+func (e *SchedulerCommandExecutor) openCellLog(request domain.SchedulerCommandRequest, cellID string) *runlog.Writer {
 	if e == nil || e.Config == nil || strings.TrimSpace(e.Config.DataRoot) == "" ||
 		strings.TrimSpace(request.SchedulerID) == "" || strings.TrimSpace(request.SchedulerRunID) == "" {
 		return nil
@@ -333,8 +333,8 @@ func (e *SchedulerCommandExecutor) openStepLog(request domain.SchedulerCommandRe
 			return w
 		}
 	}
-	// The step log is the step's only history, but failing to keep it must
+	// The cell log is the cell's only history, but failing to keep it must
 	// not fail the command the script is waiting for.
-	slog.Warn("scheduler step log unavailable", "scheduler_id", request.SchedulerID, "scheduler_run_id", request.SchedulerRunID, "cell_id", cellID, "error", err)
+	slog.Warn("scheduler cell log unavailable", "scheduler_id", request.SchedulerID, "scheduler_run_id", request.SchedulerRunID, "cell_id", cellID, "error", err)
 	return nil
 }

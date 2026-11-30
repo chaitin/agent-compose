@@ -10,14 +10,13 @@ import (
 	"github.com/chaitin/agent-compose/pkg/runlog"
 )
 
-func TestIntegrationJSONLAgentRunPersistsCellBeforeDetachAndResumes(t *testing.T) {
+func TestIntegrationJSONLAgentRunResumesUnderItsRunID(t *testing.T) {
 	ctx := context.Background()
-	resumer := &fakeAgentResumer{cell: domain.NotebookCell{ID: "cell-9", Type: execution.CellTypeAgent, Output: "done", Success: true}}
+	resumer := &fakeAgentResumer{cell: domain.NotebookCell{ID: "run-1", Type: execution.CellTypeAgent, Output: "done", Success: true}}
 	controller, run := newAgentReattachTestController(t, resumer)
 	run.AgentName = "worker"
 	controller.configDB.(*fakeControllerStore).project = domain.ProjectRecord{ID: run.ProjectID, Name: "project"}
 	controller.configDB.(*fakeControllerStore).revision = domain.ProjectRevisionRecord{SpecJSON: `{"name":"project","agents":[{"name":"worker","provider":"codex"}]}`}
-	run.AgentCellID = ""
 	run.Detach = false
 	run.ExecutionID = ""
 	run.LogFormat = runlog.FormatJSONL
@@ -36,11 +35,12 @@ func TestIntegrationJSONLAgentRunPersistsCellBeforeDetachAndResumes(t *testing.T
 	stream := projectRunAgentExecutionStream(ctx, agentExecutionStreamRequest{
 		Coordinator: NewCoordinator(controller.configDB, nil), Run: run, Sandbox: sandbox,
 	})
-	if err := stream.OnStart(domain.NotebookCell{ID: "cell-9"}); err != nil {
+	// A run-log run's cell carries the run id; the executor names it so.
+	if err := stream.OnStart(domain.NotebookCell{ID: run.RunID}); err != nil {
 		t.Fatal(err)
 	}
 	// The detach callback holds the earlier run snapshot. It must preserve
-	// the cell identity the executor persisted before launching the task.
+	// what the start transition persisted before launching the task.
 	if err := controller.persistDetachedRunFields(ctx, run, "exec-1", domain.DetachKindAgent, run.Deadline); err != nil {
 		t.Fatal(err)
 	}
@@ -48,14 +48,14 @@ func TestIntegrationJSONLAgentRunPersistsCellBeforeDetachAndResumes(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if persisted.AgentCellID != "cell-9" || persisted.LogsPath != run.LogsPath || persisted.ExecutionID != "exec-1" {
+	if persisted.Status != domain.ProjectRunStatusRunning || persisted.LogsPath != run.LogsPath || persisted.ExecutionID != "exec-1" {
 		t.Fatalf("persisted execution=%+v", persisted)
 	}
 	got, err := controller.ReattachDetachedRun(ctx, persisted)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Status != domain.ProjectRunStatusSucceeded || resumer.resumed.CellID != "cell-9" {
+	if got.Status != domain.ProjectRunStatusSucceeded || resumer.resumed.CellID != run.RunID {
 		t.Fatalf("status=%q error=%q resume=%+v", got.Status, got.Error, resumer.resumed)
 	}
 	if got.LogsPath != run.LogsPath || filepath.Base(got.LogsPath) != runlog.FileName {

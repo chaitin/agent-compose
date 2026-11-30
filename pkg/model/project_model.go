@@ -176,9 +176,6 @@ type ProjectRunRecord struct {
 	// ExecutionID identifies the guest-side detached execution (journal +
 	// supervisor) for a detach-capable run. Empty for runs on the legacy path.
 	ExecutionID string `json:"execution_id,omitempty"`
-	// AgentCellID is the legacy-named execution identity. New agent runs do not
-	// create notebook cells; historical cell IDs remain valid for recovery.
-	AgentCellID string `json:"agent_cell_id,omitempty"`
 	// AgentProvider is the agent CLI the run uses instead of its agent
 	// definition's provider; empty uses the definition.
 	AgentProvider string `json:"agent_provider,omitempty"`

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 
@@ -16,14 +17,20 @@ import (
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 )
 
-func (s *apiProjectRunStore) ListProjectRunMessagesPage(ctx context.Context, runID, sandboxID string, offset, limit int) ([]domain.ProjectRunEventRecord, error) {
+func (s *apiProjectRunStore) ListProjectRunMessagesPage(ctx context.Context, runID, sandboxID string, after domain.RunMessagePosition, limit int) ([]domain.RunMessageRecord, error) {
 	items := s.runMessages(runID, sandboxID)
-	start := min(max(offset, 0), len(items))
-	return items[start:min(start+limit, len(items))], nil
-}
-
-func (s *apiProjectRunStore) CountProjectRunMessages(ctx context.Context, runID, sandboxID string) (int, error) {
-	return len(s.runMessages(runID, sandboxID)), nil
+	var out []domain.RunMessageRecord
+	for _, item := range items {
+		at := time.UnixMilli(1).UTC()
+		if after.RunID != "" && (item.RunID < after.RunID || (item.RunID == after.RunID && item.Sequence <= after.Sequence)) {
+			continue
+		}
+		out = append(out, domain.RunMessageRecord{ProjectRunEventRecord: item, RunCreatedAt: at})
+		if len(out) == limit {
+			break
+		}
+	}
+	return out, nil
 }
 
 func (s *apiProjectRunStore) runMessages(runID, sandboxID string) []domain.ProjectRunEventRecord {
@@ -53,10 +60,10 @@ func TestListRunMessagesReturnsTheConversationByRunOrSandbox(t *testing.T) {
 			"run-2": {RunID: "run-2", ProjectID: "project-1", SandboxID: sandboxID},
 		},
 		runEvents: []domain.ProjectRunEventRecord{
-			{ID: "e1", RunID: "run-1", Kind: domain.ProjectRunEventKindUserMessage, Text: "hi", LogSeq: 1},
-			{ID: "e2", RunID: "run-1", Kind: domain.ProjectRunEventKindAgentMessage, Text: "hello", StopReason: "stop", LogSeq: 4},
+			{ID: "e1", Sequence: 1, RunID: "run-1", Kind: domain.ProjectRunEventKindUserMessage, Text: "hi", LogSeq: 1},
+			{ID: "e2", Sequence: 2, RunID: "run-1", Kind: domain.ProjectRunEventKindAgentMessage, Text: "hello", StopReason: "stop", LogSeq: 4},
 			{ID: "e3", RunID: "run-1", Kind: domain.ProjectRunEventKindStatus},
-			{ID: "e4", RunID: "run-2", Kind: domain.ProjectRunEventKindUserMessage, Text: "again", LogSeq: 1},
+			{ID: "e4", Sequence: 1, RunID: "run-2", Kind: domain.ProjectRunEventKindUserMessage, Text: "again", LogSeq: 1},
 		},
 	}
 	client, closeServer := newRunHandlerTestClient(t, NewRunHandler(nil, store))
@@ -68,18 +75,26 @@ func TestListRunMessagesReturnsTheConversationByRunOrSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := byRun.Msg.GetMessages()
-	if byRun.Msg.GetTotal() != 2 || len(got) != 2 || got[0].GetRole() != agentcomposev2.RunMessageRole_RUN_MESSAGE_ROLE_USER ||
+	if byRun.Msg.GetNextPageToken() != "" || len(got) != 2 || got[0].GetRole() != agentcomposev2.RunMessageRole_RUN_MESSAGE_ROLE_USER ||
 		got[1].GetRole() != agentcomposev2.RunMessageRole_RUN_MESSAGE_ROLE_AGENT || got[1].GetLogSeq() != 4 || got[1].GetStopReason() != "stop" {
 		t.Fatalf("messages by run = %#v", got)
 	}
-	bySandbox, err := client.ListRunMessages(ctx, connect.NewRequest(&agentcomposev2.ListRunMessagesRequest{SandboxId: sandboxID, Limit: 2, Offset: 1}))
+	bySandbox, err := client.ListRunMessages(ctx, connect.NewRequest(&agentcomposev2.ListRunMessagesRequest{SandboxId: sandboxID, Limit: 2}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bySandbox.Msg.GetTotal() != 3 || len(bySandbox.Msg.GetMessages()) != 2 || bySandbox.Msg.GetMessages()[1].GetRunId() != "run-2" {
+	if bySandbox.Msg.GetNextPageToken() == "" || len(bySandbox.Msg.GetMessages()) != 2 {
 		t.Fatalf("messages by sandbox = %#v", bySandbox.Msg)
 	}
-	for _, req := range []*agentcomposev2.ListRunMessagesRequest{{}, {RunId: "run-1", SandboxId: sandboxID}} {
+	next, err := client.ListRunMessages(ctx, connect.NewRequest(&agentcomposev2.ListRunMessagesRequest{SandboxId: sandboxID, Limit: 1, PageToken: bySandbox.Msg.GetNextPageToken()}))
+	if err != nil || len(next.Msg.GetMessages()) != 1 || next.Msg.GetMessages()[0].GetRunId() != "run-2" || next.Msg.GetNextPageToken() != "" {
+		t.Fatalf("next page = %v, %v", next, err)
+	}
+	empty, err := client.ListRunMessages(ctx, connect.NewRequest(&agentcomposev2.ListRunMessagesRequest{SandboxId: "1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}))
+	if err != nil || len(empty.Msg.GetMessages()) != 0 {
+		t.Fatalf("empty sandbox = %v, %v", empty, err)
+	}
+	for _, req := range []*agentcomposev2.ListRunMessagesRequest{{}, {RunId: "run-1", SandboxId: sandboxID}, {RunId: "run-1", PageToken: "bad"}, {RunId: "run-1", PageToken: bySandbox.Msg.GetNextPageToken()}, {SandboxId: sandboxID, Limit: 501}} {
 		_, err := client.ListRunMessages(ctx, connect.NewRequest(req))
 		var connectErr *connect.Error
 		if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeInvalidArgument {
@@ -137,7 +152,7 @@ func (f fakeSchedulerRuns) GetSchedulerRunByID(_ context.Context, runID string) 
 	return run, nil
 }
 
-func TestFollowRunLogsServesASchedulerStepLog(t *testing.T) {
+func TestFollowRunLogsServesASchedulerCellLog(t *testing.T) {
 	dataRoot := t.TempDir()
 	stepPath, err := runlog.SchedulerCellPath(dataRoot, "sched-1", "run-1", "cell-1")
 	if err != nil {
@@ -149,7 +164,7 @@ func TestFollowRunLogsServesASchedulerStepLog(t *testing.T) {
 	}
 	_ = w.AppendOutput("stdout", "line one\nline two\n")
 	_ = w.Close()
-	handler := NewRunHandler(nil, &apiProjectRunStore{}).WithSchedulerStepLogs(dataRoot, fakeSchedulerRuns{"run-1": {ID: "run-1", SchedulerID: "sched-1"}})
+	handler := NewRunHandler(nil, &apiProjectRunStore{}).WithSchedulerCellLogs(dataRoot, fakeSchedulerRuns{"run-1": {ID: "run-1", SchedulerID: "sched-1"}})
 	client, closeServer := newRunHandlerTestClient(t, handler)
 	defer closeServer()
 
@@ -163,7 +178,7 @@ func TestFollowRunLogsServesASchedulerStepLog(t *testing.T) {
 	}
 	for _, chunk := range structured {
 		if chunk.GetRunStatus() != agentcomposev2.RunStatus_RUN_STATUS_UNSPECIFIED {
-			t.Fatalf("scheduler step chunk run_status = %s, want unset: a step has no Agent Run status", chunk.GetRunStatus())
+			t.Fatalf("scheduler cell chunk run_status = %s, want unset: a step has no Agent Run status", chunk.GetRunStatus())
 		}
 	}
 
@@ -172,7 +187,7 @@ func TestFollowRunLogsServesASchedulerStepLog(t *testing.T) {
 		"with run id":   {RunId: "run-x", SchedulerRunId: "run-1", CellId: "cell-1"},
 		"path traverse": {SchedulerRunId: "run-1", CellId: "../x"},
 		"unknown run":   {SchedulerRunId: "run-9", CellId: "cell-1"},
-		"no step log":   {SchedulerRunId: "run-1", CellId: "cell-2"},
+		"no cell log":   {SchedulerRunId: "run-1", CellId: "cell-2"},
 	} {
 		stream, err := client.FollowRunLogs(context.Background(), connect.NewRequest(req))
 		if err == nil {

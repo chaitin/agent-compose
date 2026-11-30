@@ -88,7 +88,12 @@ func (e *AgentExecutor) ExecuteAgentRequest(ctx context.Context, session *domain
 	execCtx, execCancel := context.WithCancel(ctx)
 	defer execCancel()
 
+	// Run-log Agent Runs use run ID in legacy cell notifications, so restart
+	// recovery needs no separate identity. Legacy notebook cells keep their IDs.
 	cellID := uuid.NewString()
+	if request.History == execution.AgentHistoryRunLog && strings.TrimSpace(request.RunID) != "" {
+		cellID = strings.TrimSpace(request.RunID)
+	}
 	hostCellDir := filepath.Join(execution.HostSandboxDir(session), "state", "cells", cellID)
 	if request.History == execution.AgentHistoryNotebook {
 		if err := os.MkdirAll(hostCellDir, 0o755); err != nil {

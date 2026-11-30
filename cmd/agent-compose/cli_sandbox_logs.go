@@ -67,21 +67,10 @@ func writeSandboxHistoryLogs(cmd *cobra.Command, cli cliOptions, client agentcom
 	if err != nil {
 		return err
 	}
-	history := &agentcomposev2.ListSandboxHistoryResponse{}
-	total, err := collectAllPages("sandbox history", func(offset uint32) (int, uint32, error) {
-		resp, err := client.ListSandboxHistory(cmd.Context(), connect.NewRequest(&agentcomposev2.ListSandboxHistoryRequest{SandboxId: sandboxID, Offset: offset, Limit: 500}))
-		if err != nil {
-			return 0, 0, commandExitErrorForConnect(fmt.Errorf("list sandbox %s history for project %s: %w", sandboxID, projectID, err))
-		}
-		history.LegacyHistory = resp.Msg.GetLegacyHistory()
-		history.Cells = append(history.Cells, resp.Msg.GetCells()...)
-		history.Events = append(history.Events, resp.Msg.GetEvents()...)
-		return len(resp.Msg.GetCells()) + len(resp.Msg.GetEvents()), resp.Msg.GetTotal(), nil
-	})
+	history, err := listSandboxLogHistory(cmd.Context(), client, projectID, sandboxID)
 	if err != nil {
 		return err
 	}
-	history.Total = total
 	// The history pages newest first; the log reads oldest first, so that a
 	// tail is the most recent output.
 	cells := history.GetCells()
@@ -120,4 +109,25 @@ func sandboxHistoryOutput(cells []*agentcomposev2.SandboxHistoryCell) string {
 		}
 	}
 	return output.String()
+}
+
+// listSandboxLogHistory reads the frozen notebook and lifecycle view. New
+// scheduler cell output is read separately from its scheduler run log.
+func listSandboxLogHistory(ctx context.Context, client agentcomposev2connect.SandboxServiceClient, projectID, sandboxID string) (*agentcomposev2.ListSandboxHistoryResponse, error) {
+	history := &agentcomposev2.ListSandboxHistoryResponse{}
+	total, err := collectAllPages("sandbox history", func(offset uint32) (int, uint32, error) {
+		resp, err := client.ListSandboxHistory(ctx, connect.NewRequest(&agentcomposev2.ListSandboxHistoryRequest{SandboxId: sandboxID, Offset: offset, Limit: 500}))
+		if err != nil {
+			return 0, 0, commandExitErrorForConnect(fmt.Errorf("list sandbox %s history for project %s: %w", sandboxID, projectID, err))
+		}
+		history.LegacyHistory = resp.Msg.GetLegacyHistory()
+		history.Cells = append(history.Cells, resp.Msg.GetCells()...)
+		history.Events = append(history.Events, resp.Msg.GetEvents()...)
+		return len(resp.Msg.GetCells()) + len(resp.Msg.GetEvents()), resp.Msg.GetTotal(), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	history.Total = total
+	return history, nil
 }

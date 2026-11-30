@@ -343,7 +343,7 @@ reattachment with a second turn, and the same interaction after log failure.
 Assertions cover successful execution despite observability failure, durable
 `log_incomplete`, complete conversation history without duplicate messages or
 agent notebook cells, structured/text log cursors, and history after sandbox
-removal. The scheduler case checks shell/exec step logs and the child agent run.
+removal. The scheduler case checks shell/exec cell logs and the child agent run.
 Kubernetes currently rejects interactive command transport, so its two
 interactive cases explicitly skip; its other four cases run normally.
 

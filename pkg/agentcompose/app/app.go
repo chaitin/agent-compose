@@ -154,7 +154,7 @@ func RegisterRoutes(di do.Injector) {
 		supervisor: do.MustInvoke[*RunSupervisor](di),
 	}
 	runHandler := api.NewRunHandlerWithRunLogHub(runDelegate, do.MustInvoke[*configstore.ConfigStore](di), do.MustInvoke[*runs.RunLogHub](di), do.MustInvoke[*RunSupervisor](di)).
-		WithSchedulerStepLogs(do.MustInvoke[*appconfig.Config](di).DataRoot, do.MustInvoke[*configstore.ConfigStore](di))
+		WithSchedulerCellLogs(do.MustInvoke[*appconfig.Config](di).DataRoot, do.MustInvoke[*configstore.ConfigStore](di))
 	if uploads := do.MustInvoke[runInputStore](di).Store; uploads != nil {
 		runHandler.WithRunInputUploads(uploads)
 	}
@@ -211,9 +211,7 @@ func RegisterRoutes(di do.Injector) {
 	).WithRunTargetResolver(do.MustInvoke[*runs.SandboxRunTargetResolver](di)).
 		WithRemovalCoordinator(do.MustInvoke[*sandboxes.RemovalCoordinator](di)).
 		WithWorkspaceFiles(adapters.NewWorkspaceFiles(do.MustInvoke[*appconfig.Config](di))).
-		WithEgressPolicyObserver(do.MustInvoke[*adapters.SandboxEgressProxy](di)).
-		WithRunHistory(do.MustInvoke[*configstore.ConfigStore](di)).
-		WithStepHistory(do.MustInvoke[*appconfig.Config](di).DataRoot, do.MustInvoke[*configstore.ConfigStore](di))
+		WithEgressPolicyObserver(do.MustInvoke[*adapters.SandboxEgressProxy](di))
 	path, handler = agentcomposev2connect.NewSandboxServiceHandler(sandboxHandler, handlerOptions...)
 	app.Any(path+"*", echo.WrapHandler(handler))
 	path, handler = agentcomposev2connect.NewSettingsServiceHandler(api.NewSettingsV2Handler(do.MustInvoke[*appconfig.Config](di), do.MustInvoke[*configstore.ConfigStore](di)), handlerOptions...)

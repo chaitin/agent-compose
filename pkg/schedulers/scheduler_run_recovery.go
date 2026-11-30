@@ -43,8 +43,8 @@ func (c *Controller) RecoverInterruptedRuns(ctx context.Context, startedAt time.
 			projectID, agentName := c.schedulerIdentity(ctx, run.SchedulerID)
 			c.deps.Observer.SchedulerRunStatusChanged(ctx, previousStatus, run, projectID, agentName)
 		}
-		if err := c.closeInterruptedSteps(ctx, run); err != nil {
-			recoveryErrors = append(recoveryErrors, fmt.Errorf("close interrupted steps of scheduler run %s/%s: %w", run.SchedulerID, run.ID, err))
+		if err := c.closeInterruptedCells(ctx, run); err != nil {
+			recoveryErrors = append(recoveryErrors, fmt.Errorf("close interrupted cells of scheduler run %s/%s: %w", run.SchedulerID, run.ID, err))
 		}
 		if _, err := c.AddSchedulerEventRecord(ctx, SchedulerEventInput{
 			SchedulerID: run.SchedulerID, RunID: run.ID, TriggerID: run.TriggerID,
@@ -57,24 +57,24 @@ func (c *Controller) RecoverInterruptedRuns(ctx context.Context, startedAt time.
 	return errors.Join(recoveryErrors...)
 }
 
-const interruptedSchedulerStepError = "daemon interrupted scheduler step before it finished"
+const interruptedSchedulerCellError = "daemon interrupted scheduler cell before it finished"
 
-// interruptedStepStore lists the events of a scheduler run, so recovery can
-// find steps that started and never finished.
-type interruptedStepStore interface {
+// interruptedCellStore lists the events of a scheduler run, so recovery can
+// find cells that started and never finished.
+type interruptedCellStore interface {
 	ListSchedulerEventsPage(context.Context, SchedulerEventPageFilter) ([]domain.SchedulerEvent, error)
 }
 
-// stepLogPaths locates the log of a scheduler run's step.
-type stepLogPaths interface {
-	StepLogPath(schedulerID, runID, cellID string) string
+// cellLogPaths locates the log of a scheduler run's cell.
+type cellLogPaths interface {
+	CellLogPath(schedulerID, runID, cellID string) string
 }
 
-// closeInterruptedSteps fails the shell/exec steps an interrupted run left
-// started. Steps do not survive a restart: the script that waits for them is
+// closeInterruptedCells fails the shell/exec cells an interrupted run left
+// started. Cells do not survive a restart: the script that waits for them is
 // gone. Each gets the failed event it never had, and its log says why it ends.
-func (c *Controller) closeInterruptedSteps(ctx context.Context, run domain.SchedulerRunSummary) error {
-	store, ok := c.deps.Store.(interruptedStepStore)
+func (c *Controller) closeInterruptedCells(ctx context.Context, run domain.SchedulerRunSummary) error {
+	store, ok := c.deps.Store.(interruptedCellStore)
 	if !ok {
 		return nil
 	}
@@ -105,30 +105,30 @@ func (c *Controller) closeInterruptedSteps(ctx context.Context, run domain.Sched
 			break
 		}
 	}
-	var stepErrors []error
+	var cellErrors []error
 	for _, cellID := range order {
 		event, open := started[cellID]
 		if !open {
 			continue
 		}
-		if paths, ok := c.deps.Artifacts.(stepLogPaths); ok {
-			if err := appendStepLogError(paths.StepLogPath(run.SchedulerID, run.ID, cellID), interruptedSchedulerStepError); err != nil {
-				stepErrors = append(stepErrors, fmt.Errorf("step %s log: %w", cellID, err))
+		if paths, ok := c.deps.Artifacts.(cellLogPaths); ok {
+			if err := appendCellLogError(paths.CellLogPath(run.SchedulerID, run.ID, cellID), interruptedSchedulerCellError); err != nil {
+				cellErrors = append(cellErrors, fmt.Errorf("cell %s log: %w", cellID, err))
 			}
 		}
 		if _, err := c.AddSchedulerEventRecord(ctx, SchedulerEventInput{
 			SchedulerID: run.SchedulerID, RunID: run.ID, TriggerID: run.TriggerID,
-			EventType: "scheduler.command.failed", Level: "error", Message: interruptedSchedulerStepError,
+			EventType: "scheduler.command.failed", Level: "error", Message: interruptedSchedulerCellError,
 			Payload:         map[string]any{"reason": "daemon_interrupted", "cellId": cellID, "sandboxId": event.LinkedSandboxID},
 			LinkedSandboxID: event.LinkedSandboxID, LinkedCellID: cellID,
 		}); err != nil {
-			stepErrors = append(stepErrors, fmt.Errorf("step %s: %w", cellID, err))
+			cellErrors = append(cellErrors, fmt.Errorf("cell %s: %w", cellID, err))
 		}
 	}
-	return errors.Join(stepErrors...)
+	return errors.Join(cellErrors...)
 }
 
-func appendStepLogError(path, message string) error {
+func appendCellLogError(path, message string) error {
 	if strings.TrimSpace(path) == "" {
 		return nil
 	}

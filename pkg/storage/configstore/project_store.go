@@ -841,7 +841,6 @@ func projectRunFromEntity(entity *dao.ProjectRun) ProjectRunRecord {
 		DetachKind:      entity.DetachKind,
 		LogFormat:       entity.LogFormat,
 		SummaryJSON:     entity.SummaryJSON,
-		AgentCellID:     entity.AgentCellID,
 		AgentProvider:   entity.AgentProvider,
 		LogIncomplete:   entity.LogIncomplete != 0,
 	}

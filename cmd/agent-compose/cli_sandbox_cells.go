@@ -15,22 +15,22 @@ import (
 	"github.com/chaitin/agent-compose/proto/agentcompose/v2/agentcomposev2connect"
 )
 
-// stepLogRunIDPrefix marks the summary a scheduler step is printed under, so
-// its lines read <agent>-step-<id> rather than as an Agent Run's.
-const stepLogRunIDPrefix = "step:"
+// cellLogRunIDPrefix marks the summary a scheduler cell is printed under, so
+// its lines read <agent>-cell-<id> rather than as an Agent Run's.
+const cellLogRunIDPrefix = "cell:"
 
 // sandboxLogUnit is one execution whose log `logs --sandbox` prints: an Agent
-// Run, or a shell/exec step a scheduler run ran in the sandbox.
+// Run, or a shell/exec cell a scheduler run ran in the sandbox.
 type sandboxLogUnit struct {
 	run  *agentcomposev2.RunSummary
-	step *agentcomposev2.SchedulerEvent
+	cell *agentcomposev2.SchedulerEvent
 	at   time.Time
 }
 
-// listSandboxSteps returns the started (or, for a step that predates started
-// events naming their step, the finishing) event of each scheduler step in
+// listSandboxCells returns the started (or, for a cell that predates started
+// events naming their cell, the finishing) event of each scheduler cell in
 // the sandbox, oldest first.
-func listSandboxSteps(ctx context.Context, client agentcomposev2connect.ProjectServiceClient, projectID, sandboxID string) ([]*agentcomposev2.SchedulerEvent, error) {
+func listSandboxCells(ctx context.Context, client agentcomposev2connect.ProjectServiceClient, projectID, sandboxID string) ([]*agentcomposev2.SchedulerEvent, error) {
 	first := map[string]*agentcomposev2.SchedulerEvent{}
 	const page = 500
 	for offset := uint32(0); ; offset += page {
@@ -46,7 +46,7 @@ func listSandboxSteps(ctx context.Context, client agentcomposev2connect.ProjectS
 			if cellID == "" || !strings.HasPrefix(event.GetType(), "scheduler.command.") {
 				continue
 			}
-			// Events page newest first: keep each step's earliest, which says
+			// Events page newest first: keep each cell's earliest, which says
 			// when it started.
 			if known, ok := first[cellID]; !ok || event.GetCreatedAt().AsTime().Before(known.GetCreatedAt().AsTime()) {
 				first[cellID] = event
@@ -56,34 +56,34 @@ func listSandboxSteps(ctx context.Context, client agentcomposev2connect.ProjectS
 			break
 		}
 	}
-	steps := make([]*agentcomposev2.SchedulerEvent, 0, len(first))
+	cells := make([]*agentcomposev2.SchedulerEvent, 0, len(first))
 	for _, event := range first {
-		steps = append(steps, event)
+		cells = append(cells, event)
 	}
-	sort.SliceStable(steps, func(i, j int) bool { return steps[i].GetCreatedAt().AsTime().Before(steps[j].GetCreatedAt().AsTime()) })
-	return steps, nil
+	sort.SliceStable(cells, func(i, j int) bool { return cells[i].GetCreatedAt().AsTime().Before(cells[j].GetCreatedAt().AsTime()) })
+	return cells, nil
 }
 
-// sandboxLogUnits orders a sandbox's Agent Runs and scheduler steps by when
+// sandboxLogUnits orders a sandbox's Agent Runs and scheduler cells by when
 // they started.
-func sandboxLogUnits(runs []*agentcomposev2.RunSummary, steps []*agentcomposev2.SchedulerEvent) []sandboxLogUnit {
-	units := make([]sandboxLogUnit, 0, len(runs)+len(steps))
+func sandboxLogUnits(runs []*agentcomposev2.RunSummary, cells []*agentcomposev2.SchedulerEvent) []sandboxLogUnit {
+	units := make([]sandboxLogUnit, 0, len(runs)+len(cells))
 	for _, run := range runs {
 		at, _ := parseComposeLogSortTimestamp(runLogSortTimestamp(run))
 		units = append(units, sandboxLogUnit{run: run, at: at})
 	}
-	for _, step := range steps {
-		units = append(units, sandboxLogUnit{step: step, at: step.GetCreatedAt().AsTime()})
+	for _, cell := range cells {
+		units = append(units, sandboxLogUnit{cell: cell, at: cell.GetCreatedAt().AsTime()})
 	}
 	sort.SliceStable(units, func(i, j int) bool { return units[i].at.Before(units[j].at) })
 	return units
 }
 
-// writeStepLog prints the log of one scheduler step as it stands, under the
-// same line prefix scheme as an Agent Run's. A step from before step logs has
+// writeCellLog prints the log of one scheduler cell as it stands, under the
+// same line prefix scheme as an Agent Run's. A cell from before cell logs has
 // none and prints nothing.
-func writeStepLog(ctx context.Context, out io.Writer, client agentcomposev2connect.RunServiceClient, step *agentcomposev2.SchedulerEvent, options composeLogsOptions) error {
-	req := &agentcomposev2.FollowRunLogsRequest{SchedulerRunId: step.GetRunId(), CellId: step.GetLinkedCellId()}
+func writeCellLog(ctx context.Context, out io.Writer, client agentcomposev2connect.RunServiceClient, cell *agentcomposev2.SchedulerEvent, options composeLogsOptions) error {
+	req := &agentcomposev2.FollowRunLogsRequest{SchedulerRunId: cell.GetRunId(), CellId: cell.GetLinkedCellId()}
 	if options.TailLines >= 0 {
 		req.TailLines, req.TailSet = uint32(options.TailLines), true
 	}
@@ -92,8 +92,8 @@ func writeStepLog(ctx context.Context, out io.Writer, client agentcomposev2conne
 		return err
 	}
 	defer func() { _ = stream.Close() }()
-	summary := &agentcomposev2.RunSummary{RunId: stepLogRunIDPrefix + step.GetLinkedCellId(), AgentName: step.GetAgentName()}
-	timestamp := formatProtoTimestamp(step.GetCreatedAt())
+	summary := &agentcomposev2.RunSummary{RunId: cellLogRunIDPrefix + cell.GetLinkedCellId(), AgentName: cell.GetAgentName()}
+	timestamp := formatProtoTimestamp(cell.GetCreatedAt())
 	writer := newPrefixedRunOutputStreamWriter(out, options.Timestamp)
 	for stream.Receive() {
 		if err := writer.Write(summary, stream.Msg().GetData(), timestamp); err != nil {
@@ -104,7 +104,7 @@ func writeStepLog(ctx context.Context, out io.Writer, client agentcomposev2conne
 		if connect.CodeOf(err) == connect.CodeNotFound {
 			return writer.Finish()
 		}
-		return fmt.Errorf("read scheduler step %s log: %w", step.GetLinkedCellId(), err)
+		return fmt.Errorf("read scheduler cell %s log: %w", cell.GetLinkedCellId(), err)
 	}
 	return writer.Finish()
 }
@@ -116,7 +116,7 @@ func writeSandboxLogUnits(ctx context.Context, out io.Writer, clients cliService
 		if unit.run != nil {
 			err = followRunLogStream(ctx, out, clients.run, projectID, unit.run, options)
 		} else {
-			err = writeStepLog(ctx, out, clients.run, unit.step, options)
+			err = writeCellLog(ctx, out, clients.run, unit.cell, options)
 		}
 		if err != nil {
 			var exitErr commandExitError

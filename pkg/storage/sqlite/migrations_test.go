@@ -69,7 +69,7 @@ func TestMigrationBaseline(t *testing.T) {
 		"idx_scheduler_event_run_created", "idx_scheduler_event_sandbox_run", "idx_scheduler_run_prune",
 		"idx_scheduler_run_started", "idx_scheduler_run_status_started", "idx_scheduler_run_trigger_started",
 		"idx_scheduler_trigger_schedule",
-		"idx_project_name", "idx_project_revision_hash", "idx_project_run_agent",
+		"idx_project_name", "idx_project_revision_hash", "idx_project_run_agent", "idx_project_run_sandbox_created",
 		"idx_project_run_event_sequence", "idx_project_run_project_status", "idx_project_run_sandbox",
 		"idx_project_run_completion_retry",
 		"idx_project_run_scheduler", "idx_project_scheduler_agent",

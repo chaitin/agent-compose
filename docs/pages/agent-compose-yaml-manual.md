@@ -1356,6 +1356,13 @@ A scheduler uses either declarative `triggers` or JavaScript `script`; the two f
 
 `concurrency_policy` applies to the whole agent scheduler, including all declarative or script-registered triggers and manual scheduler invocations. With `skip`, a run that overlaps another run from the same scheduler is recorded as `skipped` and is not queued. With `parallel`, overlapping runs may execute concurrently. It is not a per-trigger policy.
 
+Every `scheduler.agent()` invocation creates an Agent Run, including calls
+with overrides. Its `agent_id` identifies the project agent definition;
+`agent_provider` records an overridden provider. Changing provider with the
+`agent` option discards that definition's `model` and `env` (including values
+such as `CODEX_MODEL`). This option is discouraged: define a separate agent in
+YAML for the other provider, with its own model and environment.
+
 Script schedulers can run host calls in parallel with `scheduler.llm.async` and `scheduler.agent.async`. Two scheduler env values cap how many run at once:
 
 | Env | Default | Purpose |

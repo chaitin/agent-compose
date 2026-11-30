@@ -47,7 +47,6 @@ type TransitionRequest struct {
 	ResultJSON     string
 	LogsPath       string
 	ArtifactsDir   string
-	AgentCellID    string
 	CleanupError   string
 	TerminalEvents []domain.ProjectRunEventRecord
 }
@@ -379,9 +378,6 @@ func applyProjectRunTransitionFields(run *domain.ProjectRunRecord, req Transitio
 	}
 	if value := strings.TrimSpace(req.ArtifactsDir); value != "" {
 		run.ArtifactsDir = value
-	}
-	if value := strings.TrimSpace(req.AgentCellID); value != "" {
-		run.AgentCellID = value
 	}
 	if value := strings.TrimSpace(req.CleanupError); value != "" {
 		run.CleanupError = value

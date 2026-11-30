@@ -43,3 +43,18 @@
 upload 来源要求 driver 与 daemon 共享 sandbox workspace（Docker 和 microVM driver 满足；K8s 不满足）。`EngineInputLimits` 描述的是 daemon 默认 driver 的能力，因此混用 driver 的部署可能接受一个最终无法物化的 run 引用；该 Run 会在 agent 启动前显式失败。
 
 未写入任何内容的失败带 `effect = NOT_APPLIED`：流格式错误、大小或摘要不符、单帧超过 `max_upload_chunk_bytes` 返回 `INVALID_ARGUMENT`；单帧超过 daemon 的消息大小上限、暂存区或项目份额已满、准入时文件系统低于剩余空间水位返回 `RESOURCE_EXHAUSTED`；项目不存在返回 `NOT_FOUND`。Run 的首轮引用了不存在、已过期或属于其他项目的上传时，在创建 Run 之前以 `NOT_FOUND`、`NOT_APPLIED` 失败，客户端可以重新上传后用同一个 `client_request_id` 重试。续轮中出现这样的引用属于非法输入，与其他非法的 `AttachHumanMessage.input` 一样会取消该交互 Run。
+
+`ListRunMessages` 使用 `limit` 和不透明的 `page_token`，后续请求传入
+`next_page_token` 并保持相同的 `run_id` 或 `sandbox_id`；不提供 `offset`
+和 `total`。先按 `(run.created_at, run_id)` 排 run，再按 run 内消息序号排序。
+这是连续扫描而非快照：若较早的 run 新增消息，需要从首页重新读取。
+没有 Agent Run 的 sandbox 返回空会话，shell/exec cell 不属于会话消息。
+
+`ListSandboxHistory` 已废弃并冻结，只返回原本存储的 notebook cell 和 sandbox
+生命周期事件。Agent Run 使用 `ListRuns` 加 `ListRunMessages`；scheduler cell
+通过 `ListProjectSchedulerEvents(sandbox_id)` 定位，再使用
+`FollowRunLogs(scheduler_run_id, cell_id)` 读取输出。`WatchSandbox` 保留实时兼容
+通知，新 Agent Run 的兼容 cell ID 就是 run ID，不影响 run log 格式。
+命令完成事件只提供最多 16 KiB 的尾部预览（含截断提示），完整输出走
+`FollowRunLogs`。`ListSchedulerEvents` 也已废弃，优先使用
+`ListProjectSchedulerEvents`。
