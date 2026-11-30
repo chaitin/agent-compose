@@ -99,20 +99,40 @@ func (m *CompletionManager) persistRetainedCompletion(ctx context.Context, item 
 func (m *CompletionManager) finishStagingAttempt(runID string, item *unstagedCompletion, err error) {
 	m.mu.Lock()
 	retained := m.unstaged[runID] == item
-	if err == nil && retained {
-		delete(m.unstaged, runID)
-	} else if err != nil && retained {
-		item.attempt++
-		item.lastError = err
-		item.nextAttemptAt = m.nowUTC().Add(completionRetryDelay(item.attempt))
+	abandoned := false
+	attempt := item.attempt
+	next := item.nextAttemptAt
+	if err == nil {
+		if retained {
+			delete(m.unstaged, runID)
+		}
+	} else if retained {
+		attempt++
+		if attempt >= completionStagingMaxAttempts {
+			// The retry budget is exhausted: drop the result so the run becomes
+			// a clean orphan instead of a forever-pending one. A permanent
+			// error reaches this bound after the same small number of attempts
+			// as a transient one, so the two do not need separate handling.
+			delete(m.unstaged, runID)
+			abandoned = true
+		} else {
+			item.attempt = attempt
+			item.lastError = err
+			item.nextAttemptAt = m.nowUTC().Add(completionRetryDelay(attempt))
+			next = item.nextAttemptAt
+		}
 	}
-	attempt, next := item.attempt, item.nextAttemptAt
 	close(item.inFlight)
 	item.inFlight = nil
 	m.mu.Unlock()
 	if err != nil && retained {
-		m.logger.Warn("project run completion staging failed; result retained for retry",
-			"run_id", runID, "phase", "staging", "attempt", attempt, "next_attempt_at", next, "error", err)
+		if abandoned {
+			m.logger.Error("project run completion staging abandoned; result dropped",
+				"run_id", runID, "phase", "staging", "attempt", attempt, "error", err)
+		} else {
+			m.logger.Warn("project run completion staging failed; result retained for retry",
+				"run_id", runID, "phase", "staging", "attempt", attempt, "next_attempt_at", next, "error", err)
+		}
 	}
 	m.signal()
 }

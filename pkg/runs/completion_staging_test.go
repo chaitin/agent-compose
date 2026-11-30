@@ -2,6 +2,7 @@ package runs
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -92,6 +93,37 @@ func TestCompletionStagingConcurrentCancellationKeepsFirstResult(t *testing.T) {
 	}
 }
 
+func TestCompletionStagingFailureBoundDropsResult(t *testing.T) {
+	ctx := context.Background()
+	store := &stagingAttemptStore{fault: errors.New("database busy")}
+	manager := NewCompletionManager(CompletionManagerDeps{Store: store})
+	now := time.Date(2026, time.November, 27, 0, 0, 0, 0, time.UTC)
+	manager.now = func() time.Time { return now }
+	if err := manager.retainCompletion(TransitionRequest{RunID: "run", Status: domain.ProjectRunStatusSucceeded, Output: "first result"}); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= completionStagingMaxAttempts; attempt++ {
+		if err := manager.stageRetainedCompletion(ctx, "run"); !errors.Is(err, store.fault) {
+			t.Fatalf("attempt %d = %v", attempt, err)
+		}
+		if attempt < completionStagingMaxAttempts {
+			if pending, err := manager.Pending(ctx, "run"); err != nil || !pending {
+				t.Fatalf("attempt %d lost ownership before the bound: pending=%v err=%v", attempt, pending, err)
+			}
+		}
+		now = now.Add(time.Hour)
+	}
+	if pending, err := manager.Pending(ctx, "run"); err != nil || pending {
+		t.Fatalf("result survived the retry bound: pending=%v err=%v", pending, err)
+	}
+	if len(manager.unstaged) != 0 {
+		t.Fatal("retry bound exhausted but result still retained")
+	}
+	if store.attempts != completionStagingMaxAttempts {
+		t.Fatalf("staging attempts = %d; want %d", store.attempts, completionStagingMaxAttempts)
+	}
+}
+
 type stagingAttemptStore struct {
 	CompletionStore
 	fault    error
@@ -104,6 +136,10 @@ type stagingAttemptStore struct {
 
 func (*stagingAttemptStore) GetProjectRun(context.Context, string) (domain.ProjectRunRecord, error) {
 	return domain.ProjectRunRecord{RunID: "run", Status: domain.ProjectRunStatusRunning}, nil
+}
+
+func (*stagingAttemptStore) GetProjectRunCompletion(context.Context, string) (domain.ProjectRunCompletionRecord, error) {
+	return domain.ProjectRunCompletionRecord{}, sql.ErrNoRows
 }
 
 func (s *stagingAttemptStore) StageProjectRunCompletion(ctx context.Context, record domain.ProjectRunCompletionRecord, events []domain.ProjectRunEventRecord) (domain.ProjectRunCompletionRecord, bool, error) {

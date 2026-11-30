@@ -26,6 +26,13 @@ const completionWorkerCount = 2
 // clear it. The delays below total about two minutes before the bound applies.
 const completionMaxAttempts = 8
 
+// completionStagingMaxAttempts bounds how many times a completion result that
+// failed its first write is retried before the manager stops owning it. The
+// result is dropped once the budget is exhausted, leaving the run running with
+// neither an executor nor a completion so the existing orphan and
+// restart-recovery paths surface it.
+const completionStagingMaxAttempts = completionMaxAttempts
+
 // completionWaitTimeout bounds how long Complete waits for a staged completion
 // to converge. It is generous relative to completionMaxAttempts retries; it
 // exists so a storage failure inside the completion path surfaces as an error
