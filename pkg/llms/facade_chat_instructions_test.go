@@ -85,6 +85,14 @@ func TestEncodeRuntimeResponsesToChatMergesLeadingInstructions(t *testing.T) {
 	}
 }
 
+// TestE2EResponsesToChatInstructionMerge runs the Responses-to-Chat leading
+// instruction merge in the E2E coverage shape. The merge is what the runtime
+// facade performs before forwarding a guest request, so the behavior belongs to
+// every shape rather than only to unit coverage.
+func TestE2EResponsesToChatInstructionMerge(t *testing.T) {
+	TestEncodeRuntimeResponsesToChatMergesLeadingInstructions(t)
+}
+
 func TestEncodeRuntimeLeadingInstructionMergeIsLimitedToResponsesToChat(t *testing.T) {
 	req, err := protocolbridge.NewOpenAIResponsesAdapter().DecodeRequest([]byte(`{"model":"probe-model","instructions":"A","input":[{"role":"developer","content":"B"},{"role":"user","content":"question"}]}`))
 	if err != nil {
