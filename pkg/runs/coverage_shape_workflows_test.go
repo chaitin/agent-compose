@@ -3479,3 +3479,15 @@ func TestIntegrationRunsSandboxNetworkDeclarationWorkflows(t *testing.T) {
 func TestE2ERunsSandboxNetworkDeclarationWorkflows(t *testing.T) {
 	TestIntegrationRunsSandboxNetworkDeclarationWorkflows(t)
 }
+
+// An Agent Run's history survives a daemon restart: the guest journal is
+// replayed into the run log once, and a run that exited while the daemon was
+// away completes from what was committed.
+func TestE2ERunsAgentJournalRecoveryWorkflows(t *testing.T) {
+	t.Run("split frames and turns", TestIntegrationAgentJournalRestoresSplitFramesAndTurnLifecycle)
+	t.Run("journal gap", TestIntegrationAgentJournalRestoresGapAndKeepsLaterOutput)
+	t.Run("committed exit without journal", TestIntegrationCommittedAgentExitCompletesWithoutGuestJournal)
+	t.Run("final result without newline", TestIntegrationAgentJournalFlushesFinalResultWithoutNewline)
+	t.Run("resume under run id", TestIntegrationJSONLAgentRunResumesUnderItsRunID)
+	t.Run("restart rebuilds turns", TestRestartRebuildsTurnsAndPendingMessagesFromTheLog)
+}

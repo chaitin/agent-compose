@@ -64,3 +64,9 @@ func TestRecoverInterruptedRunsFailsTheCellsTheyLeftStarted(t *testing.T) {
 		t.Fatalf("cell log = %#v", entries)
 	}
 }
+
+// A scheduler run interrupted by a daemon restart fails the steps it left
+// started, with the interruption recorded in each step's log.
+func TestE2ESchedulerRunRecoveryWorkflow(t *testing.T) {
+	TestRecoverInterruptedRunsFailsTheCellsTheyLeftStarted(t)
+}

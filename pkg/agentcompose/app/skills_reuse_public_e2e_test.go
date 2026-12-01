@@ -120,6 +120,7 @@ func TestE2EPublicProjectPrivateSkillsReuseAndWorkspaceSnapshotLifecycle(t *test
 }
 
 type skillsPublicE2EService struct {
+	di        do.Injector
 	root      string
 	ctx       context.Context
 	config    *appconfig.Config
@@ -130,6 +131,13 @@ type skillsPublicE2EService struct {
 }
 
 func newSkillsPublicE2EService(t *testing.T) skillsPublicE2EService {
+	t.Helper()
+	return newPublicE2EService(t, &skillsPublicE2ERuntime{alive: make(map[string]bool)})
+}
+
+// newPublicE2EService serves the production routes and service graph over
+// HTTP with runtime standing in for the external sandbox driver.
+func newPublicE2EService(t *testing.T, runtime adapters.RuntimeProvider) skillsPublicE2EService {
 	t.Helper()
 	root := t.TempDir()
 	docker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -165,7 +173,6 @@ func newSkillsPublicE2EService(t *testing.T) skillsPublicE2EService {
 	do.ProvideValue(di, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	do.ProvideValue(di, echo.New())
 	RegisterDependencies(di)
-	runtime := &skillsPublicE2ERuntime{alive: make(map[string]bool)}
 	do.Override(di, func(do.Injector) (adapters.RuntimeProvider, error) { return runtime, nil })
 	RegisterRoutes(di)
 	database := do.MustInvoke[*storagedb.Database](di)
@@ -177,7 +184,7 @@ func newSkillsPublicE2EService(t *testing.T) skillsPublicE2EService {
 	server := httptest.NewServer(do.MustInvoke[*echo.Echo](di))
 	t.Cleanup(server.Close)
 	return skillsPublicE2EService{
-		root: root, ctx: ctx, config: do.MustInvoke[*appconfig.Config](di), store: do.MustInvoke[*sandboxstore.Store](di),
+		di: di, root: root, ctx: ctx, config: do.MustInvoke[*appconfig.Config](di), store: do.MustInvoke[*sandboxstore.Store](di),
 		projects:  agentcomposev2connect.NewProjectServiceClient(server.Client(), server.URL),
 		runs:      agentcomposev2connect.NewRunServiceClient(server.Client(), server.URL),
 		sandboxes: agentcomposev2connect.NewSandboxServiceClient(server.Client(), server.URL),

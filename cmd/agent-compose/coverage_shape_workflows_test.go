@@ -112,6 +112,22 @@ func TestE2ECLIProjectAndRunPublicContractWorkflow(t *testing.T) {
 	TestIntegrationCLIAbandonCompletionReportsWhatStillNeedsCleaning(t)
 }
 
+// The sandbox log view merges a sandbox's Agent Runs with its scheduler step
+// logs, as text and JSON, through the public Connect contract.
+func TestE2ECLISandboxLogsPublicContractWorkflow(t *testing.T) {
+	t.Run("runs and cells as JSON", TestIntegrationSandboxLogsJSONIncludesRunsAndCells)
+	t.Run("runs when cells cannot be listed", TestSandboxLogsJSONFallsBackToRunsWhenCellsCannotBeListed)
+	t.Run("follow while runs are going", TestSandboxLogsJSONFollowKeepsPollingWhileRunsAreGoing)
+	t.Run("cells of another sandbox", TestListSandboxCellsIgnoresOtherSandboxesWhenTheFilterIsIgnored)
+	t.Run("archived cell", TestArchivedCellLogIsShownAsArchived)
+	t.Run("cell read errors", TestSandboxRunCellJSONPropagatesReadErrors)
+	t.Run("cells without runs", TestSandboxOnlyCellsLogsJSONReadsFullLogWithoutRebuiltHistory)
+	t.Run("runs and steps by start", TestSandboxLogUnitsInterleaveRunsAndStepsByStart)
+	t.Run("scheduler command output", TestWriteSandboxHistoryLogsPrintsSchedulerCommandOutput)
+	t.Run("oldest first with tail", TestWriteSandboxHistoryLogsPrintsOldestFirstAndTailsTheNewest)
+	t.Run("scheduler project tag", TestResolveProjectSandboxIDRefSupportsSchedulerProjectTag)
+}
+
 func TestE2ECLISandboxPrunePublicContractWorkflow(t *testing.T) {
 	TestIntegrationCLISandboxPruneDryRunFiltersAndSafety(t)
 	TestIntegrationCLISandboxPruneForceRemovesMatchedAndReportsSkipped(t)
