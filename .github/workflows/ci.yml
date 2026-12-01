@@ -398,7 +398,7 @@ jobs:
     name: Darwin native binary smoke
     needs: binary-matrix
     if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
         with:
