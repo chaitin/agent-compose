@@ -10118,11 +10118,14 @@ type RunLogEntry struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Seq       uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
 	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	// Turn the entry belongs to, starting at 1. A turn is one user input and
+	// Turn within invocation_id when present, otherwise within the run.
+	// Starts at 1. A turn is one user input and
 	// the agent's work until it stopped; a command run has a single turn.
 	Turn uint32 `protobuf:"varint,3,opt,name=turn,proto3" json:"turn,omitempty"`
 	// Byte offset of this entry's text in the run's text view.
 	TextOffset uint64 `protobuf:"varint,4,opt,name=text_offset,json=textOffset,proto3" json:"text_offset,omitempty"`
+	// SDK agent invocation inside a shell/exec cell; empty for Agent Runs.
+	InvocationId string `protobuf:"bytes,14,opt,name=invocation_id,json=invocationId,proto3" json:"invocation_id,omitempty"`
 	// Types that are valid to be assigned to Entry:
 	//
 	//	*RunLogEntry_UserInput
@@ -10195,6 +10198,13 @@ func (x *RunLogEntry) GetTextOffset() uint64 {
 		return x.TextOffset
 	}
 	return 0
+}
+
+func (x *RunLogEntry) GetInvocationId() string {
+	if x != nil {
+		return x.InvocationId
+	}
+	return ""
 }
 
 func (x *RunLogEntry) GetEntry() isRunLogEntry_Entry {
@@ -10441,8 +10451,8 @@ func (x *RunLogText) GetText() string {
 	return ""
 }
 
-// A tool call, recorded once its arguments are known. IDs are scoped to a
-// turn; its outcome is the RunLogToolResult with the same turn and id.
+// A tool call, recorded once its arguments are known. IDs are scoped to an
+// invocation and turn; its outcome is the RunLogToolResult with the same turn and id.
 type RunLogToolCall struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -26528,14 +26538,15 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\x03run\x18\x06 \x01(\v2\x1b.agentcompose.v2.RunSummaryR\x03run\x12\x16\n" +
 	"\x06prompt\x18\a \x01(\tR\x06prompt\x126\n" +
 	"\aentries\x18\b \x03(\v2\x1c.agentcompose.v2.RunLogEntryR\aentries\x12#\n" +
-	"\rlegacy_format\x18\t \x01(\bR\flegacyFormat\"\xb8\x05\n" +
+	"\rlegacy_format\x18\t \x01(\bR\flegacyFormat\"\xdd\x05\n" +
 	"\vRunLogEntry\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x129\n" +
 	"\n" +
 	"created_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x12\n" +
 	"\x04turn\x18\x03 \x01(\rR\x04turn\x12\x1f\n" +
 	"\vtext_offset\x18\x04 \x01(\x04R\n" +
-	"textOffset\x12A\n" +
+	"textOffset\x12#\n" +
+	"\rinvocation_id\x18\x0e \x01(\tR\finvocationId\x12A\n" +
 	"\n" +
 	"user_input\x18\x05 \x01(\v2 .agentcompose.v2.RunLogUserInputH\x00R\tuserInput\x121\n" +
 	"\x04text\x18\x06 \x01(\v2\x1b.agentcompose.v2.RunLogTextH\x00R\x04text\x12>\n" +

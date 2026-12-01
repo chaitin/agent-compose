@@ -31,6 +31,7 @@ func TestRuntimeHostProjectAgentCarriesRootTraceContext(t *testing.T) {
 	host := schedulers.NewRuntimeHost(schedulers.RunHostDependencies{
 		Store:              &hostStoreFake{},
 		Events:             &hostEventsFake{},
+		Sessions:           schedulerSandbox(),
 		ProjectAgentRunner: projectRunner,
 		Publisher:          &hostPublisherFake{},
 	}, scheduler, triggerExecution(run), schedulers.TriggerEventMetadata{EventID: "topic-event"})

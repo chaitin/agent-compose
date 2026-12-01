@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -54,7 +55,7 @@ func TestArchiveLogMovesTheLogAndLeavesAMarker(t *testing.T) {
 		t.Fatalf("temporary archive remains: %v", err)
 	}
 	read, ok, err := ReadArchiveMarker(filepath.Dir(path))
-	if err != nil || !ok || read != marker {
+	if err != nil || !ok || !reflect.DeepEqual(read, marker) {
 		t.Fatalf("ReadArchiveMarker = %+v, %v, %v", read, ok, err)
 	}
 }
@@ -108,7 +109,7 @@ func TestArchiveLogFinishesAnInterruptedArchive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resumed ArchiveLog: %v", err)
 	}
-	if again != marker {
+	if !reflect.DeepEqual(again, marker) {
 		t.Fatalf("resumed marker = %+v, want the committed %+v", again, marker)
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {

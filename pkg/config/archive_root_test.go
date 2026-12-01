@@ -79,7 +79,7 @@ func TestNewConfigDefaultsRunLogArchiveOffUnderTheDataRoot(t *testing.T) {
 }
 
 func TestNewConfigRejectsRunLogArchiveRootInsideTheRunsDirectory(t *testing.T) {
-	for _, path := range []string{".", "runs", filepath.Join("runs", "archive")} {
+	for _, path := range []string{".", "runs", filepath.Join("runs", "archive"), "schedulers", filepath.Join("schedulers", "archive")} {
 		t.Run(path, func(t *testing.T) {
 			root := t.TempDir()
 			dataRoot := filepath.Join(root, "data")
@@ -110,7 +110,7 @@ func TestNewConfigReadsRunLogRetentionTTL(t *testing.T) {
 }
 
 func TestNewConfigRejectsRunLogArchiveDestinationInsideRuns(t *testing.T) {
-	for _, kind := range []string{"data root", "data root symlink", "archive runs symlink", "archive runs nested symlink"} {
+	for _, kind := range []string{"data root", "data root symlink", "archive runs symlink", "archive runs nested symlink", "archive schedulers symlink"} {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
 			dataRoot := filepath.Join(root, "data")
@@ -138,6 +138,17 @@ func TestNewConfigRejectsRunLogArchiveDestinationInsideRuns(t *testing.T) {
 					t.Fatal(err)
 				}
 				if err := os.Symlink(target, filepath.Join(archiveRoot, "runs")); err != nil {
+					t.Fatal(err)
+				}
+			case "archive schedulers symlink":
+				archiveRoot = filepath.Join(root, "archive")
+				target := filepath.Join(dataRoot, "schedulers")
+				for _, dir := range []string{archiveRoot, target} {
+					if err := os.MkdirAll(dir, 0o700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Symlink(target, filepath.Join(archiveRoot, "schedulers")); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -231,12 +231,20 @@ func followOrPrintProjectLogs(cmd *cobra.Command, cli cliOptions, clients cliSer
 			for _, detail := range details {
 				output.Runs = append(output.Runs, composeLogRunOutputFromDetail(detail, options))
 			}
-			data, err := json.MarshalIndent(output, "", "  ")
-			if err != nil {
-				return err
-			}
-			if err := writeCommandOutput(cmd.OutOrStdout(), append(data, '\n')); err != nil {
-				return err
+			if options.SandboxID != "" {
+				// Like the plain runs document, follow mode writes one
+				// document per poll until no run is still going.
+				if err := writeSandboxRunLogsJSON(cmd, clients, projectID, output, options); err != nil {
+					return err
+				}
+			} else {
+				data, err := json.MarshalIndent(output, "", "  ")
+				if err != nil {
+					return err
+				}
+				if err := writeCommandOutput(cmd.OutOrStdout(), append(data, '\n')); err != nil {
+					return err
+				}
 			}
 			if !options.Follow || !anyRunning {
 				return nil

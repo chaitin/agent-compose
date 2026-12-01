@@ -121,15 +121,20 @@ func TestNewCleanupRunnerSeparatesWorkspaceAndSandboxRetentionPolicies(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(runner.Policies) != 6 {
-		t.Fatalf("cleanup policies = %#v, want transient snapshots, workspace, sandbox retention, run log archive, image cache, and run input uploads", runner.Policies)
+	if len(runner.Policies) != 7 {
+		t.Fatalf("cleanup policies = %#v, want transient snapshots, workspace, sandbox retention, run log archive, scheduler step log archive, image cache, and run input uploads", runner.Policies)
 	}
 	if archiver, ok := runner.Policies[3].Cleaner.(*runhistory.LogArchiver); !ok || runner.Policies[3].TTL != 0 ||
 		archiver.ArchiveRoot != filepath.Join(root, "archives", "logs") {
 		t.Fatalf("run log archive policy = %#v, want a disabled archiver under the data root", runner.Policies[3])
 	}
-	if _, ok := runner.Policies[5].Cleaner.(runinputs.Cleaner); !ok {
-		t.Fatalf("run input upload cleaner = %T", runner.Policies[5].Cleaner)
+	// RUN_LOG_RETENTION_TTL governs scheduler step logs with the same root.
+	if archiver, ok := runner.Policies[4].Cleaner.(*runhistory.SchedulerLogArchiver); !ok || runner.Policies[4].TTL != runner.Policies[3].TTL ||
+		archiver.ArchiveRoot != filepath.Join(root, "archives", "logs") {
+		t.Fatalf("scheduler step log archive policy = %#v, want it to share the run log retention", runner.Policies[4])
+	}
+	if _, ok := runner.Policies[6].Cleaner.(runinputs.Cleaner); !ok {
+		t.Fatalf("run input upload cleaner = %T", runner.Policies[6].Cleaner)
 	}
 	if runner.Policies[1].TTL != 12*time.Hour {
 		t.Fatalf("workspace cleanup TTL = %s", runner.Policies[1].TTL)

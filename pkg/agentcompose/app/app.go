@@ -316,6 +316,12 @@ func NewCleanupRunner(di do.Injector) (*cleanup.Runner, error) {
 			DataRoot: config.DataRoot, ArchiveRoot: config.RunLogArchiveRoot,
 			Store: do.MustInvoke[*configstore.ConfigStore](di),
 		}},
+		// The same retention covers scheduler step logs, which also no longer
+		// leave with their sandbox.
+		{TTL: config.RunLogRetentionTTL, Cleaner: &runhistory.SchedulerLogArchiver{
+			DataRoot: config.DataRoot, ArchiveRoot: config.RunLogArchiveRoot,
+			Store: do.MustInvoke[*configstore.ConfigStore](di),
+		}},
 		{TTL: config.ImageCacheCleanupTTL, Cleaner: &adapters.ImageCacheCleaner{Cache: imageCache, Sandboxes: store, SandboxRoot: config.SandboxRoot}},
 	}
 	if uploads := do.MustInvoke[runInputStore](di).Store; uploads != nil {

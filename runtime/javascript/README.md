@@ -124,3 +124,14 @@ The TypeScript source lives in `src/`:
 - `mpi.ts`: MPI catalog discovery and context formatting.
 - `session-state.ts`: provider thread resume state persistence.
 - `workflow/`: workflow parsing, execution, events, persistence, resume cache, and worktree isolation.
+
+Scheduler command requests opt in with `agentEvents: true` to separate the
+SDK's reserved stderr records (`\x1e__AC_AGENT_FRAME__` plus one JSON frame)
+from ordinary command output before capturing results or artifacts. Frames
+carry a version, `invocationId`, per-call sequence and type. Split frames are
+buffered within an 8 MiB bound. Malformed, oversized or torn marked records are
+dropped rather than failing the command, since records from several processes
+sharing stderr can interleave; decoding resumes at a marker found inside a
+damaged record, and the daemon records the loss from the sequence gap.
+The `exec` CLI forwards validated records on its control channel, while stream
+commands emit `command_agent` frames. Unmarked text and JSON stay unchanged.

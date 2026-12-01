@@ -144,6 +144,8 @@ type SchedulerAgentRequest struct {
 }
 
 type SchedulerAgentResult struct {
+	// ProjectRunID identifies this agent execution, not its parent scheduler run.
+	ProjectRunID  string `json:"projectRunId,omitempty"`
 	Text          string `json:"text,omitempty"`
 	Output        string `json:"output,omitempty"`
 	FinalText     string `json:"finalText,omitempty"`

@@ -166,7 +166,7 @@ func sendRunLogEntries(stream *connect.ServerStream[agentcomposev2.RunLogChunk],
 
 // RunLogEntryToProto maps one run log entry onto the wire.
 func RunLogEntryToProto(entry runlog.Entry) *agentcomposev2.RunLogEntry {
-	out := &agentcomposev2.RunLogEntry{Seq: entry.Seq, CreatedAt: timestamppb.New(entry.Time), Turn: entry.Turn, TextOffset: entry.TextOffset}
+	out := &agentcomposev2.RunLogEntry{InvocationId: entry.InvocationID, Seq: entry.Seq, CreatedAt: timestamppb.New(entry.Time), Turn: entry.Turn, TextOffset: entry.TextOffset}
 	switch entry.Type {
 	case runlog.EntryUser:
 		out.Entry = &agentcomposev2.RunLogEntry_UserInput{UserInput: &agentcomposev2.RunLogUserInput{Text: entry.Text, Initial: entry.Initial}}
@@ -257,6 +257,10 @@ func (h *RunHandler) followSchedulerCellLog(ctx context.Context, req *connect.Re
 	}
 	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if archived := runlog.Archived(path); errors.Is(archived, runlog.ErrArchived) {
+				// The marker names a host path; keep it out of the response.
+				return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("scheduler cell %s: %w; its scheduler events remain available", cellID, runlog.ErrArchived))
+			}
 			return connect.NewError(connect.CodeNotFound, fmt.Errorf("scheduler cell %s has no log", cellID))
 		}
 		return connect.NewError(connect.CodeInternal, err)

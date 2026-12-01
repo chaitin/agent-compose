@@ -38,6 +38,9 @@ type ArchiveMarker struct {
 	LogBytes int64 `json:"log_bytes"`
 	// SHA256 is the digest of the archive file.
 	SHA256 string `json:"sha256"`
+	// Files lists the logs a directory archive holds (see ArchiveLogDir);
+	// empty for a single run log.
+	Files []string `json:"files,omitempty"`
 }
 
 const archiveMarkerVersion = 1

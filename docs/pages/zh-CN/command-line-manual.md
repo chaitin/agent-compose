@@ -750,6 +750,17 @@ agent-compose logs -t
 | `--sandbox <sandbox>` | 显示在这个 sandbox 里执行过的内容：它的 run，以及 scheduler run 的 shell/exec cell，按开始时间从旧到新排列，各自带行前缀（步骤为 `<agent>-cell-<id>`）。`--tail` 对每一项分别生效。cell 日志按当前内容输出，`--follow` 只跟随 run。 |
 | `--event <evt-id>` | 按事件总线事件 ID（`evt_...`）过滤，展示该事件及其关联事件触发的 run。 |
 
+`logs --sandbox --json` 在有 Agent Run 的 sandbox 中保留原有 `runs` 文档，
+并新增 `cells` 数组。命令 cell 包含 `cell_id`、`scheduler_run_id`、`content`
+和 `log_available`，不会被伪装为 Agent Run。只有 shell/exec 的 sandbox 保留
+`sandbox_id`、`output`、`events`，并在有命令 cell 时增加相同的 `cells` 数组。日志不可用时返回
+`log_available: false`，不再静默遗漏。其他 `logs --json` 选择器的结构保持不变。
+
+`scheduler logs --run ID` 仍返回 scheduler 事件。Agent 调用的 started、completed、
+failed 事件通过 `payload.projectRunId` 提供子 Agent Run ID，用
+`logs --run CHILD_ID` 可读取完整日志。shell/exec 内的 SDK Agent 调用记录在命令
+cell 日志中，不额外创建子 Agent Run。
+
 `--run` 和 `--sandbox` 是互斥的资源选择器。同时指定二者会返回用法错误，且不会发送日志请求。
 
 `--event` 只接受完整事件 ID，不支持前缀匹配。daemon 服务端会解析该事件、其子孙事件及共享 correlation id 的事件，返回关联的 agent run，因此 `--event` 不能与 `--run` 或 `--sandbox` 同时使用。`--event --follow` 只跟随查询时已知的 run，不会自动发现之后新建的 run。`logs --json` 不能与 `--follow` 同时使用（用法错误），因此 `--event` 的 JSON 输出恒为单次快照。事件没有关联 run 时输出提示（JSON 模式输出空文档）并正常退出。`--event` 与 `--agent` 组合时由服务端过滤该 agent 的 run；过滤后没有 run 时输出同样的提示。
@@ -939,7 +950,9 @@ sandbox retention 归档包含 metadata、VM/proxy 状态、logs、home、state�
 
 归档以 `tar.zst` 和 SHA-256 JSON sidecar 写入 `SANDBOX_ARCHIVE_ROOT`，默认位置为 `<data-root>/archives/sandboxes`。daemon 会拒绝与 `SANDBOX_ROOT` 相同、位于其下或经 symlink 解析后进入其中的归档根目录。归档位于 sandbox ownership tree 之外并在自动删除后继续存在；当前版本不提供归档 list、download、restore、retention 或 delete API。归档可能包含 provider 状态、凭据、prompt 和日志，运维方必须保护并显式管理该目录。workspace source、声明的外部 volume（包括 BoxLite bind-mounted volume bridge）和 driver 私有 runtime 磁盘不会复制进归档；归档完成后由各 runtime 所有者的正式边界删除 driver 资源。
 
-使用 run log 的 run 把日志存放在 `<data-root>/runs/<run_id>/`，这个目录属于 run，而不属于它的 sandbox：上面的 sandbox 策略都不会归档或删除它，只有删除这个 run 的历史时才会一起删除。`RUN_LOG_RETENTION_TTL` 可选开启：run 结束超过这段时间后，把它的日志压缩移到 `RUN_LOG_ARCHIVE_ROOT`（默认 `<data-root>/archives/logs`）下的 `runs/<run_id>/run.log.jsonl.zst`，即日志相对数据根目录的原路径，格式是单个标准 zstd 流，可以直接用 `zstd -d` 解压。时长从 run 完成时算起，与 sandbox 的生命周期无关。归档文件落盘并校验通过后才删除原文件，并在 run 目录留下记录归档路径和 SHA-256 的 `archived.json`。此后对该 run 调用 `FollowRunLogs` 返回 `FAILED_PRECONDITION`，而保存在数据库里的 `ListRunMessages` 和 run 摘要仍然可用。删除这个 run 的历史时会一并删除它的归档日志。该配置接受非负 Go duration，默认 `0` 表示不归档；daemon 会拒绝归档根目录或其 `runs` 子目录解析后等于或位于 `<data-root>/runs` 之内的配置（包括通过符号链接指向的路径），因此 `RUN_LOG_ARCHIVE_ROOT` 不能等于 `DATA_ROOT`。scheduler shell/exec cell 的日志不参与归档，它们随所属的 scheduler run 一起删除。
+使用 run log 的 run 把日志存放在 `<data-root>/runs/<run_id>/`，这个目录属于 run，而不属于它的 sandbox：上面的 sandbox 策略都不会归档或删除它，只有删除这个 run 的历史时才会一起删除。`RUN_LOG_RETENTION_TTL` 可选开启：run 结束超过这段时间后，把它的日志压缩移到 `RUN_LOG_ARCHIVE_ROOT`（默认 `<data-root>/archives/logs`）下的 `runs/<run_id>/run.log.jsonl.zst`，即日志相对数据根目录的原路径，格式是单个标准 zstd 流，可以直接用 `zstd -d` 解压。时长从 run 完成时算起，与 sandbox 的生命周期无关。归档文件落盘并校验通过后才删除原文件，并在 run 目录留下记录归档路径和 SHA-256 的 `archived.json`。此后对该 run 调用 `FollowRunLogs` 返回 `FAILED_PRECONDITION`，而保存在数据库里的 `ListRunMessages` 和 run 摘要仍然可用。删除这个 run 的历史时会一并删除它的归档日志。该配置接受非负 Go duration，默认 `0` 表示不归档；daemon 会拒绝归档根目录、或其 `runs`、`schedulers` 子目录解析后等于或位于 `<data-root>/runs`、`<data-root>/schedulers` 之内的配置（包括通过符号链接指向的路径），因此 `RUN_LOG_ARCHIVE_ROOT` 不能等于 `DATA_ROOT`。
+
+同一配置也覆盖 scheduler shell/exec cell 的日志。它们存放在 `<data-root>/schedulers/<scheduler_id>/runs/<scheduler_run_id>/cells/`，同样不随 sandbox 删除。scheduler run 结束超过这段时间后，它的全部 cell 日志一起移到 `RUN_LOG_ARCHIVE_ROOT` 下的 `schedulers/<scheduler_id>/runs/<scheduler_run_id>/cells.tar.zst`（一个 tar 流压缩成单个 zstd 流：`zstd -d < cells.tar.zst | tar x`），校验方式相同，并在 `cells` 目录留下 `archived.json`。此后 `FollowRunLogs(scheduler_run_id, cell_id)` 返回 `FAILED_PRECONDITION`，`logs --sandbox` 对该 cell 显示 `[log archived]`（JSON 中为 `log_available: false`），scheduler run 的事件仍然可用。prune 这个 scheduler run 或删除它的历史时，会一并删除归档。
 
 `IMAGE_CACHE_CLEANUP_TTL` 独立清理 `IMAGE_CACHE_ROOT` 自有且未被引用的 OCI 与 materialized 数据，优先使用最后使用时间，没有时回退到拉取时间或文件修改时间；默认 `0`，即关闭该 cleaner。`CLEANUP_INTERVAL` 默认 `1h`，因此 duration 清理最多可能延迟一个 interval。自动清理不会处理 Docker daemon 镜像、BoxLite home 或 Microsandbox SDK cache，也不实现磁盘空间水位策略。
 

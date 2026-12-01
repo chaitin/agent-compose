@@ -23,9 +23,11 @@ func writeSandboxCellLogsJSON(cmd *cobra.Command, clients cliServiceClients, pro
 		return err
 	}
 	type cellOutput struct {
-		text string
-		at   time.Time
-		id   string
+		text      string
+		at        time.Time
+		id        string
+		ref       *agentcomposev2.SchedulerEvent
+		available bool
 	}
 	contents := map[string]cellOutput{}
 	for _, cell := range history.GetCells() {
@@ -44,11 +46,15 @@ func writeSandboxCellLogsJSON(cmd *cobra.Command, clients cliServiceClients, pro
 		}
 		readErr := stream.Err()
 		_ = stream.Close() // The read error is authoritative after draining.
-		if readErr != nil && connect.CodeOf(readErr) != connect.CodeNotFound {
+		if readErr != nil && !cellLogUnavailable(readErr) {
 			return commandExitErrorForConnect(readErr)
 		}
 		if readErr == nil {
-			contents[cell.GetLinkedCellId()] = cellOutput{text: text.String(), at: cell.GetCreatedAt().AsTime(), id: cell.GetLinkedCellId()}
+			contents[cell.GetLinkedCellId()] = cellOutput{text: text.String(), at: cell.GetCreatedAt().AsTime(), id: cell.GetLinkedCellId(), ref: cell, available: true}
+		} else {
+			item := contents[cell.GetLinkedCellId()]
+			item.id, item.at, item.ref = cell.GetLinkedCellId(), cell.GetCreatedAt().AsTime(), cell
+			contents[item.id] = item
 		}
 	}
 	ordered := make([]cellOutput, 0, len(contents))
@@ -62,7 +68,14 @@ func writeSandboxCellLogsJSON(cmd *cobra.Command, clients cliServiceClients, pro
 		return ordered[i].id < ordered[j].id
 	})
 	var output strings.Builder
+	cellLogs := make([]composeLogCellOutput, 0, len(cells))
 	for _, item := range ordered {
+		if item.ref != nil {
+			cellLog := logCellOutput(item.ref)
+			cellLog.Content = tailLogOutput(item.text, options.TailLines)
+			cellLog.LogAvailable = item.available
+			cellLogs = append(cellLogs, cellLog)
+		}
 		if item.text == "" {
 			continue
 		}
@@ -71,7 +84,7 @@ func writeSandboxCellLogsJSON(cmd *cobra.Command, clients cliServiceClients, pro
 			output.WriteByte('\n')
 		}
 	}
-	data, err := json.MarshalIndent(composeSandboxLogsOutput{SandboxID: options.SandboxID, Output: tailLogOutput(output.String(), options.TailLines), Events: history.GetEvents()}, "", "  ")
+	data, err := json.MarshalIndent(composeSandboxLogsOutput{SandboxID: options.SandboxID, Output: tailLogOutput(output.String(), options.TailLines), Events: history.GetEvents(), Cells: cellLogs}, "", "  ")
 	if err != nil {
 		return err
 	}

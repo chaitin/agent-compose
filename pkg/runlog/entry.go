@@ -54,11 +54,13 @@ const (
 
 // Entry is one line of a run log. Only the fields of its Type are set.
 type Entry struct {
-	Seq        uint64    `json:"seq"`
-	Time       time.Time `json:"ts"`
-	Turn       uint32    `json:"turn,omitempty"`
-	TextOffset uint64    `json:"text_offset"`
-	Type       EntryType `json:"type"`
+	// InvocationID scopes SDK agent activity inside a command cell.
+	InvocationID string    `json:"invocation_id,omitempty"`
+	Seq          uint64    `json:"seq"`
+	Time         time.Time `json:"ts"`
+	Turn         uint32    `json:"turn,omitempty"`
+	TextOffset   uint64    `json:"text_offset"`
+	Type         EntryType `json:"type"`
 	// SourceOffset is the end of the guest journal record that produced this
 	// entry; on a commit, where its consumer resumes reading the journal. It
 	// is internal recovery metadata, omitted from transport responses.

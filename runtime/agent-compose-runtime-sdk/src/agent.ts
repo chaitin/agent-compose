@@ -1,3 +1,4 @@
+import { commandAgentEventsEnabled, runStreamingAgent } from "./agent-stream.js";
 import crypto from "node:crypto";
 import fsp from "node:fs/promises";
 import os from "node:os";
@@ -60,6 +61,16 @@ export async function agent<T = unknown>(prompt: string, options: RuntimeAgentOp
   }
 
   try {
+    if (commandAgentEventsEnabled()) {
+      const parsed = await runStreamingAgent(prompt, provider, args, options);
+      const finalText = parsed.finalText ?? "";
+      return {
+        provider: parsed.provider ?? provider, threadId: parsed.threadId ?? "",
+        stopReason: parsed.stopReason ?? "", finalText,
+        json: schemaFile ? parseJsonOutput<T>(finalText, validator, "agent finalText") : null,
+        transcript: parsed.transcript ?? "", stderr: parsed.stderr ?? "",
+      };
+    }
     const childResult = await runProcess("agent-compose-runtime", args, {
       cwd: options.workspace ?? paths.workspace,
       timeoutMs: options.timeoutMs,

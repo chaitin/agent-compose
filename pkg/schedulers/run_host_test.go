@@ -104,43 +104,59 @@ func TestRuntimeHostAgentCommandLLMAndSessionRPC(t *testing.T) {
 	}
 }
 
-func TestRuntimeHostAgentSandboxOptionsPrepareTheRunsSandbox(t *testing.T) {
-	ctx := context.Background()
-	scheduler := domain.Scheduler{Summary: domain.SchedulerSummary{
-		ID: "scheduler-options", ProjectID: "project-1", AgentName: "reviewer", ProjectSchedulerID: "scheduler-1", SandboxPolicy: domain.SchedulerSandboxPolicySticky,
-	}}
-	run := &domain.SchedulerRunSummary{ID: "run-options", SchedulerID: scheduler.Summary.ID, TriggerID: "trigger-1"}
-	sandboxes := &hostSessionsFake{session: &domain.Sandbox{Summary: domain.SandboxSummary{ID: "prepared", VMStatus: domain.VMStatusRunning}}}
-	projectRunner := &hostProjectAgentRunnerFake{run: domain.ProjectRunRecord{RunID: "project-run", Status: domain.ProjectRunStatusSucceeded, SandboxID: "prepared", Output: "done"}}
-	events := &hostEventsFake{}
-	host := schedulers.NewRuntimeHost(schedulers.RunHostDependencies{
-		Store: &hostStoreFake{}, Events: events, Sessions: sandboxes, ProjectAgentRunner: projectRunner, Publisher: &hostPublisherFake{},
-	}, scheduler, triggerExecution(run), schedulers.TriggerEventMetadata{EventID: "topic-event"})
+// Every scheduler.agent call takes its sandbox from the scheduler's sandbox
+// policy, as commands do, so a sticky call shares the steps' sticky sandbox
+// instead of the Agent Run claiming the binding on its own terms.
+func TestRuntimeHostAgentRunsInTheSchedulerPolicySandbox(t *testing.T) {
+	volumes := []domain.VolumeMountSpec{{Source: "data", Target: "/data"}}
+	for _, test := range []struct {
+		name    string
+		request domain.SchedulerAgentRequest
+	}{
+		{name: "sticky without sandbox options", request: domain.SchedulerAgentRequest{SandboxPolicy: domain.SchedulerSandboxPolicySticky}},
+		{name: "scheduler default policy", request: domain.SchedulerAgentRequest{Agent: "codex"}},
+		{name: "new policy", request: domain.SchedulerAgentRequest{SandboxPolicy: domain.SchedulerSandboxPolicyNew}},
+		{name: "sandbox options", request: domain.SchedulerAgentRequest{
+			Agent: "claude-code", Timeout: 2 * time.Minute, GuestImage: "custom:latest", Volumes: volumes,
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := context.Background()
+			scheduler := domain.Scheduler{Summary: domain.SchedulerSummary{
+				ID: "scheduler-options", ProjectID: "project-1", AgentName: "reviewer", ProjectSchedulerID: "scheduler-1", SandboxPolicy: domain.SchedulerSandboxPolicySticky,
+			}}
+			run := &domain.SchedulerRunSummary{ID: "run-options", SchedulerID: scheduler.Summary.ID, TriggerID: "trigger-1"}
+			sandboxes := &hostSessionsFake{session: &domain.Sandbox{Summary: domain.SandboxSummary{ID: "prepared", VMStatus: domain.VMStatusRunning}}}
+			projectRunner := &hostProjectAgentRunnerFake{run: domain.ProjectRunRecord{RunID: "project-run", Status: domain.ProjectRunStatusSucceeded, SandboxID: "prepared", Output: "done"}}
+			events := &hostEventsFake{}
+			host := schedulers.NewRuntimeHost(schedulers.RunHostDependencies{
+				Store: &hostStoreFake{}, Events: events, Sessions: sandboxes, ProjectAgentRunner: projectRunner, Publisher: &hostPublisherFake{},
+			}, scheduler, triggerExecution(run), schedulers.TriggerEventMetadata{EventID: "topic-event"})
 
-	result, err := host.Agent(ctx, "review", domain.SchedulerAgentRequest{
-		Agent: "claude-code", Timeout: 2 * time.Minute, GuestImage: "custom:latest",
-		Volumes: []domain.VolumeMountSpec{{Source: "data", Target: "/data"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	request := projectRunner.request
-	if request.SandboxID != "prepared" || len(request.Volumes) != 0 || request.Provider != "claude" || request.Timeout != 2*time.Minute {
-		t.Fatalf("project agent request = %#v", request)
-	}
-	if sandboxes.ensureCalls != 1 || len(sandboxes.shutdowns) != 1 || sandboxes.shutdowns[0] != "prepared" || result.Text != "done" {
-		t.Fatalf("ensure=%d shutdowns=%#v result=%#v", sandboxes.ensureCalls, sandboxes.shutdowns, result)
-	}
-	if !events.contains("scheduler.agent.completed") {
-		t.Fatalf("events = %#v", events.types())
-	}
-
-	// Without sandbox options the run picks its own sandbox.
-	if _, err := host.Agent(ctx, "review", domain.SchedulerAgentRequest{Agent: "codex"}); err != nil {
-		t.Fatal(err)
-	}
-	if projectRunner.request.SandboxID != "" || projectRunner.request.Provider != "codex" || sandboxes.ensureCalls != 1 {
-		t.Fatalf("request = %#v ensure=%d", projectRunner.request, sandboxes.ensureCalls)
+			result, err := host.Agent(ctx, "review", test.request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The scheduler's Ensure applies the policy and any sandbox options,
+			// volumes included, for the scheduler's sticky binding.
+			if sandboxes.ensureCalls != 1 {
+				t.Fatalf("ensure calls = %d", sandboxes.ensureCalls)
+			}
+			ensured := sandboxes.requests[0]
+			if ensured.SandboxPolicy != test.request.SandboxPolicy || ensured.GuestImage != test.request.GuestImage || len(ensured.Volumes) != len(test.request.Volumes) || ensured.BindingTriggerID != run.TriggerID {
+				t.Fatalf("ensure request = %#v", ensured)
+			}
+			request := projectRunner.request
+			if request.SandboxID != "prepared" || request.Provider != domain.NormalizeAgentKind(test.request.Agent) || request.Timeout != test.request.Timeout {
+				t.Fatalf("project agent request = %#v", request)
+			}
+			if len(sandboxes.shutdowns) != 1 || sandboxes.shutdowns[0] != "prepared" || result.Text != "done" {
+				t.Fatalf("shutdowns=%#v result=%#v", sandboxes.shutdowns, result)
+			}
+			if !events.contains("scheduler.agent.completed") {
+				t.Fatalf("events = %#v", events.types())
+			}
+		})
 	}
 }
 
@@ -197,17 +213,15 @@ func TestRuntimeHostProjectAgentPath(t *testing.T) {
 		ResultJSON: `{"ok":true}`,
 	}}
 	publisher := &hostPublisherFake{}
+	sessions := &hostSessionsFake{session: &domain.Sandbox{Summary: domain.SandboxSummary{ID: "session-project"}}}
 	host := schedulers.NewRuntimeHost(schedulers.RunHostDependencies{
 		Store:              &hostStoreFake{},
 		Events:             events,
+		Sessions:           sessions,
 		ProjectAgentRunner: projectRunner,
 		Publisher:          publisher,
 	}, scheduler, triggerExecution(run), schedulers.TriggerEventMetadata{EventID: "topic-event"})
 
-	expectedConfigHash, err := schedulers.SchedulerSandboxConfigHash(scheduler)
-	if err != nil {
-		t.Fatalf("SchedulerSandboxConfigHash returned error: %v", err)
-	}
 	result, err := host.Agent(ctx, "review", domain.SchedulerAgentRequest{})
 	if err != nil {
 		t.Fatalf("Project Agent returned error: %v", err)
@@ -215,7 +229,7 @@ func TestRuntimeHostProjectAgentPath(t *testing.T) {
 	if len(publisher.events) != 1 || publisher.events[0].projectID != "project-1" {
 		t.Fatalf("agent completed publisher project = %#v, want project-1", publisher.events)
 	}
-	if result.Text != "project output" || projectRunner.request.ProjectID != "project-1" || projectRunner.request.ClientRequestID != run.ID+":agent:1" || projectRunner.request.TriggerID != run.TriggerID || projectRunner.request.SandboxConfigHash != expectedConfigHash {
+	if result.Text != "project output" || projectRunner.request.ProjectID != "project-1" || projectRunner.request.ClientRequestID != run.ID+":agent:1" || projectRunner.request.TriggerID != run.TriggerID || projectRunner.request.SandboxID != "session-project" {
 		t.Fatalf("project result/request = %#v/%#v", result, projectRunner.request)
 	}
 	if !events.contains("scheduler.agent.completed") || len(publisher.events) != 1 || publisher.events[0].payload["projectRunId"] != "project-run" {
@@ -226,6 +240,7 @@ func TestRuntimeHostProjectAgentPath(t *testing.T) {
 	}
 	invocationPublisher := &hostPublisherFake{}
 	invocationHost := schedulers.NewRuntimeHost(schedulers.RunHostDependencies{
+		Sessions:           sessions,
 		ProjectAgentRunner: projectRunner,
 		Publisher:          invocationPublisher,
 	}, scheduler, schedulers.RuntimeExecutionContext{ID: "invocation-correlation", Kind: schedulers.ExecutionKindInvocation}, schedulers.TriggerEventMetadata{})
@@ -254,6 +269,7 @@ func TestRuntimeHostProjectAgentUsesUniqueRequestIDs(t *testing.T) {
 		Status:    domain.ProjectRunStatusSucceeded,
 	}}
 	host := schedulers.NewRuntimeHost(schedulers.RunHostDependencies{
+		Sessions:           schedulerSandbox(),
 		ProjectAgentRunner: projectRunner,
 	}, scheduler, triggerExecution(run), schedulers.TriggerEventMetadata{})
 
@@ -278,7 +294,8 @@ func TestRuntimeHostErrorBranches(t *testing.T) {
 	projectEvents := &hostEventsFake{}
 	projectScheduler := domain.Scheduler{Summary: domain.SchedulerSummary{ID: "scheduler-project-errors", ProjectID: "project-1", AgentName: "reviewer"}}
 	projectHost := schedulers.NewRuntimeHost(schedulers.RunHostDependencies{
-		Events: projectEvents,
+		Events:   projectEvents,
+		Sessions: schedulerSandbox(),
 		ProjectAgentRunner: &hostProjectAgentRunnerFake{run: domain.ProjectRunRecord{
 			RunID:     "project-run",
 			ProjectID: "project-1",
@@ -292,11 +309,26 @@ func TestRuntimeHostErrorBranches(t *testing.T) {
 	if err != nil || projectResult.Text != "project failed" || !projectEvents.contains("scheduler.agent.failed") {
 		t.Fatalf("project failed result=%#v err=%v events=%#v", projectResult, err, projectEvents.types())
 	}
+	projectSandbox := schedulerSandbox()
 	projectHost = schedulers.NewRuntimeHost(schedulers.RunHostDependencies{
+		Sessions:           projectSandbox,
 		ProjectAgentRunner: &hostProjectAgentRunnerFake{err: errors.New("project unavailable")},
 	}, projectScheduler, triggerExecution(run), schedulers.TriggerEventMetadata{})
 	if _, err := projectHost.Agent(ctx, "prompt", domain.SchedulerAgentRequest{}); err == nil {
 		t.Fatalf("project runner error returned nil")
+	}
+	if len(projectSandbox.shutdowns) != 1 {
+		t.Fatalf("sandbox left running after runner error: %#v", projectSandbox.shutdowns)
+	}
+	// Without a sandbox there is no run to start.
+	unstartedEvents, unstarted := &hostEventsFake{}, &hostProjectAgentRunnerFake{}
+	projectHost = schedulers.NewRuntimeHost(schedulers.RunHostDependencies{
+		Events:             unstartedEvents,
+		Sessions:           &hostSessionsFake{ensureErr: errors.New("sandbox unavailable")},
+		ProjectAgentRunner: unstarted,
+	}, projectScheduler, triggerExecution(run), schedulers.TriggerEventMetadata{})
+	if _, err := projectHost.Agent(ctx, "prompt", domain.SchedulerAgentRequest{}); err == nil || len(unstarted.requests) != 0 || !unstartedEvents.contains("scheduler.agent.failed") {
+		t.Fatalf("ensure failure err=%v runs=%d events=%#v", err, len(unstarted.requests), unstartedEvents.types())
 	}
 
 	commandEvents := &hostEventsFake{}

@@ -55,6 +55,15 @@ func (a FSArtifacts) Prepare(ctx context.Context, scope Scope) (PreparedArtifact
 			return nil, err
 		}
 		set = append(set, p)
+		if strings.TrimSpace(a.RunLogArchiveRoot) != "" {
+			// Archived step logs belong to the scheduler run too.
+			archive, err := prepareDirectoryUnder(a.RunLogArchiveRoot, false, []string{"schedulers", run.SchedulerID, "runs"}, run.ID, "scheduler step log archive")
+			if err != nil {
+				_ = set.Close() // Preserve the preparation error.
+				return nil, err
+			}
+			set = append(set, archive)
+		}
 	}
 	return set, nil
 }

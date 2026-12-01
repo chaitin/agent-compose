@@ -15,7 +15,6 @@ import (
 	"github.com/chaitin/agent-compose/pkg/runs"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
 	"github.com/chaitin/agent-compose/pkg/storage/configstore"
-	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 )
 
 func NewSchedulerController(di do.Injector) (*schedulers.Controller, error) {
@@ -53,7 +52,7 @@ func NewSchedulerController(di do.Injector) (*schedulers.Controller, error) {
 		Publisher:          bus,
 		Notifier:           notifier,
 		Observer:           do.MustInvoke[*eventStreamBridge](di),
-		Artifacts:          schedulers.FSArtifacts{DataRoot: config.DataRoot},
+		Artifacts:          schedulers.FSArtifacts{DataRoot: config.DataRoot, ArchiveRoot: config.RunLogArchiveRoot},
 		ReserveSlots: func(event domain.SchedulerTopicEvent, count int) ([]*webhooks.Reservation, bool) {
 			return reserveSchedulerEventQueueSlots(config, &queue, event, count)
 		},
@@ -107,44 +106,4 @@ func reserveSchedulerEventQueueSlots(config *appconfig.Config, queue **webhooks.
 		reservations = append(reservations, reservation)
 	}
 	return reservations, true
-}
-
-type schedulerProjectAgentRunner struct {
-	controller *runs.Controller
-}
-
-func (r schedulerProjectAgentRunner) RunProjectAgent(ctx context.Context, request schedulers.HostProjectAgentRequest) (domain.ProjectRunRecord, error, error) {
-	cleanupPolicy := agentcomposev2.RunSandboxCleanupPolicy_RUN_SANDBOX_CLEANUP_POLICY_UNSPECIFIED
-	stickySchedulerID := ""
-	stickyTriggerID := ""
-	// A sandbox the scheduler prepared is its own to keep or stop; the run
-	// only uses it.
-	if request.SandboxID == "" && schedulers.NormalizeSandboxPolicy(request.SandboxPolicy) == domain.SchedulerSandboxPolicySticky {
-		cleanupPolicy = agentcomposev2.RunSandboxCleanupPolicy_RUN_SANDBOX_CLEANUP_POLICY_KEEP_RUNNING
-		stickySchedulerID = request.SchedulerID
-		stickyTriggerID = request.TriggerID
-	}
-	run, execErr, err := r.controller.RunProjectAgent(ctx, runs.RunAgentRequest{
-		ProjectID:                request.ProjectID,
-		AgentName:                request.AgentName,
-		Prompt:                   request.Prompt,
-		Source:                   domain.ProjectRunSourceScheduler,
-		SchedulerID:              request.ProjectSchedulerID,
-		SchedulerRunID:           request.SchedulerRunID,
-		TriggerID:                request.TriggerID,
-		OutputSchemaJSON:         request.OutputSchemaJSON,
-		ClientRequestID:          request.ClientRequestID,
-		Volumes:                  request.Volumes,
-		CleanupPolicy:            cleanupPolicy,
-		StickyBindingSchedulerID: stickySchedulerID,
-		StickyBindingTriggerID:   stickyTriggerID,
-		StickyBindingConfigHash:  request.SandboxConfigHash,
-		SandboxID:                request.SandboxID,
-		Provider:                 request.Provider,
-		Timeout:                  request.Timeout,
-	}, nil)
-	if err != nil {
-		return domain.ProjectRunRecord{}, nil, err
-	}
-	return run, execErr, nil
 }

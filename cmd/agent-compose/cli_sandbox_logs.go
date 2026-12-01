@@ -18,6 +18,7 @@ type composeSandboxLogsOutput struct {
 	SandboxID string                                `json:"sandbox_id"`
 	Output    string                                `json:"output"`
 	Events    []*agentcomposev2.SandboxHistoryEvent `json:"events,omitempty"`
+	Cells     []composeLogCellOutput                `json:"cells,omitempty"`
 }
 
 func resolveProjectSandboxIDRef(ctx context.Context, client agentcomposev2connect.SandboxServiceClient, projectID, ref string) (string, error) {

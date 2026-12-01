@@ -201,6 +201,38 @@ func TestFollowRunLogsServesASchedulerCellLog(t *testing.T) {
 	}
 }
 
+// An archived step log is reported as archived, not as a log never written,
+// and the archive's host path stays out of the error.
+func TestFollowRunLogsReportsAnArchivedSchedulerCellLog(t *testing.T) {
+	dataRoot := t.TempDir()
+	stepPath, err := runlog.SchedulerCellPath(dataRoot, "sched-1", "run-1", "cell-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := runlog.Open(stepPath, runlog.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = w.AppendOutput("stdout", "done\n")
+	_ = w.Close()
+	archive := filepath.Join(t.TempDir(), "secret-host-path", runlog.ArchivedCellsFileName)
+	if _, err := runlog.ArchiveLogDir(filepath.Dir(stepPath), archive, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	handler := NewRunHandler(nil, &apiProjectRunStore{}).WithSchedulerCellLogs(dataRoot, fakeSchedulerRuns{"run-1": {ID: "run-1", SchedulerID: "sched-1"}})
+	client, closeServer := newRunHandlerTestClient(t, handler)
+	defer closeServer()
+	stream, err := client.FollowRunLogs(context.Background(), connect.NewRequest(&agentcomposev2.FollowRunLogsRequest{SchedulerRunId: "run-1", CellId: "cell-1"}))
+	if err == nil {
+		for stream.Receive() {
+		}
+		err = stream.Err()
+	}
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition || strings.Contains(err.Error(), "secret-host-path") {
+		t.Fatalf("archived cell log error = %v", err)
+	}
+}
+
 func TestIntegrationRunLogFileChangesAndRepeatedToolIDsReachBothViews(t *testing.T) {
 	path := filepath.Join(t.TempDir(), runlog.FileName)
 	w, err := runlog.Open(path, runlog.Options{})

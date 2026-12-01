@@ -61,10 +61,12 @@ type Options struct {
 // truncated marker counting the rendered bytes it dropped, written before the
 // next kept entry or when the writer closes.
 type Writer struct {
-	mu     sync.Mutex
-	opts   Options
-	file   *os.File
-	merger *Merger
+	mu               sync.Mutex
+	opts             Options
+	file             *os.File
+	merger           *Merger
+	invocations      map[string]*invocationLog
+	activeInvocation string
 
 	seq        uint64
 	textOffset uint64
@@ -170,7 +172,9 @@ func (w *Writer) recover(path string) error {
 		if entry.Type == EntryTruncated && !entry.SourceGap {
 			w.truncated = true
 		}
-		w.merger.Recover(entry)
+		if !w.recoverInvocation(entry) {
+			w.merger.Recover(entry)
+		}
 	}
 	if w.resume != nil {
 		w.resume.Records, w.pendingRecords = w.pendingRecords, nil
@@ -245,6 +249,9 @@ func (w *Writer) appendUser(text string, initial bool) (Entry, error) {
 func (w *Writer) AppendOutput(stream, data string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if err := w.selectInvocationLocked(""); err != nil {
+		return err
+	}
 	return w.appendAllLocked(w.merger.Output(stream, data))
 }
 
@@ -280,6 +287,9 @@ func (w *Writer) EndTurn(stopReason, finalText string, control json.RawMessage) 
 func (w *Writer) Flush() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if err := w.selectInvocationLocked(""); err != nil {
+		return err
+	}
 	return w.appendAllLocked(w.merger.FlushText())
 }
 
@@ -293,7 +303,10 @@ func (w *Writer) Close() error {
 	if w.file == nil {
 		return nil
 	}
-	flushErr := w.appendAllLocked(w.merger.FlushText())
+	flushErr := w.selectInvocationLocked("")
+	if flushErr == nil {
+		flushErr = w.appendAllLocked(w.merger.FlushText())
+	}
 	if flushErr == nil {
 		flushErr = w.writeDroppedLocked(w.turn)
 	}

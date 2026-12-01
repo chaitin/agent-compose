@@ -1553,11 +1553,15 @@ message RunLogChunk {
 message RunLogEntry {
   uint64 seq = 1;
   google.protobuf.Timestamp created_at = 2;
-  // Turn the entry belongs to, starting at 1. A turn is one user input and
+  // Turn within invocation_id when present, otherwise within the run.
+  // Starts at 1. A turn is one user input and
   // the agent's work until it stopped; a command run has a single turn.
   uint32 turn = 3;
   // Byte offset of this entry's text in the run's text view.
   uint64 text_offset = 4;
+  // SDK agent invocation inside a shell/exec cell; empty for Agent Runs.
+  string invocation_id = 14;
+
   oneof entry {
     RunLogUserInput user_input = 5;
     RunLogText text = 6;
@@ -1582,8 +1586,8 @@ message RunLogText {
   string text = 1;
 }
 
-// A tool call, recorded once its arguments are known. IDs are scoped to a
-// turn; its outcome is the RunLogToolResult with the same turn and id.
+// A tool call, recorded once its arguments are known. IDs are scoped to an
+// invocation and turn; its outcome is the RunLogToolResult with the same turn and id.
 message RunLogToolCall {
   string id = 1;
   // The tool call this one was made from, for sub-agent calls.

@@ -1357,11 +1357,37 @@ A scheduler uses either declarative `triggers` or JavaScript `script`; the two f
 `concurrency_policy` applies to the whole agent scheduler, including all declarative or script-registered triggers and manual scheduler invocations. With `skip`, a run that overlaps another run from the same scheduler is recorded as `skipped` and is not queued. With `parallel`, overlapping runs may execute concurrently. It is not a per-trigger policy.
 
 Every `scheduler.agent()` invocation creates an Agent Run, including calls
-with overrides. Its `agent_id` identifies the project agent definition;
+with overrides. The run uses the sandbox the sandbox policy selects, exactly
+as script commands do: under `sticky`, agent calls and commands share the bound
+sandbox, while `new` and sandbox options (title, driver, image, workspace,
+sandbox env, volumes) give the call a sandbox of its own. The scheduler stops
+the sandbox after the call; a sticky sandbox resumes on its next use. Its
+`agent_id` identifies the project agent definition;
 `agent_provider` records an overridden provider. Changing provider with the
 `agent` option discards that definition's `model` and `env` (including values
 such as `CODEX_MODEL`). This option is discouraged: define a separate agent in
 YAML for the other provider, with its own model and environment.
+
+A `scheduler.agent()` result includes `projectRunId`, the child Agent Run ID;
+`scheduler.agent.started`, completed and failed events carry it in their payload.
+The event's own `run_id` remains the parent scheduler run ID. Read the child's
+full log with `FollowRunLogs(run_id=projectRunId)` or `ac logs --run ID`.
+Each call keeps one log under `<DATA_ROOT>/runs/<run_id>/run.log.jsonl`.
+
+`scheduler.shell()` / `scheduler.exec()` keep command logs under
+`<DATA_ROOT>/schedulers/<scheduler_id>/runs/<scheduler_run_id>/cells/<cell_id>.log.jsonl`.
+When a command calls the guest SDK's `runtime.agent()`, managed executions
+forward marked Agent events into that cell log using the same structured entry
+format as Agent Runs. `invocation_id` separates multiple or concurrent SDK
+calls; these calls do not create additional Agent Runs. Unmarked text and JSON
+remain ordinary command output. Protocol records are removed before capturing
+`stdout`, `stderr`, `output` and artifacts; the command's exit code still decides
+its outcome even if the script catches an inner Agent failure. Several processes
+calling the SDK at once on the same stderr (for example `node a.js & node b.js &
+wait`) can interleave large records. The command still succeeds or fails by its
+exit code, but an affected call's history is cut short and marked with an
+`agent_events_lost` error, and fragments may appear in stderr. Concurrent calls
+inside one process are not affected.
 
 Script schedulers can run host calls in parallel with `scheduler.llm.async` and `scheduler.agent.async`. Two scheduler env values cap how many run at once:
 

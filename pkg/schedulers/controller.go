@@ -69,6 +69,9 @@ type ControllerArtifacts interface {
 
 type FSArtifacts struct {
 	DataRoot string
+	// ArchiveRoot is RUN_LOG_ARCHIVE_ROOT, where a run's archived step logs
+	// are kept; removing the run removes them as well.
+	ArchiveRoot string
 }
 
 func (a FSArtifacts) RunDir(schedulerID, runID string) string {

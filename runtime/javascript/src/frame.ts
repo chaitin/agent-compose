@@ -1,7 +1,7 @@
 export const FRAME_VERSION = 1;
 
 export type InputFrameType = "start" | "human_message" | "cancel" | "eof" | "command";
-export type OutputFrameType = "started" | "agent_event" | "agent_turn_completed" | "stdout" | "stderr" | "output" | "result" | "error" | "command";
+export type OutputFrameType = "started" | "agent_event" | "agent_turn_completed" | "stdout" | "stderr" | "output" | "result" | "error" | "command" | "command_agent";
 
 export interface StreamFrame {
   v: number;

@@ -26,7 +26,9 @@ func (f *runLogE2E) assertMessages(t *testing.T, runID string, answers []string,
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.Msg.GetTotal() != uint32(2*len(answers)) {
+	// The page holds the whole conversation: no total is reported, so a
+	// further page would mean messages beyond the limit.
+	if len(response.Msg.GetMessages()) != 2*len(answers) || response.Msg.GetNextPageToken() != "" {
 		t.Fatalf("conversation has missing or duplicate messages: %s", response.Msg)
 	}
 	seen, assistant := map[string]bool{}, map[string]bool{}
@@ -153,7 +155,7 @@ func (f *runLogE2E) finishInteractive(t *testing.T, runID string, answers *[]str
 		if err != nil {
 			t.Fatal(err)
 		}
-		return response.Msg.GetTotal() == 2
+		return len(response.Msg.GetMessages()) == 2
 	})
 	// Connect bidi streams require HTTP/2; the daemon exposes cleartext HTTP/2.
 	transport := &http2.Transport{AllowHTTP: true, DialTLSContext: func(ctx context.Context, network, address string, _ *tls.Config) (net.Conn, error) {

@@ -91,6 +91,8 @@ export async function runProcess(
     maxOutputBytes?: number;
     forwardStdout?: boolean;
     forwardStderr?: boolean;
+    onStdout?: (chunk: Buffer) => void;
+    captureStdout?: boolean;
   },
 ): Promise<ProcessResult> {
   const limit = normalizeMaxOutputBytes(options.maxOutputBytes);
@@ -111,11 +113,14 @@ export async function runProcess(
 
   let timeout: NodeJS.Timeout | undefined;
   let timedOut = false;
+  let callbackError: unknown;
+  let escalation: NodeJS.Timeout | undefined;
   if (options.timeoutMs && options.timeoutMs > 0) {
     timeout = setTimeout(() => {
       timedOut = true;
       child.kill("SIGTERM");
-      setTimeout(() => child.kill("SIGKILL"), 1000).unref();
+      escalation = setTimeout(() => child.kill("SIGKILL"), 1000);
+      escalation.unref();
     }, options.timeoutMs);
   }
 
@@ -123,8 +128,19 @@ export async function runProcess(
     if (options.forwardStdout) {
       process.stdout.write(chunk);
     }
-    appendCapture(stdoutCapture, chunk);
-    appendCapture(outputCapture, chunk);
+    try {
+      if (!callbackError) options.onStdout?.(chunk);
+    } catch (error) {
+      callbackError = error;
+      if (escalation) clearTimeout(escalation);
+      child.kill("SIGTERM");
+      escalation = setTimeout(() => child.kill("SIGKILL"), 1000);
+      escalation.unref();
+    }
+    if (options.captureStdout !== false) {
+      appendCapture(stdoutCapture, chunk);
+      appendCapture(outputCapture, chunk);
+    }
   });
   child.stderr.on("data", (chunk: Buffer) => {
     if (options.forwardStderr) {
@@ -136,6 +152,7 @@ export async function runProcess(
 
   try {
     const exitCode = await waitForProcess(child);
+    if (callbackError) throw callbackError;
     if (timedOut) {
       throw new Error(`command timed out after ${options.timeoutMs}ms`);
     }
@@ -149,6 +166,7 @@ export async function runProcess(
     if (timeout) {
       clearTimeout(timeout);
     }
+    if (escalation) clearTimeout(escalation);
   }
 }
 

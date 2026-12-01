@@ -46,6 +46,11 @@ func listSandboxCells(ctx context.Context, client agentcomposev2connect.ProjectS
 			if cellID == "" || !strings.HasPrefix(event.GetType(), "scheduler.command.") {
 				continue
 			}
+			// A daemon older than the sandbox_id filter ignores it and returns
+			// the whole project's events, so check the sandbox here as well.
+			if linked := event.GetLinkedSandboxId(); linked != "" && linked != sandboxID {
+				continue
+			}
 			// Events page newest first: keep each cell's earliest, which says
 			// when it started.
 			if known, ok := first[cellID]; !ok || event.GetCreatedAt().AsTime().Before(known.GetCreatedAt().AsTime()) {
@@ -101,12 +106,32 @@ func writeCellLog(ctx context.Context, out io.Writer, client agentcomposev2conne
 		}
 	}
 	if err := stream.Err(); err != nil {
-		if connect.CodeOf(err) == connect.CodeNotFound {
+		if connect.CodeOf(err) == connect.CodeFailedPrecondition {
+			// Archived by RUN_LOG_RETENTION_TTL: say so instead of printing nothing.
+			if err := writer.Write(summary, "[log archived]\n", timestamp); err != nil {
+				return err
+			}
+			return writer.Finish()
+		}
+		if cellLogUnavailable(err) {
 			return writer.Finish()
 		}
 		return fmt.Errorf("read scheduler cell %s log: %w", cell.GetLinkedCellId(), err)
 	}
 	return writer.Finish()
+}
+
+// cellLogUnavailable reports a cell log this daemon cannot serve: removed or
+// never kept (NotFound), archived (FailedPrecondition), or cell logs not
+// available at all (Unimplemented). The cell is shown without content rather
+// than failing the command.
+func cellLogUnavailable(err error) bool {
+	switch connect.CodeOf(err) {
+	case connect.CodeNotFound, connect.CodeFailedPrecondition, connect.CodeUnimplemented:
+		return true
+	default:
+		return false
+	}
 }
 
 // writeSandboxLogUnits prints each unit's log in start order.

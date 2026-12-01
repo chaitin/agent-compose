@@ -132,6 +132,7 @@ func (e *SchedulerCommandExecutor) ExecuteSchedulerCommand(ctx context.Context, 
 	var cellMu sync.Mutex
 	var streamed execution.ExecStreamAccumulator
 	persistFailedCell := func(execResult domain.ExecResult, finalErr error) (domain.SchedulerCommandResult, error) {
+		execResult = execution.SanitizeCommandAgentResult(execResult)
 		recovered := execution.MergeExecResults(execResult, streamed.Result(execution.FirstNonZeroInt(execResult.ExitCode, 1), false))
 		recovered = execution.RecoverExecResultFromCellArtifacts(hostCellDir, recovered)
 		recovered.ExitCode = execution.FirstNonZeroInt(recovered.ExitCode, execResult.ExitCode, 1)
@@ -165,7 +166,13 @@ func (e *SchedulerCommandExecutor) ExecuteSchedulerCommand(ctx context.Context, 
 	// request.Env is an explicit command option and the guest runtime applies it
 	// last to the workload child process. Preserve it unchanged; the freshly
 	// rebuilt managed facade values live only in execSession.RuntimeEnvItems.
+	cellLog := e.openCellLog(request, cellID)
+	if cellLog != nil {
+		defer func() { _ = cellLog.Close() }()
+	}
 	runtimeRequest := execution.RuntimeCommandRequestPayload(e.Config, request, guestCellDir)
+	// Preserve legacy SDK output if durable cell history is unavailable.
+	runtimeRequest.AgentEvents = cellLog != nil
 	hostRequestPath := filepath.Join(hostCellDir, "command-request.json")
 	if err := execution.WriteJSONArtifact(hostRequestPath, runtimeRequest); err != nil {
 		return domain.SchedulerCommandResult{}, fmt.Errorf("write scheduler command request artifact: %w", err)
@@ -179,11 +186,7 @@ func (e *SchedulerCommandExecutor) ExecuteSchedulerCommand(ctx context.Context, 
 		}
 	}
 
-	cellLog := e.openCellLog(request, cellID)
-	if cellLog != nil {
-		defer func() { _ = cellLog.Close() }()
-	}
-	streamWriter := func(chunk domain.ExecChunk) {
+	visibleWriter := func(chunk domain.ExecChunk) {
 		filtered, visible := execution.FilterCommandStreamChunk(chunk)
 		if !visible {
 			return
@@ -209,8 +212,21 @@ func (e *SchedulerCommandExecutor) ExecuteSchedulerCommand(ctx context.Context, 
 		cellMu.Unlock()
 		e.Streams.PublishCellOutput(session.Summary.ID, cellID, filtered.Text, filtered.Stream)
 	}
+	// Without agent events the guest never emits control records, so stderr
+	// that merely contains the marker stays ordinary output.
+	streamWriter := visibleWriter
+	var commandLog *schedulerCommandLog
+	if runtimeRequest.AgentEvents {
+		commandLog = &schedulerCommandLog{writer: cellLog, visible: visibleWriter, problem: func(message string, err error) {
+			slog.Warn(message, "scheduler_id", request.SchedulerID, "scheduler_run_id", request.SchedulerRunID, "cell_id", cellID, "error", err)
+		}}
+		streamWriter = commandLog.push
+	}
 	commandHome := e.Config.GuestHomePath
 	execResult, err := runtime.ExecStream(execCtx, execSession, vmState, execution.BuildSchedulerCommandExecSpec(execCtx, e.Config, execSession, filepath.Join(guestCellDir, "command-request.json"), commandHome), streamWriter)
+	if commandLog != nil {
+		commandLog.finish()
+	}
 	if reader, ok := runtime.(GuestDirReader); ok {
 		readGuestDir := func(ctx context.Context, guestDir, hostDestDir string) error {
 			return reader.ReadGuestDir(ctx, execSession, vmState, guestDir, hostDestDir)

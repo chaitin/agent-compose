@@ -28,6 +28,7 @@ func AgentResultFromProjectRun(run domain.ProjectRunRecord, outputSchemaJSON str
 	text := firstNonEmpty(finalText, run.Error)
 	jsonValue, jsonErr := JSONResult(text, outputSchemaJSON, "project run output")
 	return domain.SchedulerAgentResult{
+		ProjectRunID:  run.RunID,
 		Text:          text,
 		Output:        run.Output,
 		FinalText:     finalText,
