@@ -352,6 +352,9 @@ func (c *Controller) completeCommittedAgentRun(ctx context.Context, runCtx conte
 		execErr = errors.Join(execErr, context.Canceled)
 	}
 	transition, execErr := p.CompleteExecution(exit.Result, execErr)
+	if run.DetachKind == domain.DetachKindAgent {
+		transition.ResultJSON = recoveredAgentResultJSON(run, transition, execErr == nil)
+	}
 	if execErr != nil || transition.ExitCode != 0 {
 		finished, err := c.completeProjectRunError(ctx, runCtx, transition, execErr)
 		return finished, true, err
@@ -359,6 +362,27 @@ func (c *Controller) completeCommittedAgentRun(ctx context.Context, runCtx conte
 	transition.Status = domain.ProjectRunStatusSucceeded
 	finished, err := c.completeProjectRun(ctx, transition)
 	return finished, true, err
+}
+
+// recoveredAgentResultJSON gives a detached Agent Run completed from its
+// committed log the result metadata the live path builds from its agent cell
+// (TransitionFromAgentCell), so agent and thread survive the restart. The
+// terminal record holds the runtime's result or error frame.
+func recoveredAgentResultJSON(run domain.ProjectRunRecord, transition TransitionRequest, ok bool) string {
+	var frame execution.AgentFrame
+	if json.Unmarshal([]byte(transition.ResultJSON), &frame) != nil || frame.Type == "" {
+		return transition.ResultJSON
+	}
+	cell := domain.NotebookCell{
+		ID: run.RunID, Agent: frame.Provider, AgentThreadID: frame.ThreadID, StopReason: frame.StopReason,
+		ExitCode: transition.ExitCode, Success: ok && transition.ExitCode == 0 && transition.Error == "",
+	}
+	// As for the live cell, only a provider message counts as the answer.
+	assistantMessage := ""
+	if frame.FinalTextSource != domain.AgentFinalTextSourceTranscriptFallback {
+		assistantMessage = frame.FinalText
+	}
+	return agentCellResultJSON(transition.SandboxID, cell, assistantMessage)
 }
 
 func (p *agentRunProjector) FlushRuntimeOutput() error {

@@ -426,3 +426,45 @@ func validRuneEnd(s string) bool {
 	}
 	return len(s)-i >= need
 }
+
+// StreamedFinalTextOverlap returns the length of the longest prefix of
+// finalText that the prose logged so far ends with. A provider may deliver
+// its answer only on the terminal result, whole or after streaming part of
+// it; the rest, finalText[overlap:], is what the text view still lacks.
+//
+// Requiring finalText to be prefixed by the whole prose log would only hold
+// for the first turn of a run that never used a tool: tool activity splits a
+// turn's prose in the transcript, and every turn after the first is preceded
+// by another turn's prose. Matching the overlap instead keeps the reconciliation
+// anchored on what this turn actually streamed, so an unstreamed tail still
+// lands in the log.
+//
+// The overlap is computed with the KMP prefix function over
+// finalText + sentinel + the tail of logged, keeping the cost linear in
+// len(finalText). The sentinel is only assumed to be rare, not absent, so the
+// result is verified before it is trusted.
+func StreamedFinalTextOverlap(logged, finalText string) int {
+	if finalText == "" || logged == "" {
+		return 0
+	}
+	if len(logged) > len(finalText) {
+		logged = logged[len(logged)-len(finalText):]
+	}
+	combined := finalText + "\x00" + logged
+	failure := make([]int, len(combined))
+	for i := 1; i < len(combined); i++ {
+		length := failure[i-1]
+		for length > 0 && combined[i] != combined[length] {
+			length = failure[length-1]
+		}
+		if combined[i] == combined[length] {
+			length++
+		}
+		failure[i] = length
+	}
+	overlap := failure[len(combined)-1]
+	if overlap > len(finalText) || !strings.HasSuffix(logged, finalText[:overlap]) {
+		return 0
+	}
+	return overlap
+}

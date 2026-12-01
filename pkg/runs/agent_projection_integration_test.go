@@ -128,6 +128,32 @@ func TestIntegrationAgentFinalOnlyResultIsVisibleInLog(t *testing.T) {
 	}
 }
 
+// A guest without frame output prints its transcript, answer included, as
+// ordinary output before the prefixed result line. The answer is logged once,
+// and a result whose answer that output never showed still reaches the log.
+func TestIntegrationAgentLegacyGuestAnswerIsLoggedOnce(t *testing.T) {
+	result := "__AGENT_RESULT__{\"provider\":\"codex\",\"finalText\":\"The answer is 42.\",\"finalTextSource\":\"provider_message\",\"stopReason\":\"completed\"}\n"
+	for _, test := range []struct {
+		name, stderr, want string
+	}{
+		{name: "transcript on stderr", stderr: "The answer is 42.\n", want: "The answer is 42.\n"},
+		{name: "diagnostics only", stderr: "warning\n", want: "warning\nThe answer is 42."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			run := projectionTestRun(t)
+			p := newAgentRunProjector(context.Background(), run, nil, run.LogsPath, nil)
+			for _, chunk := range []domain.ExecChunk{{Stream: domain.StdioStderr, Text: test.stderr}, {Text: result}} {
+				if _, err := p.ProjectRuntimeOutput(chunk); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if text := runlog.RenderText(readProjectionLog(t, run)); text != test.want {
+				t.Fatalf("text=%q, want %q", text, test.want)
+			}
+		})
+	}
+}
+
 func TestIntegrationAgentProjectionFailureAndCancellation(t *testing.T) {
 	for _, mode := range []string{"error", "cancelled", "process_failure"} {
 		t.Run(mode, func(t *testing.T) {

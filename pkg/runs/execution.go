@@ -30,19 +30,7 @@ func TransitionFromAgentCell(run domain.ProjectRunRecord, sandbox *domain.Sandbo
 		req.ArtifactsDir = artifactsDir
 		req.LogsPath = filepath.Join(artifactsDir, "output.txt")
 	}
-	resultJSON, err := json.Marshal(map[string]any{
-		"sandboxId":     req.SandboxID,
-		"cellId":        cell.ID,
-		"agent":         cell.Agent,
-		"agentThreadId": cell.AgentThreadID,
-		"stopReason":    cell.StopReason,
-		"success":       cell.Success,
-		"exitCode":      cell.ExitCode,
-		"finalText":     assistantMessage,
-	})
-	if err == nil {
-		req.ResultJSON = string(resultJSON)
-	}
+	req.ResultJSON = agentCellResultJSON(req.SandboxID, cell, assistantMessage)
 	if execErr != nil {
 		req.ExitCode = execution.FirstNonZeroInt(req.ExitCode, 1)
 		req.Error = "agent execution failed"
@@ -60,6 +48,25 @@ func TransitionFromAgentCell(run domain.ProjectRunRecord, sandbox *domain.Sandbo
 		}
 	}
 	return req
+}
+
+// agentCellResultJSON is a finished Agent Run's result metadata, which
+// AgentResultFromProjectRun reads back. It is empty only if encoding fails.
+func agentCellResultJSON(sandboxID string, cell domain.NotebookCell, assistantMessage string) string {
+	resultJSON, err := json.Marshal(map[string]any{
+		"sandboxId":     sandboxID,
+		"cellId":        cell.ID,
+		"agent":         cell.Agent,
+		"agentThreadId": cell.AgentThreadID,
+		"stopReason":    cell.StopReason,
+		"success":       cell.Success,
+		"exitCode":      cell.ExitCode,
+		"finalText":     assistantMessage,
+	})
+	if err != nil {
+		return ""
+	}
+	return string(resultJSON)
 }
 
 func CleanupPolicyStopsSandbox(policy agentcomposev2.RunSandboxCleanupPolicy) bool {

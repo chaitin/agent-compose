@@ -32,6 +32,9 @@ type AgentFrame struct {
 	Code            string                      `json:"code,omitempty"`
 	Message         string                      `json:"message,omitempty"`
 	Raw             json.RawMessage             `json:"-"`
+	// Legacy marks a result decoded from the prefixed line of a guest without
+	// frame output. Such a guest printed its transcript as ordinary output.
+	Legacy bool `json:"-"`
 }
 
 // DecodeAgentFrame recognizes NDJSON envelopes and the legacy result prefix
@@ -79,6 +82,7 @@ func DecodeAgentFrame(line []byte) (frame AgentFrame, matched bool, err error) {
 		return frame, true, fmt.Errorf("agent_event frame requires an event object")
 	}
 	frame.Raw = json.RawMessage(raw)
+	frame.Legacy = matched
 	return frame, true, nil
 }
 

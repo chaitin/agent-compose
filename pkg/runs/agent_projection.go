@@ -176,7 +176,7 @@ func (p *agentRunProjector) projectFrame(frame execution.AgentFrame) (agentProje
 		if err := p.appendAgentEvent(event, "", false); err != nil {
 			return out, err
 		}
-		if _, err := p.endTurn(firstNonEmpty(frame.StopReason, "error"), "", "", nil); err != nil {
+		if _, err := p.endTurn(firstNonEmpty(frame.StopReason, "error"), "", "", false, nil); err != nil {
 			return out, err
 		}
 		transition := transitionFromAgentFrame(p.run, p.sandbox, agentFrameOutcome{
@@ -212,7 +212,7 @@ func (p *agentRunProjector) closeTurn(frame execution.AgentFrame) error {
 	if err != nil {
 		return fmt.Errorf("encode agent turn end: %w", err)
 	}
-	seq, err := p.endTurn(frame.StopReason, frame.FinalText, frame.FinalTextSource, control)
+	seq, err := p.endTurn(frame.StopReason, frame.FinalText, frame.FinalTextSource, frame.Legacy, control)
 	if err != nil {
 		return err
 	}
@@ -229,7 +229,7 @@ func (p *agentRunProjector) closeTurn(frame execution.AgentFrame) error {
 	return nil
 }
 
-func (p *agentRunProjector) endTurn(stopReason, finalText string, source domain.AgentFinalTextSource, control json.RawMessage) (uint64, error) {
+func (p *agentRunProjector) endTurn(stopReason, finalText string, source domain.AgentFinalTextSource, legacy bool, control json.RawMessage) (uint64, error) {
 	p.mu.Lock()
 	closed, seq := p.turnEnded, p.turnEndSeq
 	p.mu.Unlock()
@@ -242,10 +242,14 @@ func (p *agentRunProjector) endTurn(stopReason, finalText string, source domain.
 			// Record the part the turn never streamed as prose, so the text
 			// view has it; a streamed answer leaves nothing to append. A
 			// transcript fallback is the transcript itself, already in the log.
+			// A guest without frame output printed its transcript as ordinary
+			// output, so the answer is in the log once that output shows it.
 			tail := ""
 			if finalText != "" && source != domain.AgentFinalTextSourceTranscriptFallback {
 				p.mu.Lock()
-				tail = finalText[streamedFinalTextOverlap(p.loggedProse, finalText):]
+				if !legacy || !strings.Contains(p.turnText, finalText) {
+					tail = finalText[runlog.StreamedFinalTextOverlap(p.loggedProse, finalText):]
+				}
 				p.mu.Unlock()
 			}
 			if tail != "" {

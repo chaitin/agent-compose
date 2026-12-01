@@ -8,9 +8,11 @@ import (
 // invocationLog isolates tool IDs, text reconciliation and turns of SDK agent
 // invocations that share one command log, including overlapping invocations.
 type invocationLog struct {
-	merger    *Merger
-	ended     bool
-	hadEvents bool
+	merger *Merger
+	ended  bool
+	// prose is the answer text the invocation streamed, which its final
+	// text is reconciled against.
+	prose string
 }
 
 func (w *Writer) invocation(id string) *invocationLog {
@@ -56,7 +58,10 @@ func (w *Writer) AppendInvocationEvent(id string, raw []byte) error {
 	if err != nil {
 		return err
 	}
-	state.hadEvents = true
+	var event agentEvent
+	if json.Unmarshal(raw, &event) == nil && event.Kind == "text_delta" {
+		state.prose += event.Text
+	}
 	return w.appendInvocationLocked(id, pending)
 }
 
@@ -71,11 +76,12 @@ func (w *Writer) EndInvocation(id, stopReason, finalText string) error {
 	if err := w.selectInvocationLocked(id); err != nil {
 		return err
 	}
-	// Older guests return only the final result and cannot stream deltas.
-	// Preserve that answer in the cell's text view, without duplicating a
-	// transcript for guests that did send structured events.
-	if !state.hadEvents && finalText != "" {
-		raw, err := json.Marshal(agentEvent{Kind: "text_delta", Text: finalText})
+	// Older guests return only the final result and cannot stream deltas,
+	// and a provider may deliver its answer only on the terminal result even
+	// after other events. Record the part the call never streamed as prose,
+	// as for an Agent Run, so the cell's text view has the answer once.
+	if tail := finalText[StreamedFinalTextOverlap(state.prose, finalText):]; tail != "" {
+		raw, err := json.Marshal(agentEvent{Kind: "text_delta", Text: tail})
 		if err != nil {
 			return fmt.Errorf("encode invocation final text: %w", err)
 		}
@@ -167,8 +173,8 @@ func (w *Writer) recoverInvocation(entry Entry) bool {
 	}
 	state := w.invocation(entry.InvocationID)
 	state.merger.Recover(entry)
-	if entry.Type != EntryUser {
-		state.hadEvents = true
+	if entry.Type == EntryText {
+		state.prose += entry.Text
 	}
 	if entry.Type == EntryTurnEnd {
 		state.ended = true

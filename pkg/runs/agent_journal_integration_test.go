@@ -154,7 +154,7 @@ func TestIntegrationCommittedAgentExitCompletesWithoutGuestJournal(t *testing.T)
 					t.Fatal(err)
 				}
 				p := newAgentRunProjector(context.Background(), run, sandbox, run.LogsPath, nil)
-				if _, err := p.ProjectRuntimeOutput(domain.ExecChunk{Text: "{\"v\":1,\"type\":\"result\",\"finalText\":\"done\",\"finalTextSource\":\"provider_message\"}\n", Journal: &domain.JournalPosition{End: 100}}); err != nil {
+				if _, err := p.ProjectRuntimeOutput(domain.ExecChunk{Text: "{\"v\":1,\"type\":\"result\",\"provider\":\"codex\",\"threadId\":\"thread-1\",\"finalText\":\"done\",\"finalTextSource\":\"provider_message\",\"stopReason\":\"completed\"}\n", Journal: &domain.JournalPosition{End: 100}}); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := p.ProjectRuntimeOutput(domain.ExecChunk{Journal: &domain.JournalPosition{End: 100, Exit: &domain.JournalExit{Result: domain.ExecResult{ExitCode: exitCode, Success: exitCode == 0}}}}); err != nil {
@@ -181,6 +181,24 @@ func TestIntegrationCommittedAgentExitCompletesWithoutGuestJournal(t *testing.T)
 				}
 				if got.Output != "done" {
 					t.Fatalf("lost the committed result: %+v", got)
+				}
+				if kind != domain.DetachKindAgent {
+					return
+				}
+				// A detached Agent Run keeps the result metadata of its live
+				// completion, which scheduler.agent results read.
+				var metadata struct {
+					CellID    string `json:"cellId"`
+					Agent     string `json:"agent"`
+					ThreadID  string `json:"agentThreadId"`
+					FinalText string `json:"finalText"`
+					Success   bool   `json:"success"`
+				}
+				if err := json.Unmarshal([]byte(got.ResultJSON), &metadata); err != nil {
+					t.Fatal(err)
+				}
+				if metadata.CellID != run.RunID || metadata.Agent != "codex" || metadata.ThreadID != "thread-1" || metadata.FinalText != "done" || metadata.Success != (exitCode == 0) {
+					t.Fatalf("result metadata after recovery: %s", got.ResultJSON)
 				}
 			})
 		}

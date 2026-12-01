@@ -136,6 +136,44 @@ func TestInvocationSummaryScopesToolsAndUsageToEachCall(t *testing.T) {
 	}
 }
 
+// The answer reaches the cell's text view once, whether the call streamed all
+// of it, part of it, or none of it alongside its other events.
+func TestInvocationTextViewHasTheFinalAnswerOnce(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		events []string
+	}{
+		{name: "terminal only after usage", events: []string{`{"kind":"usage","scope":"run","inputTokens":10}`}},
+		{name: "streamed whole", events: []string{`{"kind":"text_delta","text":"The answer is 42."}`}},
+		{name: "streamed part", events: []string{`{"kind":"text_delta","text":"The answer"}`, `{"kind":"usage","scope":"run","inputTokens":10}`}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			w, path := openTest(t, Options{})
+			if err := w.StartInvocation("call", "question"); err != nil {
+				t.Fatal(err)
+			}
+			for _, event := range test.events {
+				if err := w.AppendInvocationEvent("call", []byte(event)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := w.EndInvocation("call", "completed", "The answer is 42."); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			entries, err := ReadEntries(path, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if text := RenderText(entries); text != "The answer is 42." {
+				t.Fatalf("text = %q, entries=%+v", text, entries)
+			}
+		})
+	}
+}
+
 func TestInvocationLegacyResultRetainsFinalAnswer(t *testing.T) {
 	w, path := openTest(t, Options{})
 	if err := w.StartInvocation("legacy", "prompt"); err != nil {
