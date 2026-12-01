@@ -102,10 +102,11 @@ EOF
   fi
 )
 
-sdk_summary="$tmp/sdk-integration/coverage-summary.json"
+# The runtime SDK has no E2E tests; its integration shape now has some.
+sdk_summary="$tmp/sdk-e2e/coverage-summary.json"
 (
   cd "$root/runtime/agent-compose-runtime-sdk"
-  TEST_SHAPE=integration COVERAGE_DIR="$tmp/sdk-integration" npm run test:coverage >/dev/null
+  TEST_SHAPE=e2e COVERAGE_DIR="$tmp/sdk-e2e" npm run test:coverage >/dev/null
 )
 read -r sdk_covered sdk_total < <(
   node -e '
@@ -157,6 +158,7 @@ TestE2EImageDockerNoKVMStartup
 TestE2EImageDockerSandboxLifecycle
 TestE2EImageDockerSandboxNetworkPlacement
 TestE2EProjectListSQLitePagination
+TestE2ERunLogHostDaemon
 TestE2ESandboxHostSurvivesClientRestart
 TestE2ESandboxInitProcessLifecycle
 TestE2EStrictProfileCompare

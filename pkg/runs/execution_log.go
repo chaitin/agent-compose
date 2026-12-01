@@ -22,13 +22,6 @@ func projectRunCommandTranscriptPath(run domain.ProjectRunRecord, sandbox *domai
 	return filepath.Join(projectRunCommandArtifactsDir(run, sandbox), "transcript.txt")
 }
 
-func (c *Controller) publishRunLogChunk(run domain.ProjectRunRecord, chunk domain.ExecChunk, offset uint64) {
-	if c == nil {
-		return
-	}
-	publishRunLogChunk(c.runLogs, run, chunk, offset)
-}
-
 func publishRunLogChunk(hub *RunLogHub, run domain.ProjectRunRecord, chunk domain.ExecChunk, offset uint64) {
 	if hub == nil {
 		return

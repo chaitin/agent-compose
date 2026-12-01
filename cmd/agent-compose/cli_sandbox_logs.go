@@ -117,7 +117,7 @@ func sandboxHistoryOutput(cells []*agentcomposev2.SandboxHistoryCell) string {
 func listSandboxLogHistory(ctx context.Context, client agentcomposev2connect.SandboxServiceClient, projectID, sandboxID string) (*agentcomposev2.ListSandboxHistoryResponse, error) {
 	history := &agentcomposev2.ListSandboxHistoryResponse{}
 	total, err := collectAllPages("sandbox history", func(offset uint32) (int, uint32, error) {
-		resp, err := client.ListSandboxHistory(ctx, connect.NewRequest(&agentcomposev2.ListSandboxHistoryRequest{SandboxId: sandboxID, Offset: offset, Limit: 500}))
+		resp, err := client.ListSandboxHistory(ctx, connect.NewRequest(&agentcomposev2.ListSandboxHistoryRequest{SandboxId: sandboxID, Offset: offset, Limit: 500})) //nolint:staticcheck // The only source of stored notebook cells and sandbox lifecycle events.
 		if err != nil {
 			return 0, 0, commandExitErrorForConnect(fmt.Errorf("list sandbox %s history for project %s: %w", sandboxID, projectID, err))
 		}

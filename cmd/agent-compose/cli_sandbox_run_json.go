@@ -48,7 +48,9 @@ func writeSandboxRunLogsJSON(cmd *cobra.Command, clients cliServiceClients, proj
 	if err != nil {
 		// Nothing is written yet: keep the runs document a daemon without
 		// scheduler cells (or with cells unavailable) has always produced.
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: list scheduler cells of sandbox %s: %v\n", options.SandboxID, err)
+		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "Warning: list scheduler cells of sandbox %s: %v\n", options.SandboxID, err); err != nil {
+			return err
+		}
 		return writeCommandOutput(out, append(prefix, '\n'))
 	}
 	if _, err := out.Write(prefix[:len(prefix)-1]); err != nil {

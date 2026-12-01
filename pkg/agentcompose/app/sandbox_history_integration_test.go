@@ -85,7 +85,7 @@ func TestIntegrationSandboxHistoryReturnsOnlyStoredHistory(t *testing.T) {
 	server := httptest.NewServer(do.MustInvoke[*echo.Echo](di))
 	defer server.Close()
 	client := agentcomposev2connect.NewSandboxServiceClient(server.Client(), server.URL)
-	response, err := client.ListSandboxHistory(ctx, connect.NewRequest(&agentcomposev2.ListSandboxHistoryRequest{SandboxId: sandbox.Summary.ID}))
+	response, err := client.ListSandboxHistory(ctx, connect.NewRequest(&agentcomposev2.ListSandboxHistoryRequest{SandboxId: sandbox.Summary.ID})) //nolint:staticcheck // Tests the frozen compatibility view.
 	if err != nil {
 		t.Fatal(err)
 	}
