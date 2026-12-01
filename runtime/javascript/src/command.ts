@@ -1,3 +1,4 @@
+import { CommandAgentDecoder, COMMAND_AGENT_PREFIX, type CommandAgentFrame } from "./command-agent.js";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -10,6 +11,8 @@ export const DEFAULT_COMMAND_MAX_OUTPUT_BYTES = 1024 * 1024;
 
 export interface RuntimeCommandRequest {
   mode: "exec" | "shell";
+  /** Daemon opt-in to the SDK agent event protocol. */
+  agentEvents?: boolean;
   command?: string;
   args?: string[];
   script?: string;
@@ -70,6 +73,7 @@ export interface RunRuntimeCommandOptions {
   onStderr?: (chunk: Buffer) => void;
   onOutput?: (chunk: Buffer, stream: "stdout" | "stderr") => void;
   signal?: AbortSignal;
+  onAgentFrame?: (frame: CommandAgentFrame) => void;
 }
 
 export async function runExecCommand(options: {
@@ -91,6 +95,7 @@ export async function runExecCommand(options: {
     stdout: process.stdout,
     stderr: process.stderr,
     signal: options.signal,
+    onAgentFrame: (frame) => { process.stderr.write(`${COMMAND_AGENT_PREFIX}${JSON.stringify(frame)}\n`); },
   });
 }
 
@@ -120,6 +125,7 @@ export async function runRuntimeCommand(options: RunRuntimeCommandOptions): Prom
     onStdout: options.onStdout,
     onStderr: options.onStderr,
     onOutput: options.onOutput,
+    onAgentFrame: options.onAgentFrame,
     signal: options.signal,
   });
   const result: RuntimeCommandResult = {
@@ -187,7 +193,7 @@ export function normalizeCommandRequest(
 async function runProcess(
   request: ReturnType<typeof normalizeCommandRequest>,
   artifacts: Pick<RuntimeCommandArtifacts, "stdout" | "stderr" | "output">,
-  options: Pick<RunRuntimeCommandOptions, "stdout" | "stderr" | "onStdout" | "onStderr" | "onOutput" | "signal"> = {},
+  options: Pick<RunRuntimeCommandOptions, "stdout" | "stderr" | "onStdout" | "onStderr" | "onOutput" | "onAgentFrame" | "signal"> = {},
 ): Promise<RunProcessResult> {
   await Promise.all([
     fsp.mkdir(path.dirname(artifacts.stdout), { recursive: true }),
@@ -212,6 +218,8 @@ async function runProcess(
       STATE_ROOT: request.stateRoot,
       RUNTIME_ROOT: request.runtimeRoot,
       ...request.env,
+      // Reserved control mode is chosen by the daemon, not workload env.
+      AGENT_COMPOSE_COMMAND_AGENT_EVENTS: request.agentEvents ? "1" : "0",
     },
     shell: false,
     detached: process.platform !== "win32",
@@ -249,7 +257,7 @@ async function runProcess(
     appendCapture(stdoutCapture, chunk);
     appendCapture(outputCapture, chunk);
   });
-  child.stderr.on("data", (chunk: Buffer) => {
+  const captureStderr = (chunk: Buffer) => {
     options.stderr?.write(chunk);
     stderrFile.write(chunk);
     outputFile.write(chunk);
@@ -257,6 +265,24 @@ async function runProcess(
     options.onOutput?.(chunk, "stderr");
     appendCapture(stderrCapture, chunk);
     appendCapture(outputCapture, chunk);
+  };
+  let protocolError: Error | undefined;
+  const agentDecoder = request.agentEvents ? new CommandAgentDecoder(captureStderr, (frame) => {
+    if (!options.onAgentFrame) throw new Error("command agent event sink is required");
+    options.onAgentFrame(frame);
+  }) : undefined;
+  child.stderr.on("data", (chunk: Buffer) => {
+    if (protocolError) return;
+    try {
+      if (agentDecoder) agentDecoder.push(chunk);
+      else captureStderr(chunk);
+    } catch (error) {
+      protocolError = error instanceof Error ? error : new Error(String(error));
+      if (timeoutEscalation) clearTimeout(timeoutEscalation);
+      signalCommand(child, "SIGTERM");
+      timeoutEscalation = setTimeout(() => signalCommand(child, "SIGKILL"), 1000);
+      timeoutEscalation.unref();
+    }
   });
 
   // Surface spawn/timeout failures as regular stderr output instead of
@@ -274,6 +300,12 @@ async function runProcess(
 
   try {
     const { exitCode, spawnError } = await processExit;
+    if (!protocolError) {
+      try { agentDecoder?.finish(); } catch (error) {
+        protocolError = error instanceof Error ? error : new Error(String(error));
+      }
+    }
+    if (protocolError) recordFailureMessage(`agent protocol error: ${protocolError.message}\n`);
     if (spawnError && !options.signal?.aborted) {
       recordFailureMessage(`spawn failed: ${spawnError.message}\n`);
     } else if (timedOut) {
@@ -289,7 +321,7 @@ async function runProcess(
       // the timer fires) would otherwise report exitCode 0 alongside a
       // "command timed out" stderr message - force a non-zero exit code so
       // `success` (computed from exitCode alone) stays consistent with it.
-      exitCode: timedOut && exitCode === 0 ? 124 : exitCode,
+      exitCode: exitCode === 0 ? (timedOut ? 124 : protocolError ? 1 : 0) : exitCode,
       cancelled,
     };
   } finally {

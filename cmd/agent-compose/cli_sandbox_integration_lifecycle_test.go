@@ -476,36 +476,40 @@ agents:
 	runID := identity.NewID(identity.ResourceRun, "logs", "run")
 	sandboxID := identity.NewID(identity.ResourceSandbox, "logs", "sandbox")
 	var sawFilteredList bool
-	server := newRunServiceStubServer(t, runServiceStub{
-		listRuns: func(ctx context.Context, req *connect.Request[agentcomposev2.ListRunsRequest]) (*connect.Response[agentcomposev2.ListRunsResponse], error) {
-			switch req.Msg.GetLimit() {
-			case 200:
-				if req.Msg.GetSandboxId() != "" {
-					t.Fatalf("ListRuns resolver request = %#v", req.Msg)
+	server := newComposeServiceStubServer(t, composeServiceStubs{
+		project: projectServiceStub{listProjectSchedulerEvents: func(context.Context, *connect.Request[agentcomposev2.ListProjectSchedulerEventsRequest]) (*connect.Response[agentcomposev2.ListProjectSchedulerEventsResponse], error) {
+			return connect.NewResponse(&agentcomposev2.ListProjectSchedulerEventsResponse{}), nil
+		}},
+		run: runServiceStub{
+			listRuns: func(ctx context.Context, req *connect.Request[agentcomposev2.ListRunsRequest]) (*connect.Response[agentcomposev2.ListRunsResponse], error) {
+				switch req.Msg.GetLimit() {
+				case 200:
+					if req.Msg.GetSandboxId() != "" {
+						t.Fatalf("ListRuns resolver request = %#v", req.Msg)
+					}
+				case 20:
+					sawFilteredList = true
+					if req.Msg.GetAgentName() != "reviewer" || req.Msg.GetSandboxId() != sandboxID {
+						t.Fatalf("ListRuns filtered request = %#v", req.Msg)
+					}
+				default:
+					t.Fatalf("ListRuns request = %#v", req.Msg)
 				}
-			case 20:
-				sawFilteredList = true
-				if req.Msg.GetAgentName() != "reviewer" || req.Msg.GetSandboxId() != sandboxID {
-					t.Fatalf("ListRuns filtered request = %#v", req.Msg)
+				return connect.NewResponse(&agentcomposev2.ListRunsResponse{Runs: []*agentcomposev2.RunSummary{{
+					RunId:     runID,
+					ProjectId: req.Msg.GetProjectId(),
+					AgentName: "reviewer",
+					Status:    agentcomposev2.RunStatus_RUN_STATUS_SUCCEEDED,
+					SandboxId: sandboxID,
+				}}}), nil
+			},
+			getRun: func(ctx context.Context, req *connect.Request[agentcomposev2.GetRunRequest]) (*connect.Response[agentcomposev2.GetRunResponse], error) {
+				if req.Msg.GetRunId() != runID {
+					t.Fatalf("GetRun request = %#v", req.Msg)
 				}
-			default:
-				t.Fatalf("ListRuns request = %#v", req.Msg)
-			}
-			return connect.NewResponse(&agentcomposev2.ListRunsResponse{Runs: []*agentcomposev2.RunSummary{{
-				RunId:     runID,
-				ProjectId: req.Msg.GetProjectId(),
-				AgentName: "reviewer",
-				Status:    agentcomposev2.RunStatus_RUN_STATUS_SUCCEEDED,
-				SandboxId: sandboxID,
-			}}}), nil
-		},
-		getRun: func(ctx context.Context, req *connect.Request[agentcomposev2.GetRunRequest]) (*connect.Response[agentcomposev2.GetRunResponse], error) {
-			if req.Msg.GetRunId() != runID {
-				t.Fatalf("GetRun request = %#v", req.Msg)
-			}
-			return connect.NewResponse(&agentcomposev2.GetRunResponse{Run: testRunDetail(req.Msg.GetProjectId(), req.Msg.GetRunId(), "reviewer", sandboxID, agentcomposev2.RunStatus_RUN_STATUS_SUCCEEDED, 0, "stored log output\n")}), nil
-		},
-	})
+				return connect.NewResponse(&agentcomposev2.GetRunResponse{Run: testRunDetail(req.Msg.GetProjectId(), req.Msg.GetRunId(), "reviewer", sandboxID, agentcomposev2.RunStatus_RUN_STATUS_SUCCEEDED, 0, "stored log output\n")}), nil
+			},
+		}})
 	defer server.Close()
 
 	stdout, stderr, _, exitCode := executeCLICommand("logs", "--host", server.URL, "--file", composePath, "reviewer", "--sandbox", identity.ShortID(sandboxID), "--json")

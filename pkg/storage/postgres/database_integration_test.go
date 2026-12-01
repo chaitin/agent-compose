@@ -36,7 +36,8 @@ func TestPostgresMigrationsIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("inspect: %v", err)
 	}
-	if len(statuses) != 2 || statuses[0].Version != baselineMigrationVersion || !statuses[0].Applied || statuses[1].Version != 21 || !statuses[1].Applied {
+	assertWholeChainApplied(t, statuses)
+	if statuses[0].Version != baselineMigrationVersion {
 		t.Fatalf("unexpected migration status: %+v", statuses)
 	}
 
@@ -116,8 +117,25 @@ func TestPostgresConcurrentMigrationIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("inspect: %v", err)
 	}
-	if len(statuses) != 2 || !statuses[0].Applied || !statuses[1].Applied {
-		t.Fatalf("unexpected migration status: %+v", statuses)
+	assertWholeChainApplied(t, statuses)
+}
+
+// assertWholeChainApplied checks that every embedded migration, and nothing
+// else, is reported applied, so adding a migration does not need this test
+// edited.
+func assertWholeChainApplied(t *testing.T, statuses []MigrationStatus) {
+	t.Helper()
+	chain, err := loadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(statuses) != len(chain) {
+		t.Fatalf("migration status has %d entries, want %d: %+v", len(statuses), len(chain), statuses)
+	}
+	for i, status := range statuses {
+		if status.Version != chain[i].Version || !status.Applied {
+			t.Fatalf("unexpected migration status: %+v", statuses)
+		}
 	}
 }
 

@@ -55,8 +55,14 @@ func TestE2ECLIDatabasePostgresWorkflow(t *testing.T) {
 	t.Setenv("DB_DRIVER", "postgres")
 	t.Setenv("DB_URL", postgresURLWithSearchPath(dsn, schema))
 
+	// The expected chain comes from the embedded migrations, so adding one
+	// does not need this test edited.
+	latest, err := postgres.LatestMigrationVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
 	status := runDatabaseStatusJSON(t, "db", "status", "--json")
-	if status.Driver != "postgres" || status.Applied != 0 || status.Pending != 2 || status.Latest != 21 {
+	if status.Driver != "postgres" || status.Applied != 0 || status.Pending == 0 || status.Latest != latest {
 		t.Fatalf("db status before migrate = %+v", status)
 	}
 	if status.SQLitePath != "" || status.Target == "" {
@@ -67,7 +73,7 @@ func TestE2ECLIDatabasePostgresWorkflow(t *testing.T) {
 	if migrateCode != 0 || migrateErr != "" {
 		t.Fatalf("db migrate code/stderr = %d / %q", migrateCode, migrateErr)
 	}
-	if !strings.Contains(migrateOut, "database migrated: driver=postgres applied=21 latest=21") {
+	if !strings.Contains(migrateOut, fmt.Sprintf("database migrated: driver=postgres applied=%d latest=%d", latest, latest)) {
 		t.Fatalf("db migrate output = %q", migrateOut)
 	}
 
@@ -75,7 +81,7 @@ func TestE2ECLIDatabasePostgresWorkflow(t *testing.T) {
 	if statusCode != 0 || statusErr != "" {
 		t.Fatalf("db status text code/stderr = %d / %q", statusCode, statusErr)
 	}
-	if !strings.Contains(statusOut, "driver: postgres") || !strings.Contains(statusOut, "schema: applied=21 latest=21 pending=0") {
+	if !strings.Contains(statusOut, "driver: postgres") || !strings.Contains(statusOut, fmt.Sprintf("schema: applied=%d latest=%d pending=0", latest, latest)) {
 		t.Fatalf("db status text = %q", statusOut)
 	}
 

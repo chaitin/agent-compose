@@ -17,6 +17,7 @@ type sandboxHistoryEntry struct {
 	id        string
 }
 
+// paginateSandboxHistory pages the newest-first merge of cells and events.
 func paginateSandboxHistory(cells []domain.NotebookCell, events []domain.SandboxEvent, offset, limit uint32) (*agentcomposev2.ListSandboxHistoryResponse, error) {
 	entries := make([]sandboxHistoryEntry, 0, len(cells)+len(events))
 	for index := range cells {

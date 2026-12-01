@@ -14,6 +14,9 @@ import (
 const DefaultSchedulerCommandMaxOutputBytes = int64(1024 * 1024)
 
 type RuntimeCommandRequest struct {
+	// AgentEvents is set by the caller that owns the cell log, only when
+	// structured SDK events have somewhere durable to go.
+	AgentEvents    bool              `json:"agentEvents,omitempty"`
 	Mode           string            `json:"mode"`
 	Command        string            `json:"command,omitempty"`
 	Args           []string          `json:"args,omitempty"`

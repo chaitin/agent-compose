@@ -3533,6 +3533,7 @@
       "workspace": "string"
     },
     "sandbox_logs": {
+      "cells": "array",
       "events": "array",
       "output": "string",
       "sandbox_id": "string"

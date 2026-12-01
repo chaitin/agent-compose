@@ -162,11 +162,20 @@ func followOrPrintProjectLogs(cmd *cobra.Command, cli cliOptions, clients cliSer
 		if err != nil {
 			return commandExitErrorForConnect(fmt.Errorf("list logs for project %s: %w", projectName, err))
 		}
-		if len(runs) == 0 && options.SandboxID != "" {
-			return writeSandboxHistoryLogs(cmd, cli, clients.sandbox, projectID, options)
-		}
 		if err := refreshLogRunSummariesForSort(cmd.Context(), client, projectID, projectName, runs); err != nil {
 			return err
+		}
+		if options.SandboxID != "" {
+			// A sandbox's history is the Agent Runs and scheduler cells it ran,
+			// each with its own log, in the order they started.
+			cells, err := listSandboxCells(cmd.Context(), clients.project, projectID, options.SandboxID)
+			if err != nil {
+				return commandExitErrorForConnect(fmt.Errorf("list scheduler cells of sandbox %s: %w", options.SandboxID, err))
+			}
+			if len(runs) == 0 && len(cells) == 0 {
+				return writeSandboxHistoryLogs(cmd, cli, clients.sandbox, projectID, options)
+			}
+			return writeSandboxLogUnits(cmd.Context(), cmd.OutOrStdout(), clients, projectID, sandboxLogUnits(runs, cells), options)
 		}
 		sort.SliceStable(runs, func(i, j int) bool { return logRunSummaryLess(runs[i], runs[j]) })
 		for _, summary := range runs {
@@ -184,6 +193,13 @@ func followOrPrintProjectLogs(cmd *cobra.Command, cli cliOptions, clients cliSer
 		}
 		if len(runs) == 0 {
 			if options.SandboxID != "" {
+				cells, err := listSandboxCells(cmd.Context(), clients.project, projectID, options.SandboxID)
+				if err != nil {
+					return commandExitErrorForConnect(fmt.Errorf("list scheduler cells of sandbox %s: %w", options.SandboxID, err))
+				}
+				if len(cells) > 0 {
+					return writeSandboxCellLogsJSON(cmd, clients, projectID, cells, options)
+				}
 				return writeSandboxHistoryLogs(cmd, cli, clients.sandbox, projectID, options)
 			}
 			if cli.JSON {
@@ -215,12 +231,20 @@ func followOrPrintProjectLogs(cmd *cobra.Command, cli cliOptions, clients cliSer
 			for _, detail := range details {
 				output.Runs = append(output.Runs, composeLogRunOutputFromDetail(detail, options))
 			}
-			data, err := json.MarshalIndent(output, "", "  ")
-			if err != nil {
-				return err
-			}
-			if err := writeCommandOutput(cmd.OutOrStdout(), append(data, '\n')); err != nil {
-				return err
+			if options.SandboxID != "" {
+				// Like the plain runs document, follow mode writes one
+				// document per poll until no run is still going.
+				if err := writeSandboxRunLogsJSON(cmd, clients, projectID, output, options); err != nil {
+					return err
+				}
+			} else {
+				data, err := json.MarshalIndent(output, "", "  ")
+				if err != nil {
+					return err
+				}
+				if err := writeCommandOutput(cmd.OutOrStdout(), append(data, '\n')); err != nil {
+					return err
+				}
 			}
 			if !options.Follow || !anyRunning {
 				return nil
@@ -571,6 +595,9 @@ func displayStringWidth(value string) int {
 func runLogPrefix(summary *agentcomposev2.RunSummary) string {
 	runID := strings.TrimSpace(summary.GetRunId())
 	agentName := strings.TrimSpace(summary.GetAgentName())
+	if cellID, ok := strings.CutPrefix(runID, cellLogRunIDPrefix); ok {
+		return firstNonEmptyString(agentName, "scheduler") + "-cell-" + shortRunID(cellID)
+	}
 	if agentName == "" {
 		return firstNonEmptyString(shortOpaqueID(runID), "-")
 	}

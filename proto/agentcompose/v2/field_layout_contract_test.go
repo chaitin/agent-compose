@@ -13,6 +13,8 @@ func TestV2FieldNumbersHaveNoUnexplainedGaps(t *testing.T) {
 		"agentcompose.v2.AttachAgentRunResponse": fieldNumberRange(7, 14),
 		"agentcompose.v2.AttachExecRequest":      fieldNumberRange(8, 14),
 		"agentcompose.v2.AttachExecResponse":     fieldNumberRange(7, 14),
+		// StreamEvent payload fields start at 10, leaving room for envelope fields.
+		"agentcompose.v2.StreamEvent": fieldNumberRange(8, 9),
 	}
 
 	assertMessageNumbersHaveNoGaps(t, File_agentcompose_v2_agentcompose_proto.Messages(), intentionalGaps)

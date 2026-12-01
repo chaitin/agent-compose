@@ -1,11 +1,15 @@
 package runlog
 
-import "slices"
+import (
+	"cmp"
+	"slices"
+)
 
-// Tool IDs are unique within a provider turn, rather than across the run.
+// Tool IDs are unique within an SDK invocation and provider turn.
 type toolIdentity struct {
-	turn uint32
-	id   string
+	invocation string
+	turn       uint32
+	id         string
 }
 
 // Summary is what a run list needs without reading the whole log.
@@ -49,30 +53,35 @@ func SummarizeLog(path string) (Summary, error) {
 	return s.result(), nil
 }
 
+type turnIdentity struct {
+	invocation string
+	turn       uint32
+}
+
 type summarizer struct {
 	summary Summary
-	turns   map[uint32]struct{}
+	turns   map[turnIdentity]struct{}
 	tools   map[toolIdentity]struct{}
 	// usage holds each turn's usage totals by scope.
-	usage map[uint32]map[string]*Usage
+	usage map[turnIdentity]map[string]*Usage
 }
 
 func newSummarizer() *summarizer {
 	return &summarizer{
-		turns: map[uint32]struct{}{},
+		turns: map[turnIdentity]struct{}{},
 		tools: map[toolIdentity]struct{}{},
-		usage: map[uint32]map[string]*Usage{},
+		usage: map[turnIdentity]map[string]*Usage{},
 	}
 }
 
 func (s *summarizer) add(entry Entry) {
 	if entry.Turn > 0 && entry.Type != EntryTruncated {
-		s.turns[entry.Turn] = struct{}{}
+		s.turns[turnIdentity{entry.InvocationID, entry.Turn}] = struct{}{}
 	}
 	switch entry.Type {
 	case EntryToolCall:
 		if entry.Tool != nil {
-			s.tools[toolIdentity{turn: entry.Turn, id: entry.Tool.ID}] = struct{}{}
+			s.tools[toolIdentity{invocation: entry.InvocationID, turn: entry.Turn, id: entry.Tool.ID}] = struct{}{}
 		}
 	case EntryToolResult:
 		if entry.Tool != nil && entry.Tool.OK != nil && !*entry.Tool.OK {
@@ -82,10 +91,10 @@ func (s *summarizer) add(entry Entry) {
 		if entry.Usage == nil {
 			return
 		}
-		byScope := s.usage[entry.Turn]
+		byScope := s.usage[turnIdentity{entry.InvocationID, entry.Turn}]
 		if byScope == nil {
 			byScope = map[string]*Usage{}
-			s.usage[entry.Turn] = byScope
+			s.usage[turnIdentity{entry.InvocationID, entry.Turn}] = byScope
 		}
 		scope := entry.Usage.Scope
 		total := byScope[scope]
@@ -112,11 +121,16 @@ func (s *summarizer) result() Summary {
 	summary.Turns = len(s.turns)
 	summary.ToolCalls = len(s.tools)
 	// Turns are added in order so the cost sums the same way every time.
-	turns := make([]uint32, 0, len(s.usage))
+	turns := make([]turnIdentity, 0, len(s.usage))
 	for turn := range s.usage {
 		turns = append(turns, turn)
 	}
-	slices.Sort(turns)
+	slices.SortFunc(turns, func(a, b turnIdentity) int {
+		if c := cmp.Compare(a.invocation, b.invocation); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.turn, b.turn)
+	})
 	for _, turn := range turns {
 		for _, scope := range []string{"run", "turn", "step", ""} {
 			if total := s.usage[turn][scope]; total != nil {

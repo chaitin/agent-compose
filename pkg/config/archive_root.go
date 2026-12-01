@@ -26,6 +26,36 @@ func validateSandboxArchiveRoot(sandboxRoot, archiveRoot string) error {
 	return nil
 }
 
+// validateRunLogArchiveRoot keeps archived logs out of the directories that
+// hold the runs themselves: the archivers walk <data-root>/runs and
+// <data-root>/schedulers, and removing a run's history removes its directory
+// there.
+func validateRunLogArchiveRoot(dataRoot, archiveRoot string) error {
+	// Archives are written below archiveRoot/runs and archiveRoot/schedulers,
+	// which may themselves be symlinks. Checking only archiveRoot misses both
+	// those aliases and DATA_ROOT.
+	for _, owner := range []string{"runs", "schedulers"} {
+		ownerRoot, err := resolveConfigPathFromExistingAncestor(filepath.Join(dataRoot, owner))
+		if err != nil {
+			return fmt.Errorf("resolve run log root: %w", err)
+		}
+		for _, path := range []string{archiveRoot, filepath.Join(archiveRoot, owner)} {
+			resolved, err := resolveConfigPathFromExistingAncestor(path)
+			if err != nil {
+				return fmt.Errorf("resolve RUN_LOG_ARCHIVE_ROOT path %q: %w", path, err)
+			}
+			relative, err := filepath.Rel(ownerRoot, resolved)
+			if err != nil {
+				return fmt.Errorf("compare RUN_LOG_ARCHIVE_ROOT with the run log root: %w", err)
+			}
+			if relative == "." || (relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))) {
+				return fmt.Errorf("RUN_LOG_ARCHIVE_ROOT %q and its %s directory must be outside %q", archiveRoot, owner, filepath.Join(dataRoot, owner))
+			}
+		}
+	}
+	return nil
+}
+
 func resolveConfigPathFromExistingAncestor(path string) (string, error) {
 	path = filepath.Clean(path)
 	current := path

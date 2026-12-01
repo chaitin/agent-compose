@@ -15,6 +15,23 @@ func TestListRPCsUseUniformPaginationFields(t *testing.T) {
 			if !strings.HasPrefix(string(method.Name()), "List") {
 				continue
 			}
+			if method.FullName() == "agentcompose.v2.RunService.ListRunMessages" {
+				// Conversations seek by persisted run/sequence position; offset
+				// pagination would skip or repeat messages as history changes.
+				assertUint32Field(t, method, method.Input(), "limit")
+				for _, field := range []struct {
+					message protoreflect.MessageDescriptor
+					name    protoreflect.Name
+				}{{method.Input(), "page_token"}, {method.Output(), "next_page_token"}} {
+					got := field.message.Fields().ByName(field.name)
+					if got == nil || got.Kind() != protoreflect.StringKind {
+						t.Errorf("%s must expose string %s", field.message.FullName(), field.name)
+					}
+				}
+				assertFieldNameAbsent(t, method, method.Input(), "offset")
+				assertFieldNameAbsent(t, method, method.Output(), "total")
+				continue
+			}
 			assertUint32Field(t, method, method.Input(), "offset")
 			assertUint32Field(t, method, method.Input(), "limit")
 			assertUint32Field(t, method, method.Output(), "total")

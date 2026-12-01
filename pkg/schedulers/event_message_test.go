@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/pkg/runlog"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
 )
 
@@ -335,5 +336,87 @@ func TestResolveEventMessageSanitizesStoredMessageWithoutIO(t *testing.T) {
 				t.Fatalf("ResolveEventMessage = %q, want %q", text, tc.want)
 			}
 		})
+	}
+}
+
+func TestResolveEventMessagePrefersTheCellLogWhichOutlivesTheSandbox(t *testing.T) {
+	dataRoot := t.TempDir()
+	path, err := runlog.SchedulerCellPath(dataRoot, "sched-1", "run-1", "cell-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := runlog.Open(path, runlog.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = w.AppendOutput("stdout", "built\n")
+	_ = w.AppendOutput("stderr", "1 warning\n")
+	_ = w.Close()
+	// The sandbox is gone: its directory does not exist.
+	dirs := schedulers.ArtifactDirs{Sandboxes: staticSandboxDirs(filepath.Join(dataRoot, "missing")), DataRoot: dataRoot}
+	event := domain.SchedulerEvent{
+		SchedulerID: "sched-1", RunID: "run-1", Type: "scheduler.command.completed",
+		LinkedSandboxID: "sandbox-1", LinkedCellID: "cell-1",
+	}
+	text, available := schedulers.ResolveEventMessage(context.Background(), event, dirs)
+	if !available || text != "built\n1 warning\n" {
+		t.Fatalf("message = %q available=%v", text, available)
+	}
+	// Without a cell log, the sandbox cell is still read.
+	event.LinkedCellID = "cell-2"
+	if _, available := schedulers.ResolveEventMessage(context.Background(), event, dirs); available {
+		t.Fatal("missing cell log and sandbox reported as available")
+	}
+}
+
+type staticSandboxDirs string
+
+func (d staticSandboxDirs) SandboxDir(string) string { return string(d) }
+
+func TestResolveEventMessageBoundsCommandOutputPreviews(t *testing.T) {
+	const limit = 16 << 10
+	root := t.TempDir()
+	dirs := schedulers.ArtifactDirs{Sandboxes: staticSandboxDirs(root), DataRoot: root}
+	output := strings.Repeat("中", limit) + "FINAL OUTPUT\n"
+	event := domain.SchedulerEvent{SchedulerID: "sched", RunID: "run", Type: "scheduler.command.completed", LinkedSandboxID: "sandbox", LinkedCellID: "cell"}
+	path, err := runlog.SchedulerCellPath(root, "sched", "run", "cell")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := runlog.Open(path, runlog.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.AppendOutput("stdout", output); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range []string{"jsonl", "stored", "legacy"} {
+		t.Run(source, func(t *testing.T) {
+			e := event
+			if source == "stored" {
+				e.Message = output
+			}
+			if source == "legacy" {
+				e.LinkedCellID = "legacy"
+				dir := filepath.Join(root, "state", "cells", "legacy")
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "output.txt"), []byte(output), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			text, ok := schedulers.ResolveEventMessage(context.Background(), e, dirs)
+			if !ok || len(text) > limit || !utf8.ValidString(text) || !strings.HasPrefix(text, "[output truncated;") || !strings.HasSuffix(text, "FINAL OUTPUT\n") {
+				t.Fatalf("preview bytes=%d available=%v tail=%q", len(text), ok, text[max(0, len(text)-40):])
+			}
+		})
+	}
+	entries, err := runlog.ReadEntries(path, 0)
+	if err != nil || runlog.RenderText(entries) != output {
+		t.Fatalf("full log changed: %v", err)
 	}
 }

@@ -100,9 +100,42 @@ func (m *Merger) Output(stream, data string) []Pending {
 // EndTurn closes the turn. Its final text is recorded on the turn_end entry
 // only, never as prose: runners stream their answer as text deltas, and a
 // structured answer as a tool call, so the log already holds it. Older guests
-// printed it as process output.
+// printed it as process output. A call still waiting for its arguments never
+// gets them once the turn is over, so it is forgotten.
 func (m *Merger) EndTurn(stopReason, finalText string) []Pending {
+	m.forgetUnannounced()
 	return append(m.FlushText(), Pending{Entry: Entry{Type: EntryTurnEnd, StopReason: stopReason, FinalText: finalText}, Essential: true})
+}
+
+// Quiescent reports whether every input the merger took in has become an
+// entry: no text waits for a newline and no tool call for its arguments. Only
+// then can its state be rebuilt from the log alone (see Recover), which a
+// commit requires.
+func (m *Merger) Quiescent() bool {
+	if m.pendingText.Len() > 0 {
+		return false
+	}
+	for _, state := range m.tools {
+		if state.awaitingArguments() {
+			return false
+		}
+	}
+	return true
+}
+
+// forgetUnannounced drops calls that will never get their arguments.
+func (m *Merger) forgetUnannounced() {
+	for id, state := range m.tools {
+		if state.awaitingArguments() {
+			delete(m.tools, id)
+		}
+	}
+}
+
+// awaitingArguments reports a call announced before its arguments, which has
+// no entry yet.
+func (s *toolState) awaitingArguments() bool {
+	return !s.callWritten && !s.resultWritten
 }
 
 // FlushText emits text still held for coalescing.
@@ -302,8 +335,8 @@ func (m *Merger) emitToolCall(state *toolState) []Pending {
 }
 
 // writtenCall keeps what a tool's result entry repeats from its call. Once
-// the call is in the log its arguments, which may be large, are not needed,
-// and dropping them keeps every journal checkpoint small.
+// the call is in the log its arguments, which may be large, are not needed;
+// Recover rebuilds the same state from the call entry.
 func writtenCall(tool Tool) Tool {
 	return Tool{ID: tool.ID, ParentID: tool.ParentID, Name: tool.Name, ExitCode: tool.ExitCode}
 }
@@ -392,4 +425,46 @@ func validRuneEnd(s string) bool {
 		need = 4
 	}
 	return len(s)-i >= need
+}
+
+// StreamedFinalTextOverlap returns the length of the longest prefix of
+// finalText that the prose logged so far ends with. A provider may deliver
+// its answer only on the terminal result, whole or after streaming part of
+// it; the rest, finalText[overlap:], is what the text view still lacks.
+//
+// Requiring finalText to be prefixed by the whole prose log would only hold
+// for the first turn of a run that never used a tool: tool activity splits a
+// turn's prose in the transcript, and every turn after the first is preceded
+// by another turn's prose. Matching the overlap instead keeps the reconciliation
+// anchored on what this turn actually streamed, so an unstreamed tail still
+// lands in the log.
+//
+// The overlap is computed with the KMP prefix function over
+// finalText + sentinel + the tail of logged, keeping the cost linear in
+// len(finalText). The sentinel is only assumed to be rare, not absent, so the
+// result is verified before it is trusted.
+func StreamedFinalTextOverlap(logged, finalText string) int {
+	if finalText == "" || logged == "" {
+		return 0
+	}
+	if len(logged) > len(finalText) {
+		logged = logged[len(logged)-len(finalText):]
+	}
+	combined := finalText + "\x00" + logged
+	failure := make([]int, len(combined))
+	for i := 1; i < len(combined); i++ {
+		length := failure[i-1]
+		for length > 0 && combined[i] != combined[length] {
+			length = failure[length-1]
+		}
+		if combined[i] == combined[length] {
+			length++
+		}
+		failure[i] = length
+	}
+	overlap := failure[len(combined)-1]
+	if overlap > len(finalText) || !strings.HasSuffix(logged, finalText[:overlap]) {
+		return 0
+	}
+	return overlap
 }

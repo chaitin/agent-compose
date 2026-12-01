@@ -23,7 +23,11 @@ When a requested combination is unavailable, the daemon returns a Connect `CodeU
 
 `StartAgentRun(interactive=true)` starts the same detached prompt session without keeping the submission request open. Ordinary `StartAgentRun` calls remain non-interactive.
 
-Attachments are resumable only while the daemon process remains alive. After a daemon restart, persisted run events and logs remain readable, but runtime input/output handles cannot be reconstructed and attach fails closed. After a page refresh or channel switch, clients should read `ListRunEvents`/`FollowRunLogs` before subscribing to live attachment output.
+A detached prompt run using the guest supervisor can be recovered after a daemon restart while its sandbox and retained execution remain available; clients can attach again once the daemon has restored the run. The daemon resumes from the last point its run log committed: turn state is rebuilt from the committed log, the guest journal is read again from that point, and a result or process exit received before the restart is kept with the log. Other attachments require a live daemon process; if their runtime handles cannot be reconstructed, attach fails closed. Persisted history remains readable. After a page refresh or channel switch, clients should read `ListRunMessages` (the conversation) and `FollowRunLogs` (the run log; pass `structured` for entries, resuming with `start_seq`) before subscribing to live attachment output.
+
+`RunSummary.log_incomplete` reports log persistence failures or gaps in the guest journal. These do not change the execution result; output streaming and conversation messages continue. New run logs replace duplicate agent cell output and trace events; existing notebook history remains readable.
+
+In structured run logs, tool IDs are scoped to a turn: identify a call and its result by `(turn, id)`. Patch calls include `changes` with each affected file’s path and change kind (`add`, `delete`, or `update`); the text view includes the same details. Older entries may omit these details.
 
 ## Staged run input files
 
@@ -39,3 +43,21 @@ Limits come from `EngineInputLimits`: `max_upload_file_bytes` per file and `max_
 The upload source needs a driver that shares the sandbox workspace with the daemon (Docker and the microVM drivers do; K8s does not). `EngineInputLimits` describes the daemon's default driver, so a deployment that mixes drivers can accept a reference for a run whose driver then cannot materialize it; that run fails explicitly before the agent starts.
 
 Errors report `effect = NOT_APPLIED` when nothing was stored: `INVALID_ARGUMENT` for a malformed stream, a size or digest mismatch, or a chunk over `max_upload_chunk_bytes`; `RESOURCE_EXHAUSTED` for a frame that exceeds the daemon's per-message limit, when the staging area or the project share is full, or when the filesystem is below its free-space floor at admission; `NOT_FOUND` for an unknown project. A run whose opening turn references an unknown, expired, or other-project upload fails with `NOT_FOUND` and `NOT_APPLIED` before the run is created, so the client can upload again and retry with the same `client_request_id`. A continuation turn with such a reference is invalid input and cancels the interactive run, like any other invalid `AttachHumanMessage.input`.
+
+`ListRunMessages` uses `limit` and an opaque `page_token`; continue with
+`next_page_token` and the same `run_id` or `sandbox_id` selector. It has no
+`offset` or `total`. Messages are grouped by `(run.created_at, run_id)` and
+ordered by message sequence within each run. The scan is not a snapshot:
+restart it to see messages appended to earlier runs. A sandbox with no Agent
+Runs returns an empty conversation; shell/exec cells are not messages.
+
+`ListSandboxHistory` is deprecated and frozen: it returns only stored notebook
+cells and sandbox lifecycle events. Use `ListRuns` plus `ListRunMessages` for
+Agent Runs, and `ListProjectSchedulerEvents(sandbox_id)` to discover scheduler
+cells, then `FollowRunLogs(scheduler_run_id, cell_id)` for their output.
+`WatchSandbox` retains its real-time compatibility notifications; for new
+Agent Runs their compatibility cell ID is the run ID. These notifications do
+not change the run log format. Completed command events contain only a tail
+preview, at most 16 KiB including the truncation marker; complete output is
+read through `FollowRunLogs`. Prefer `ListProjectSchedulerEvents` over the
+also-deprecated `ListSchedulerEvents`.

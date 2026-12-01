@@ -260,6 +260,8 @@ func (h *SandboxHandler) ListSandboxHistory(ctx context.Context, req *connect.Re
 	if err != nil {
 		return nil, ConnectErrorForDomainKind(err, ResourceSandbox)
 	}
+	// Frozen compatibility view: only data stored in the sandbox is returned.
+	// Agent Runs and scheduler cells are read through their own APIs.
 	response, err := paginateSandboxHistory(cells, events, req.Msg.GetOffset(), req.Msg.GetLimit())
 	if err != nil {
 		return nil, err

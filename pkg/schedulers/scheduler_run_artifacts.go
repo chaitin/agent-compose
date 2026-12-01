@@ -52,13 +52,34 @@ func (a FSArtifacts) InspectRunArtifacts(schedulerID, runID, recordedDir string)
 
 func (a FSArtifacts) RemoveRunArtifacts(schedulerID, runID, recordedDir string) (SchedulerRunArtifactInfo, error) {
 	info, err := a.InspectRunArtifacts(schedulerID, runID, recordedDir)
-	if err != nil || !info.Exists {
+	if err != nil {
 		return info, err
 	}
-	if err := os.RemoveAll(info.Path); err != nil {
-		return info, fmt.Errorf("remove scheduler run artifacts: %w", err)
+	if info.Exists {
+		if err := os.RemoveAll(info.Path); err != nil {
+			return info, fmt.Errorf("remove scheduler run artifacts: %w", err)
+		}
+	}
+	if err := a.removeArchivedStepLogs(schedulerID, runID); err != nil {
+		return info, err
 	}
 	return info, nil
+}
+
+// removeArchivedStepLogs removes the run's directory under the archive root,
+// which mirrors its path under the data root.
+func (a FSArtifacts) removeArchivedStepLogs(schedulerID, runID string) error {
+	if strings.TrimSpace(a.ArchiveRoot) == "" {
+		return nil
+	}
+	target, err := FSArtifacts{DataRoot: a.ArchiveRoot}.safeRunArtifactsPath(schedulerID, runID, "")
+	if err != nil {
+		return fmt.Errorf("resolve archived scheduler step logs: %w", err)
+	}
+	if err := os.RemoveAll(target); err != nil {
+		return fmt.Errorf("remove archived scheduler step logs: %w", err)
+	}
+	return nil
 }
 
 func (a FSArtifacts) safeRunArtifactsPath(schedulerID, runID, recordedDir string) (string, error) {

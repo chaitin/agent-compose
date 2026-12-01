@@ -509,3 +509,15 @@ try {
   }
 }
 ```
+
+In scheduler-managed shell/exec commands with cell logging enabled,
+`runtime.agent()` streams marked Agent events to the runtime rather than a
+flattened transcript. The cell log retains the standard structured history;
+`invocation_id` separates concurrent calls within a process. Separate processes
+calling `runtime.agent()` at the same time can interleave their records on the
+shared stderr; the command's outcome is unaffected, but an affected call's
+history is cut short with an `agent_events_lost` error. Control records never become
+command `stdout`, `stderr`, `output` or output artifacts. The SDK return value
+still provides the final answer, and a caught Agent failure does not determine
+the enclosing command's exit code. Outside this managed mode the existing
+transcript behavior is retained.

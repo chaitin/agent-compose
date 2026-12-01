@@ -69,6 +69,9 @@ type ControllerArtifacts interface {
 
 type FSArtifacts struct {
 	DataRoot string
+	// ArchiveRoot is RUN_LOG_ARCHIVE_ROOT, where a run's archived step logs
+	// are kept; removing the run removes them as well.
+	ArchiveRoot string
 }
 
 func (a FSArtifacts) RunDir(schedulerID, runID string) string {
@@ -77,6 +80,11 @@ func (a FSArtifacts) RunDir(schedulerID, runID string) string {
 		parts = append(parts, strings.TrimSpace(runID))
 	}
 	return filepath.Join(parts...)
+}
+
+// CellLogPath is where a shell/exec cell of a scheduler run logs its output.
+func (a FSArtifacts) CellLogPath(schedulerID, runID, cellID string) string {
+	return ArtifactDirs{DataRoot: a.DataRoot}.SchedulerCellLogPath(schedulerID, runID, cellID)
 }
 
 func (a FSArtifacts) Write(dir, name, content string) error {

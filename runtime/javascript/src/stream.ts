@@ -149,6 +149,7 @@ async function runCommandFrame(
       emitOutputFrame(emit, "stderr", chunk);
     },
     signal,
+    onAgentFrame: (frame) => emit("command_agent", { frame }),
   });
 }
 
