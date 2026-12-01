@@ -35,14 +35,13 @@ func TestRuntimeHostAgentCommandLLMAndSessionRPC(t *testing.T) {
 	rpc := &hostRPCFake{response: `{"sessionId":"sandbox-rpc"}`}
 	publisher := &hostPublisherFake{}
 	host := schedulers.NewRuntimeHost(schedulers.RunHostDependencies{
-		Store:            store,
-		Events:           events,
-		Sessions:         sandboxes,
-		AgentDefinitions: hostAgentDefinitionsFake{},
-		CommandExecutor:  commandExecutor,
-		LLM:              llm,
-		SandboxRPC:       rpc,
-		Publisher:        publisher,
+		Store:           store,
+		Events:          events,
+		Sessions:        sandboxes,
+		CommandExecutor: commandExecutor,
+		LLM:             llm,
+		SandboxRPC:      rpc,
+		Publisher:       publisher,
 		CommandRequiresCleanup: func(domain.Scheduler, domain.SchedulerCommandRequest) bool {
 			return true
 		},
@@ -804,12 +803,6 @@ func (s *hostSessionsFake) Shutdown(_ context.Context, sessionID string) error {
 		return s.shutdownErr
 	}
 	return nil
-}
-
-type hostAgentDefinitionsFake struct{}
-
-func (hostAgentDefinitionsFake) ResolveSchedulerAgentDefinition(context.Context, domain.Scheduler) (*domain.AgentDefinition, error) {
-	return nil, nil
 }
 
 type hostCommandExecutorFake struct {

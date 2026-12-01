@@ -32,10 +32,6 @@ type HostSandboxRunner interface {
 	Shutdown(ctx context.Context, sessionID string) error
 }
 
-type HostAgentDefinitionResolver interface {
-	ResolveSchedulerAgentDefinition(ctx context.Context, scheduler domain.Scheduler) (*domain.AgentDefinition, error)
-}
-
 type HostCommandExecutor interface {
 	ExecuteSchedulerCommand(ctx context.Context, session *domain.Sandbox, request domain.SchedulerCommandRequest) (domain.SchedulerCommandResult, error)
 }
@@ -80,7 +76,6 @@ type RunHostDependencies struct {
 	Store                   HostStore
 	Events                  HostEventRecorder
 	Sessions                HostSandboxRunner
-	AgentDefinitions        HostAgentDefinitionResolver
 	CommandExecutor         HostCommandExecutor
 	ProjectAgentRunner      HostProjectAgentRunner
 	LLM                     HostLLMRunner
@@ -490,7 +485,7 @@ func (h *RuntimeHost) addEventSandboxLink(ctx context.Context, event domain.Sche
 	}
 }
 
-func (h *RuntimeHost) publishAgentCompleted(ctx context.Context, result domain.SchedulerAgentResult, projectRun *domain.ProjectRunRecord) {
+func (h *RuntimeHost) publishAgentCompleted(ctx context.Context, result domain.SchedulerAgentResult, projectRun domain.ProjectRunRecord) {
 	if h.deps.Publisher == nil {
 		return
 	}
@@ -503,13 +498,11 @@ func (h *RuntimeHost) publishAgentCompleted(ctx context.Context, result domain.S
 		"stopReason":    result.StopReason,
 		"source":        "scheduler",
 		"schedulerId":   h.scheduler.Summary.ID,
+		"projectId":     projectRun.ProjectID,
+		"projectRunId":  projectRun.RunID,
 	}
-	if projectRun != nil {
-		if h.execution.Kind == ExecutionKindTrigger {
-			payload["schedulerRunId"] = h.execution.ID
-		}
-		payload["projectId"] = projectRun.ProjectID
-		payload["projectRunId"] = projectRun.RunID
+	if h.execution.Kind == ExecutionKindTrigger {
+		payload["schedulerRunId"] = h.execution.ID
 	}
 	h.deps.Publisher.Publish(events.WithPublisherProject(ctx, h.scheduler.Summary.ProjectID), "agent-compose.agent.completed", payload)
 }

@@ -65,7 +65,6 @@ func NewSchedulerController(di do.Injector) (*schedulers.Controller, error) {
 				Store:                   configDB,
 				Events:                  events,
 				Sessions:                do.MustInvoke[*adapters.SchedulerSandboxRunner](di),
-				AgentDefinitions:        do.MustInvoke[*adapters.SchedulerSandboxRunner](di),
 				CommandExecutor:         adapters.SchedulerHostCommandExecutor{Executor: do.MustInvoke[*adapters.SchedulerCommandExecutor](di)},
 				ProjectAgentRunner:      schedulerProjectAgentRunner{controller: do.MustInvoke[*runs.Controller](di)},
 				LLM:                     adapters.SchedulerHostLLMRunner{Client: do.MustInvoke[*adapters.LLMClient](di)},

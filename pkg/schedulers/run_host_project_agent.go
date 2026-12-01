@@ -13,7 +13,6 @@ import (
 )
 
 type HostProjectAgentRequest struct {
-	SchedulerID        string
 	SchedulerRunID     string
 	ProjectID          string
 	AgentName          string
@@ -74,7 +73,6 @@ func (h *RuntimeHost) ProjectAgent(ctx context.Context, prompt string, request d
 		})
 	}
 	run, execErr, err := h.deps.ProjectAgentRunner.RunProjectAgent(ctx, HostProjectAgentRequest{
-		SchedulerID:        h.scheduler.Summary.ID,
 		SchedulerRunID:     h.execution.ID,
 		ProjectID:          h.scheduler.Summary.ProjectID,
 		AgentName:          h.scheduler.Summary.AgentName,
@@ -111,7 +109,7 @@ func (h *RuntimeHost) ProjectAgent(ctx context.Context, prompt string, request d
 	}
 	h.recordAgentExecutionEvent(ctx, eventName, level, firstHostNonEmpty(result.Text, fmt.Sprintf("%s completed", result.Agent)), result)
 	completed = true
-	h.publishAgentCompleted(ctx, result, &run)
+	h.publishAgentCompleted(ctx, result, run)
 	if execErr != nil {
 		return result, execErr
 	}
