@@ -602,6 +602,13 @@ agents:
 
 Canonical providers are `codex`, `claude`, `opencode`, `pi`, and `dsh`. Compatibility normalization also accepts `claude-code` / `claude_code`, `open-code` / `open_code`, `pi-agent` / `pi_agent`, and `deepseek` / `deepseek-harness` / `deepseek_harness`; new files should use canonical names.
 
+Codex preserves an existing conversation thread when `system_prompt` or its
+composed system context changes. The runtime passes the current instructions
+to Codex, but an [upstream resume issue](https://github.com/openai/codex/issues/19045)
+can leave the first resumed model request using the previous instructions.
+Start a new conversation when the updated instructions must take effect
+immediately; continuing the old thread prioritizes its saved conversation history.
+
 Pi, dsh, and opencode are multi-model agents, so their model is worth declaring explicitly:
 
 ```yaml

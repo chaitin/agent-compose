@@ -1,9 +1,13 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { Readable, Writable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createProgram } from "../src/cli.js";
 import { AGENT_OUTPUT_ENV, RESULT_PREFIX } from "../src/constants.js";
-import { captureStdio, withTempSession } from "./helpers.js";
+import { CodexRunner } from "../src/runners/codex.js";
+import { runStreamCommand } from "../src/stream.js";
+import { encodeFrame } from "../src/frame.js";
+import { captureStdio, runnerOptions, withTempSession } from "./helpers.js";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -103,6 +107,67 @@ process.stdout.write(JSON.stringify({
         expect(stdio.stdout).toContain('"threadId":"codex-cli-thread"');
         expect(stdio.stdout).toContain('"finalText":"done"');
       }
+    });
+  });
+
+  it.each([
+    { mode: "prompt", context: "updated persona" },
+    { mode: "prompt", context: "" },
+    { mode: "stream", context: "updated persona" },
+    { mode: "stream", context: "" },
+  ])("keeps the thread and forwards the current context through the real SDK for $mode ($context)", async ({ mode, context }) => {
+    await withTempSession(async (root) => {
+      const executable = path.join(root, "codex");
+      const argsFile = path.join(root, "argv.json");
+      const threadID = "01900000-0000-7000-8000-000000000001";
+      const providerDir = path.join(root, "state", "agents", "providers");
+      await fs.mkdir(providerDir, { recursive: true });
+      await fs.mkdir(path.join(root, "workspace"));
+      await fs.writeFile(path.join(providerDir, "codex.json"), JSON.stringify({
+        provider: "codex", threadId: threadID, systemContextHash: "old-context", systemContextHashVersion: 1,
+      }));
+      await fs.writeFile(executable, `#!/usr/bin/env node
+const fs = require("node:fs");
+let prompt = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", chunk => { prompt += chunk; });
+process.stdin.on("end", () => {
+  fs.writeFileSync(${JSON.stringify(argsFile)}, JSON.stringify({ args: process.argv.slice(2), prompt }));
+  for (const event of [
+    { type: "thread.started", thread_id: ${JSON.stringify(threadID)} },
+    { type: "item.completed", item: { id: "answer", type: "agent_message", text: "continued" } },
+    { type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }
+  ]) process.stdout.write(JSON.stringify(event) + "\\n");
+});
+`, { mode: 0o755 });
+      vi.stubEnv("CODEX_BIN", executable);
+      const stdio = captureStdio();
+      try {
+        if (mode === "prompt") {
+          const result = await new CodexRunner(runnerOptions(root, context)).runPrompt("continue history");
+          expect(result.threadId).toBe(threadID);
+        } else {
+          const promptDir = path.join(root, "state", "agents", "system-prompts");
+          await fs.mkdir(promptDir, { recursive: true });
+          await fs.writeFile(path.join(promptDir, "system-prompt.txt"), context);
+          await runStreamCommand({
+            stdin: Readable.from([
+              encodeFrame({ v: 1, seq: 0, type: "start", provider: "codex", stateRoot: path.join(root, "state"), workspace: path.join(root, "workspace"), home: path.join(root, "home") }),
+              encodeFrame({ v: 1, seq: 1, type: "human_message", message: "continue history" }),
+              encodeFrame({ v: 1, seq: 2, type: "eof" }),
+            ]),
+            stdout: new Writable({ write(_chunk, _encoding, callback) { callback(); } }),
+          });
+        }
+      } finally {
+        stdio.restore();
+      }
+      const invocation = JSON.parse(await fs.readFile(argsFile, "utf8"));
+      expect(invocation.args).toEqual(expect.arrayContaining(["resume", threadID]));
+      const configured = mode === "stream" && context ? `## Agent Identity\n\n${context}` : context;
+      expect(invocation.args).toContain(`developer_instructions=${JSON.stringify(configured)}`);
+      expect(invocation.prompt).toBe("continue history");
+      expect(JSON.parse(await fs.readFile(path.join(providerDir, "codex.json"), "utf8")).threadId).toBe(threadID);
     });
   });
 });

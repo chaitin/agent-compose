@@ -106,6 +106,21 @@ When the host binds a run to an agent definition with non-empty `system_prompt`,
 
 The `prompt` command reads that convention path, combines it with the MPI catalog via `buildSystemContext` in `src/system-context.ts`, and passes the result to provider runners as `systemContext`. Per-turn user text stays in `--message-file` only.
 
+For Codex, both `prompt` and `stream` resume an existing provider thread even
+when the system context changes, is cleared, or its stored fingerprint is
+missing. The runtime forwards the current context as `developer_instructions`,
+including an explicit empty value when cleared. Existing fingerprint fields
+remain readable and are updated for compatibility; they do not decide whether
+to resume a thread. Resume failures are reported without falling back to a new
+thread.
+
+Thread continuity does not guarantee prompt-update visibility. Upstream
+[openai/codex#19045](https://github.com/openai/codex/issues/19045) can leave the
+first cold-resumed model request using the old developer instructions even when
+the new configuration reaches the CLI. Use a new conversation when immediate
+instruction replacement must be guaranteed. This runtime does not rewrite
+Codex rollout history or inject replacement instructions as user messages.
+
 ## Development
 
 ```sh

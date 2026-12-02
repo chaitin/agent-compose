@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { Readable, Writable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CODEX_SYSTEM_CONTEXT_HASH_VERSION, hashSystemContext } from "../src/codex-thread-resume.js";
+import { CODEX_SYSTEM_CONTEXT_HASH_VERSION, hashSystemContext } from "../src/codex-thread-state.js";
 import { decodeBinary, decodeFrame, encodeBinary, encodeFrame, FRAME_VERSION, type StreamFrame } from "../src/frame.js";
 import { OpenCodeRunner } from "../src/runners/opencode.js";
 import { PiRunner } from "../src/runners/pi.js";
@@ -25,14 +25,16 @@ const thread = {
 };
 
 const startThread = vi.fn(() => thread);
-const resumeThread = vi.fn(() => thread);
+const resumeThread = vi.fn((id: string) => ({ ...thread, id }));
+const constructorOptions: Array<Record<string, unknown>> = [];
 
 const claudeState = vi.hoisted(() => ({
   queryCalls: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@openai/codex-sdk", () => ({
-  Codex: vi.fn(function CodexMock(this: object) {
+  Codex: vi.fn(function CodexMock(this: object, options: Record<string, unknown>) {
+    constructorOptions.push(options);
     Object.assign(this, {
       startThread,
       resumeThread,
@@ -72,6 +74,7 @@ afterEach(() => {
   codexEventFactory = undefined;
   startThread.mockClear();
   resumeThread.mockClear();
+  constructorOptions.length = 0;
   claudeState.queryCalls = [];
   vi.restoreAllMocks();
 });
@@ -321,32 +324,41 @@ describe("runStreamCommand", () => {
     });
   });
 
-  it("resumes an interactive Codex thread only when the system context fingerprint matches", async () => {
+  it.each([
+    { name: "changed context", current: "new persona", metadata: { systemContextHash: hashSystemContext("old persona"), systemContextHashVersion: CODEX_SYSTEM_CONTEXT_HASH_VERSION } },
+    { name: "cleared context", current: "", metadata: { systemContextHash: hashSystemContext("old persona"), systemContextHashVersion: CODEX_SYSTEM_CONTEXT_HASH_VERSION } },
+    { name: "legacy state", current: "new persona", metadata: {} },
+    { name: "unknown fingerprint version", current: "new persona", metadata: { systemContextHash: "older hash", systemContextHashVersion: CODEX_SYSTEM_CONTEXT_HASH_VERSION + 1 } },
+  ])("resumes an interactive Codex thread with $name", async ({ current, metadata }) => {
     await withTempSession(async (root) => {
       const providerRoot = path.join(root, "state", "agents", "providers");
       await fs.mkdir(providerRoot, { recursive: true });
       await fs.writeFile(path.join(providerRoot, "codex.json"), JSON.stringify({
-        provider: "codex",
-        threadId: "stored-thread",
-        systemContextHash: hashSystemContext(""),
-        systemContextHashVersion: CODEX_SYSTEM_CONTEXT_HASH_VERSION,
+        provider: "codex", threadId: "stored-thread", ...metadata,
       }), "utf8");
+      const promptDir = path.join(root, "state", "agents", "system-prompts");
+      await fs.mkdir(promptDir, { recursive: true });
+      await fs.writeFile(path.join(promptDir, "system-prompt.txt"), current, "utf8");
       const stdout = new MemoryWritable();
-
+      codexEventFactory = () => [{ type: "item.completed", item: { id: "answer", type: "agent_message", text: "continued" } }];
       await runStreamCommand({
         stdin: Readable.from([
           frame({ seq: 0, type: "start", provider: "codex", stateRoot: `${root}/state`, workspace: `${root}/workspace`, home: `${root}/home` }),
-          frame({ seq: 1, type: "eof" }),
+          frame({ seq: 1, type: "human_message", message: "continue history" }),
+          frame({ seq: 2, type: "eof" }),
         ]),
         stdout,
         stderr: new MemoryWritable(),
       });
-
       expect(resumeThread).toHaveBeenCalledWith("stored-thread", expect.any(Object));
       expect(startThread).not.toHaveBeenCalled();
-      expect(parseOutput(stdout.text)[0]).toMatchObject({
-        type: "started",
-        threadId: "stored-thread",
+      const context = current ? `## Agent Identity\n\n${current}` : "";
+      expect(constructorOptions.at(-1)).toMatchObject({ config: { developer_instructions: context } });
+      expect(runInputs).toEqual(["continue history"]);
+      expect(parseOutput(stdout.text)[0]).toMatchObject({ type: "started", threadId: "stored-thread" });
+      expect(parseOutput(stdout.text).at(-1)).toMatchObject({ type: "result", threadId: "stored-thread" });
+      expect(JSON.parse(await fs.readFile(path.join(providerRoot, "codex.json"), "utf8"))).toMatchObject({
+        threadId: "stored-thread", systemContextHash: hashSystemContext(context),
       });
     });
   });

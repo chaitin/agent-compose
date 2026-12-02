@@ -600,6 +600,11 @@ agents:
 
 Provider 支持 `codex`、`claude`、`opencode`、`pi` 和 `dsh`。当前兼容归一化还接受 `claude-code` / `claude_code`、`open-code` / `open_code`、`pi-agent` / `pi_agent`、`deepseek` / `deepseek-harness` / `deepseek_harness`，新配置建议使用规范名称。
 
+Codex 在 `system_prompt` 或组合后的系统上下文变化时保留原有对话 thread。
+Runtime 会向 Codex 传入当前指令，但受[上游恢复问题](https://github.com/openai/codex/issues/19045)
+影响，恢复后的第一轮模型请求仍可能使用旧指令。若更新后的指令必须立即生效，请新建会话；
+继续原 thread 会优先保留已有对话历史。
+
 Pi、dsh 和 opencode 是多模型 Agent，建议显式声明其模型：
 
 ```yaml
