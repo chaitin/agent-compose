@@ -264,13 +264,18 @@ func TestSandboxLogsJSONFollowKeepsPollingWhileRunsAreGoing(t *testing.T) {
 // A daemon older than the sandbox_id filter returns the whole project's
 // events; only this sandbox's cells are listed.
 func TestListSandboxCellsIgnoresOtherSandboxesWhenTheFilterIsIgnored(t *testing.T) {
-	at := timestamppb.New(time.Unix(100, 0))
+	// Distinct timestamps keep the cell order deterministic: listSandboxCells
+	// sorts by start time, so equal timestamps fall back to map iteration
+	// order.
+	mineAt := timestamppb.New(time.Unix(100, 0))
+	theirsAt := timestamppb.New(time.Unix(101, 0))
+	unlinkedAt := timestamppb.New(time.Unix(102, 0))
 	server := newComposeServiceStubServer(t, composeServiceStubs{
 		project: projectServiceStub{listProjectSchedulerEvents: func(context.Context, *connect.Request[agentcomposev2.ListProjectSchedulerEventsRequest]) (*connect.Response[agentcomposev2.ListProjectSchedulerEventsResponse], error) {
 			return connect.NewResponse(&agentcomposev2.ListProjectSchedulerEventsResponse{Total: 3, Events: []*agentcomposev2.SchedulerEvent{
-				{Type: "scheduler.command.started", RunId: "r", LinkedCellId: "mine", LinkedSandboxId: "sandbox", CreatedAt: at},
-				{Type: "scheduler.command.started", RunId: "r", LinkedCellId: "theirs", LinkedSandboxId: "other", CreatedAt: at},
-				{Type: "scheduler.command.completed", RunId: "r", LinkedCellId: "unlinked", CreatedAt: at},
+				{Type: "scheduler.command.started", RunId: "r", LinkedCellId: "mine", LinkedSandboxId: "sandbox", CreatedAt: mineAt},
+				{Type: "scheduler.command.started", RunId: "r", LinkedCellId: "theirs", LinkedSandboxId: "other", CreatedAt: theirsAt},
+				{Type: "scheduler.command.completed", RunId: "r", LinkedCellId: "unlinked", CreatedAt: unlinkedAt},
 			}}), nil
 		}},
 	})

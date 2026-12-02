@@ -3407,11 +3407,11 @@ message StreamRunLog {
   // start_offset.
   uint64 offset = 4;
   string stream = 5;
-  // Rendered text view of the entry. Empty for an entry that renders no
-  // text (usage, turn ends, reasoning); entry carries its payload.
+  // Legacy text transcript only: the raw text. A structured entry leaves
+  // this empty and carries its content in entry.
   string data = 6;
-  // Encoding of data: "text" for the rendered text view. The structured
-  // entry is carried separately in entry, so data stays text.
+  // Encoding of data: "text" for the legacy text transcript. Structured
+  // entries carry their content in entry.
   string format = 7;
   // The run log entry type: user, text, reasoning, tool_call, tool_result,
   // usage, error, output, turn_end or truncated. A legacy text transcript

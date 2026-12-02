@@ -180,6 +180,38 @@ func TestIntegrationRunLogEventsCarryStructuredEntry(t *testing.T) {
 	}
 }
 
+func TestIntegrationRunLogOutputEntryCarriesData(t *testing.T) {
+	run := domain.ProjectRunRecord{
+		RunID: "run-1", ProjectID: "project-1", SandboxID: "sandbox-1",
+		LogFormat: runlog.FormatJSONL, LogsPath: filepath.Join(t.TempDir(), runlog.FileName),
+	}
+	t.Cleanup(func() {
+		if err := closeRunLog(context.Background(), run.LogsPath); err != nil {
+			t.Error(err)
+		}
+	})
+	hub := NewRunLogHub()
+	var events []RunLogEvent
+	hub.SetObserver(func(event RunLogEvent) { events = append(events, event) })
+
+	w, err := runLogWriter(t.Context(), run, hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.AppendOutput("stdout", "output\n"); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("observed %d events, want 1: %+v", len(events), events)
+	}
+	// The rendered text is not duplicated into Data for structured entries;
+	// it must reach the subscriber through Entry.
+	entry := events[0].Entry
+	if entry == nil || entry.Type != runlog.EntryOutput || entry.Stream != "stdout" || entry.Data != "output\n" {
+		t.Fatalf("output entry = %+v", entry)
+	}
+}
+
 // orderingRunObserver records status notifications in the same sequence as the
 // run log observer, so a test can assert what a live subscriber observes.
 type orderingRunObserver struct {

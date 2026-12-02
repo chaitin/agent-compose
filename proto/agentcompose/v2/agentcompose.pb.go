@@ -25332,11 +25332,11 @@ type StreamRunLog struct {
 	// start_offset.
 	Offset uint64 `protobuf:"varint,4,opt,name=offset,proto3" json:"offset,omitempty"`
 	Stream string `protobuf:"bytes,5,opt,name=stream,proto3" json:"stream,omitempty"`
-	// Rendered text view of the entry. Empty for an entry that renders no
-	// text (usage, turn ends, reasoning); entry carries its payload.
+	// Legacy text transcript only: the raw text. A structured entry leaves
+	// this empty and carries its content in entry.
 	Data string `protobuf:"bytes,6,opt,name=data,proto3" json:"data,omitempty"`
-	// Encoding of data: "text" for the rendered text view. The structured
-	// entry is carried separately in entry, so data stays text.
+	// Encoding of data: "text" for the legacy text transcript. Structured
+	// entries carry their content in entry.
 	Format string `protobuf:"bytes,7,opt,name=format,proto3" json:"format,omitempty"`
 	// The run log entry type: user, text, reasoning, tool_call, tool_result,
 	// usage, error, output, turn_end or truncated. A legacy text transcript
