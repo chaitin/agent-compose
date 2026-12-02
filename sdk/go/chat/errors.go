@@ -34,6 +34,13 @@ var (
 	// enumeration must never quietly stand in for a complete one, so a
 	// [Search.Limit] that runs out says so rather than returning a subset.
 	ErrIncomplete = errors.New("chat: result is incomplete")
+	// ErrUnsupported reports a request the daemon is too old to serve.
+	// Upgrading the daemon is the remedy.
+	ErrUnsupported = errors.New("chat: not supported by this daemon")
+	// ErrArchived reports a run whose log the daemon moved to its archive
+	// once the run aged out. The run's messages are still in history; only
+	// its log is no longer served.
+	ErrArchived = errors.New("chat: run log is archived")
 )
 
 // Error reports a failed agent-compose request.
@@ -65,6 +72,9 @@ func (e *Error) Unwrap() error {
 	if e.conflict() {
 		return ErrConflict
 	}
+	if e.archived() {
+		return ErrArchived
+	}
 	switch strings.ToLower(strings.TrimSpace(e.Code)) {
 	case "invalid_argument", "out_of_range", "failed_precondition":
 		return ErrInvalidArgument
@@ -74,6 +84,8 @@ func (e *Error) Unwrap() error {
 		return ErrPermission
 	case "unavailable", "deadline_exceeded", "resource_exhausted", "internal", "unknown":
 		return ErrUnavailable
+	case "unimplemented":
+		return ErrUnsupported
 	}
 	switch e.Status {
 	case 400, 412, 416:
@@ -84,12 +96,18 @@ func (e *Error) Unwrap() error {
 		return ErrNotFound
 	case 429, 500, 502, 503, 504:
 		return ErrUnavailable
+	case 501:
+		return ErrUnsupported
 	}
 	return nil
 }
 
 func invalidArgument(op, format string, args ...any) error {
 	return &Error{Op: op, Code: "invalid_argument", Message: fmt.Sprintf(format, args...)}
+}
+
+func unsupported(op, message string) error {
+	return &Error{Op: op, Code: "unimplemented", Message: message}
 }
 
 func unavailable(op string, err error) error {
@@ -111,6 +129,14 @@ func (e *Error) conflict() bool {
 		return strings.HasPrefix(strings.TrimSpace(e.Message), "conflict:")
 	}
 	return false
+}
+
+// archived reports whether this is the daemon declining to read a run log it
+// has archived. Like a conflict, it arrives as FAILED_PRECONDITION and is told
+// apart by the daemon's message, which leads with its own ErrArchived text.
+func (e *Error) archived() bool {
+	return strings.EqualFold(strings.TrimSpace(e.Code), "failed_precondition") &&
+		strings.HasPrefix(strings.TrimSpace(e.Message), "run log is archived")
 }
 
 // fromConnect names a Connect failure in this package's terms. A failure that

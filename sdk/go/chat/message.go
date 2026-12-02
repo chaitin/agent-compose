@@ -28,6 +28,16 @@ type Message struct {
 	Result json.RawMessage
 	// Time is when the daemon recorded the message.
 	Time time.Time
+	// RunID is the run that recorded the message, for a message read back
+	// from history.
+	RunID string
+	// LogSeq is the [LogPosition.Seq] of the entry the message was taken
+	// from: a user message's input, or the end of the turn that produced an
+	// assistant message. Reading the log with [LogOptions.After] at a user
+	// message's LogSeq yields the turn it started; the turn behind an
+	// assistant message is the one after the user message before it. It is
+	// zero when the run predates run logs or the daemon does not report it.
+	LogSeq uint64
 }
 
 // Continuity reports whether a conversation kept the environment its earlier

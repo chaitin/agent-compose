@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -42,6 +43,12 @@ type Config struct {
 // Client connects to one agent-compose daemon. It is safe for concurrent use.
 type Client struct {
 	transport *transport
+	// legacyMessages records that the daemon answered ListRunMessages as
+	// unimplemented: it predates the RPC, so history is read through
+	// ListRunEvents from then on. Never cleared - the older RPC is still
+	// served by newer daemons, so a daemon upgraded underneath a long-lived
+	// client costs nothing but the newer path.
+	legacyMessages atomic.Bool
 }
 
 // New validates cfg and returns a Client.

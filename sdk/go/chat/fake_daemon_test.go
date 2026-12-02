@@ -35,12 +35,16 @@ type fakeDaemon struct {
 	listRuns      func(*agentcomposev2.ListRunsRequest) (*agentcomposev2.ListRunsResponse, error)
 	getRun        func(*agentcomposev2.GetRunRequest) (*agentcomposev2.GetRunResponse, error)
 	listRunEvents func(*agentcomposev2.ListRunEventsRequest) (*agentcomposev2.ListRunEventsResponse, error)
-	stopRun       func(*agentcomposev2.StopRunRequest) (*agentcomposev2.StopRunResponse, error)
-	listProjects  func(*agentcomposev2.ListProjectsRequest) (*agentcomposev2.ListProjectsResponse, error)
-	getProject    func(*agentcomposev2.GetProjectRequest) (*agentcomposev2.GetProjectResponse, error)
-	attach        func(*fakeStream)
-	inputLimits   *agentcomposev2.EngineInputLimits
-	upload        func(info *agentcomposev2.RunInputUploadInfo, data []byte) (*agentcomposev2.UploadRunInputResponse, error)
+	// listRunMessages left nil answers Unimplemented, which is how a daemon
+	// that predates the RPC answers it.
+	listRunMessages func(*agentcomposev2.ListRunMessagesRequest) (*agentcomposev2.ListRunMessagesResponse, error)
+	followRunLogs   func(*agentcomposev2.FollowRunLogsRequest) ([]*agentcomposev2.RunLogChunk, error)
+	stopRun         func(*agentcomposev2.StopRunRequest) (*agentcomposev2.StopRunResponse, error)
+	listProjects    func(*agentcomposev2.ListProjectsRequest) (*agentcomposev2.ListProjectsResponse, error)
+	getProject      func(*agentcomposev2.GetProjectRequest) (*agentcomposev2.GetProjectResponse, error)
+	attach          func(*fakeStream)
+	inputLimits     *agentcomposev2.EngineInputLimits
+	upload          func(info *agentcomposev2.RunInputUploadInfo, data []byte) (*agentcomposev2.UploadRunInputResponse, error)
 	// uploadExisting answers as soon as the info frame arrives, without
 	// reading chunks, the way the daemon does for content it already has.
 	uploadExisting func(info *agentcomposev2.RunInputUploadInfo) (*agentcomposev2.UploadRunInputResponse, error)
@@ -122,6 +126,35 @@ func (d *fakeDaemon) GetRun(_ context.Context, request *connect.Request[agentcom
 		return nil, err
 	}
 	return connect.NewResponse(response), nil
+}
+
+func (d *fakeDaemon) ListRunMessages(_ context.Context, request *connect.Request[agentcomposev2.ListRunMessagesRequest]) (*connect.Response[agentcomposev2.ListRunMessagesResponse], error) {
+	d.record("ListRunMessages")
+	if d.listRunMessages == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ListRunMessages is not implemented"))
+	}
+	response, err := d.listRunMessages(request.Msg)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(response), nil
+}
+
+func (d *fakeDaemon) FollowRunLogs(_ context.Context, request *connect.Request[agentcomposev2.FollowRunLogsRequest], stream *connect.ServerStream[agentcomposev2.RunLogChunk]) error {
+	d.record("FollowRunLogs")
+	if d.followRunLogs == nil {
+		return unconfigured("FollowRunLogs")
+	}
+	chunks, err := d.followRunLogs(request.Msg)
+	if err != nil {
+		return err
+	}
+	for _, chunk := range chunks {
+		if err := stream.Send(chunk); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (d *fakeDaemon) ListRunEvents(_ context.Context, request *connect.Request[agentcomposev2.ListRunEventsRequest]) (*connect.Response[agentcomposev2.ListRunEventsResponse], error) {
