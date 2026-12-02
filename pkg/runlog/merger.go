@@ -34,13 +34,18 @@ type Pending struct {
 // Deltas are coalesced into paragraphs. A tool call is recorded once, when
 // its input is known: claude announces a call before its arguments finish
 // streaming and re-emits it afterwards, and codex resends its status. Its
-// outcome is recorded once, from the first tool_result. Reasoning, steps,
-// retries, compaction and todo lists are not recorded.
+// outcome is recorded once, from the first tool_result. Reasoning is
+// coalesced like prose into entries of its own; a switch between reasoning
+// and prose ends the paragraph, so the log keeps their order. Steps, retries,
+// compaction and todo lists are not recorded.
 type Merger struct {
 	toolOutputHalf int
-	pendingText    strings.Builder
-	tools          map[string]*toolState
-	turn           uint32
+	// At most one of pendingText and pendingReasoning holds text: a delta of
+	// one kind flushes the other first.
+	pendingText      strings.Builder
+	pendingReasoning strings.Builder
+	tools            map[string]*toolState
+	turn             uint32
 }
 
 type toolState struct {
@@ -108,11 +113,11 @@ func (m *Merger) EndTurn(stopReason, finalText string) []Pending {
 }
 
 // Quiescent reports whether every input the merger took in has become an
-// entry: no text waits for a newline and no tool call for its arguments. Only
-// then can its state be rebuilt from the log alone (see Recover), which a
-// commit requires.
+// entry: no prose or reasoning waits for a newline and no tool call for its
+// arguments. Only then can its state be rebuilt from the log alone (see
+// Recover), which a commit requires.
 func (m *Merger) Quiescent() bool {
-	if m.pendingText.Len() > 0 {
+	if m.pendingText.Len() > 0 || m.pendingReasoning.Len() > 0 {
 		return false
 	}
 	for _, state := range m.tools {
@@ -138,22 +143,35 @@ func (s *toolState) awaitingArguments() bool {
 	return !s.callWritten && !s.resultWritten
 }
 
-// FlushText emits text still held for coalescing.
+// FlushText emits prose and reasoning still held for coalescing.
 func (m *Merger) FlushText() []Pending {
-	if m.pendingText.Len() == 0 {
-		return nil
-	}
-	text := m.pendingText.String()
-	m.pendingText.Reset()
-	return m.text(text)
+	return append(m.flushProse(), m.flushReasoning()...)
 }
 
-// text records prose, split into entries of at most maxEntryTextBytes.
-func (m *Merger) text(text string) []Pending {
+func (m *Merger) flushProse() []Pending {
+	return flushBuffer(&m.pendingText, EntryText)
+}
+
+func (m *Merger) flushReasoning() []Pending {
+	return flushBuffer(&m.pendingReasoning, EntryReasoning)
+}
+
+func flushBuffer(buf *strings.Builder, typ EntryType) []Pending {
+	if buf.Len() == 0 {
+		return nil
+	}
+	text := buf.String()
+	buf.Reset()
+	return textEntries(typ, text)
+}
+
+// textEntries records prose or reasoning, split into entries of at most
+// maxEntryTextBytes.
+func textEntries(typ EntryType, text string) []Pending {
 	parts := splitText(text, maxEntryTextBytes)
 	out := make([]Pending, 0, len(parts))
 	for _, part := range parts {
-		out = append(out, Pending{Entry: Entry{Type: EntryText, Text: part}})
+		out = append(out, Pending{Entry: Entry{Type: typ, Text: part}})
 	}
 	return out
 }
@@ -234,6 +252,8 @@ func (m *Merger) Event(raw []byte) ([]Pending, error) {
 	switch event.Kind {
 	case "text_delta":
 		return m.textDelta(event.Text), nil
+	case "reasoning_delta":
+		return m.reasoningDelta(event.Text), nil
 	case "tool_call":
 		return m.toolCall(event), nil
 	case "tool_result":
@@ -255,18 +275,32 @@ func (m *Merger) textDelta(text string) []Pending {
 	if text == "" {
 		return nil
 	}
-	m.pendingText.WriteString(text)
-	pending := m.pendingText.String()
+	return append(m.flushReasoning(), coalesce(&m.pendingText, EntryText, text)...)
+}
+
+func (m *Merger) reasoningDelta(text string) []Pending {
+	if text == "" {
+		return nil
+	}
+	return append(m.flushProse(), coalesce(&m.pendingReasoning, EntryReasoning, text)...)
+}
+
+// coalesce adds a delta to buf and emits the complete lines it then holds,
+// or all of it once it reaches textFlushBytes.
+func coalesce(buf *strings.Builder, typ EntryType, text string) []Pending {
+	buf.WriteString(text)
+	pending := buf.String()
 	if len(pending) >= textFlushBytes {
-		return m.FlushText()
+		buf.Reset()
+		return textEntries(typ, pending)
 	}
 	cut := strings.LastIndexByte(pending, '\n')
 	if cut < 0 {
 		return nil
 	}
-	m.pendingText.Reset()
-	m.pendingText.WriteString(pending[cut+1:])
-	return m.text(pending[:cut+1])
+	buf.Reset()
+	buf.WriteString(pending[cut+1:])
+	return textEntries(typ, pending[:cut+1])
 }
 
 func (m *Merger) tool(id string) *toolState {

@@ -30,6 +30,7 @@ type EntryType string
 const (
 	EntryUser       EntryType = "user"
 	EntryText       EntryType = "text"
+	EntryReasoning  EntryType = "reasoning"
 	EntryToolCall   EntryType = "tool_call"
 	EntryToolResult EntryType = "tool_result"
 	EntryUsage      EntryType = "usage"
@@ -68,7 +69,7 @@ type Entry struct {
 	// SourceGap distinguishes journal retention loss from the host log cap.
 	SourceGap bool `json:"src_gap,omitempty"`
 
-	// user and text carry Text; error carries its message in Text.
+	// user, text and reasoning carry Text; error carries its message in Text.
 	Text string `json:"text,omitempty"`
 	// Initial marks the run's opening prompt, which the text view omits as
 	// the legacy transcript did. Later user input is shown, after a newline
@@ -98,6 +99,9 @@ type Entry struct {
 	// not the on-disk size the cap counts; for a journal gap (SourceGap), the
 	// guest journal bytes lost.
 	DroppedBytes uint64 `json:"dropped_bytes,omitempty"`
+	// Reasoning marks the marker reasoning's own budget wrote: from here on
+	// only reasoning is missing, and the text view does not show it.
+	Reasoning bool `json:"reasoning,omitempty"`
 
 	// commit: the size cap had been reached, so later entries keep being
 	// dropped after a restart.
@@ -269,6 +273,9 @@ func Render(e Entry) string {
 		return text
 	case EntryText:
 		return e.Text
+	case EntryReasoning:
+		// Reasoning was never part of the transcript the text view keeps.
+		return ""
 	case EntryOutput:
 		return e.Data
 	case EntryToolCall:
@@ -287,6 +294,9 @@ func Render(e Entry) string {
 		}
 		return "\n[error] " + strings.TrimSpace(e.Text) + "\n"
 	case EntryTruncated:
+		if e.Reasoning {
+			return ""
+		}
 		return "\n[log truncated]\n"
 	default:
 		return ""

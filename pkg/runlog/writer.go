@@ -39,9 +39,15 @@ type Options struct {
 	// Uncapped (any negative value) turns the cap off. The cap is soft:
 	// past it only essential entries (user input, turn ends, truncation
 	// markers) are written, and they may take the file beyond it.
-	MaxBytes       int64
-	ToolOutputHalf int
-	Now            func() time.Time
+	MaxBytes int64
+	// MaxReasoningBytes is reasoning's own budget, which does not count
+	// toward MaxBytes, so a model that thinks at length cannot crowd out the
+	// run's prose and output. Once it is spent, one truncated marker with
+	// Reasoning set is written and later reasoning is dropped. Zero applies a
+	// quarter of MaxBytes; Uncapped turns it off, as does an uncapped log.
+	MaxReasoningBytes int64
+	ToolOutputHalf    int
+	Now               func() time.Time
 	// OnAppend runs after each entry is appended, with the entry's rendered
 	// text. It is called with the writer's lock held, in order.
 	//
@@ -59,7 +65,8 @@ type Options struct {
 // small ones the run's state depends on: user input, turn ends, tool calls and
 // results, usage and errors. Each stretch of dropped entries is closed by one
 // truncated marker counting the rendered bytes it dropped, written before the
-// next kept entry or when the writer closes.
+// next kept entry or when the writer closes. Reasoning is held to its own
+// budget instead; see Options.MaxReasoningBytes.
 type Writer struct {
 	mu               sync.Mutex
 	opts             Options
@@ -77,8 +84,13 @@ type Writer struct {
 	size         int64
 	truncated    bool
 	// dropped counts the rendered bytes dropped since the last marker.
-	dropped      uint64
-	sourceOffset uint64
+	dropped uint64
+	// reasoningSize is the bytes reasoning entries take in the file, which
+	// size includes but the MaxBytes cap does not count; reasoningCapped
+	// reports that their budget is spent.
+	reasoningSize   int64
+	reasoningCapped bool
+	sourceOffset    uint64
 	// resume is the last commit, nil until the log has one.
 	resume *Resume
 	// pendingRecords are records appended since the last commit.
@@ -100,6 +112,12 @@ func Open(path string, opts Options) (*Writer, error) {
 	}
 	if opts.MaxBytes == 0 {
 		opts.MaxBytes = DefaultRunLogMaxBytes
+	}
+	if opts.MaxReasoningBytes == 0 {
+		opts.MaxReasoningBytes = Uncapped
+		if opts.MaxBytes > 0 {
+			opts.MaxReasoningBytes = max(opts.MaxBytes/4, 1)
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, fmt.Errorf("create run log dir: %w", err)
@@ -169,7 +187,12 @@ func (w *Writer) recover(path string) error {
 		if entry.Turn > w.turn {
 			w.turn = entry.Turn
 		}
-		if entry.Type == EntryTruncated && !entry.SourceGap {
+		switch {
+		case entry.Type == EntryReasoning:
+			w.reasoningSize += line.bytes
+		case entry.Type == EntryTruncated && entry.Reasoning:
+			w.reasoningCapped = true
+		case entry.Type == EntryTruncated && !entry.SourceGap:
 			w.truncated = true
 		}
 		if !w.recoverInvocation(entry) {
@@ -353,6 +376,9 @@ func (w *Writer) appendLocked(p Pending) (Entry, error) {
 	if entry.Turn == 0 {
 		entry.Turn = w.turn
 	}
+	if entry.Type == EntryReasoning {
+		return w.appendReasoningLocked(entry)
+	}
 	if w.truncated && !p.Essential {
 		w.dropped += uint64(len(Render(entry)))
 		return Entry{}, nil
@@ -363,7 +389,7 @@ func (w *Writer) appendLocked(p Pending) (Entry, error) {
 			return Entry{}, fmt.Errorf("encode run log entry: %w", err)
 		}
 		// Leave room for the marker that will close the dropped stretch.
-		if w.size+int64(len(line))+256 > w.opts.MaxBytes {
+		if w.size-w.reasoningSize+int64(len(line))+256 > w.opts.MaxBytes {
 			w.truncated = true
 			if !p.Essential {
 				w.dropped += uint64(len(Render(entry)))
@@ -375,6 +401,36 @@ func (w *Writer) appendLocked(p Pending) (Entry, error) {
 		return Entry{}, err
 	}
 	return w.writeLocked(entry)
+}
+
+// appendReasoningLocked writes a reasoning entry within reasoning's own
+// budget. The entry that would exceed it is replaced by the one marker saying
+// reasoning stops here; the text view does not show it, as it does not show
+// reasoning.
+func (w *Writer) appendReasoningLocked(entry Entry) (Entry, error) {
+	if w.reasoningCapped {
+		return Entry{}, nil
+	}
+	if w.opts.MaxReasoningBytes > 0 {
+		line, err := json.Marshal(entry)
+		if err != nil {
+			return Entry{}, fmt.Errorf("encode run log entry: %w", err)
+		}
+		if w.reasoningSize+int64(len(line)) > w.opts.MaxReasoningBytes {
+			w.reasoningCapped = true
+			if err := w.writeDroppedLocked(entry.Turn); err != nil {
+				return Entry{}, err
+			}
+			return w.writeLocked(Entry{Type: EntryTruncated, Turn: entry.Turn, InvocationID: entry.InvocationID, Reasoning: true})
+		}
+	}
+	if err := w.writeDroppedLocked(entry.Turn); err != nil {
+		return Entry{}, err
+	}
+	before := w.size
+	written, err := w.writeLocked(entry)
+	w.reasoningSize += w.size - before
+	return written, err
 }
 
 // writeDroppedLocked closes a stretch of dropped entries with a truncated

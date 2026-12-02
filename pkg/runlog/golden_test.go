@@ -30,6 +30,7 @@ func TestRenderGolden(t *testing.T) {
 		{"user_trailing_newline", Entry{Type: EntryUser, Text: "next question\n"}},
 		{"user_after_open_line", Entry{Type: EntryUser, Text: "next question", Newline: true}},
 		{"text", Entry{Type: EntryText, Text: "Let me look.\n"}},
+		{"reasoning", Entry{Type: EntryReasoning, Text: "The user wants a listing.\n"}},
 		{"output", Entry{Type: EntryOutput, Stream: "stderr", Data: "warning: x\r\npartial"}},
 		{"tool_call_command", Entry{Type: EntryToolCall, Tool: &Tool{ID: "t1", Name: "Bash", Command: " ls -la "}}},
 		{"tool_call_input", Entry{Type: EntryToolCall, Tool: &Tool{ID: "t2", Name: "Read", Input: json.RawMessage(` {"path":"a.go"} `)}}},
@@ -46,6 +47,7 @@ func TestRenderGolden(t *testing.T) {
 		{"turn_end", Entry{Type: EntryTurnEnd, StopReason: "stop", FinalText: "done"}},
 		{"truncated", Entry{Type: EntryTruncated, DroppedBytes: 1024}},
 		{"truncated_journal_gap", Entry{Type: EntryTruncated, SourceGap: true, DroppedBytes: 10}},
+		{"truncated_reasoning", Entry{Type: EntryTruncated, Reasoning: true}},
 	}
 	var b strings.Builder
 	for _, c := range cases {
