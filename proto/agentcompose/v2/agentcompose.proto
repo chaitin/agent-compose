@@ -1572,6 +1572,7 @@ message RunLogEntry {
     RunLogOutput output = 11;
     RunLogTurnEnd turn_end = 12;
     RunLogTruncated truncated = 13;
+    RunLogReasoning reasoning = 15;
   }
 }
 
@@ -1583,6 +1584,15 @@ message RunLogUserInput {
 
 // Assistant prose, coalesced from streamed deltas.
 message RunLogText {
+  string text = 1;
+}
+
+// The agent's reasoning (thinking), coalesced from streamed deltas like
+// RunLogText, when its provider exposes it. It is not part of the text view,
+// so its text_offset is that of the entry after it. It is held to a budget of
+// its own (see RunLogTruncated.reasoning), so it never crowds out prose and
+// output.
+message RunLogReasoning {
   string text = 1;
 }
 
@@ -1662,6 +1672,10 @@ message RunLogTruncated {
   // How much is missing: bytes of the text view dropped since the previous
   // marker for a size limit, journal bytes for a journal gap.
   uint64 dropped_bytes = 1;
+  // Reasoning has its own budget, apart from the log's size limit. Once it is
+  // spent, this marker is written once and later reasoning is not recorded;
+  // prose and output go on.
+  bool reasoning = 2;
 }
 
 // Folded from a finished run's log.
@@ -1676,7 +1690,8 @@ message RunLogSummary {
   double cost_usd = 8;
   string last_error = 9;
   // Part of the log is missing: it reached its size limit or the guest
-  // journal discarded records.
+  // journal discarded records. Reasoning stopping at its own budget does not
+  // count.
   bool truncated = 10;
 }
 

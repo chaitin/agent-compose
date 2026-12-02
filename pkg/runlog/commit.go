@@ -183,6 +183,7 @@ func (w *Writer) writeControlLocked(entry Entry) error {
 		return fmt.Errorf("append run log %s: %w", entry.Type, err)
 	}
 	w.size += int64(len(line))
+	w.chargeLine(entry.Type, false, int64(len(line)))
 	w.uncommitted = entry.Type != EntryCommit
 	return nil
 }

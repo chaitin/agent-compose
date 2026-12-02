@@ -39,9 +39,15 @@ type Options struct {
 	// Uncapped (any negative value) turns the cap off. The cap is soft:
 	// past it only essential entries (user input, turn ends, truncation
 	// markers) are written, and they may take the file beyond it.
-	MaxBytes       int64
-	ToolOutputHalf int
-	Now            func() time.Time
+	MaxBytes int64
+	// MaxReasoningBytes is reasoning's own budget, which does not count
+	// toward MaxBytes, so a model that thinks at length cannot crowd out the
+	// run's prose and output. Once it is spent, one truncated marker with
+	// Reasoning set is written and later reasoning is dropped. Zero applies a
+	// quarter of MaxBytes; Uncapped turns it off, as does an uncapped log.
+	MaxReasoningBytes int64
+	ToolOutputHalf    int
+	Now               func() time.Time
 	// OnAppend runs after each entry is appended, with the entry's rendered
 	// text. It is called with the writer's lock held, in order.
 	//
@@ -59,7 +65,8 @@ type Options struct {
 // small ones the run's state depends on: user input, turn ends, tool calls and
 // results, usage and errors. Each stretch of dropped entries is closed by one
 // truncated marker counting the rendered bytes it dropped, written before the
-// next kept entry or when the writer closes.
+// next kept entry or when the writer closes. Reasoning is held to its own
+// budget instead; see Options.MaxReasoningBytes.
 type Writer struct {
 	mu               sync.Mutex
 	opts             Options
@@ -77,8 +84,18 @@ type Writer struct {
 	size         int64
 	truncated    bool
 	// dropped counts the rendered bytes dropped since the last marker.
-	dropped      uint64
-	sourceOffset uint64
+	dropped uint64
+	// reasoningSize is the bytes reasoning takes in the file, which size
+	// includes but the MaxBytes cap does not count: its entries and marker,
+	// and the commits that cover nothing else, which a journaled log would
+	// not have written without it. reasoningCapped reports that its budget is
+	// spent. sinceCommitReasoning and sinceCommitOther report which lines
+	// were appended since the last commit, to know whom it is charged to.
+	reasoningSize        int64
+	reasoningCapped      bool
+	sinceCommitReasoning bool
+	sinceCommitOther     bool
+	sourceOffset         uint64
 	// resume is the last commit, nil until the log has one.
 	resume *Resume
 	// pendingRecords are records appended since the last commit.
@@ -100,6 +117,12 @@ func Open(path string, opts Options) (*Writer, error) {
 	}
 	if opts.MaxBytes == 0 {
 		opts.MaxBytes = DefaultRunLogMaxBytes
+	}
+	if opts.MaxReasoningBytes == 0 {
+		opts.MaxReasoningBytes = Uncapped
+		if opts.MaxBytes > 0 {
+			opts.MaxReasoningBytes = max(opts.MaxBytes/4, 1)
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, fmt.Errorf("create run log dir: %w", err)
@@ -152,7 +175,7 @@ func (w *Writer) recover(path string) error {
 		w.size = good
 		entry, ok := decodeEntry(line.data)
 		if !ok {
-			w.recoverControl(line.data)
+			w.chargeLine(w.recoverControl(line.data), false, line.bytes)
 			continue
 		}
 		// Sequence numbers only grow; a line that would move them back did
@@ -161,6 +184,7 @@ func (w *Writer) recover(path string) error {
 			continue
 		}
 		w.seq = entry.Seq
+		w.chargeLine(entry.Type, isReasoningLine(entry), line.bytes)
 		rendered := Render(entry)
 		w.textOffset = entry.TextOffset + uint64(len(rendered))
 		if rendered != "" {
@@ -169,7 +193,10 @@ func (w *Writer) recover(path string) error {
 		if entry.Turn > w.turn {
 			w.turn = entry.Turn
 		}
-		if entry.Type == EntryTruncated && !entry.SourceGap {
+		switch {
+		case entry.Type == EntryTruncated && entry.Reasoning:
+			w.reasoningCapped = true
+		case entry.Type == EntryTruncated && !entry.SourceGap:
 			w.truncated = true
 		}
 		if !w.recoverInvocation(entry) {
@@ -186,13 +213,14 @@ func (w *Writer) recover(path string) error {
 	return nil
 }
 
-// recoverControl takes in a control line of the log being reopened. Rollback
-// already cut off everything after the last commit, so every record seen is
-// committed by the time the scan ends.
-func (w *Writer) recoverControl(line []byte) {
+// recoverControl takes in a control line of the log being reopened and
+// returns its type, empty for a line that is not one. Rollback already cut off
+// everything after the last commit, so every record seen is committed by the
+// time the scan ends.
+func (w *Writer) recoverControl(line []byte) EntryType {
 	var control Entry
 	if line == nil || json.Unmarshal(line, &control) != nil || control.Seq != 0 {
-		return
+		return ""
 	}
 	switch control.Type {
 	case EntryCommit:
@@ -200,12 +228,37 @@ func (w *Writer) recoverControl(line []byte) {
 		w.truncated = w.truncated || control.Capped
 	case EntryRecord:
 		if control.Name == "" {
-			return
+			return ""
 		}
 		if w.pendingRecords == nil {
 			w.pendingRecords = map[string]json.RawMessage{}
 		}
 		w.pendingRecords[control.Name] = bytes.Clone(control.Control)
+	}
+	return control.Type
+}
+
+// isReasoningLine reports an entry reasoning's budget pays for.
+func isReasoningLine(entry Entry) bool {
+	return entry.Type == EntryReasoning || entry.Type == EntryTruncated && entry.Reasoning
+}
+
+// chargeLine accounts for a line of the given type and size appended to the
+// file, as written or as found when reopening it. A commit is charged to
+// reasoning when reasoning is all it covers.
+func (w *Writer) chargeLine(typ EntryType, reasoning bool, size int64) {
+	switch {
+	case typ == "":
+	case typ == EntryCommit:
+		if w.sinceCommitReasoning && !w.sinceCommitOther {
+			w.reasoningSize += size
+		}
+		w.sinceCommitReasoning, w.sinceCommitOther = false, false
+	case reasoning:
+		w.reasoningSize += size
+		w.sinceCommitReasoning = true
+	default:
+		w.sinceCommitOther = true
 	}
 }
 
@@ -353,6 +406,9 @@ func (w *Writer) appendLocked(p Pending) (Entry, error) {
 	if entry.Turn == 0 {
 		entry.Turn = w.turn
 	}
+	if entry.Type == EntryReasoning {
+		return w.appendReasoningLocked(entry)
+	}
 	if w.truncated && !p.Essential {
 		w.dropped += uint64(len(Render(entry)))
 		return Entry{}, nil
@@ -363,12 +419,39 @@ func (w *Writer) appendLocked(p Pending) (Entry, error) {
 			return Entry{}, fmt.Errorf("encode run log entry: %w", err)
 		}
 		// Leave room for the marker that will close the dropped stretch.
-		if w.size+int64(len(line))+256 > w.opts.MaxBytes {
+		if w.size-w.reasoningSize+int64(len(line))+256 > w.opts.MaxBytes {
 			w.truncated = true
 			if !p.Essential {
 				w.dropped += uint64(len(Render(entry)))
 				return Entry{}, nil
 			}
+		}
+	}
+	if err := w.writeDroppedLocked(entry.Turn); err != nil {
+		return Entry{}, err
+	}
+	return w.writeLocked(entry)
+}
+
+// appendReasoningLocked writes a reasoning entry within reasoning's own
+// budget. The entry that would exceed it is replaced by the one marker saying
+// reasoning stops here; the text view does not show it, as it does not show
+// reasoning.
+func (w *Writer) appendReasoningLocked(entry Entry) (Entry, error) {
+	if w.reasoningCapped {
+		return Entry{}, nil
+	}
+	if w.opts.MaxReasoningBytes > 0 {
+		line, err := json.Marshal(entry)
+		if err != nil {
+			return Entry{}, fmt.Errorf("encode run log entry: %w", err)
+		}
+		if w.reasoningSize+int64(len(line)) > w.opts.MaxReasoningBytes {
+			w.reasoningCapped = true
+			if err := w.writeDroppedLocked(entry.Turn); err != nil {
+				return Entry{}, err
+			}
+			return w.writeLocked(Entry{Type: EntryTruncated, Turn: entry.Turn, InvocationID: entry.InvocationID, Reasoning: true})
 		}
 	}
 	if err := w.writeDroppedLocked(entry.Turn); err != nil {
@@ -421,6 +504,7 @@ func (w *Writer) writeLocked(entry Entry) (Entry, error) {
 		w.textEndsLine = strings.HasSuffix(rendered, "\n")
 	}
 	w.size += int64(len(line))
+	w.chargeLine(entry.Type, isReasoningLine(entry), int64(len(line)))
 	w.uncommitted = true
 	if w.opts.OnAppend != nil {
 		if w.resume != nil {

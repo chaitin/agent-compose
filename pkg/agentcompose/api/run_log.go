@@ -172,6 +172,8 @@ func RunLogEntryToProto(entry runlog.Entry) *agentcomposev2.RunLogEntry {
 		out.Entry = &agentcomposev2.RunLogEntry_UserInput{UserInput: &agentcomposev2.RunLogUserInput{Text: entry.Text, Initial: entry.Initial}}
 	case runlog.EntryText:
 		out.Entry = &agentcomposev2.RunLogEntry_Text{Text: &agentcomposev2.RunLogText{Text: entry.Text}}
+	case runlog.EntryReasoning:
+		out.Entry = &agentcomposev2.RunLogEntry_Reasoning{Reasoning: &agentcomposev2.RunLogReasoning{Text: entry.Text}}
 	case runlog.EntryToolCall:
 		if tool := entry.Tool; tool != nil {
 			call := &agentcomposev2.RunLogToolCall{
@@ -208,7 +210,7 @@ func RunLogEntryToProto(entry runlog.Entry) *agentcomposev2.RunLogEntry {
 	case runlog.EntryTurnEnd:
 		out.Entry = &agentcomposev2.RunLogEntry_TurnEnd{TurnEnd: &agentcomposev2.RunLogTurnEnd{StopReason: entry.StopReason, FinalText: entry.FinalText}}
 	case runlog.EntryTruncated:
-		out.Entry = &agentcomposev2.RunLogEntry_Truncated{Truncated: &agentcomposev2.RunLogTruncated{DroppedBytes: entry.DroppedBytes}}
+		out.Entry = &agentcomposev2.RunLogEntry_Truncated{Truncated: &agentcomposev2.RunLogTruncated{DroppedBytes: entry.DroppedBytes, Reasoning: entry.Reasoning}}
 	}
 	return out
 }
