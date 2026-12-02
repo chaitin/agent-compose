@@ -449,6 +449,19 @@ func TestSendEventBatchesAdvancesSafeCursorOnlyAfterSend(t *testing.T) {
 	}
 }
 
+func TestStreamEventToProtoRunLogEntryType(t *testing.T) {
+	mapped := streamEventToProto(&eventstream.Event{
+		Type: eventstream.TypeRunLog, ProjectID: "p1",
+		RunLog: &eventstream.RunLogEvent{
+			RunID: "run-1", ProjectID: "p1", EntryType: "turn_end",
+		},
+	})
+	log := mapped.GetRunLog()
+	if log.GetRunId() != "run-1" || log.GetEntryType() != "turn_end" || log.GetData() != "" {
+		t.Fatalf("run log proto = %+v", log)
+	}
+}
+
 func TestStreamEventToProtoSandboxRemoved(t *testing.T) {
 	mapped := streamEventToProto(&eventstream.Event{
 		Type: eventstream.TypeSandboxRemoved, ProjectID: "p1",
@@ -478,12 +491,13 @@ func TestEventStreamExplicitLogTypeDoesNotRequireIncludeLogs(t *testing.T) {
 	}
 	broker.Publish(&eventstream.Event{
 		Type: eventstream.TypeRunLog, ProjectID: "p1",
-		RunLog: &eventstream.RunLogEvent{RunID: "run-1", ProjectID: "p1", Data: "line"},
+		RunLog: &eventstream.RunLogEvent{RunID: "run-1", ProjectID: "p1", Data: "line", EntryType: "output"},
 	})
 	if !stream.Receive() {
 		t.Fatalf("missing explicit log: %v", stream.Err())
 	}
-	if got := stream.Msg().GetEvents(); len(got) != 1 || got[0].GetType() != eventstream.TypeRunLog {
+	if got := stream.Msg().GetEvents(); len(got) != 1 || got[0].GetType() != eventstream.TypeRunLog ||
+		got[0].GetRunLog().GetEntryType() != "output" {
 		t.Fatalf("event = %+v", got)
 	}
 }

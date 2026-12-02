@@ -93,7 +93,7 @@ func (b *eventStreamBridge) RunEventsAppended(_ context.Context, run domain.Proj
 }
 
 func (b *eventStreamBridge) PublishRunLog(event runs.RunLogEvent) {
-	if b == nil || b.broker == nil || !b.broker.Enabled() || event.Data == "" {
+	if b == nil || b.broker == nil || !b.broker.Enabled() || (event.Data == "" && event.Seq == 0) {
 		return
 	}
 	b.rememberSandbox(event.ProjectID, event.SandboxID)
@@ -110,6 +110,7 @@ func (b *eventStreamBridge) PublishRunLog(event runs.RunLogEvent) {
 			Stream:    event.Stream,
 			Data:      event.Data,
 			Format:    "text",
+			EntryType: event.EntryType,
 		},
 	})
 }

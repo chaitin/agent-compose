@@ -12,6 +12,9 @@ type RunLogEvent struct {
 	ProjectID string
 	SandboxID string
 	Stream    string
+	// EntryType is the run log entry type that produced the event (user,
+	// output, turn_end, usage, ...). A legacy text transcript emits "output".
+	EntryType string
 	Data      string
 	Offset    uint64
 	CreatedAt time.Time
