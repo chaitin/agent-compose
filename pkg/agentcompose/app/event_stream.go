@@ -96,6 +96,12 @@ func (b *eventStreamBridge) PublishRunLog(event runs.RunLogEvent) {
 	if b == nil || b.broker == nil || !b.broker.Enabled() || (event.Data == "" && event.Seq == 0) {
 		return
 	}
+	// A structured entry carries its payload in Entry; Data is only the legacy
+	// text view. Sending both would duplicate the entry's bytes on the wire.
+	data := event.Data
+	if event.Entry != nil {
+		data = ""
+	}
 	b.rememberSandbox(event.ProjectID, event.SandboxID)
 	b.broker.Publish(&eventstream.Event{
 		Type:       eventstream.TypeRunLog,
@@ -108,9 +114,10 @@ func (b *eventStreamBridge) PublishRunLog(event runs.RunLogEvent) {
 			SandboxID: event.SandboxID,
 			Offset:    event.Offset,
 			Stream:    event.Stream,
-			Data:      event.Data,
+			Data:      data,
 			Format:    "text",
 			EntryType: event.EntryType,
+			Entry:     event.Entry,
 		},
 	})
 }

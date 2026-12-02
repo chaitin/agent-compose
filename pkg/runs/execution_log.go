@@ -27,6 +27,8 @@ func publishRunLogChunk(hub *RunLogHub, run domain.ProjectRunRecord, chunk domai
 	if hub == nil {
 		return
 	}
+	// A legacy text transcript has no structured entry; its content is the
+	// raw chunk in Data.
 	_ = hub.Publish(RunLogEvent{
 		RunID:     run.RunID,
 		ProjectID: run.ProjectID,

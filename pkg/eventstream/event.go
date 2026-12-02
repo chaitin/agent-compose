@@ -8,6 +8,7 @@ import (
 	"time"
 
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/pkg/runlog"
 )
 
 // Event type names are part of the public API. Add new values only when the
@@ -136,6 +137,9 @@ type RunLogEvent struct {
 	Data      string
 	Format    string
 	EntryType string
+	// Entry is the complete structured run log entry, set for a structured
+	// run log. A legacy text transcript has no entry: its content is Data.
+	Entry *runlog.Entry
 }
 
 // SchedulerRunStatusEvent carries a scheduler run snapshot.

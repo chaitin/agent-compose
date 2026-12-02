@@ -11,6 +11,7 @@ import (
 
 	"github.com/chaitin/agent-compose/pkg/eventstream"
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/pkg/runlog"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 	"github.com/chaitin/agent-compose/proto/agentcompose/v2/agentcomposev2connect"
 )
@@ -454,11 +455,62 @@ func TestStreamEventToProtoRunLogEntryType(t *testing.T) {
 		Type: eventstream.TypeRunLog, ProjectID: "p1",
 		RunLog: &eventstream.RunLogEvent{
 			RunID: "run-1", ProjectID: "p1", EntryType: "turn_end",
+			Entry: &runlog.Entry{Type: runlog.EntryTurnEnd, Seq: 4, StopReason: "end_turn", FinalText: "done"},
 		},
 	})
 	log := mapped.GetRunLog()
 	if log.GetRunId() != "run-1" || log.GetEntryType() != "turn_end" || log.GetData() != "" {
 		t.Fatalf("run log proto = %+v", log)
+	}
+	if entry := log.GetEntry(); entry.GetSeq() != 4 || entry.GetTurnEnd().GetStopReason() != "end_turn" || entry.GetTurnEnd().GetFinalText() != "done" {
+		t.Fatalf("structured run log entry = %+v", entry)
+	}
+}
+
+func TestStreamEventToProtoRunLogLegacyHasNoEntry(t *testing.T) {
+	mapped := streamEventToProto(&eventstream.Event{
+		Type: eventstream.TypeRunLog, ProjectID: "p1",
+		RunLog: &eventstream.RunLogEvent{RunID: "run-1", ProjectID: "p1", Data: "legacy\n", EntryType: "output"},
+	})
+	log := mapped.GetRunLog()
+	if log.GetEntry() != nil || log.GetData() != "legacy\n" || log.GetEntryType() != "output" {
+		t.Fatalf("legacy run log proto = %+v", log)
+	}
+}
+
+func TestEventStreamWatchEventsCarriesStructuredRunLogEntry(t *testing.T) {
+	broker := eventstream.NewBroker(eventStreamTestConfig())
+	defer broker.Close()
+	client, closeServer := newEventStreamTestClient(t, NewEventStreamHandler(broker))
+	defer closeServer()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stream, err := client.WatchEvents(ctx, connect.NewRequest(&agentcomposev2.WatchEventsRequest{
+		EventTypes: []string{eventstream.TypeRunLog},
+	}))
+	if err != nil {
+		t.Fatalf("WatchEvents: %v", err)
+	}
+	if !stream.Receive() || stream.Msg().GetControl().GetKind() != agentcomposev2.StreamControl_KIND_HELLO {
+		t.Fatalf("missing HELLO: %v", stream.Err())
+	}
+	broker.Publish(&eventstream.Event{
+		Type: eventstream.TypeRunLog, ProjectID: "p1",
+		RunLog: &eventstream.RunLogEvent{
+			RunID: "run-1", ProjectID: "p1", EntryType: "tool_call",
+			Entry: &runlog.Entry{Type: runlog.EntryToolCall, Seq: 3, Turn: 1, Tool: &runlog.Tool{ID: "t1", Name: "bash", Command: "ls"}},
+		},
+	})
+	if !stream.Receive() {
+		t.Fatalf("missing structured log: %v", stream.Err())
+	}
+	got := stream.Msg().GetEvents()
+	if len(got) != 1 {
+		t.Fatalf("events = %+v", got)
+	}
+	entry := got[0].GetRunLog().GetEntry()
+	if entry.GetSeq() != 3 || entry.GetTurn() != 1 || entry.GetToolCall().GetId() != "t1" || entry.GetToolCall().GetCommand() != "ls" {
+		t.Fatalf("structured entry = %+v", entry)
 	}
 }
 

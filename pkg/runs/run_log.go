@@ -52,6 +52,7 @@ func openRunLog(run domain.ProjectRunRecord, hub *RunLogHub) (*runlog.Writer, er
 			SandboxID: run.SandboxID,
 			Stream:    entry.Stream,
 			EntryType: string(entry.Type),
+			Entry:     &entry,
 			Data:      rendered,
 			Offset:    entry.TextOffset + uint64(len(rendered)),
 			CreatedAt: entry.Time,

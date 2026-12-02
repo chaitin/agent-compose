@@ -364,18 +364,18 @@ message StreamRunLog {
   string run_id = 1;
   string project_id = 2;
   string sandbox_id = 3;
-  uint64 offset = 4;        // 用于 FollowRunLogs(start_offset) 回填
+  uint64 offset = 4;        // 文本视图偏移，用于 FollowRunLogs(start_offset) 回填
   string stream = 5;        // stdout / stderr / agent
-  string data = 6;
-  string format = 7;        // "text"（当前）或 "jsonl"（runlog 接线后）
-  string entry_type = 8;    // format=jsonl 时：user/text/tool_call/tool_result/error/turn_end...
-  bool truncated = 9;
+  string data = 6;          // 仅 legacy 文本日志：原始文本；结构化条目为空
+  string format = 7;        // "text"：data 的编码，保持向后兼容
+  string entry_type = 8;    // user/text/reasoning/tool_call/tool_result/usage/error/output/turn_end/truncated
+  RunLogEntry entry = 9;    // 完整结构化条目；legacy 文本日志为空
 }
 ```
 
-当前 `pkg/runlog` 的 `Writer.Options.OnAppend(entry, rendered)` 已经在写锁内按序回调；等它接线后，可以直接在同一个 hook 里发布结构化 `run.log` 事件（`format=jsonl`、`entry_type=entry.Type`），不需要改 API。注意：`OnAppend` 在写锁内被调用，发布必须是非阻塞的，broker 的 `Publish` 必须满足这一点。
+当前 `pkg/runlog` 的 `Writer.Options.OnAppend(entry, rendered)` 已经在写锁内按序回调。结构化条目的**唯一事实来源**是 `StreamRunLog.entry`（`RunLogEntry`）；`data` 只在 legacy 文本日志（`entry` 为空）时携带原始文本，避免同一份内容在 wire 上重复。`eventStreamBridge` 把 `runlog.Entry` 透传到 `eventstream.RunLogEvent`，API 层用 `RunLogEntryToProto` 映射成 `StreamRunLog.entry`。因此订阅者从 `WatchEvents` 就能拿到 `FollowRunLogs(structured=true)` 的**全部**信息（user/text/reasoning/tool_call/tool_result/usage/error/output/turn_end/truncated）。注意：`OnAppend` 在写锁内被调用，发布必须是非阻塞的，broker 的 `Publish` 满足这一点。
 
-`offset` 的语义需要特别注意：当前 `FollowRunLogs(start_offset)` 使用的是**文件字节偏移**，而 `runlog.Writer.OnAppend` 目前只暴露 `Entry.TextOffset`（文本视图偏移），不暴露文件字节偏移。等 JSONL 接线时，需要在 `Writer` 上增加“当前文件字节偏移”的读取/回调，或者在 `FollowRunLogs` 上增加基于 `seq` 的回填入口；否则结构化日志事件的 `offset` 不能直接用于回填。首版沿用当前 text + 文件字节偏移的路径即可。
+`offset` 的语义需要特别注意：`run.log` 事件的 `offset` 是**文本视图偏移**（`entry.TextOffset + len(rendered)`），可直接用于 `FollowRunLogs(start_offset)` 的文本回填；legacy 文本日志的 `offset` 是文件字节偏移。结构化回填使用 `entry.seq`（`FollowRunLogs(structured=true, start_seq=last_seq)`），因为 `run.log` 事件不进 replay ring，断线后需要按 `seq` 补齐。`entry` 里的 `seq`/`turn`/`invocation_id` 让订阅者可以幂等落库、按 turn 分组、按 invocation 归属。
 
 scheduler run 的输出没有 `RunLogHub`：它通过 `scheduler.event`（`scheduler.log`、`scheduler.command.completed` 等）和 scheduler sandbox 的 `sandbox.cell.output` 暴露；`run.log` 只覆盖 project run。文档和事件目录要明确这一点，避免接入方以为 `run.log` 覆盖所有执行。
 
@@ -730,7 +730,7 @@ message EventSubscription {
 | 反向代理缓冲/超时 | 事件延迟或连接断开 | `PrepareStreamingHeaders` + 部署文档；应用心跳重连 |
 | 重启/空闲回收导致 cursor 失效 | 应用漏事件 | `SYNC_REQUIRED` + 现有 List/Get 对账；文档给出客户端流程 |
 | 认证粒度粗 | 订阅流暴露所有 project | 明确过滤≠授权；Phase 3 再做 per-project scope |
-| runlog 格式迁移 | `run.log` payload 变化 | `format` + `entry_type` 字段；应用忽略未知类型；保持 `offset` 语义。注意 JSONL 的 offset 需要 Writer 暴露文件字节偏移，见 §4.3 |
+| runlog 格式迁移 | `run.log` payload 变化 | `entry` 是结构化条目的唯一来源；`data` 仅 legacy 文本日志；应用忽略未知 `entry_type`；结构化回填用 `entry.seq`，文本回填用 `offset` |
 | 未来多副本 | 进程内总线只看到本副本 | 当前明确单实例；HA 需要外部总线，列 Phase 3 |
 | 事件源遗漏 | 某些执行路径没有 publish | 用 hub 全局 listener 覆盖大部分路径；列事件目录和接入点；集成测试按源断言 |
 

@@ -2,6 +2,7 @@ package runs
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -96,7 +97,8 @@ func TestIntegrationRunLogEventsCarryEntryType(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 1 || events[0].EntryType != string(runlog.EntryUser) || events[0].Data != "" || events[0].Seq != 1 {
+	if len(events) != 1 || events[0].EntryType != string(runlog.EntryUser) || events[0].Data != "" || events[0].Seq != 1 ||
+		events[0].Entry == nil || events[0].Entry.Type != runlog.EntryUser || !events[0].Entry.Initial {
 		t.Fatalf("initial prompt event = %+v", events)
 	}
 	if err := w.AppendOutput("stdout", "output\n"); err != nil {
@@ -105,7 +107,8 @@ func TestIntegrationRunLogEventsCarryEntryType(t *testing.T) {
 	if _, err := w.EndTurn("end_turn", "", nil); err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 3 || events[1].EntryType != string(runlog.EntryOutput) || events[2].EntryType != string(runlog.EntryTurnEnd) || events[2].Data != "" {
+	if len(events) != 3 || events[1].EntryType != string(runlog.EntryOutput) || events[2].EntryType != string(runlog.EntryTurnEnd) || events[2].Data != "" ||
+		events[1].Entry == nil || events[1].Entry.Type != runlog.EntryOutput || events[2].Entry == nil || events[2].Entry.Type != runlog.EntryTurnEnd {
 		t.Fatalf("structured events = %+v", events)
 	}
 
@@ -113,8 +116,67 @@ func TestIntegrationRunLogEventsCarryEntryType(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := events[len(events)-1]
-	if last.EntryType != string(runlog.EntryOutput) || last.Seq != 0 || last.Data != "legacy\n" {
+	if last.EntryType != string(runlog.EntryOutput) || last.Seq != 0 || last.Data != "legacy\n" || last.Entry != nil {
 		t.Fatalf("legacy output event = %+v", last)
+	}
+}
+
+func TestIntegrationRunLogEventsCarryStructuredEntry(t *testing.T) {
+	run := domain.ProjectRunRecord{
+		RunID: "run-1", ProjectID: "project-1", SandboxID: "sandbox-1",
+		LogFormat: runlog.FormatJSONL, LogsPath: filepath.Join(t.TempDir(), runlog.FileName),
+	}
+	t.Cleanup(func() {
+		if err := closeRunLog(context.Background(), run.LogsPath); err != nil {
+			t.Error(err)
+		}
+	})
+	hub := NewRunLogHub()
+	var events []RunLogEvent
+	hub.SetObserver(func(event RunLogEvent) { events = append(events, event) })
+
+	w, err := runLogWriter(t.Context(), run, hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendAgentEvent := func(event map[string]any) {
+		t.Helper()
+		raw, err := json.Marshal(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.AppendAgentEvent(raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendAgentEvent(map[string]any{"kind": "tool_call", "id": "t1", "name": "bash", "toolKind": "execute", "command": "ls"})
+	appendAgentEvent(map[string]any{"kind": "tool_result", "id": "t1", "name": "bash", "ok": true, "exitCode": 0, "output": "a.txt\n"})
+	appendAgentEvent(map[string]any{"kind": "usage", "scope": "turn", "model": "m", "inputTokens": 10, "outputTokens": 5})
+	if _, err := w.EndTurn("end_turn", "done", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(events) != 4 {
+		t.Fatalf("observed %d events, want 4: %+v", len(events), events)
+	}
+	call := events[0].Entry
+	if call == nil || call.Type != runlog.EntryToolCall || call.Tool == nil ||
+		call.Tool.ID != "t1" || call.Tool.Name != "bash" || call.Tool.Command != "ls" {
+		t.Fatalf("tool call entry = %+v", call)
+	}
+	result := events[1].Entry
+	if result == nil || result.Type != runlog.EntryToolResult || result.Tool == nil ||
+		result.Tool.ID != "t1" || result.Tool.Output != "a.txt\n" || result.Tool.ExitCode == nil || *result.Tool.ExitCode != 0 {
+		t.Fatalf("tool result entry = %+v", result)
+	}
+	usage := events[2].Entry
+	if usage == nil || usage.Type != runlog.EntryUsage || usage.Usage == nil ||
+		usage.Usage.InputTokens != 10 || usage.Usage.OutputTokens != 5 {
+		t.Fatalf("usage entry = %+v", usage)
+	}
+	end := events[3].Entry
+	if end == nil || end.Type != runlog.EntryTurnEnd || end.StopReason != "end_turn" || end.FinalText != "done" {
+		t.Fatalf("turn end entry = %+v", end)
 	}
 }
 
@@ -136,7 +198,11 @@ func TestIntegrationTerminalStatusObservedAfterFinalRunLogChunk(t *testing.T) {
 	store := &fakeRunStore{runs: map[string]domain.ProjectRunRecord{run.RunID: run}}
 	hub := NewRunLogHub()
 	var order []string
-	hub.SetObserver(func(event RunLogEvent) { order = append(order, "log:"+event.EntryType) })
+	var entries []*runlog.Entry
+	hub.SetObserver(func(event RunLogEvent) {
+		order = append(order, "log:"+event.EntryType)
+		entries = append(entries, event.Entry)
+	})
 	t.Cleanup(func() {
 		hub.SetObserver(nil)
 		if err := closeRunLog(context.Background(), run.LogsPath); err != nil {
@@ -171,5 +237,11 @@ func TestIntegrationTerminalStatusObservedAfterFinalRunLogChunk(t *testing.T) {
 	want := []string{"log:" + string(runlog.EntryOutput), "log:" + string(runlog.EntryTurnEnd), "status"}
 	if !slices.Equal(order, want) {
 		t.Fatalf("observed order = %v, want %v", order, want)
+	}
+	// The commit path replays deferred notifications from a slice; each event
+	// must own its entry rather than alias the loop variable.
+	if len(entries) != 2 || entries[0] == nil || entries[0].Type != runlog.EntryOutput ||
+		entries[1] == nil || entries[1].Type != runlog.EntryTurnEnd || entries[0] == entries[1] {
+		t.Fatalf("deferred entries = %+v", entries)
 	}
 }

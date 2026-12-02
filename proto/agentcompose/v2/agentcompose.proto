@@ -3407,11 +3407,20 @@ message StreamRunLog {
   // start_offset.
   uint64 offset = 4;
   string stream = 5;
+  // Rendered text view of the entry. Empty for an entry that renders no
+  // text (usage, turn ends, reasoning); entry carries its payload.
   string data = 6;
-  // "text" for the current run log; "jsonl" once structured run logs are
-  // wired.
+  // Encoding of data: "text" for the rendered text view. The structured
+  // entry is carried separately in entry, so data stays text.
   string format = 7;
+  // The run log entry type: user, text, reasoning, tool_call, tool_result,
+  // usage, error, output, turn_end or truncated. A legacy text transcript
+  // emits "output".
   string entry_type = 8;
+  // The complete structured entry. Set for every structured run log entry,
+  // so a subscriber can persist the run's history without FollowRunLogs.
+  // Unset for a legacy text transcript, whose only content is data.
+  RunLogEntry entry = 9;
 }
 
 message StreamSchedulerRunStatus {
