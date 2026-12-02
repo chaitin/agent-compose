@@ -1690,7 +1690,8 @@ message RunLogSummary {
   double cost_usd = 8;
   string last_error = 9;
   // Part of the log is missing: it reached its size limit or the guest
-  // journal discarded records.
+  // journal discarded records. Reasoning stopping at its own budget does not
+  // count.
   bool truncated = 10;
 }
 

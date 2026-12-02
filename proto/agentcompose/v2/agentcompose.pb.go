@@ -11113,7 +11113,8 @@ type RunLogSummary struct {
 	CostUsd         float64                `protobuf:"fixed64,8,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
 	LastError       string                 `protobuf:"bytes,9,opt,name=last_error,json=lastError,proto3" json:"last_error,omitempty"`
 	// Part of the log is missing: it reached its size limit or the guest
-	// journal discarded records.
+	// journal discarded records. Reasoning stopping at its own budget does not
+	// count.
 	Truncated     bool `protobuf:"varint,10,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -103,6 +103,9 @@ func TestReasoningStopsAtItsOwnBudget(t *testing.T) {
 	if got := RenderText(entries); strings.Contains(got, "truncated") {
 		t.Fatalf("text view = %q", got)
 	}
+	if Summarize(entries).Truncated {
+		t.Fatal("summary reports the log truncated though only reasoning stopped")
+	}
 }
 
 func TestReasoningDoesNotCrowdOutOutput(t *testing.T) {

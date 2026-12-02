@@ -112,7 +112,11 @@ func (s *summarizer) add(entry Entry) {
 			s.summary.LastError = entry.Text
 		}
 	case EntryTruncated:
-		s.summary.Truncated = true
+		// Spent reasoning budget leaves prose, output and tools whole, so the
+		// run's log is not reported as missing anything.
+		if !entry.Reasoning {
+			s.summary.Truncated = true
+		}
 	}
 }
 
