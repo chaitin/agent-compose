@@ -1,6 +1,7 @@
 package runlog
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -157,5 +158,52 @@ func TestReasoningBudgetDefaultsToAQuarterOfTheCap(t *testing.T) {
 			t.Fatalf("MaxBytes %d: reasoning budget %d, want %d", tc.max, w.opts.MaxReasoningBytes, tc.want)
 		}
 		_ = w.Close()
+	}
+}
+
+// A journaled log commits after every record that appended a line, so
+// reasoning brings commits of its own. Those are reasoning's cost too, and
+// must not use up the budget prose and output share, before or after a
+// restart.
+func TestReasoningCommitsDoNotCrowdOutOutput(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		path := filepath.Join(t.TempDir(), FileName)
+		opts := Options{MaxBytes: 32 << 10}
+		w, err := Open(path, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state := `{"consumer":"` + strings.Repeat("s", 64) + `"}`
+		mustCommit(t, w, 0, state)
+		for i := 1; i <= 100; i++ {
+			if restart && i == 50 {
+				_ = w.Close()
+				if w, err = Open(path, opts); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.SetSourceOffset(uint64(i * 100))
+			mustEvent(t, w, `{"kind":"reasoning_delta","text":"r\n"}`)
+			mustCommit(t, w, uint64(i*100), state)
+		}
+		w.SetSourceOffset(10100)
+		if err := w.AppendOutput("stdout", strings.Repeat("x", 28<<10)); err != nil {
+			t.Fatal(err)
+		}
+		mustCommit(t, w, 10100, state)
+		_ = w.Close()
+		entries, _ := ReadEntries(path, 0)
+		var kept int
+		for _, e := range entries {
+			if e.Type == EntryOutput {
+				kept += len(e.Data)
+			}
+			if e.Type == EntryTruncated && !e.Reasoning {
+				t.Fatalf("restart=%v: output was capped: %#v", restart, e)
+			}
+		}
+		if kept != 28<<10 {
+			t.Fatalf("restart=%v: kept %d of %d output bytes", restart, kept, 28<<10)
+		}
 	}
 }
