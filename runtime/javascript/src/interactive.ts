@@ -1,14 +1,8 @@
 import { codexTelemetryConfig, providerTelemetryEnv } from "./telemetry.js";
 import { resolveCodexPath } from "./codex-path.js";
 import { codexModelConfig } from "./codex-model-config.js";
-import {
-  codexThreadStateMetadata,
-  codexThreadStartWarning,
-  decideCodexThreadResume,
-  hashSystemContext,
-} from "./codex-thread-resume.js";
+import { codexThreadStateMetadata, hashSystemContext } from "./codex-thread-state.js";
 import { providerEnv, stringEnv } from "./env.js";
-import { warn } from "./mpi.js";
 import { buildPromptRuntimeOptions } from "./prompt.js";
 import type { AgentEvent } from "./agent-event.js";
 import { ClaudeRunner } from "./runners/claude.js";
@@ -87,21 +81,13 @@ export class CodexInteractiveSession implements InteractiveSession {
       config: {
         ...codexTelemetryConfig(this.options.telemetry),
         ...codexModelConfig(process.env),
-        ...(this.options.systemContext ? { developer_instructions: this.options.systemContext } : {}),
+        developer_instructions: this.options.systemContext,
       },
     });
-    const resumeDecision = decideCodexThreadResume(stored, this.systemContextHash);
-    this.thread = resumeDecision.action === "resume"
-      ? codex.resumeThread(resumeDecision.threadId, this.runner.threadOptions())
+    this.thread = stored?.threadId
+      ? codex.resumeThread(stored.threadId, this.runner.threadOptions())
       : codex.startThread(this.runner.threadOptions());
-    if (resumeDecision.action === "start") {
-      const warning = codexThreadStartWarning(resumeDecision.reason);
-      if (warning) {
-        warn(warning);
-      }
-    }
-    const thread = this.thread;
-    this.result.threadId = resumeDecision.action === "resume" ? resumeDecision.threadId : thread.id || "";
+    this.result.threadId = stored?.threadId || this.thread.id || "";
     this.emit("started", {
       provider: "codex",
       threadId: this.result.threadId,

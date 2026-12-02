@@ -3,7 +3,7 @@ import path from "node:path";
 import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CODEX_SYSTEM_CONTEXT_HASH_VERSION, hashSystemContext } from "../src/codex-thread-resume.js";
+import { CODEX_SYSTEM_CONTEXT_HASH_VERSION, hashSystemContext } from "../src/codex-thread-state.js";
 import { captureStdio, runnerOptions, withTempSession } from "./helpers.js";
 
 const codexState = vi.hoisted(() => ({
@@ -380,106 +380,64 @@ describe("runner execution", () => {
     });
   });
 
-  it("resumes a stored Codex thread when the system context fingerprint matches", async () => {
+  it.each([
+    { name: "matching context", current: "same context", metadata: { systemContextHash: hashSystemContext("same context"), systemContextHashVersion: CODEX_SYSTEM_CONTEXT_HASH_VERSION } },
+    { name: "changed context", current: "new context", metadata: { systemContextHash: hashSystemContext("old context"), systemContextHashVersion: CODEX_SYSTEM_CONTEXT_HASH_VERSION } },
+    { name: "cleared context", current: "", metadata: { systemContextHash: hashSystemContext("old context"), systemContextHashVersion: CODEX_SYSTEM_CONTEXT_HASH_VERSION } },
+    { name: "legacy state", current: "new context", metadata: {} },
+    { name: "unknown fingerprint version", current: "new context", metadata: { systemContextHash: "older hash", systemContextHashVersion: CODEX_SYSTEM_CONTEXT_HASH_VERSION + 1 } },
+  ])("resumes the existing Codex thread with $name", async ({ current, metadata }) => {
     const { CodexRunner } = await import("../src/runners/codex.js");
     await withTempSession(async (root) => {
       const providerRoot = path.join(root, "state", "agents", "providers");
       await fs.mkdir(providerRoot, { recursive: true });
       await fs.writeFile(path.join(providerRoot, "codex.json"), JSON.stringify({
-        provider: "codex",
-        threadId: "old-thread",
-        systemContextHash: hashSystemContext("catalog body"),
-        systemContextHashVersion: CODEX_SYSTEM_CONTEXT_HASH_VERSION,
+        provider: "codex", threadId: "old-thread", ...metadata,
       }), "utf8");
-      codexState.events = [{ type: "item.completed", item: { id: "a2", type: "agent_message", text: "resumed" } }];
+      codexState.resumedThreadId = "old-thread";
+      codexState.events = [{ type: "item.completed", item: { id: "a2", type: "agent_message", text: "continued" } }];
       const stdio = captureStdio();
       try {
-        const result = await new CodexRunner(runnerOptions(root, "catalog body")).runPrompt("prompt");
-        expect(result.threadId).toBe("thread-resumed");
+        const result = await new CodexRunner(runnerOptions(root, current)).runPrompt("continue history");
+        expect(result.threadId).toBe("old-thread");
+        expect(stdio.stderr).not.toContain("started a new");
       } finally {
         stdio.restore();
       }
       expect(codexState.resumed).toBe("old-thread");
       expect(codexState.started).toBe(0);
-    });
-  });
-
-  it("starts a new Codex thread when stored state has no system context fingerprint", async () => {
-    const { CodexRunner } = await import("../src/runners/codex.js");
-    await withTempSession(async (root) => {
-      const providerRoot = path.join(root, "state", "agents", "providers");
-      await fs.mkdir(providerRoot, { recursive: true });
-      await fs.writeFile(path.join(providerRoot, "codex.json"), JSON.stringify({
-        provider: "codex",
-        threadId: "legacy-thread",
-      }), "utf8");
-      codexState.events = [{ type: "item.completed", item: { id: "a2", type: "agent_message", text: "fresh" } }];
-      const stdio = captureStdio();
-      try {
-        const result = await new CodexRunner(runnerOptions(root, "catalog body")).runPrompt("prompt");
-        expect(result.threadId).toBe("thread-new");
-        expect(stdio.stderr).toContain("stored Codex thread has no system context fingerprint");
-      } finally {
-        stdio.restore();
-      }
-      expect(codexState.resumed).toBe("");
-      expect(codexState.started).toBe(1);
-    });
-  });
-
-  it("starts a new Codex thread when the system context changed", async () => {
-    const { CodexRunner } = await import("../src/runners/codex.js");
-    await withTempSession(async (root) => {
-      const providerRoot = path.join(root, "state", "agents", "providers");
-      await fs.mkdir(providerRoot, { recursive: true });
-      await fs.writeFile(path.join(providerRoot, "codex.json"), JSON.stringify({
-        provider: "codex",
-        threadId: "old-thread",
-        systemContextHash: hashSystemContext(""),
-        systemContextHashVersion: CODEX_SYSTEM_CONTEXT_HASH_VERSION,
-      }), "utf8");
-      codexState.events = [{ type: "item.completed", item: { id: "a2", type: "agent_message", text: "fresh" } }];
-      const stdio = captureStdio();
-      try {
-        const result = await new CodexRunner(runnerOptions(root, "new context")).runPrompt("prompt");
-        expect(result.threadId).toBe("thread-new");
-        expect(stdio.stderr).toContain("system context changed");
-      } finally {
-        stdio.restore();
-      }
-      expect(codexState.resumed).toBe("");
-      expect(codexState.started).toBe(1);
+      expect(codexState.constructorOptions.at(-1)).toMatchObject({
+        config: { developer_instructions: current },
+      });
+      expect(codexState.runStreamedCalls.at(-1)?.input).toBe("continue history");
       const stored = JSON.parse(await fs.readFile(path.join(providerRoot, "codex.json"), "utf8"));
       expect(stored).toMatchObject({
-        threadId: "thread-new",
-        systemContextHash: hashSystemContext("new context"),
+        threadId: "old-thread",
+        systemContextHash: hashSystemContext(current),
         systemContextHashVersion: CODEX_SYSTEM_CONTEXT_HASH_VERSION,
       });
     });
   });
 
-  it("starts a new Codex thread when the stored fingerprint version is unsupported", async () => {
+  it("keeps stored Codex state when a resumed turn fails without starting another thread", async () => {
     const { CodexRunner } = await import("../src/runners/codex.js");
     await withTempSession(async (root) => {
       const providerRoot = path.join(root, "state", "agents", "providers");
+      const target = path.join(providerRoot, "codex.json");
+      const original = JSON.stringify({ provider: "codex", threadId: "original-thread" });
       await fs.mkdir(providerRoot, { recursive: true });
-      await fs.writeFile(path.join(providerRoot, "codex.json"), JSON.stringify({
-        provider: "codex",
-        threadId: "old-thread",
-        systemContextHash: hashSystemContext("context"),
-        systemContextHashVersion: CODEX_SYSTEM_CONTEXT_HASH_VERSION + 1,
-      }), "utf8");
-      codexState.events = [{ type: "item.completed", item: { id: "a2", type: "agent_message", text: "fresh" } }];
+      await fs.writeFile(target, original);
+      codexState.events = [{ type: "turn.failed", error: { message: "resume failed" } }];
       const stdio = captureStdio();
       try {
-        const result = await new CodexRunner(runnerOptions(root, "context")).runPrompt("prompt");
-        expect(result.threadId).toBe("thread-new");
-        expect(stdio.stderr).toContain("unsupported system context fingerprint version");
+        await expect(new CodexRunner(runnerOptions(root, "updated persona")).runPrompt("continue"))
+          .rejects.toThrow("resume failed");
       } finally {
         stdio.restore();
       }
-      expect(codexState.resumed).toBe("");
-      expect(codexState.started).toBe(1);
+      expect(codexState.resumed).toBe("original-thread");
+      expect(codexState.started).toBe(0);
+      expect(await fs.readFile(target, "utf8")).toBe(original);
     });
   });
 
