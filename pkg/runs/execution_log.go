@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/chaitin/agent-compose/pkg/execution"
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/pkg/runlog"
 	"io"
 	"os"
 	"path/filepath"
@@ -26,11 +27,14 @@ func publishRunLogChunk(hub *RunLogHub, run domain.ProjectRunRecord, chunk domai
 	if hub == nil {
 		return
 	}
+	// A legacy text transcript has no structured entry; its content is the
+	// raw chunk in Data.
 	_ = hub.Publish(RunLogEvent{
 		RunID:     run.RunID,
 		ProjectID: run.ProjectID,
 		SandboxID: run.SandboxID,
 		Stream:    string(chunk.Stream),
+		EntryType: string(runlog.EntryOutput),
 		Data:      chunk.Text,
 		Offset:    offset,
 		CreatedAt: time.Now().UTC(),

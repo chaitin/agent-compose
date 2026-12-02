@@ -7,6 +7,7 @@ import (
 
 	"github.com/chaitin/agent-compose/pkg/eventstream"
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/pkg/runlog"
 	"github.com/chaitin/agent-compose/pkg/runs"
 	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
@@ -75,12 +76,71 @@ func TestEventStreamBridgeRunStatusAndLog(t *testing.T) {
 
 	bridge.PublishRunLog(runs.RunLogEvent{
 		RunID: "run-1", ProjectID: "p1", SandboxID: "s1", Stream: "stdout",
+		EntryType: "output", Entry: &runlog.Entry{Type: runlog.EntryOutput, Stream: "stdout", Data: "hello\n", Seq: 1},
 		Data: "hello\n", Offset: 6, CreatedAt: occurred,
 	})
 	logEvent := receiveBridgeEvent(t, sub)
-	if logEvent.Type != eventstream.TypeRunLog || logEvent.RunLog == nil || logEvent.RunLog.Data != "hello\n" ||
-		logEvent.RunLog.Offset != 6 || logEvent.RunLog.Format != "text" {
+	// A structured entry carries its payload in Entry; Data stays empty so the
+	// entry's bytes are not duplicated on the wire.
+	if logEvent.Type != eventstream.TypeRunLog || logEvent.RunLog == nil || logEvent.RunLog.Data != "" ||
+		logEvent.RunLog.Offset != 6 || logEvent.RunLog.Format != "text" || logEvent.RunLog.EntryType != "output" ||
+		logEvent.RunLog.Entry == nil || logEvent.RunLog.Entry.Type != runlog.EntryOutput {
 		t.Fatalf("run log event = %+v", logEvent)
+	}
+}
+
+func TestEventStreamBridgeLegacyRunLogKeepsData(t *testing.T) {
+	bridge, sub := testEventStreamBridge(t)
+	bridge.PublishRunLog(runs.RunLogEvent{
+		RunID: "run-1", ProjectID: "p1", Stream: "stdout", EntryType: "output", Data: "legacy\n",
+	})
+	event := receiveBridgeEvent(t, sub)
+	if event.RunLog == nil || event.RunLog.Data != "legacy\n" || event.RunLog.Entry != nil {
+		t.Fatalf("legacy run log event = %+v", event)
+	}
+}
+
+func TestEventStreamBridgePublishesEmptyStructuredRunLogEntry(t *testing.T) {
+	bridge, sub := testEventStreamBridge(t)
+	entry := &runlog.Entry{Type: runlog.EntryTurnEnd, Seq: 4, StopReason: "end_turn"}
+	bridge.PublishRunLog(runs.RunLogEvent{
+		RunID: "run-1", ProjectID: "p1", Seq: 4, EntryType: "turn_end", Entry: entry,
+	})
+	event := receiveBridgeEvent(t, sub)
+	if event.Type != eventstream.TypeRunLog || event.RunLog == nil || event.RunLog.Data != "" ||
+		event.RunLog.EntryType != "turn_end" || event.RunLog.Entry != entry {
+		t.Fatalf("empty structured run log event = %+v", event)
+	}
+
+	// An event with neither text nor a log sequence number has nothing to
+	// report; it must not precede the next real event.
+	bridge.PublishRunLog(runs.RunLogEvent{RunID: "run-1", ProjectID: "p1"})
+	bridge.PublishRunLog(runs.RunLogEvent{
+		RunID: "run-1", ProjectID: "p1", Seq: 5, EntryType: "output", Data: "after\n",
+	})
+	next := receiveBridgeEvent(t, sub)
+	if next.RunLog == nil || next.RunLog.Data != "after\n" {
+		t.Fatalf("zero-value run log event was published: %+v", next)
+	}
+}
+
+func TestEventStreamBridgePublishesRunLogBeforeTerminalStatus(t *testing.T) {
+	bridge, sub := testEventStreamBridge(t)
+	hub := runs.NewRunLogHub()
+	hub.SetObserver(bridge.PublishRunLog)
+	hub.Publish(runs.RunLogEvent{RunID: "run-1", ProjectID: "p1", Seq: 9, EntryType: "turn_end"})
+	bridge.RunStatusChanged(context.Background(),
+		domain.ProjectRunRecord{RunID: "run-1", ProjectID: "p1", Status: domain.ProjectRunStatusRunning},
+		domain.ProjectRunRecord{RunID: "run-1", ProjectID: "p1", Status: domain.ProjectRunStatusSucceeded},
+	)
+
+	first := receiveBridgeEvent(t, sub)
+	if first.Type != eventstream.TypeRunLog || first.RunLog == nil || first.RunLog.EntryType != "turn_end" {
+		t.Fatalf("first event = %+v, want the final run log chunk", first)
+	}
+	second := receiveBridgeEvent(t, sub)
+	if second.Type != eventstream.TypeRunStatus || second.RunStatus == nil || second.RunStatus.Run.Status != domain.ProjectRunStatusSucceeded {
+		t.Fatalf("second event = %+v, want the terminal run status", second)
 	}
 }
 

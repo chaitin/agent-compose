@@ -3,6 +3,8 @@ package runs
 import (
 	"sync"
 	"time"
+
+	"github.com/chaitin/agent-compose/pkg/runlog"
 )
 
 const defaultRunLogSubscriptionBuffer = 64
@@ -12,6 +14,9 @@ type RunLogEvent struct {
 	ProjectID string
 	SandboxID string
 	Stream    string
+	// EntryType is the run log entry type that produced the event (user,
+	// output, turn_end, usage, ...). A legacy text transcript emits "output".
+	EntryType string
 	Data      string
 	Offset    uint64
 	CreatedAt time.Time
@@ -19,6 +24,9 @@ type RunLogEvent struct {
 	// transcript. Entries with no text (usage, turn ends) still publish, so
 	// a structured follower wakes for them.
 	Seq uint64
+	// Entry is the complete structured run log entry, set for a structured
+	// run log. A legacy text transcript has no entry: its content is Data.
+	Entry *runlog.Entry
 }
 
 type RunLogSubscription struct {

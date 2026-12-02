@@ -318,7 +318,7 @@ func streamEventToProto(event *eventstream.Event) *agentcomposev2.StreamEvent {
 	case event.RunEvent != nil:
 		out.Payload = &agentcomposev2.StreamEvent_RunEvent{RunEvent: runEventToProto(event.RunEvent.Event)}
 	case event.RunLog != nil:
-		out.Payload = &agentcomposev2.StreamEvent_RunLog{RunLog: &agentcomposev2.StreamRunLog{
+		runLog := &agentcomposev2.StreamRunLog{
 			RunId:     event.RunLog.RunID,
 			ProjectId: event.RunLog.ProjectID,
 			SandboxId: event.RunLog.SandboxID,
@@ -327,7 +327,11 @@ func streamEventToProto(event *eventstream.Event) *agentcomposev2.StreamEvent {
 			Data:      event.RunLog.Data,
 			Format:    event.RunLog.Format,
 			EntryType: event.RunLog.EntryType,
-		}}
+		}
+		if event.RunLog.Entry != nil {
+			runLog.Entry = RunLogEntryToProto(*event.RunLog.Entry)
+		}
+		out.Payload = &agentcomposev2.StreamEvent_RunLog{RunLog: runLog}
 	case event.SchedulerRunStatus != nil:
 		scheduler := domain.ProjectSchedulerRecord{
 			ProjectID:   event.SchedulerRunStatus.ProjectID,
