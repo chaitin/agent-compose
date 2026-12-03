@@ -783,9 +783,18 @@ func (c *Conversation) latestRun(ctx context.Context, op string) (*agentcomposev
 
 // runMessages reads one run's durable messages, oldest first.
 func (c *Conversation) runMessages(ctx context.Context, runID string) ([]Message, error) {
+	if messages, ok, err := c.agent.client.runMessages(ctx, "History", runID); ok || err != nil {
+		return messages, err
+	}
+	return c.runEventMessages(ctx, runID)
+}
+
+// runEventMessages reads one run's messages through ListRunEvents, for a
+// daemon that predates ListRunMessages.
+func (c *Conversation) runEventMessages(ctx context.Context, runID string) ([]Message, error) {
 	messages := make([]Message, 0, historyPageSize)
 	for offset := uint32(0); ; {
-		response, err := c.agent.client.transport.runs.ListRunEvents(ctx, connect.NewRequest(&agentcomposev2.ListRunEventsRequest{
+		response, err := c.agent.client.transport.runs.ListRunEvents(ctx, connect.NewRequest(&agentcomposev2.ListRunEventsRequest{ //nolint:staticcheck // fallback for daemons that predate ListRunMessages
 			RunId: runID, Offset: offset, Limit: historyPageSize,
 		}))
 		if err != nil {

@@ -198,11 +198,10 @@ discarded.
 ## Reading history
 
 `History(ctx)` fetches every message the conversation has ever had, which is
-fine for a short thread but costs one request per page of every run the
-conversation has occupied. `HistoryPage` fetches events in bounded pages and
-walks backward from the most recent message; it still discovers the
-conversation's run list first, so a conversation with many historical runs is
-not free to open:
+fine for a short thread but reads every run the conversation has occupied.
+`HistoryPage` walks backward from the most recent message and stops once the
+page is full; it still discovers the conversation's run list first, so a
+conversation with many historical runs is not free to open:
 
 ```go
 page, err := conversation.HistoryPage(ctx, chat.HistoryOptions{Limit: 30})
@@ -214,6 +213,71 @@ older, err := conversation.HistoryPage(ctx, chat.HistoryOptions{Limit: 30, Befor
 Use `HistoryPage` for a chat UI that loads recent messages first and fetches
 further back only when the reader scrolls up; `History` remains the
 convenience for a caller that genuinely wants the whole thread at once.
+
+A message read back names its run (`RunID`) and the log entry it was taken
+from (`LogSeq`): a user message's input, or the end of the turn that produced
+an assistant message. To show the work behind an answer, read the log after
+the `LogSeq` of the user message that asked for it.
+
+`History` reads through `ListRunMessages`. A daemon that predates it answers
+Unimplemented; the client then reads through the older `ListRunEvents` for
+the rest of its life, with the same results. `HistoryPage` still reads
+through `ListRunEvents`, which can seek to the end of a run where
+`ListRunMessages` can only page forward from its start, so its messages carry
+no `LogSeq` yet.
+
+## Reading the log
+
+History is the conversation; the log is everything that happened in it: the
+tool calls and their output, usage, errors, the agent's reasoning, and its
+answer paragraph by paragraph. `Log` reads it across every run the conversation has occupied:
+
+```go
+for entry, err := range conversation.Log(ctx, chat.LogOptions{}) {
+    if err != nil {
+        return err
+    }
+    switch typed := entry.(type) {
+    case *chat.ToolCallEntry:   fmt.Println("$", typed.Command)
+    case *chat.ToolResultEntry: fmt.Print(typed.Output)
+    case *chat.ReasoningEntry:  fmt.Println("(thinking)", typed.Text)
+    case *chat.TextEntry:       fmt.Println(typed.Text)
+    }
+}
+```
+
+`LogOptions.After` resumes after an entry already seen (pass its
+`Position()`), and `Follow` keeps reading the latest run as it records new
+entries; a run the conversation moves to after the read began, such as after
+its session restarted, needs a new read. `Client.RunLog` reads one run by ID,
+for a tool that has a run rather than a conversation.
+
+The log is a durable record, not the live stream: text and reasoning arrive as
+paragraphs rather than deltas, a tool call appears once its input is complete,
+and a long tool output keeps only its head and tail (`OutputBytes` gives the
+original size). Reasoning has a budget of its own: once a run spends it, a
+`TruncatedEntry` with `Reasoning` set marks where reasoning stops being
+recorded, and the rest of the log goes on in full. Runs recorded before the
+daemon kept reasoning have none. Watch a turn as it happens through
+`Reply.Events`. Runs recorded before the daemon kept run logs have none and
+contribute no entries. A daemon too old to serve the log fails with
+`ErrUnsupported`.
+
+The daemon archives the logs of runs that finished long ago. Such a run
+yields an error matching `ErrArchived`; `continue` past it to read the runs
+after it:
+
+```go
+for entry, err := range conversation.Log(ctx, chat.LogOptions{}) {
+    if errors.Is(err, chat.ErrArchived) {
+        continue
+    }
+    if err != nil {
+        return err
+    }
+    // ...
+}
+```
 
 ## Events
 
@@ -261,6 +325,7 @@ daemon release that serves that contract:
 
 | SDK | proto | daemon |
 | --- | --- | --- |
+| next release | v0.1.26 | v2609.2.0 or newer; `Log` and `RunLog` need the first release after v2612.1.0 |
 | v0.1.x | v0.1.0 | v2609.2.0 or newer |
 
 The client reports its version to the daemon in its `User-Agent`, taken from
@@ -291,9 +356,12 @@ obscurely.
 ## Errors
 
 Classify with `errors.Is` against `ErrInvalidArgument`, `ErrNotFound`,
-`ErrPermission`, `ErrUnavailable`, `ErrConflict`, `ErrBusy`, `ErrClosed` and
-`ErrIncomplete`. `*Error` carries the daemon's own `Code`, `Status` and
-`Message` for logging.
+`ErrPermission`, `ErrUnavailable`, `ErrConflict`, `ErrBusy`, `ErrClosed`,
+`ErrIncomplete`, `ErrUnsupported` and `ErrArchived`. `*Error` carries the daemon's own `Code`,
+`Status` and `Message` for logging.
+
+`ErrUnsupported` means the daemon is too old for the request; upgrading it is
+the remedy.
 
 `ErrIncomplete` is the one that comes back with a usable result: `Conversations`
 returns it when `Search.Limit` ran out before the matching runs did, so the list
@@ -348,9 +416,7 @@ and allows one `Reply` in flight at a time; a second `Send` returns `ErrBusy`.
   A turn that carries files materializes them again on the resend. A caller
   that cares reads `History` before resending.
 - **`History` and `HistoryPage` return only user and assistant text.** Tool
-  calls, reasoning, usage, and every other event kind are turn-scoped and not
-  durable messages; replaying a turn's full activity trace after a reload
-  needs the live stream, not history.
+  calls, reasoning, usage and errors are in the conversation's log (`Log`).
 
 ## Examples
 

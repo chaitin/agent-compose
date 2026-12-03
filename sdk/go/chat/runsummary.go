@@ -33,9 +33,36 @@ func messageFromEvent(event *agentcomposev2.RunEvent) (Message, bool) {
 		return Message{}, false
 	}
 	return Message{
-		ID:   event.GetId(),
-		Role: role,
-		Text: event.GetText(),
-		Time: event.GetCreatedAt().AsTime(),
+		ID:    event.GetId(),
+		Role:  role,
+		Text:  event.GetText(),
+		Time:  event.GetCreatedAt().AsTime(),
+		RunID: event.GetRunId(),
+	}, true
+}
+
+// messageFromRunMessage maps one conversation message onto a Message. It
+// returns false for a role this build does not know and for a message with no
+// text, matching what [messageFromEvent] keeps.
+func messageFromRunMessage(message *agentcomposev2.RunMessage) (Message, bool) {
+	var role Role
+	switch message.GetRole() {
+	case agentcomposev2.RunMessageRole_RUN_MESSAGE_ROLE_USER:
+		role = RoleUser
+	case agentcomposev2.RunMessageRole_RUN_MESSAGE_ROLE_AGENT:
+		role = RoleAssistant
+	default:
+		return Message{}, false
+	}
+	if strings.TrimSpace(message.GetText()) == "" {
+		return Message{}, false
+	}
+	return Message{
+		ID:     message.GetId(),
+		Role:   role,
+		Text:   message.GetText(),
+		Time:   message.GetCreatedAt().AsTime(),
+		RunID:  message.GetRunId(),
+		LogSeq: message.GetLogSeq(),
 	}, true
 }

@@ -42,6 +42,14 @@ type HistoryPage struct {
 // to how many turns it has accumulated. A chat UI that loads the most recent
 // messages and reaches further back only when the reader scrolls up should
 // use this instead of History.
+//
+// HistoryPage reads through the deprecated ListRunEvents, where History reads
+// through ListRunMessages. ListRunMessages pages forward only and reports no
+// total, so finding a run's latest messages through it means reading the run
+// whole, and every page further back would read it again. ListRunEvents
+// reports a total and takes an offset, so a page costs what it holds. Until
+// ListRunMessages can page backward, the messages HistoryPage returns carry
+// no [Message.LogSeq].
 func (c *Conversation) HistoryPage(ctx context.Context, opts HistoryOptions) (HistoryPage, error) {
 	limit := opts.Limit
 	if limit <= 0 {
@@ -91,10 +99,44 @@ func (c *Conversation) HistoryPage(ctx context.Context, opts HistoryOptions) (Hi
 	return HistoryPage{Messages: page}, nil
 }
 
+// runMessages reads one run's messages through ListRunMessages, oldest first.
+// It reports false, with nothing read, when the daemon predates that RPC, and
+// remembers so that later reads go straight to ListRunEvents.
+//
+// The daemon is asked rather than its version compared: a daemon without the
+// RPC answers Unimplemented, which is exact, while version strings are absent
+// from development builds.
+func (c *Client) runMessages(ctx context.Context, op, runID string) ([]Message, bool, error) {
+	if c.legacyMessages.Load() {
+		return nil, false, nil
+	}
+	var messages []Message
+	for token := ""; ; {
+		response, err := c.transport.runs.ListRunMessages(ctx, connect.NewRequest(&agentcomposev2.ListRunMessagesRequest{
+			RunId: runID, Limit: historyPageSize, PageToken: token,
+		}))
+		if err != nil {
+			if connect.CodeOf(err) == connect.CodeUnimplemented && token == "" {
+				c.legacyMessages.Store(true)
+				return nil, false, nil
+			}
+			return nil, true, fromConnect(op, err)
+		}
+		for _, raw := range response.Msg.GetMessages() {
+			if message, ok := messageFromRunMessage(raw); ok {
+				messages = append(messages, message)
+			}
+		}
+		if token = response.Msg.GetNextPageToken(); token == "" {
+			return messages, true, nil
+		}
+	}
+}
+
 // runEventTotal reads how many events a run has recorded, without fetching
 // them.
 func (c *Conversation) runEventTotal(ctx context.Context, runID string) (uint32, error) {
-	response, err := c.agent.client.transport.runs.ListRunEvents(ctx, connect.NewRequest(&agentcomposev2.ListRunEventsRequest{
+	response, err := c.agent.client.transport.runs.ListRunEvents(ctx, connect.NewRequest(&agentcomposev2.ListRunEventsRequest{ //nolint:staticcheck // HistoryPage needs its offsets; see HistoryPage
 		RunId: runID, Limit: 1,
 	}))
 	if err != nil {
@@ -149,7 +191,7 @@ func (c *Conversation) runEventsInRange(ctx context.Context, runID string, start
 		if limit > historyPageSize {
 			limit = historyPageSize
 		}
-		response, err := c.agent.client.transport.runs.ListRunEvents(ctx, connect.NewRequest(&agentcomposev2.ListRunEventsRequest{
+		response, err := c.agent.client.transport.runs.ListRunEvents(ctx, connect.NewRequest(&agentcomposev2.ListRunEventsRequest{ //nolint:staticcheck // HistoryPage needs its offsets; see HistoryPage
 			RunId: runID, Offset: offset, Limit: limit,
 		}))
 		if err != nil {
