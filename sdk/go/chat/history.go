@@ -1,15 +1,13 @@
 package chat
 
 import (
+	"connectrpc.com/connect"
 	"context"
 	"encoding/base64"
 	"errors"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
-
-	"connectrpc.com/connect"
 
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 )
@@ -44,6 +42,14 @@ type HistoryPage struct {
 // to how many turns it has accumulated. A chat UI that loads the most recent
 // messages and reaches further back only when the reader scrolls up should
 // use this instead of History.
+//
+// HistoryPage reads through the deprecated ListRunEvents, where History reads
+// through ListRunMessages. ListRunMessages pages forward only and reports no
+// total, so finding a run's latest messages through it means reading the run
+// whole, and every page further back would read it again. ListRunEvents
+// reports a total and takes an offset, so a page costs what it holds. Until
+// ListRunMessages can page backward, the messages HistoryPage returns carry
+// no [Message.LogSeq].
 func (c *Conversation) HistoryPage(ctx context.Context, opts HistoryOptions) (HistoryPage, error) {
 	limit := opts.Limit
 	if limit <= 0 {
@@ -54,76 +60,20 @@ func (c *Conversation) HistoryPage(ctx context.Context, opts HistoryOptions) (Hi
 		return HistoryPage{}, err
 	}
 
-	mode, runIndex, upto, err := decodeHistoryCursor(opts.Before)
-	if err != nil || (opts.Before != "" && (runIndex < 0 || runIndex >= len(runs))) {
-		return HistoryPage{}, invalidArgument("History", "cursor does not match this conversation")
-	}
-	if opts.Before == "" {
-		runIndex = len(runs) - 1
-	}
-	fresh := opts.Before == ""
-	// A walk keeps the source it started with: its cursor counts positions
-	// in that source, and the two do not number their rows alike.
-	if mode != cursorEvents {
-		page, ok, err := c.messageHistoryPage(ctx, runs, runIndex, upto, fresh, limit)
-		if err != nil || ok {
-			return page, err
+	runIndex, upto, fresh := len(runs)-1, uint32(0), true
+	if opts.Before != "" {
+		decodedIndex, decodedUpto, decodeErr := decodeHistoryCursor(opts.Before)
+		if decodeErr != nil || decodedIndex < 0 || decodedIndex >= len(runs) {
+			return HistoryPage{}, invalidArgument("History", "cursor does not match this conversation")
 		}
-		if mode == cursorMessages {
-			return HistoryPage{}, invalidArgument("History", "cursor was issued by a daemon that served ListRunMessages")
-		}
+		runIndex, upto, fresh = decodedIndex, decodedUpto, false
 	}
-	return c.eventHistoryPage(ctx, runs, runIndex, upto, fresh, limit)
-}
 
-// messageHistoryPage serves HistoryPage from ListRunMessages. It reports
-// false, with nothing read, when the daemon predates that RPC.
-//
-// The RPC pages forward only, so the tail of a run is found by reading the
-// run's messages whole. That costs what the run's turns cost, not what its
-// tool activity costs: the RPC returns only messages.
-func (c *Conversation) messageHistoryPage(ctx context.Context, runs []*agentcomposev2.RunSummary, runIndex int, upto uint32, fresh bool, limit int) (HistoryPage, bool, error) {
-	var page []Message
-	for runIndex >= 0 && len(page) < limit {
-		messages, ok, err := c.agent.client.runMessages(ctx, "History", runs[runIndex].GetRunId())
-		if err != nil {
-			return HistoryPage{}, true, err
-		}
-		if !ok {
-			return HistoryPage{}, false, nil
-		}
-		end := len(messages)
-		if !fresh && uint64(upto) < uint64(end) {
-			end = int(upto)
-		}
-		start := max(0, end-(limit-len(page)))
-		page = append(slices.Clone(messages[start:end]), page...)
-		if len(page) >= limit {
-			switch {
-			case start > 0:
-				return HistoryPage{Messages: page, Cursor: encodeHistoryCursor(cursorMessages, runIndex, uint32(start))}, true, nil
-			case runIndex > 0:
-				// The page ended on this run's first message, so the next one
-				// starts at the end of the run before. Pointing the cursor
-				// here instead would read this run whole for nothing.
-				return HistoryPage{Messages: page, Cursor: encodeHistoryCursor(cursorMessages, runIndex-1, wholeRun)}, true, nil
-			}
-			return HistoryPage{Messages: page}, true, nil
-		}
-		runIndex, fresh = runIndex-1, true
-	}
-	return HistoryPage{Messages: page}, true, nil
-}
-
-// eventHistoryPage serves HistoryPage from ListRunEvents, for a daemon that
-// predates ListRunMessages.
-func (c *Conversation) eventHistoryPage(ctx context.Context, runs []*agentcomposev2.RunSummary, runIndex int, upto uint32, fresh bool, limit int) (HistoryPage, error) {
 	var page []Message
 	for runIndex >= 0 && len(page) < limit {
 		runID := runs[runIndex].GetRunId()
 		bound := upto
 		if fresh {
-			var err error
 			if bound, err = c.runEventTotal(ctx, runID); err != nil {
 				return HistoryPage{}, err
 			}
@@ -140,7 +90,7 @@ func (c *Conversation) eventHistoryPage(ctx context.Context, runs []*agentcompos
 		page = append(found, page...)
 		if len(page) >= limit {
 			if resumeAt > 0 || runIndex > 0 {
-				return HistoryPage{Messages: page, Cursor: encodeHistoryCursor(cursorEvents, runIndex, resumeAt)}, nil
+				return HistoryPage{Messages: page, Cursor: encodeHistoryCursor(runIndex, resumeAt)}, nil
 			}
 			return HistoryPage{Messages: page}, nil
 		}
@@ -186,7 +136,7 @@ func (c *Client) runMessages(ctx context.Context, op, runID string) ([]Message, 
 // runEventTotal reads how many events a run has recorded, without fetching
 // them.
 func (c *Conversation) runEventTotal(ctx context.Context, runID string) (uint32, error) {
-	response, err := c.agent.client.transport.runs.ListRunEvents(ctx, connect.NewRequest(&agentcomposev2.ListRunEventsRequest{ //nolint:staticcheck // fallback for daemons that predate ListRunMessages
+	response, err := c.agent.client.transport.runs.ListRunEvents(ctx, connect.NewRequest(&agentcomposev2.ListRunEventsRequest{ //nolint:staticcheck // HistoryPage needs its offsets; see HistoryPage
 		RunId: runID, Limit: 1,
 	}))
 	if err != nil {
@@ -241,7 +191,7 @@ func (c *Conversation) runEventsInRange(ctx context.Context, runID string, start
 		if limit > historyPageSize {
 			limit = historyPageSize
 		}
-		response, err := c.agent.client.transport.runs.ListRunEvents(ctx, connect.NewRequest(&agentcomposev2.ListRunEventsRequest{ //nolint:staticcheck // fallback for daemons that predate ListRunMessages
+		response, err := c.agent.client.transport.runs.ListRunEvents(ctx, connect.NewRequest(&agentcomposev2.ListRunEventsRequest{ //nolint:staticcheck // HistoryPage needs its offsets; see HistoryPage
 			RunId: runID, Offset: offset, Limit: limit,
 		}))
 		if err != nil {
@@ -257,58 +207,30 @@ func (c *Conversation) runEventsInRange(ctx context.Context, runID string, start
 	return events, nil
 }
 
-// historyCursorMode records which source a HistoryPage walk reads, so a
-// cursor is never replayed against the other one.
-type historyCursorMode int
-
-const (
-	cursorNone historyCursorMode = iota
-	cursorEvents
-	cursorMessages
-)
-
-// wholeRun as a messages cursor's position reads its run from the end: every
-// position in the run is before it.
-const wholeRun = math.MaxUint32
-
-// messagesCursorPrefix marks a cursor issued from ListRunMessages. A cursor
-// without it was issued from ListRunEvents, including by earlier releases.
-const messagesCursorPrefix = "m:"
-
 // encodeHistoryCursor and decodeHistoryCursor keep HistoryPage.Cursor opaque
-// to callers: which source, which run and how far into it is this package's
-// own bookkeeping, not a contract to keep stable.
-func encodeHistoryCursor(mode historyCursorMode, runIndex int, upto uint32) string {
+// to callers: which run and how far into it is this package's own bookkeeping,
+// not a contract to keep stable.
+func encodeHistoryCursor(runIndex int, upto uint32) string {
 	raw := strconv.Itoa(runIndex) + ":" + strconv.FormatUint(uint64(upto), 10)
-	if mode == cursorMessages {
-		raw = messagesCursorPrefix + raw
-	}
 	return base64.RawURLEncoding.EncodeToString([]byte(raw))
 }
 
-func decodeHistoryCursor(cursor string) (mode historyCursorMode, runIndex int, upto uint32, err error) {
-	if cursor == "" {
-		return cursorNone, 0, 0, nil
-	}
+func decodeHistoryCursor(cursor string) (runIndex int, upto uint32, err error) {
 	decoded, err := base64.RawURLEncoding.DecodeString(cursor)
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, err
 	}
-	raw, mode := string(decoded), cursorEvents
-	if rest, ok := strings.CutPrefix(raw, messagesCursorPrefix); ok {
-		raw, mode = rest, cursorMessages
-	}
-	left, right, ok := strings.Cut(raw, ":")
+	left, right, ok := strings.Cut(string(decoded), ":")
 	if !ok {
-		return 0, 0, 0, errors.New("malformed cursor")
+		return 0, 0, errors.New("malformed cursor")
 	}
 	index, err := strconv.Atoi(left)
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, err
 	}
 	offset, err := strconv.ParseUint(right, 10, 32)
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, err
 	}
-	return mode, index, uint32(offset), nil
+	return index, uint32(offset), nil
 }

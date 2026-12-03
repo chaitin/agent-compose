@@ -19,40 +19,29 @@ import (
 	"github.com/chaitin/agent-compose/proto/agentcompose/v2/agentcomposev2connect"
 )
 
-// TestHistoryPageReadsRunMessages walks a two-run conversation one message at
-// a time through ListRunMessages, and never touches the deprecated RPC.
-func TestHistoryPageReadsRunMessages(t *testing.T) {
+// TestHistoryPageReadsRunEventsEvenWhenMessagesAreServed keeps HistoryPage
+// on ListRunEvents, whose offsets let a page cost what it holds, on a daemon
+// that also serves ListRunMessages.
+func TestHistoryPageReadsRunEventsEvenWhenMessagesAreServed(t *testing.T) {
 	daemon := newFakeDaemon(t)
-	daemon.listRuns = listRunsReturning(
-		&agentcomposev2.RunSummary{RunId: "run-1", CreatedAt: timestamppb.New(time.Unix(100, 0))},
-		&agentcomposev2.RunSummary{RunId: "run-2", CreatedAt: timestamppb.New(time.Unix(200, 0))},
-	)
+	daemon.listRuns = listRunsReturning(&agentcomposev2.RunSummary{RunId: "run-1"})
+	daemon.listRunEvents = listEventsPage(map[string][]*agentcomposev2.RunEvent{"run-1": {
+		runEvent("e0", agentcomposev2.RunEventKind_RUN_EVENT_KIND_USER_MESSAGE, "q0"),
+		runEvent("e1", agentcomposev2.RunEventKind_RUN_EVENT_KIND_AGENT_MESSAGE, "a0"),
+	}})
 	daemon.listRunMessages = listMessagesPage(map[string][]*agentcomposev2.RunMessage{
 		"run-1": {userMessage("run-1", "m0", "q0", 1), agentMessage("run-1", "m1", "a0", 4)},
-		"run-2": {userMessage("run-2", "m2", "q1", 1), agentMessage("run-2", "m3", "a1", 6)},
 	})
 
-	conversation := daemon.client(t).Agent("project-1", "reviewer").Start(WithID("conv-abc"))
-	ctx := context.Background()
-
-	want := []string{"a1", "q1", "a0", "q0"}
-	var cursor string
-	for i, expect := range want {
-		page, err := conversation.HistoryPage(ctx, HistoryOptions{Limit: 1, Before: cursor})
-		if err != nil {
-			t.Fatalf("HistoryPage[%d]: %v", i, err)
-		}
-		if len(page.Messages) != 1 || page.Messages[0].Text != expect {
-			t.Fatalf("HistoryPage[%d] = %#v, want a single message %q", i, page.Messages, expect)
-		}
-		last := i == len(want)-1
-		if last != (page.Cursor == "") {
-			t.Fatalf("HistoryPage[%d] cursor = %q, want empty only at the start of history", i, page.Cursor)
-		}
-		cursor = page.Cursor
+	page, err := daemon.client(t).Agent("project-1", "reviewer").Start(WithID("conv-abc")).HistoryPage(context.Background(), HistoryOptions{Limit: 1})
+	if err != nil {
+		t.Fatalf("HistoryPage: %v", err)
 	}
-	if got := daemon.count("ListRunEvents"); got != 0 {
-		t.Errorf("ListRunEvents called %d times, want 0 on a daemon that serves ListRunMessages", got)
+	if len(page.Messages) != 1 || page.Messages[0].Text != "a0" || page.Cursor == "" {
+		t.Fatalf("HistoryPage = %+v, want [a0] and a cursor", page)
+	}
+	if got := daemon.count("ListRunMessages"); got != 0 {
+		t.Errorf("ListRunMessages called %d times, want 0: it cannot seek to a run's end", got)
 	}
 }
 
@@ -122,20 +111,6 @@ func TestHistoryDoesNotFallBackOnOtherErrors(t *testing.T) {
 	}
 	if got := daemon.count("ListRunEvents"); got != 0 {
 		t.Errorf("ListRunEvents called %d times, want 0", got)
-	}
-}
-
-// TestHistoryPageRejectsACursorFromTheOtherSource keeps a cursor counting
-// ListRunMessages rows from being replayed as a ListRunEvents offset.
-func TestHistoryPageRejectsACursorFromTheOtherSource(t *testing.T) {
-	daemon := newFakeDaemon(t)
-	daemon.listRuns = listRunsReturning(&agentcomposev2.RunSummary{RunId: "run-1"})
-	daemon.listRunEvents = listEventsReturning()
-
-	conversation := daemon.client(t).Agent("project-1", "reviewer").Start(WithID("conv-abc"))
-	_, err := conversation.HistoryPage(context.Background(), HistoryOptions{Before: encodeHistoryCursor(cursorMessages, 0, 1)})
-	if !errors.Is(err, ErrInvalidArgument) {
-		t.Fatalf("HistoryPage error = %v, want ErrInvalidArgument", err)
 	}
 }
 
@@ -244,41 +219,6 @@ func TestRunLogRejectsAPositionFromAnotherRun(t *testing.T) {
 	}
 	if got := daemon.count("FollowRunLogs"); got != 0 {
 		t.Errorf("FollowRunLogs called %d times, want 0", got)
-	}
-}
-
-// TestHistoryPageCursorAtARunBoundary fills a page exactly with the latest
-// run, and checks the next page starts on the run before it without reading
-// the latest run again.
-func TestHistoryPageCursorAtARunBoundary(t *testing.T) {
-	daemon := newFakeDaemon(t)
-	daemon.listRuns = listRunsReturning(
-		&agentcomposev2.RunSummary{RunId: "run-1", CreatedAt: timestamppb.New(time.Unix(100, 0))},
-		&agentcomposev2.RunSummary{RunId: "run-2", CreatedAt: timestamppb.New(time.Unix(200, 0))},
-	)
-	serve := listMessagesPage(map[string][]*agentcomposev2.RunMessage{
-		"run-1": {userMessage("run-1", "m0", "q0", 1), agentMessage("run-1", "m1", "a0", 4)},
-		"run-2": {userMessage("run-2", "m2", "q1", 1), agentMessage("run-2", "m3", "a1", 6)},
-	})
-	var read []string
-	daemon.listRunMessages = func(request *agentcomposev2.ListRunMessagesRequest) (*agentcomposev2.ListRunMessagesResponse, error) {
-		read = append(read, request.GetRunId())
-		return serve(request)
-	}
-
-	conversation := daemon.client(t).Agent("project-1", "reviewer").Start(WithID("conv-abc"))
-	ctx := context.Background()
-	first, err := conversation.HistoryPage(ctx, HistoryOptions{Limit: 2})
-	if err != nil || len(first.Messages) != 2 || first.Messages[0].Text != "q1" || first.Cursor == "" {
-		t.Fatalf("first page = %+v, %v; want [q1, a1] and a cursor", first, err)
-	}
-	read = nil
-	second, err := conversation.HistoryPage(ctx, HistoryOptions{Limit: 2, Before: first.Cursor})
-	if err != nil || len(second.Messages) != 2 || second.Messages[0].Text != "q0" || second.Cursor != "" {
-		t.Fatalf("second page = %+v, %v; want [q0, a0] and no cursor", second, err)
-	}
-	if !slices.Equal(read, []string{"run-1"}) {
-		t.Errorf("second page read %v, want only run-1", read)
 	}
 }
 

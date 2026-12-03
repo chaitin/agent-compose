@@ -36,7 +36,8 @@ type Message struct {
 	// assistant message. Reading the log with [LogOptions.After] at a user
 	// message's LogSeq yields the turn it started; the turn behind an
 	// assistant message is the one after the user message before it. It is
-	// zero when the run predates run logs or the daemon does not report it.
+	// zero when the run predates run logs, when the daemon does not report
+	// it, and for messages from [Conversation.HistoryPage].
 	LogSeq uint64
 }
 

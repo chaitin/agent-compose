@@ -219,9 +219,12 @@ from (`LogSeq`): a user message's input, or the end of the turn that produced
 an assistant message. To show the work behind an answer, read the log after
 the `LogSeq` of the user message that asked for it.
 
-History is read through `ListRunMessages`. A daemon that predates it answers
+`History` reads through `ListRunMessages`. A daemon that predates it answers
 Unimplemented; the client then reads through the older `ListRunEvents` for
-the rest of its life, with the same results.
+the rest of its life, with the same results. `HistoryPage` still reads
+through `ListRunEvents`, which can seek to the end of a run where
+`ListRunMessages` can only page forward from its start, so its messages carry
+no `LogSeq` yet.
 
 ## Reading the log
 
