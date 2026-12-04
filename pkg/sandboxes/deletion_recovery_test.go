@@ -498,3 +498,26 @@ func TestDeletionRecoveryRestoresRolledBackDeletingSandbox(t *testing.T) {
 		t.Fatalf("recovered sandbox status = %#v, want stopped", store.sandbox)
 	}
 }
+
+func TestRestoredStatusFallsBackForLegacyJournal(t *testing.T) {
+	cases := []struct {
+		name    string
+		record  OwnershipRecord
+		sandbox *domain.Sandbox
+		want    string
+	}{
+		{name: "recorded predecessor", record: OwnershipRecord{PreviousVMStatus: domain.VMStatusRunning}, want: domain.VMStatusRunning},
+		{name: "stopped predecessor", record: OwnershipRecord{PreviousVMStatus: domain.VMStatusStopped}, want: domain.VMStatusStopped},
+		{name: "legacy stop required", record: OwnershipRecord{StopRequired: true}, want: domain.VMStatusRunning},
+		{name: "legacy record status", record: OwnershipRecord{}, sandbox: &domain.Sandbox{Summary: domain.SandboxSummary{VMStatus: domain.VMStatusFailed}}, want: domain.VMStatusFailed},
+		{name: "no predecessor", record: OwnershipRecord{}, want: domain.VMStatusStopped},
+	}
+	recovery := &DeletionRecovery{}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := recovery.restoredStatus(tc.record, tc.sandbox); got != tc.want {
+				t.Fatalf("restoredStatus = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

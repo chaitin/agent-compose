@@ -2,6 +2,7 @@ package schedulers_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 
 type tickCASStore struct {
 	fired       bool
+	err         error
 	latest      domain.Scheduler
 	getCalls    int
 	gotExpected time.Time
@@ -18,7 +20,7 @@ type tickCASStore struct {
 
 func (s *tickCASStore) MarkSchedulerTriggerFired(_ context.Context, mark schedulers.SchedulerFireMark) (bool, error) {
 	s.gotExpected = mark.ExpectedNextFireAt
-	return s.fired, nil
+	return s.fired, s.err
 }
 
 func (s *tickCASStore) GetScheduler(context.Context, string) (domain.Scheduler, error) {
@@ -94,6 +96,26 @@ func TestSchedulerCollectDueDispatchesWhenFireCASWins(t *testing.T) {
 	}
 	if store.getCalls != 0 {
 		t.Fatalf("GetScheduler calls = %d, want 0", store.getCalls)
+	}
+	if got := replaced[scheduler.Summary.ID].Triggers[0].NextFireAt; !got.Equal(now.Add(time.Second)) {
+		t.Fatalf("cached next_fire_at = %s, want %s", got, now.Add(time.Second))
+	}
+}
+
+// A persistence failure must not drop the tick: no other path retries it, and
+// the released behaviour keeps the run. The cache still advances so the loop
+// does not spin on the same due time.
+func TestSchedulerCollectDueKeepsTickWhenFireMarkFails(t *testing.T) {
+	now := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
+	scheduler, _ := tickCASFixture(now)
+	store := &tickCASStore{err: errors.New("database unavailable")}
+	cached := map[string]domain.Scheduler{scheduler.Summary.ID: scheduler}
+	var replaced map[string]domain.Scheduler
+	loop := newTickCASLoop(store, cached, &replaced)
+
+	jobs := loop.CollectDue(now)
+	if len(jobs) != 1 || jobs[0].Trigger.ID != "interval-1" {
+		t.Fatalf("jobs = %#v, want the tick kept on a persistence failure", jobs)
 	}
 	if got := replaced[scheduler.Summary.ID].Triggers[0].NextFireAt; !got.Equal(now.Add(time.Second)) {
 		t.Fatalf("cached next_fire_at = %s, want %s", got, now.Add(time.Second))

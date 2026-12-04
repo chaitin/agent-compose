@@ -81,3 +81,24 @@ func TestFinalizeProjectRunCompletionKeepsFirstTerminalOutcome(t *testing.T) {
 		t.Fatalf("obsolete completion row err=%v, want sql.ErrNoRows", err)
 	}
 }
+
+func TestUpdateProjectRunWithEventsRejectsTerminalRewrite(t *testing.T) {
+	ctx := context.Background()
+	fixture := newRunHistoryFixture(t, nil)
+	run, err := fixture.store.GetProjectRun(ctx, fixture.standalone.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := run
+	stale.Status = domain.ProjectRunStatusRunning
+	if _, err := fixture.store.UpdateProjectRunWithEvents(ctx, stale, nil); !errors.Is(err, domain.ErrFailedPrecondition) {
+		t.Fatalf("UpdateProjectRunWithEvents on a terminal run err=%v, want ErrFailedPrecondition", err)
+	}
+	got, err := fixture.store.GetProjectRun(ctx, run.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != domain.ProjectRunStatusSucceeded {
+		t.Fatalf("status after rejected write = %q, want %q", got.Status, domain.ProjectRunStatusSucceeded)
+	}
+}
