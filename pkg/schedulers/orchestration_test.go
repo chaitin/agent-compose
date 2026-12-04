@@ -489,9 +489,13 @@ type schedulerStoreFake struct {
 	fired []domain.SchedulerTrigger
 }
 
-func (s *schedulerStoreFake) MarkSchedulerTriggerFired(_ context.Context, schedulerID, triggerID string, lastFiredAt, nextFireAt time.Time) error {
-	s.fired = append(s.fired, domain.SchedulerTrigger{ID: schedulerID + "/" + triggerID, LastFiredAt: lastFiredAt, NextFireAt: nextFireAt})
-	return nil
+func (s *schedulerStoreFake) MarkSchedulerTriggerFired(_ context.Context, mark schedulers.SchedulerFireMark) (bool, error) {
+	s.fired = append(s.fired, domain.SchedulerTrigger{ID: mark.SchedulerID + "/" + mark.TriggerID, LastFiredAt: mark.LastFiredAt, NextFireAt: mark.NextFireAt})
+	return true, nil
+}
+
+func (s *schedulerStoreFake) GetScheduler(context.Context, string) (domain.Scheduler, error) {
+	return domain.Scheduler{}, domain.ErrNotFound
 }
 
 func containsString(items []string, want string) bool {

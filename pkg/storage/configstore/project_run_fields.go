@@ -62,7 +62,16 @@ func applyProjectRunCreateFields(create *dao.ProjectRunCreate, run ProjectRunRec
 // mirrors the create helper for the paths that must not touch detach fields.
 func applyProjectRunUpdateFields(update *dao.ProjectRunUpdate, run ProjectRunRecord, updatedAt int64, includeLifecycle bool) *dao.ProjectRunUpdate {
 	update = update.
-		Where(projectrun.IDEQ(run.RunID)).
+		// A terminal run is immutable. Without this predicate a writer that
+		// read the row before another writer finalized it can resurrect the
+		// run as `running` (or overwrite one terminal outcome with another),
+		// because the whole-row update would otherwise match on run_id alone.
+		// Terminal writes still pass: they move the row out of pending/running.
+		Where(projectrun.IDEQ(run.RunID), projectrun.StatusNotIn(
+			domain.ProjectRunStatusSucceeded,
+			domain.ProjectRunStatusFailed,
+			domain.ProjectRunStatusCanceled,
+		)).
 		SetProjectID(run.ProjectID).
 		SetProjectName(run.ProjectName).
 		SetProjectRevision(run.ProjectRevision).

@@ -197,7 +197,7 @@ func TestDeletionRecoveryStopsPagingWhenContextIsCanceled(t *testing.T) {
 	store := &pagedRecoveryStore{afterList: cancel}
 	recovery := &DeletionRecovery{coordinator: &RemovalCoordinator{Store: store}}
 
-	warnings := recovery.appendArchivedSandboxes(ctx, make(map[string]struct{}))
+	warnings := recovery.appendUnfinishedSandboxes(ctx, make(map[string]struct{}))
 	if len(warnings) != 0 {
 		t.Fatalf("canceled recovery warnings = %v", warnings)
 	}
@@ -459,4 +459,65 @@ func (r *recoveryRuntime) RemoveSandboxVM(ctx context.Context, sandbox *domain.S
 		}
 	}
 	return nil
+}
+
+// A rollback that crashed after rewriting the journal but before restoring the
+// record leaves VMStatus=DELETING with an `active` journal. Recovery must
+// finish the rollback, not delete a sandbox whose removal was abandoned.
+func TestDeletionRecoveryRestoresRolledBackDeletingSandbox(t *testing.T) {
+	root := t.TempDir()
+	sandboxID := "rolled-back-deleting"
+	sandboxDir := filepath.Join(root, sandboxID)
+	if err := os.MkdirAll(filepath.Join(sandboxDir, "state"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteOwnershipRecord(root, OwnershipRecord{
+		SandboxID: sandboxID, SandboxPath: sandboxDir, LifecycleState: "active",
+		PreviousVMStatus: domain.VMStatusStopped,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	store := &archivedRecoveryStore{sandbox: &domain.Sandbox{
+		Summary: domain.SandboxSummary{
+			ID: sandboxID, VMStatus: domain.VMStatusDeleting,
+			WorkspacePath: filepath.Join(sandboxDir, "workspace"),
+		},
+	}}
+	recovery := NewDeletionRecovery(&RemovalCoordinator{
+		SandboxRoot: root, Store: store, Runtime: &recoveryRuntime{},
+	}, discardRecoveryLogger())
+	if err := recovery.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitForDeletionRecoveryDone(t, recovery)
+
+	if store.removed {
+		t.Fatal("recovery deleted a sandbox whose deletion had been rolled back")
+	}
+	if store.sandbox == nil || store.sandbox.Summary.VMStatus != domain.VMStatusStopped {
+		t.Fatalf("recovered sandbox status = %#v, want stopped", store.sandbox)
+	}
+}
+
+func TestRestoredStatusFallsBackForLegacyJournal(t *testing.T) {
+	cases := []struct {
+		name    string
+		record  OwnershipRecord
+		sandbox *domain.Sandbox
+		want    string
+	}{
+		{name: "recorded predecessor", record: OwnershipRecord{PreviousVMStatus: domain.VMStatusRunning}, want: domain.VMStatusRunning},
+		{name: "stopped predecessor", record: OwnershipRecord{PreviousVMStatus: domain.VMStatusStopped}, want: domain.VMStatusStopped},
+		{name: "legacy stop required", record: OwnershipRecord{StopRequired: true}, want: domain.VMStatusRunning},
+		{name: "legacy record status", record: OwnershipRecord{}, sandbox: &domain.Sandbox{Summary: domain.SandboxSummary{VMStatus: domain.VMStatusFailed}}, want: domain.VMStatusFailed},
+		{name: "no predecessor", record: OwnershipRecord{}, want: domain.VMStatusStopped},
+	}
+	recovery := &DeletionRecovery{}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := recovery.restoredStatus(tc.record, tc.sandbox); got != tc.want {
+				t.Fatalf("restoredStatus = %q, want %q", got, tc.want)
+			}
+		})
+	}
 }

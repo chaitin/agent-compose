@@ -281,8 +281,8 @@ func (s *controllerTestStore) UpdateSchedulerLastError(context.Context, string, 
 	return nil
 }
 
-func (s *controllerTestStore) MarkSchedulerTriggerFired(context.Context, string, string, time.Time, time.Time) error {
-	return nil
+func (s *controllerTestStore) MarkSchedulerTriggerFired(context.Context, SchedulerFireMark) (bool, error) {
+	return true, nil
 }
 
 func (s *controllerTestStore) UpsertEventDelivery(_ context.Context, delivery domain.EventDelivery) error {

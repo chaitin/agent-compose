@@ -98,7 +98,7 @@ func (s *projectStore) UpdateProjectRunWithEvents(ctx context.Context, run Proje
 		return ProjectRunRecord{}, fmt.Errorf("update project run %s: %w", run.RunID, err)
 	}
 	if affected == 0 {
-		return ProjectRunRecord{}, domain.ResourceError(domain.ErrNotFound, "project run", run.RunID, fmt.Sprintf("project run %s not found", run.RunID), nil)
+		return ProjectRunRecord{}, projectRunUpdateRejected(ctx, client, run.RunID)
 	}
 	appended, created, err := appendProjectRunEventsTx(ctx, tx, s.dialect, events)
 	if err != nil {

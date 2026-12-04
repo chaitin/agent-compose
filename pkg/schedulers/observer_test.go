@@ -3,6 +3,7 @@ package schedulers_test
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -75,10 +76,11 @@ func TestRunExecutorReportsSchedulerRunStatusChanges(t *testing.T) {
 
 type recoveryStoreFake struct {
 	schedulers.ControllerStore
-	runs      []domain.SchedulerRunSummary
-	updated   []domain.SchedulerRunSummary
-	events    []domain.SchedulerEvent
-	scheduler domain.Scheduler
+	runs       []domain.SchedulerRunSummary
+	updated    []domain.SchedulerRunSummary
+	events     []domain.SchedulerEvent
+	deliveries []domain.EventDelivery
+	scheduler  domain.Scheduler
 }
 
 func (s *recoveryStoreFake) ListInterruptedSchedulerRuns(context.Context, time.Time) ([]domain.SchedulerRunSummary, error) {
@@ -97,6 +99,11 @@ func (s *recoveryStoreFake) AddSchedulerEvent(_ context.Context, event domain.Sc
 
 func (s *recoveryStoreFake) GetScheduler(context.Context, string) (domain.Scheduler, error) {
 	return s.scheduler, nil
+}
+
+func (s *recoveryStoreFake) UpsertEventDelivery(_ context.Context, delivery domain.EventDelivery) error {
+	s.deliveries = append(s.deliveries, delivery)
+	return nil
 }
 
 func TestRecoveryReportsInterruptedSchedulerRunStatus(t *testing.T) {
@@ -125,6 +132,35 @@ func TestRecoveryReportsInterruptedSchedulerRunStatus(t *testing.T) {
 	}
 	if len(store.events) != 1 {
 		t.Fatalf("stored events = %d, want 1", len(store.events))
+	}
+}
+
+// Recovery is a terminal writer for an interrupted run, so it must project the
+// run's failure onto its event-delivery row. Otherwise the delivery stays at
+// run_started and event tracing reports a live run that no process owns.
+func TestRecoveryProjectsInterruptedRunOntoEventDelivery(t *testing.T) {
+	ctx := context.Background()
+	store := &recoveryStoreFake{
+		runs: []domain.SchedulerRunSummary{{
+			ID: "run-1", SchedulerID: "scheduler-1", TriggerID: "trigger-1",
+			Status: domain.SchedulerRunStatusRunning, StartedAt: time.Now().Add(-time.Minute),
+			PayloadJSON: `{"payload":{"eventId":"evt-1"}}`,
+		}},
+		scheduler: domain.Scheduler{Summary: domain.SchedulerSummary{ID: "scheduler-1", ProjectID: "p1", AgentName: "worker"}},
+	}
+	controller := schedulers.NewController(schedulers.ControllerDependencies{Store: store})
+	if err := controller.RecoverInterruptedRuns(ctx, time.Now()); err != nil {
+		t.Fatalf("RecoverInterruptedRuns: %v", err)
+	}
+	if len(store.deliveries) != 1 {
+		t.Fatalf("deliveries = %+v, want one recovered delivery", store.deliveries)
+	}
+	delivery := store.deliveries[0]
+	if delivery.EventID != "evt-1" || delivery.SchedulerID != "scheduler-1" || delivery.TriggerID != "trigger-1" || delivery.RunID != "run-1" {
+		t.Fatalf("delivery identity = %+v", delivery)
+	}
+	if delivery.Status != domain.EventDeliveryStatusRunFailed || !strings.Contains(delivery.Error, "daemon interrupted") {
+		t.Fatalf("delivery = %+v, want run_failed with the recovery error", delivery)
 	}
 }
 
