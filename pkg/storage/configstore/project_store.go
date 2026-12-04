@@ -531,9 +531,25 @@ func (s *projectStore) UpdateProjectRun(ctx context.Context, run ProjectRunRecor
 		return ProjectRunRecord{}, fmt.Errorf("update project run %s: %w", run.RunID, err)
 	}
 	if affected == 0 {
-		return ProjectRunRecord{}, domain.ResourceError(domain.ErrNotFound, "project run", run.RunID, fmt.Sprintf("project run %s not found", run.RunID), nil)
+		return ProjectRunRecord{}, projectRunUpdateRejected(ctx, s.client, run.RunID)
 	}
 	return s.GetProjectRun(ctx, run.RunID)
+}
+
+// projectRunUpdateRejected classifies a run update that matched no row: the
+// row is gone, or it is terminal and the status guard refused the write.
+func projectRunUpdateRejected(ctx context.Context, client *dao.Client, runID string) error {
+	current, err := getProjectRunByClient(ctx, client, runID)
+	if err == nil && projectRunStatusTerminal(current.Status) {
+		return domain.ResourceError(
+			domain.ErrFailedPrecondition,
+			"project run",
+			runID,
+			fmt.Sprintf("project run %s is already terminal (%s)", runID, current.Status),
+			nil,
+		)
+	}
+	return domain.ResourceError(domain.ErrNotFound, "project run", runID, fmt.Sprintf("project run %s not found", runID), nil)
 }
 
 // schedulerRunIDPtr is the ent form of nullableSchedulerRunID: nil leaves the

@@ -202,7 +202,26 @@ func (s *projectStore) finalizeProjectRunCompletion(ctx context.Context, run dom
 		return domain.ProjectRunRecord{}, err
 	}
 	if affected == 0 {
-		return domain.ProjectRunRecord{}, domain.ResourceError(domain.ErrNotFound, "project run", run.RunID, "project run not found", nil)
+		// The status guard refused the write because another finalizer already
+		// committed a terminal outcome. That winner also applied the cleanup
+		// action, so this completion is obsolete: drop its row and return the
+		// stored terminal result instead of overwriting it.
+		current, loadErr := getProjectRunByClient(ctx, client, run.RunID)
+		if loadErr != nil {
+			return domain.ProjectRunRecord{}, projectRunUpdateRejected(ctx, client, run.RunID)
+		}
+		if !projectRunStatusTerminal(current.Status) {
+			return domain.ProjectRunRecord{}, projectRunUpdateRejected(ctx, client, run.RunID)
+		}
+		if _, err := client.ProjectRunCompletion.Delete().
+			Where(projectruncompletion.IDEQ(run.RunID)).
+			Exec(ctx); err != nil {
+			return domain.ProjectRunRecord{}, err
+		}
+		if err := tx.Commit(); err != nil {
+			return domain.ProjectRunRecord{}, fmt.Errorf("commit obsolete project run completion: %w", err)
+		}
+		return current, nil
 	}
 	appended, createdEvents, err := appendProjectRunEventsTx(ctx, tx, s.dialect, []domain.ProjectRunEventRecord{statusEvent})
 	if err != nil {
