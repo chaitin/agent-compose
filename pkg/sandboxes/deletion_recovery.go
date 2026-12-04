@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"sync"
 
 	domain "github.com/chaitin/agent-compose/pkg/model"
@@ -103,7 +104,7 @@ func (r *DeletionRecovery) run(ctx context.Context, done chan struct{}) {
 			pending[record.SandboxID] = struct{}{}
 		}
 	}
-	warnings = append(warnings, r.appendArchivedSandboxes(ctx, pending)...)
+	warnings = append(warnings, r.appendUnfinishedSandboxes(ctx, pending)...)
 	for _, warning := range warnings {
 		r.logger.Warn("sandbox deletion recovery warning", "warning", warning)
 	}
@@ -145,7 +146,13 @@ sendRecords:
 	workers.Wait()
 }
 
-func (r *DeletionRecovery) appendArchivedSandboxes(ctx context.Context, pending map[string]struct{}) []string {
+// appendUnfinishedSandboxes adds the records a previous process left behind:
+// sandboxes whose committed archive authorizes removal, and sandboxes still
+// marked DELETING. A rollback whose metadata write failed leaves a DELETING
+// record with an `active` journal, which the journal scan above cannot see;
+// without this pass that record is stranded because prune, stop, resume, and
+// the workspace cleaners all refuse DELETING.
+func (r *DeletionRecovery) appendUnfinishedSandboxes(ctx context.Context, pending map[string]struct{}) []string {
 	var warnings []string
 	for offset := 0; ; {
 		if ctx.Err() != nil {
@@ -164,6 +171,28 @@ func (r *DeletionRecovery) appendArchivedSandboxes(ctx context.Context, pending 
 		for _, sandbox := range listed.Sandboxes {
 			if ctx.Err() != nil {
 				return warnings
+			}
+			if sandbox.Summary.VMStatus == domain.VMStatusDeleting {
+				record, readErr := ReadOwnershipRecord(r.coordinator.SandboxRoot, sandbox.Summary.ID)
+				switch {
+				case readErr == nil && record.LifecycleState == "active":
+					// The rollback wrote the journal before restoring the
+					// record, so this is a rolled-back deletion whose metadata
+					// write never landed. Finish the rollback instead of
+					// deleting a sandbox whose deletion was abandoned.
+					restored := r.restoredStatus(record, sandbox)
+					sandbox.Summary.VMStatus = restored
+					if updateErr := r.coordinator.Store.UpdateSandbox(ctx, sandbox); updateErr != nil {
+						warnings = append(warnings, fmt.Sprintf("restore rolled-back sandbox %s: %v", sandbox.Summary.ID, updateErr))
+						continue
+					}
+					continue
+				default:
+					// `deleting` journal, or no journal at all: the sandbox was
+					// expected to be removed, so finish the removal.
+					pending[sandbox.Summary.ID] = struct{}{}
+					continue
+				}
 			}
 			if sandbox.Archive == nil || sandbox.Archive.State != domain.SandboxArchiveStateArchived {
 				continue
@@ -187,6 +216,24 @@ func (r *DeletionRecovery) appendArchivedSandboxes(ctx context.Context, pending 
 		}
 		offset = listed.NextOffset
 	}
+}
+
+// restoredStatus is the VM status a rolled-back deletion returns to. The
+// journal records the predecessor; a record written before that field existed
+// falls back to stopped, which is a real state that stop/remove can act on.
+func (r *DeletionRecovery) restoredStatus(record OwnershipRecord, sandbox *domain.Sandbox) string {
+	status := strings.TrimSpace(record.PreviousVMStatus)
+	switch status {
+	case domain.VMStatusPending, domain.VMStatusRunning, domain.VMStatusStopped, domain.VMStatusFailed:
+		return status
+	}
+	if record.StopRequired {
+		return domain.VMStatusRunning
+	}
+	if sandbox != nil && sandbox.Summary.VMStatus != domain.VMStatusDeleting && sandbox.Summary.VMStatus != "" {
+		return sandbox.Summary.VMStatus
+	}
+	return domain.VMStatusStopped
 }
 
 func (r *DeletionRecovery) logFailure(ctx context.Context, sandboxID string, err error) {
