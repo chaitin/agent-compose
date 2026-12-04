@@ -37,7 +37,12 @@ func TestIntegrationReconcileSchedulerResumesWithoutCatchUp(t *testing.T) {
 						nextFireAt = nextFireAt.Add(4 * time.Hour)
 					}
 					lastFiredAt := nextFireAt.Add(-24 * time.Hour)
-					if err := store.MarkSchedulerTriggerFired(ctx, record.ID, "tick", lastFiredAt, nextFireAt); err != nil {
+					// Park the stored schedule first so the compare-and-swap
+					// has a known expected value.
+					if err := store.SetSchedulerTriggerNextFireAt(ctx, record.ID, "tick", lastFiredAt); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := store.MarkSchedulerTriggerFired(ctx, schedulers.SchedulerFireMark{SchedulerID: record.ID, TriggerID: "tick", ExpectedNextFireAt: lastFiredAt, LastFiredAt: lastFiredAt, NextFireAt: nextFireAt}); err != nil {
 						t.Fatal(err)
 					}
 					record.Enabled = tc.enabled
