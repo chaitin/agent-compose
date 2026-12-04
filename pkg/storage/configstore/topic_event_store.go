@@ -272,6 +272,10 @@ func (s *eventStore) UpsertEventDelivery(ctx context.Context, delivery domain.Ev
 	// Kept as SQL: the conflict update reads both the proposed row and the
 	// stored row in CASE expressions (scheduler_run_id and status/error
 	// retention); ent's upsert setters cannot express that condition.
+	// A successful delivery is absorbing: a later attempt (a duplicate
+	// dispatch, a skipped run, or a cancel) must not rewrite it to a weaker
+	// status or point it at another run. Failed and skipped deliveries stay
+	// upgradeable, because the event can still be delivered by a later attempt.
 	_, err := s.db.ExecContext(ctx, `INSERT INTO event_delivery(event_id, scheduler_id, trigger_id, scheduler_run_id, status, error, created_at, updated_at)
 		VALUES(?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(event_id, scheduler_id, trigger_id) DO UPDATE SET
@@ -284,7 +288,8 @@ func (s *eventStore) UpsertEventDelivery(ctx context.Context, delivery domain.Ev
 				WHEN excluded.status = ? AND excluded.scheduler_run_id = '' AND event_delivery.scheduler_run_id != '' THEN event_delivery.error
 				ELSE excluded.error
 			END,
-			updated_at = excluded.updated_at`,
+			updated_at = excluded.updated_at
+		WHERE event_delivery.status != ? OR excluded.status = ?`,
 		delivery.EventID,
 		delivery.SchedulerID,
 		delivery.TriggerID,
@@ -295,6 +300,8 @@ func (s *eventStore) UpsertEventDelivery(ctx context.Context, delivery domain.Ev
 		delivery.UpdatedAt.UTC().UnixMilli(),
 		domain.EventDeliveryStatusMatched,
 		domain.EventDeliveryStatusMatched,
+		domain.EventDeliveryStatusRunSucceeded,
+		domain.EventDeliveryStatusRunSucceeded,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert event delivery: %w", err)
