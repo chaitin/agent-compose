@@ -29,6 +29,8 @@ func classifyProjectError(err error, kind ResourceKind) (connect.Code, apierror.
 		return connect.CodeDeadlineExceeded, apierror.ReasonOperationTimeout
 	case errors.Is(err, projects.ErrRevisionConflict):
 		return connect.CodeAborted, apierror.ReasonRevisionConflict
+	case errors.Is(err, projects.ErrProjectRevisionConflict):
+		return connect.CodeAborted, apierror.ReasonRevisionConflict
 	case errors.Is(err, projects.ErrVolumeNotFound):
 		return connect.CodeNotFound, apierror.ReasonVolumeNotFound
 	case errors.Is(err, projects.ErrVolumeUnavailable):

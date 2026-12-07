@@ -335,7 +335,8 @@ func (controllerCoverageSchedulerValidator) Refresh(context.Context) error {
 }
 
 type controllerCoverageStore struct {
-	projects []domain.ProjectRecord
+	projects  []domain.ProjectRecord
+	commitErr error
 }
 
 func (s *controllerCoverageStore) GetProject(_ context.Context, id string) (domain.ProjectRecord, error) {
@@ -398,6 +399,9 @@ func (s *controllerCoverageStore) AppendProjectRevision(context.Context, domain.
 }
 
 func (s *controllerCoverageStore) CommitProjectApply(_ context.Context, commit ProjectApplyCommit) (ProjectApplyResult, error) {
+	if s.commitErr != nil {
+		return ProjectApplyResult{}, s.commitErr
+	}
 	return ProjectApplyResult{Project: commit.Project, Agents: commit.Agents}, nil
 }
 

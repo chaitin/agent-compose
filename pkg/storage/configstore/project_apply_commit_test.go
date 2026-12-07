@@ -2,6 +2,7 @@ package configstore
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/chaitin/agent-compose/internal/projects"
@@ -165,6 +166,107 @@ func TestCommitProjectApplyIdempotentReapply(t *testing.T) {
 	}
 	if stored.CurrentRevision != revision.Revision {
 		t.Fatalf("current revision = %d, want %d", stored.CurrentRevision, revision.Revision)
+	}
+}
+
+// TestCommitProjectApplyAdvancesRevision pins the happy path: a commit whose
+// revision is ahead of the stored pointer advances it.
+func TestCommitProjectApplyAdvancesRevision(t *testing.T) {
+	ctx := context.Background()
+	store, project, revision := newProjectApplyFixture(t)
+	seedProjectApplyChildren(t, store, project, revision.Revision)
+
+	second, created, err := store.AppendProjectRevision(ctx, domain.ProjectRevisionRecord{
+		ProjectID: project.ID, SpecHash: "spec-2", SpecJSON: revision.SpecJSON,
+	})
+	if err != nil || !created {
+		t.Fatalf("append revision 2 created=%t err=%v", created, err)
+	}
+	if _, err := store.CommitProjectApply(ctx, projectApplyCommit(project, second.Revision, 7_200_000)); err != nil {
+		t.Fatalf("commit revision 2: %v", err)
+	}
+
+	stored, err := store.GetProject(ctx, project.ID)
+	if err != nil {
+		t.Fatalf("reload project: %v", err)
+	}
+	if stored.CurrentRevision != second.Revision {
+		t.Fatalf("current revision = %d, want %d", stored.CurrentRevision, second.Revision)
+	}
+	if stored.SpecHash != "spec-2" {
+		t.Fatalf("spec hash = %q, want spec-2", stored.SpecHash)
+	}
+}
+
+// TestCommitProjectApplyRejectsStaleRevision pins the monotonic pointer CAS: an
+// apply that reserved an older revision than the one already committed must not
+// move the pointer backwards. The whole transaction rolls back, so the newer
+// children and hash stay visible.
+func TestCommitProjectApplyRejectsStaleRevision(t *testing.T) {
+	ctx := context.Background()
+	store, project, revision := newProjectApplyFixture(t)
+	seedProjectApplyChildren(t, store, project, revision.Revision)
+
+	second, created, err := store.AppendProjectRevision(ctx, domain.ProjectRevisionRecord{
+		ProjectID: project.ID, SpecHash: "spec-2", SpecJSON: revision.SpecJSON,
+	})
+	if err != nil || !created {
+		t.Fatalf("append revision 2 created=%t err=%v", created, err)
+	}
+	if _, err := store.CommitProjectApply(ctx, projectApplyCommit(project, second.Revision, 7_200_000)); err != nil {
+		t.Fatalf("commit revision 2: %v", err)
+	}
+
+	stale := projects.ProjectApplyCommit{
+		Project:  domain.ProjectRecord{ID: project.ID, Name: project.Name, SpecHash: "spec-1"},
+		Revision: revision.Revision,
+		Agents: []domain.ProjectAgentRecord{{
+			ProjectID: project.ID, AgentName: "worker", Revision: revision.Revision, SpecJSON: `{"v":1}`,
+		}},
+		Schedulers: []projects.SchedulerReconcileWrite{{
+			Record: domain.ProjectSchedulerRecord{
+				ID: "scheduler-1", ProjectID: project.ID, SchedulerID: "scheduler-1", AgentName: "worker",
+				Revision: revision.Revision, Enabled: true, TriggerCount: 1, SpecJSON: `{"v":1}`,
+			},
+			Triggers: []domain.SchedulerTrigger{{
+				SchedulerID: "scheduler-1", ID: "tick", Kind: domain.SchedulerTriggerKindInterval, IntervalMs: 3_600_000, Enabled: true,
+			}},
+		}},
+	}
+	if _, err := store.CommitProjectApply(ctx, stale); !errors.Is(err, projects.ErrProjectRevisionConflict) {
+		t.Fatalf("CommitProjectApply error = %v, want ErrProjectRevisionConflict", err)
+	}
+
+	stored, err := store.GetProject(ctx, project.ID)
+	if err != nil {
+		t.Fatalf("reload project: %v", err)
+	}
+	if stored.CurrentRevision != second.Revision {
+		t.Fatalf("current revision = %d, want %d", stored.CurrentRevision, second.Revision)
+	}
+	if stored.SpecHash != "spec-2" {
+		t.Fatalf("spec hash = %q, want spec-2", stored.SpecHash)
+	}
+	agent, err := store.GetProjectAgent(ctx, project.ID, "worker")
+	if err != nil {
+		t.Fatalf("reload agent: %v", err)
+	}
+	if agent.Revision != second.Revision || agent.SpecJSON != `{"v":2}` {
+		t.Fatalf("agent = %#v, want revision %d spec v2", agent, second.Revision)
+	}
+	scheduler, err := store.GetProjectScheduler(ctx, project.ID, "scheduler-1")
+	if err != nil {
+		t.Fatalf("reload scheduler: %v", err)
+	}
+	if scheduler.Revision != second.Revision || scheduler.SpecJSON != `{"v":2}` {
+		t.Fatalf("scheduler = %#v, want revision %d spec v2", scheduler, second.Revision)
+	}
+	loaded, err := store.GetScheduler(ctx, "scheduler-1")
+	if err != nil {
+		t.Fatalf("reload scheduler definition: %v", err)
+	}
+	if len(loaded.Triggers) != 1 || loaded.Triggers[0].IntervalMs != 7_200_000 {
+		t.Fatalf("triggers = %#v, want the committed 7200000 interval", loaded.Triggers)
 	}
 }
 
