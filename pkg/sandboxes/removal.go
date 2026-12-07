@@ -368,9 +368,12 @@ func (c *RemovalCoordinator) rollbackDeletionIntent(ctx context.Context, sandbox
 			previousStatus = domain.VMStatusRunning
 		}
 	}
-	// PreviousVMStatus is deliberately kept on the rolled-back record: if
-	// persisting the restored status fails below, the next rollback can still
-	// recover it instead of guessing.
+	// Persist the resolved restore target, not the status the intent replaced:
+	// when the stop stage already stopped a running runtime, the correct target
+	// is STOPPED even though the intent recorded RUNNING. Startup recovery reads
+	// this field when the metadata write below never lands, so it must name the
+	// status this process would have restored.
+	record.PreviousVMStatus = previousStatus
 	record.LifecycleState = "active"
 	record.StopRequired = false
 	record.CompletedStages = nil

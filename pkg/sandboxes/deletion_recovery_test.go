@@ -499,6 +499,94 @@ func TestDeletionRecoveryRestoresRolledBackDeletingSandbox(t *testing.T) {
 	}
 }
 
+// A journal that cannot be read is not proof that the sandbox was meant to be
+// deleted. Queuing it would let a transient read failure destroy a sandbox whose
+// deletion was rolled back, so recovery must warn and leave it alone.
+func TestDeletionRecoverySkipsSandboxWhoseJournalCannotBeRead(t *testing.T) {
+	root := t.TempDir()
+	sandboxID := "unreadable-journal"
+	lifecycleRoot := LifecycleRoot(root)
+	if err := os.MkdirAll(lifecycleRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lifecycleRoot, sandboxID+".json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := &archivedRecoveryStore{sandbox: &domain.Sandbox{
+		Summary: domain.SandboxSummary{ID: sandboxID, VMStatus: domain.VMStatusDeleting},
+	}}
+	recovery := NewDeletionRecovery(&RemovalCoordinator{
+		SandboxRoot: root, Store: store, Runtime: &recoveryRuntime{},
+	}, discardRecoveryLogger())
+
+	pending := make(map[string]struct{})
+	warnings := recovery.appendUnfinishedSandboxes(context.Background(), pending)
+	if len(warnings) != 1 || !strings.Contains(warnings[0], sandboxID) {
+		t.Fatalf("warnings = %v, want one unreadable-journal warning for %s", warnings, sandboxID)
+	}
+	if _, queued := pending[sandboxID]; queued {
+		t.Fatalf("sandbox with an unreadable journal was queued for deletion: %v", pending)
+	}
+	if store.sandbox == nil || store.sandbox.Summary.VMStatus != domain.VMStatusDeleting {
+		t.Fatalf("sandbox status = %#v, want it left untouched", store.sandbox)
+	}
+}
+
+// A missing journal still records a deletion intent: the status write follows
+// the journal write, so the only state that can carry DELETING without a journal
+// is an intent that was expected to be removed. Recovery resumes the removal.
+func TestDeletionRecoveryQueuesDeletingSandboxWithoutJournal(t *testing.T) {
+	root := t.TempDir()
+	sandboxID := "missing-journal"
+	store := &archivedRecoveryStore{sandbox: &domain.Sandbox{
+		Summary: domain.SandboxSummary{ID: sandboxID, VMStatus: domain.VMStatusDeleting},
+	}}
+	recovery := NewDeletionRecovery(&RemovalCoordinator{
+		SandboxRoot: root, Store: store, Runtime: &recoveryRuntime{},
+	}, discardRecoveryLogger())
+
+	pending := make(map[string]struct{})
+	warnings := recovery.appendUnfinishedSandboxes(context.Background(), pending)
+	if len(warnings) != 0 {
+		t.Fatalf("warnings = %v, want none", warnings)
+	}
+	if _, queued := pending[sandboxID]; !queued {
+		t.Fatalf("sandbox without a journal was not queued for removal: %v", pending)
+	}
+}
+
+// An unknown lifecycle state is not a deletion intent either; deleting on it
+// would turn a journal written by another version into data loss.
+func TestDeletionRecoverySkipsSandboxWithUnknownJournalState(t *testing.T) {
+	root := t.TempDir()
+	sandboxID := "unknown-state"
+	sandboxDir := filepath.Join(root, sandboxID)
+	if err := os.MkdirAll(sandboxDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteOwnershipRecord(root, OwnershipRecord{
+		Version: OwnershipRecordVersion, SandboxID: sandboxID,
+		SandboxPath: sandboxDir, LifecycleState: "future-state",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	store := &archivedRecoveryStore{sandbox: &domain.Sandbox{
+		Summary: domain.SandboxSummary{ID: sandboxID, VMStatus: domain.VMStatusDeleting},
+	}}
+	recovery := NewDeletionRecovery(&RemovalCoordinator{
+		SandboxRoot: root, Store: store, Runtime: &recoveryRuntime{},
+	}, discardRecoveryLogger())
+
+	pending := make(map[string]struct{})
+	warnings := recovery.appendUnfinishedSandboxes(context.Background(), pending)
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "unknown lifecycle state") {
+		t.Fatalf("warnings = %v, want one unknown-lifecycle-state warning", warnings)
+	}
+	if _, queued := pending[sandboxID]; queued {
+		t.Fatalf("sandbox with an unknown journal state was queued for deletion: %v", pending)
+	}
+}
+
 func TestRestoredStatusFallsBackForLegacyJournal(t *testing.T) {
 	cases := []struct {
 		name    string

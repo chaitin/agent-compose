@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -187,10 +188,25 @@ func (r *DeletionRecovery) appendUnfinishedSandboxes(ctx context.Context, pendin
 						continue
 					}
 					continue
-				default:
-					// `deleting` journal, or no journal at all: the sandbox was
-					// expected to be removed, so finish the removal.
+				case readErr == nil && record.LifecycleState == "deleting":
+					// The deletion had already started, so finish it.
 					pending[sandbox.Summary.ID] = struct{}{}
+					continue
+				case os.IsNotExist(readErr):
+					// The status write follows the journal write, so DELETING
+					// without a journal is a removal whose journal is gone.
+					pending[sandbox.Summary.ID] = struct{}{}
+					continue
+				case readErr == nil:
+					warnings = append(warnings, fmt.Sprintf("sandbox %s has unknown lifecycle state %q", sandbox.Summary.ID, record.LifecycleState))
+					continue
+				default:
+					// A corrupt or unreadable journal is not proof that the
+					// sandbox was meant to be removed. Queuing it would let a
+					// transient read failure delete a sandbox whose deletion was
+					// rolled back, so report it and leave the record untouched;
+					// an explicit Remove re-reads the journal and refuses it.
+					warnings = append(warnings, fmt.Sprintf("read lifecycle record for sandbox %s: %v", sandbox.Summary.ID, readErr))
 					continue
 				}
 			}

@@ -129,6 +129,12 @@ func TestRemovalCoordinatorRollsBackDeletionIntentWhenRuntimeRemovalFails(t *tes
 				if record.LifecycleState == "deleting" || record.StageCompleted(sandboxes.DeletionStageRuntime) {
 					t.Fatalf("record stuck in deletion after attempt %d: %#v", attempt, record)
 				}
+				// Recovery finishes the rollback from this journal if the process
+				// dies before the status write, so it must record the resolved
+				// restore target. A stopped RUNNING sandbox is STOPPED, not RUNNING.
+				if record.PreviousVMStatus != tt.wantStatus {
+					t.Fatalf("journal restore status after attempt %d = %q, want %q", attempt, record.PreviousVMStatus, tt.wantStatus)
+				}
 				stored, err := store.GetSandbox(context.Background(), sandbox.Summary.ID)
 				if err != nil {
 					t.Fatalf("GetSandbox after attempt %d: %v", attempt, err)
