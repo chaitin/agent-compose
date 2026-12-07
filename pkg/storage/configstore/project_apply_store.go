@@ -96,7 +96,7 @@ func (s *projectStore) CommitProjectApply(ctx context.Context, commit projects.P
 			}
 			return projects.ProjectApplyResult{}, fmt.Errorf("load project revision pointer %s: %w", project.ID, err)
 		}
-		return projects.ProjectApplyResult{}, fmt.Errorf("%w: project %s current revision %d is ahead of revision %d", projects.ErrProjectRevisionConflict, project.ID, current, commit.Revision)
+		return projects.ProjectApplyResult{}, fmt.Errorf("%w: project %s current revision %d is ahead of revision %d", projects.ErrRevisionConflict, project.ID, current, commit.Revision)
 	}
 	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
 		return projects.ProjectApplyResult{}, fmt.Errorf("commit project apply tx: %w", err)

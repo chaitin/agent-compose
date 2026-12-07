@@ -233,8 +233,8 @@ func TestCommitProjectApplyRejectsStaleRevision(t *testing.T) {
 			}},
 		}},
 	}
-	if _, err := store.CommitProjectApply(ctx, stale); !errors.Is(err, projects.ErrProjectRevisionConflict) {
-		t.Fatalf("CommitProjectApply error = %v, want ErrProjectRevisionConflict", err)
+	if _, err := store.CommitProjectApply(ctx, stale); !errors.Is(err, projects.ErrRevisionConflict) {
+		t.Fatalf("CommitProjectApply error = %v, want ErrRevisionConflict", err)
 	}
 
 	stored, err := store.GetProject(ctx, project.ID)

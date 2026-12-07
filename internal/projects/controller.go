@@ -19,14 +19,12 @@ import (
 
 var (
 	ErrInvalidRequest   = errors.New("invalid project request")
+	// ErrRevisionConflict reports a stale apply: a concurrent apply committed a
+	// newer revision, or the expected spec hash no longer matches. Nothing from
+	// the stale apply is visible, so the caller should reload and retry.
 	ErrRevisionConflict = errors.New("project revision conflict")
-	// ErrProjectRevisionConflict reports that a concurrent apply committed a
-	// newer revision while this apply was writing its children. The commit
-	// transaction rolled back, so nothing from this apply is visible; the
-	// caller should reload the project and retry.
-	ErrProjectRevisionConflict = errors.New("project revision conflict: newer revision already committed")
-	ErrUnavailable             = errors.New("project dependency unavailable")
-	ErrUnimplemented           = errors.New("project operation unimplemented")
+	ErrUnavailable      = errors.New("project dependency unavailable")
+	ErrUnimplemented    = errors.New("project operation unimplemented")
 	// ErrVolumeNotFound reports an external volume the caller declared but
 	// that does not exist. ErrVolumeUnavailable reports a volume operation the
 	// backend could not complete.
@@ -481,7 +479,7 @@ func (c *Controller) applyProject(ctx context.Context, req ApplyRequest, lifecyc
 		RemovedSchedulers: plan.Removals,
 	})
 	if err != nil {
-		if errors.Is(err, ErrProjectRevisionConflict) {
+		if errors.Is(err, ErrRevisionConflict) {
 			// A concurrent apply committed a newer revision, so this commit
 			// rolled back and changed none of the project state. Report a
 			// retryable conflict instead of a silent success: the caller must

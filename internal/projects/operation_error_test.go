@@ -157,7 +157,7 @@ func TestPreWriteApplyFailuresAreMarkedNotApplied(t *testing.T) {
 func TestApplyProjectReportsRevisionConflictAsRetryable(t *testing.T) {
 	ctx := context.Background()
 	normalized := normalizedProjectWithoutScheduler(t)
-	store := &controllerCoverageStore{commitErr: ErrProjectRevisionConflict}
+	store := &controllerCoverageStore{commitErr: ErrRevisionConflict}
 	controller := NewController(ControllerDependencies{
 		Config:  &appconfig.Config{RuntimeDriver: driverpkg.RuntimeDriverDocker},
 		Store:   store,
@@ -171,8 +171,8 @@ func TestApplyProjectReportsRevisionConflictAsRetryable(t *testing.T) {
 	if !apierror.IsNotApplied(err) {
 		t.Fatalf("ApplyProject error %v is not marked not-applied", err)
 	}
-	if !errors.Is(err, ErrProjectRevisionConflict) {
-		t.Fatalf("ApplyProject error %v does not wrap ErrProjectRevisionConflict", err)
+	if !errors.Is(err, ErrRevisionConflict) {
+		t.Fatalf("ApplyProject error %v does not wrap ErrRevisionConflict", err)
 	}
 }
 
