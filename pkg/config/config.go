@@ -123,7 +123,10 @@ type Config struct {
 	// published. Project content cannot change it.
 	EventDeliveryScope domain.EventDeliveryScope
 	// EventStream bounds the opt-in daemon observation-event subscription.
-	EventStream   EventStreamConfig
+	EventStream EventStreamConfig
+	// EventRetry bounds how often a topic event is offered to the scheduler
+	// bus before it is dead-lettered.
+	EventRetry    EventRetryConfig
 	RuntimeDriver string
 	// EgressUnenforceablePolicy decides whether a declared network policy the
 	// selected driver cannot apply warns and runs or refuses the sandbox.
@@ -345,6 +348,7 @@ type configSources struct {
 	HTTPLimits       httpLimitsConfig
 	EventDelivery    domain.EventDeliveryScope
 	EventStream      EventStreamConfig
+	EventRetry       EventRetryConfig
 	EgressEnforce    EgressUnenforceablePolicy
 	GlobalPolicy     *egress.NetworkDeclaration
 	GlobalPolicyInfo GlobalNetworkPolicyInfo
@@ -408,6 +412,10 @@ func loadConfigSources(logger *slog.Logger, dataRoot string) (configSources, err
 	if err != nil {
 		return configSources{}, err
 	}
+	eventRetry, err := loadEventRetryConfig()
+	if err != nil {
+		return configSources{}, err
+	}
 	egressEnforce, err := loadEgressUnenforceablePolicy()
 	if err != nil {
 		return configSources{}, err
@@ -452,6 +460,7 @@ func loadConfigSources(logger *slog.Logger, dataRoot string) (configSources, err
 		HTTPLimits:       loadHTTPLimitsConfig(logger),
 		EventDelivery:    eventDelivery,
 		EventStream:      eventStream,
+		EventRetry:       eventRetry,
 		EgressEnforce:    egressEnforce,
 		GlobalPolicy:     globalPolicy,
 		GlobalPolicyInfo: globalPolicyInfo,
@@ -532,6 +541,7 @@ func buildConfig(sources configSources, normalized configPathsToNormalize) *Conf
 		SchedulerRunTimeout:             timeouts.SchedulerRunTimeout,
 		EventDeliveryScope:              sources.EventDelivery,
 		EventStream:                     sources.EventStream,
+		EventRetry:                      sources.EventRetry,
 		RuntimeDriver:                   drivers.RuntimeDriver,
 		EgressUnenforceablePolicy:       sources.EgressEnforce,
 		GlobalNetworkPolicy:             sources.GlobalPolicy,

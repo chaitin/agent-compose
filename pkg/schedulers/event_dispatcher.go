@@ -2,7 +2,9 @@ package schedulers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -56,6 +58,9 @@ func (d *EventDispatcher) Dispatch(event domain.SchedulerTopicEvent) {
 	payloadJSON, err := TopicEventCallbackPayloadJSON(event)
 	if err != nil {
 		slog.Warn("failed to encode scheduler topic event payload", "topic", event.Topic, "error", err)
+		// No attempt can deliver a payload that does not encode, so spend no
+		// attempt budget on it.
+		d.deadLetter(event, fmt.Sprintf("encode topic event payload: %v", err))
 		return
 	}
 	targets := d.collectTargets(event)
@@ -118,6 +123,10 @@ func (d *EventDispatcher) dispatchTargets(event domain.SchedulerTopicEvent, targ
 					return
 				}
 				slog.Warn("scheduler event run failed", "scheduler_id", target.Scheduler.Summary.ID, "trigger_id", target.Trigger.ID, "topic", topic, "error", err)
+				if permanentEventDeliveryFailure(err) {
+					d.deadLetter(event, err.Error())
+					return
+				}
 				if release != nil {
 					release()
 				}
@@ -159,6 +168,10 @@ func (d *EventDispatcher) dispatchWebhookTargets(event domain.SchedulerTopicEven
 			reason := err.Error()
 			if errors.Is(err, ErrRunBusyForRetry) {
 				reason = "scheduler is already running"
+			}
+			if permanentEventDeliveryFailure(err) {
+				d.deadLetter(event, reason)
+				return
 			}
 			d.retry(event, reason)
 			return
@@ -206,7 +219,7 @@ func (d *EventDispatcher) retry(event domain.SchedulerTopicEvent, reason string)
 		reason = "scheduler topic event retry requested"
 	}
 	if event.Retry != nil {
-		if err := event.Retry(d.rootCtx(), reason, time.Now().UTC().Add(time.Second)); err != nil {
+		if err := event.Retry(d.rootCtx(), reason); err != nil {
 			slog.Warn("failed to retry scheduler topic event", "event_id", event.EventID, "topic", event.Topic, "reason", reason, "error", err)
 		}
 		return
@@ -214,6 +227,43 @@ func (d *EventDispatcher) retry(event domain.SchedulerTopicEvent, reason string)
 	if event.Release != nil {
 		event.Release()
 	}
+}
+
+// deadLetter ends delivery without another attempt. It is used for failures
+// that cannot be fixed by retrying, so they do not consume the attempt budget.
+func (d *EventDispatcher) deadLetter(event domain.SchedulerTopicEvent, reason string) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "scheduler topic event delivery failed permanently"
+	}
+	if event.DeadLetter != nil {
+		if err := event.DeadLetter(d.rootCtx(), reason); err != nil {
+			slog.Warn("failed to dead-letter scheduler topic event", "event_id", event.EventID, "topic", event.Topic, "reason", reason, "error", err)
+		}
+		return
+	}
+	// An in-process event has no persisted claim to dead-letter.
+	if event.Release != nil {
+		event.Release()
+	}
+}
+
+// permanentEventDeliveryFailure reports whether another delivery attempt
+// cannot succeed because the matched scheduler or trigger no longer exists, or
+// because the payload document is not valid JSON.
+func permanentEventDeliveryFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	var syntax *json.SyntaxError
+	if errors.As(err, &syntax) {
+		return true
+	}
+	var classified domain.ClassifiedError
+	if !errors.As(err, &classified) || !errors.Is(err, domain.ErrNotFound) {
+		return false
+	}
+	return classified.Resource == "scheduler" || classified.Resource == "scheduler trigger"
 }
 
 func (d *EventDispatcher) collectTargets(event domain.SchedulerTopicEvent) []EventTarget {

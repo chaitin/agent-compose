@@ -1435,6 +1435,14 @@ Webhook 的例外成立的前提是只有运维方能配置 webhook source。只
 
 `agent-compose.yml` 和 scheduler 脚本都不能修改投递范围，主题名也不代表任何权限：在 `project` 范围下，订阅 `*` 仍然只会收到本 Project 的事件。控制面可以通过 `SettingsService.GetEventDeliveryScope` 查询当前生效的范围。单一使用者部署、并且依赖跨 Project 事件的 daemon，应设置 `EVENT_DELIVERY_SCOPE=daemon`。
 
+#### 事件投递重试
+
+无法投递的主题事件按指数退避重试：第一次失败后等 1 秒，之后每次翻倍，上限 5 分钟，并带抖动，避免 daemon 重启后所有事件在同一时刻重试。`EVENT_DISPATCH_MAX_ATTEMPTS` 设置一个事件最多可以尝试投递的次数（默认 `10`）。
+
+预算内失败的事件保持 `retrying` 状态，并记录下一次尝试时间和最后一次错误。用满预算的那次失败把事件转入 `dead_letter`，同时写入 `dead_letter_at` 和最终错误；进入 `dead_letter` 的事件不会再被投递。
+
+重试无法解决的失败会跳过预算，在第一次发现时直接进入 `dead_letter`：载荷不是 JSON object，或匹配到的 scheduler/trigger 已不存在。被删除的 scheduler/trigger 通常在投递前就不再匹配，此时事件以 `no_subscriber` 结束。
+
 #### 内联脚本
 
 ```yaml

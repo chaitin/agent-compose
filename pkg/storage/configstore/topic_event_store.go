@@ -27,6 +27,9 @@ type eventStore struct {
 	db      *sql.DB
 	dialect dialect.Dialect
 	client  *dao.Client
+	// retry is the delivery attempt budget. It is set once during composition
+	// and read where claim and release transitions happen.
+	retry events.EventRetryPolicy
 }
 
 func (s *eventStore) GetEvent(ctx context.Context, eventID string) (domain.TopicEventRecord, error) {
@@ -180,6 +183,7 @@ func (s *eventStore) ClaimEvent(ctx context.Context, eventID, claimID string, no
 		return false, fmt.Errorf("event claim id is required")
 	}
 	nowMillis := now.UTC().UnixMilli()
+	policy := s.eventRetryPolicy()
 	affected, err := s.client.Event.Update().
 		Where(
 			event.EventIDEQ(eventID),
@@ -190,6 +194,9 @@ func (s *eventStore) ClaimEvent(ctx context.Context, eventID, claimID string, no
 			),
 			event.Or(event.NextAttemptAtEQ(0), event.NextAttemptAtLTE(nowMillis)),
 			event.Or(event.ClaimUntilEQ(0), event.ClaimUntilLTE(nowMillis)),
+			// The attempt budget bounds claims, so an event whose budget is
+			// spent is never delivered again.
+			event.AttemptCountLT(policy.MaxAttempts),
 		).
 		SetDispatchStatus(domain.TopicEventDispatchPublishing).
 		SetClaimID(claimID).
@@ -200,7 +207,17 @@ func (s *eventStore) ClaimEvent(ctx context.Context, eventID, claimID string, no
 	if err != nil {
 		return false, fmt.Errorf("claim event: %w", err)
 	}
-	return affected > 0, nil
+	if affected > 0 {
+		return true, nil
+	}
+	// The guard refused the claim. If the budget is what refused it, make the
+	// refusal a terminal transition instead of leaving the event dispatchable
+	// forever; rows that exhausted their budget before the guard existed are
+	// converged here too.
+	if err := s.deadLetterExhaustedEvent(ctx, eventID, now); err != nil {
+		return false, err
+	}
+	return false, nil
 }
 
 func (s *eventStore) ReleaseEventClaim(ctx context.Context, req events.ReleaseEventClaimRequest) error {
@@ -210,14 +227,26 @@ func (s *eventStore) ReleaseEventClaim(ctx context.Context, req events.ReleaseEv
 	if eventID == "" || claimID == "" || status == "" {
 		return fmt.Errorf("event claim release requires event, claim, and status")
 	}
-	if _, err := s.client.Event.Update().
+	reason := strings.TrimSpace(req.LastError)
+	if status == domain.TopicEventDispatchRetrying {
+		// Retry timing is derived from the stored attempt count, so the
+		// dispatcher cannot pick a fixed delay.
+		return s.releaseEventClaimForRetry(ctx, eventID, claimID, reason)
+	}
+	nowMillis := time.Now().UTC().UnixMilli()
+	update := s.client.Event.Update().
 		Where(event.EventIDEQ(eventID), event.ClaimIDEQ(claimID)).
 		SetDispatchStatus(status).
 		SetClaimID("").
 		SetClaimUntil(0).
-		SetNextAttemptAt(domain.NonZeroTimeUnixMilli(req.NextAttemptAt)).
-		SetLastError(strings.TrimSpace(req.LastError)).
-		Save(ctx); err != nil {
+		SetNextAttemptAt(0).
+		SetLastError(reason)
+	if status == domain.TopicEventDispatchDeadLetter {
+		// Terminal failures keep when they left the queue; permanently failed
+		// events (invalid payload, deleted target) arrive here directly.
+		update = update.SetDeadLetterAt(nowMillis)
+	}
+	if _, err := update.Save(ctx); err != nil {
 		return fmt.Errorf("release event claim: %w", err)
 	}
 	return nil

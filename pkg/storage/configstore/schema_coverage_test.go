@@ -385,10 +385,12 @@ func testConfigStoreTopicEventCoverageWorkflows(t *testing.T) {
 	if err := store.ReleaseEventClaim(ctx, events.ReleaseEventClaimRequest{ClaimID: "claim", Status: domain.TopicEventDispatchRetrying}); err == nil {
 		t.Fatalf("ReleaseEventClaim empty id returned nil error")
 	}
-	if err := store.ReleaseEventClaim(ctx, events.ReleaseEventClaimRequest{EventID: event.ID, ClaimID: "claim-1", Status: domain.TopicEventDispatchRetrying, LastError: "retry", NextAttemptAt: now.Add(time.Millisecond)}); err != nil {
+	if err := store.ReleaseEventClaim(ctx, events.ReleaseEventClaimRequest{EventID: event.ID, ClaimID: "claim-1", Status: domain.TopicEventDispatchRetrying, LastError: "retry"}); err != nil {
 		t.Fatalf("ReleaseEventClaim returned error: %v", err)
 	}
-	claimed, err = store.ClaimEvent(ctx, event.ID, "claim-2", now.Add(time.Second), now.Add(time.Minute))
+	// The store schedules the retry from the attempt count, so the next claim
+	// waits for the backoff instead of a caller-supplied time.
+	claimed, err = store.ClaimEvent(ctx, event.ID, "claim-2", now.Add(2*time.Second), now.Add(time.Minute))
 	if err != nil || !claimed {
 		t.Fatalf("ClaimEvent second claimed=%v err=%v", claimed, err)
 	}

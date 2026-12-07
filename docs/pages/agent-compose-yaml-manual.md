@@ -1481,6 +1481,14 @@ The webhook exception assumes only the operator can configure webhook sources. T
 
 Neither `agent-compose.yml` nor a scheduler script can change the scope, and a topic name grants no access: under `project` scope, subscribing to `*` still receives only the Project's own events. A control plane can read the scope in effect with `SettingsService.GetEventDeliveryScope`. A daemon shared by a single user that relies on cross-Project events sets `EVENT_DELIVERY_SCOPE=daemon`.
 
+#### Event delivery retries
+
+A topic event that cannot be delivered is retried with exponential backoff: 1 second after the first failed attempt, doubling up to 5 minutes, with jitter so a daemon restart does not retry every event at the same instant. `EVENT_DISPATCH_MAX_ATTEMPTS` sets how many delivery attempts an event may make (default `10`).
+
+An attempt below that budget leaves the event in `retrying` with its next attempt time and the last error. The attempt that spends the budget moves the event to `dead_letter` and records `dead_letter_at` together with the final error; a dead-lettered event is never dispatched again.
+
+A failure that another attempt cannot fix skips the budget and dead-letters the event on its first observation: a payload that is not a JSON object, and a matched scheduler or trigger that no longer exists. A deleted scheduler or trigger usually stops matching before delivery, in which case the event ends as `no_subscriber` instead.
+
 #### Inline script
 
 ```yaml
