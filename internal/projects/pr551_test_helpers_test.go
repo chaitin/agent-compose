@@ -91,6 +91,17 @@ func (s *pr551Store) SaveProjectRevision(_ context.Context, r domain.ProjectRevi
 	return r, true, nil
 }
 
+func (s *pr551Store) AppendProjectRevision(_ context.Context, r domain.ProjectRevisionRecord) (domain.ProjectRevisionRecord, bool, error) {
+	s.revision = r
+	return r, true, nil
+}
+
+func (s *pr551Store) CommitProjectApply(_ context.Context, commit ProjectApplyCommit) (ProjectApplyResult, error) {
+	s.project = commit.Project
+	s.project.CurrentRevision = commit.Revision
+	return ProjectApplyResult{Project: s.project, Agents: commit.Agents}, nil
+}
+
 func (s *pr551Store) GetProjectRevision(_ context.Context, _ string, _ int64) (domain.ProjectRevisionRecord, error) {
 	return s.revision, nil
 }

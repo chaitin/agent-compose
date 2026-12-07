@@ -1,0 +1,237 @@
+package configstore
+
+import (
+	"context"
+	"testing"
+
+	"github.com/chaitin/agent-compose/internal/projects"
+	"github.com/chaitin/agent-compose/pkg/compose"
+	domain "github.com/chaitin/agent-compose/pkg/model"
+)
+
+// TestCommitProjectApplyRollsBackEveryWriteStep injects a failure at each write
+// of the apply commit and re-reads the project. Without the single transaction,
+// the revision pointer or a child row would already be durable, so the project
+// would report a revision whose agents or schedulers were never written.
+func TestCommitProjectApplyRollsBackEveryWriteStep(t *testing.T) {
+	steps := []struct {
+		name    string
+		trigger string
+	}{
+		{
+			name:    "project row",
+			trigger: `CREATE TRIGGER fail_apply BEFORE UPDATE ON project BEGIN SELECT RAISE(ABORT, 'injected project failure'); END`,
+		},
+		{
+			name:    "project agent",
+			trigger: `CREATE TRIGGER fail_apply BEFORE UPDATE ON project_agent BEGIN SELECT RAISE(ABORT, 'injected agent failure'); END`,
+		},
+		{
+			name:    "project scheduler",
+			trigger: `CREATE TRIGGER fail_apply BEFORE UPDATE ON project_scheduler BEGIN SELECT RAISE(ABORT, 'injected scheduler failure'); END`,
+		},
+		{
+			name:    "scheduler trigger",
+			trigger: `CREATE TRIGGER fail_apply BEFORE INSERT ON scheduler_trigger BEGIN SELECT RAISE(ABORT, 'injected trigger failure'); END`,
+		},
+	}
+	for _, step := range steps {
+		t.Run(step.name, func(t *testing.T) {
+			ctx := context.Background()
+			store, project, revision := newProjectApplyFixture(t)
+			seedProjectApplyChildren(t, store, project, revision.Revision)
+			if _, err := store.db.ExecContext(ctx, step.trigger); err != nil {
+				t.Fatalf("install failure trigger: %v", err)
+			}
+
+			next, created, err := store.AppendProjectRevision(ctx, domain.ProjectRevisionRecord{
+				ProjectID: project.ID, SpecHash: "spec-2", SpecJSON: `{"v":2}`,
+			})
+			if err != nil || !created {
+				t.Fatalf("append revision created=%t err=%v", created, err)
+			}
+			if _, err := store.CommitProjectApply(ctx, projectApplyCommit(project, next.Revision, 7_200_000)); err == nil {
+				t.Fatal("CommitProjectApply succeeded despite the injected failure")
+			}
+
+			stored, err := store.GetProject(ctx, project.ID)
+			if err != nil {
+				t.Fatalf("reload project: %v", err)
+			}
+			if stored.CurrentRevision != revision.Revision {
+				t.Fatalf("current revision = %d, want %d", stored.CurrentRevision, revision.Revision)
+			}
+			if stored.SpecHash != "spec-1" {
+				t.Fatalf("spec hash = %q, want the committed revision hash", stored.SpecHash)
+			}
+			agent, err := store.GetProjectAgent(ctx, project.ID, "worker")
+			if err != nil {
+				t.Fatalf("reload agent: %v", err)
+			}
+			if agent.Revision != revision.Revision || agent.SpecJSON != `{"v":1}` {
+				t.Fatalf("agent = %#v, want revision %d spec v1", agent, revision.Revision)
+			}
+			scheduler, err := store.GetProjectScheduler(ctx, project.ID, "scheduler-1")
+			if err != nil {
+				t.Fatalf("reload scheduler: %v", err)
+			}
+			if scheduler.Revision != revision.Revision || scheduler.SpecJSON != `{"v":1}` {
+				t.Fatalf("scheduler = %#v, want revision %d spec v1", scheduler, revision.Revision)
+			}
+			loaded, err := store.GetScheduler(ctx, "scheduler-1")
+			if err != nil {
+				t.Fatalf("reload scheduler definition: %v", err)
+			}
+			if len(loaded.Triggers) != 1 || loaded.Triggers[0].IntervalMs != 3_600_000 {
+				t.Fatalf("triggers = %#v, want the committed interval", loaded.Triggers)
+			}
+		})
+	}
+}
+
+// TestCommitProjectApplyNeverLeavesSchedulerDisabled pins the second acceptance
+// point: a failed apply must not leave a scheduler disabled when the spec asked
+// for it enabled. The previous flow staged enabled=false before replacing the
+// triggers and re-enabled afterwards, so a crash in between was persistent.
+func TestCommitProjectApplyNeverLeavesSchedulerDisabled(t *testing.T) {
+	ctx := context.Background()
+	store, project, revision := newProjectApplyFixture(t)
+	seedProjectApplyChildren(t, store, project, revision.Revision)
+	if _, err := store.db.ExecContext(ctx, `CREATE TRIGGER fail_apply BEFORE INSERT ON scheduler_trigger BEGIN SELECT RAISE(ABORT, 'injected trigger failure'); END`); err != nil {
+		t.Fatalf("install failure trigger: %v", err)
+	}
+
+	next, _, err := store.AppendProjectRevision(ctx, domain.ProjectRevisionRecord{
+		ProjectID: project.ID, SpecHash: "spec-2", SpecJSON: `{"v":2}`,
+	})
+	if err != nil {
+		t.Fatalf("append revision: %v", err)
+	}
+	if _, err := store.CommitProjectApply(ctx, projectApplyCommit(project, next.Revision, 7_200_000)); err == nil {
+		t.Fatal("CommitProjectApply succeeded despite the injected failure")
+	}
+
+	scheduler, err := store.GetProjectScheduler(ctx, project.ID, "scheduler-1")
+	if err != nil {
+		t.Fatalf("reload scheduler: %v", err)
+	}
+	if !scheduler.Enabled {
+		t.Fatal("scheduler left disabled after a failed apply, want the spec's enabled state")
+	}
+}
+
+// TestCommitProjectApplyIdempotentReapply pins the third acceptance point: the
+// same spec appends no revision and rewrites no scheduler trigger.
+func TestCommitProjectApplyIdempotentReapply(t *testing.T) {
+	ctx := context.Background()
+	store, project, revision := newProjectApplyFixture(t)
+	seedProjectApplyChildren(t, store, project, revision.Revision)
+	before, err := store.GetScheduler(ctx, "scheduler-1")
+	if err != nil {
+		t.Fatalf("load scheduler: %v", err)
+	}
+
+	same, created, err := store.AppendProjectRevision(ctx, domain.ProjectRevisionRecord{
+		ProjectID: project.ID, SpecHash: "spec-1", SpecJSON: `{"v":1}`,
+	})
+	if err != nil {
+		t.Fatalf("append same revision: %v", err)
+	}
+	if created {
+		t.Fatal("AppendProjectRevision created a revision for an unchanged spec")
+	}
+	if same.Revision != revision.Revision {
+		t.Fatalf("revision = %d, want %d", same.Revision, revision.Revision)
+	}
+	// An unchanged scheduler plans no write, so committing the same revision
+	// leaves the trigger schedule untouched.
+	if _, err := store.CommitProjectApply(ctx, projects.ProjectApplyCommit{
+		Project:  domain.ProjectRecord{ID: project.ID, Name: project.Name, SpecHash: "spec-1"},
+		Revision: same.Revision,
+	}); err != nil {
+		t.Fatalf("recommit same revision: %v", err)
+	}
+
+	after, err := store.GetScheduler(ctx, "scheduler-1")
+	if err != nil {
+		t.Fatalf("reload scheduler: %v", err)
+	}
+	if len(after.Triggers) != 1 || !after.Triggers[0].NextFireAt.Equal(before.Triggers[0].NextFireAt) {
+		t.Fatalf("trigger next fire = %#v, want preserved %v", after.Triggers, before.Triggers[0].NextFireAt)
+	}
+	stored, err := store.GetProject(ctx, project.ID)
+	if err != nil {
+		t.Fatalf("reload project: %v", err)
+	}
+	if stored.CurrentRevision != revision.Revision {
+		t.Fatalf("current revision = %d, want %d", stored.CurrentRevision, revision.Revision)
+	}
+}
+
+func newProjectApplyFixture(t *testing.T) (*ConfigStore, domain.ProjectRecord, domain.ProjectRevisionRecord) {
+	t.Helper()
+	ctx := context.Background()
+	store := FromDB(newMemoryDB(t))
+	if err := store.initSchema(ctx); err != nil {
+		t.Fatalf("init schema: %v", err)
+	}
+	project, err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "project-apply", Name: "project-apply"})
+	if err != nil {
+		t.Fatalf("upsert project: %v", err)
+	}
+	specJSON, err := (&compose.NormalizedProjectSpec{Name: project.Name, Agents: []compose.NormalizedAgentSpec{{
+		Name: "worker", Enabled: true, Provider: "codex",
+		Scheduler: &compose.NormalizedSchedulerSpec{Enabled: true, Script: "function main() {}"},
+	}}}).MarshalCanonicalJSON(false)
+	if err != nil {
+		t.Fatalf("marshal project spec: %v", err)
+	}
+	revision, created, err := store.SaveProjectRevision(ctx, domain.ProjectRevisionRecord{
+		ProjectID: project.ID, SpecHash: "spec-1", SpecJSON: string(specJSON),
+	})
+	if err != nil || !created {
+		t.Fatalf("save revision created=%t err=%v", created, err)
+	}
+	return store, project, revision
+}
+
+func seedProjectApplyChildren(t *testing.T, store *ConfigStore, project domain.ProjectRecord, revision int64) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := store.UpsertProjectAgent(ctx, domain.ProjectAgentRecord{
+		ProjectID: project.ID, AgentName: "worker", Revision: revision, SpecJSON: `{"v":1}`,
+	}); err != nil {
+		t.Fatalf("upsert project agent: %v", err)
+	}
+	scheduler, err := store.UpsertProjectScheduler(ctx, domain.ProjectSchedulerRecord{
+		ID: "scheduler-1", ProjectID: project.ID, SchedulerID: "scheduler-1", AgentName: "worker",
+		Revision: revision, Enabled: true, TriggerCount: 1, SpecJSON: `{"v":1}`,
+	})
+	if err != nil {
+		t.Fatalf("upsert project scheduler: %v", err)
+	}
+	if _, err := store.ReplaceSchedulerTriggers(ctx, scheduler.ID, []domain.SchedulerTrigger{{
+		SchedulerID: scheduler.ID, ID: "tick", Kind: domain.SchedulerTriggerKindInterval, IntervalMs: 3_600_000, Enabled: true,
+	}}); err != nil {
+		t.Fatalf("replace scheduler triggers: %v", err)
+	}
+}
+
+func projectApplyCommit(project domain.ProjectRecord, revision int64, intervalMs int64) projects.ProjectApplyCommit {
+	return projects.ProjectApplyCommit{
+		Project:  domain.ProjectRecord{ID: project.ID, Name: project.Name, SpecHash: "spec-2"},
+		Revision: revision,
+		Agents: []domain.ProjectAgentRecord{{
+			ProjectID: project.ID, AgentName: "worker", Revision: revision, SpecJSON: `{"v":2}`,
+		}},
+		Schedulers: []projects.SchedulerReconcileWrite{{
+			Record: domain.ProjectSchedulerRecord{
+				ID: "scheduler-1", ProjectID: project.ID, SchedulerID: "scheduler-1", AgentName: "worker",
+				Revision: revision, Enabled: true, TriggerCount: 1, SpecJSON: `{"v":2}`,
+			},
+			Triggers: []domain.SchedulerTrigger{{
+				SchedulerID: "scheduler-1", ID: "tick", Kind: domain.SchedulerTriggerKindInterval, IntervalMs: intervalMs, Enabled: true,
+			}},
+		}},
+	}
+}

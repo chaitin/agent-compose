@@ -50,13 +50,25 @@ func TestIntegrationReconcileSchedulerResumesWithoutCatchUp(t *testing.T) {
 					if tc.changeConfig {
 						record.SpecJSON = `{"description":"updated"}`
 					}
+					project, err := store.GetProject(ctx, record.ProjectID)
+					if err != nil {
+						t.Fatal(err)
+					}
 					beforeEnable := time.Now().UTC()
-					_, _, err := projects.ReconcileSchedulers(ctx, store, projects.ReconcileSchedulersRequest{
-						Project:     domain.ProjectRecord{ID: record.ProjectID},
+					plan, err := projects.PlanSchedulerReconcile(ctx, store, projects.ReconcileSchedulersRequest{
+						Project:     project,
 						Schedulers:  []domain.ProjectSchedulerRecord{record},
 						Definitions: []domain.Scheduler{definition},
-					}, projects.ReconcileSchedulerOptions{})
+					})
 					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := store.CommitProjectApply(ctx, projects.ProjectApplyCommit{
+						Project:           project,
+						Revision:          record.Revision,
+						Schedulers:        plan.Writes,
+						RemovedSchedulers: plan.Removals,
+					}); err != nil {
 						t.Fatal(err)
 					}
 					loaded, err := store.GetScheduler(ctx, record.ID)

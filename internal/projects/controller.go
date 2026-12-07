@@ -71,6 +71,8 @@ type ControllerStore interface {
 	UpsertProject(context.Context, domain.ProjectRecord) (domain.ProjectRecord, error)
 	MarkProjectRemoved(context.Context, string) (domain.ProjectRecord, error)
 	SaveProjectRevision(context.Context, domain.ProjectRevisionRecord) (domain.ProjectRevisionRecord, bool, error)
+	AppendProjectRevision(context.Context, domain.ProjectRevisionRecord) (domain.ProjectRevisionRecord, bool, error)
+	CommitProjectApply(context.Context, ProjectApplyCommit) (ProjectApplyResult, error)
 	GetProjectRevision(context.Context, string, int64) (domain.ProjectRevisionRecord, error)
 	GetProjectAgent(context.Context, string, string) (domain.ProjectAgentRecord, error)
 	UpsertProjectAgent(context.Context, domain.ProjectAgentRecord) (domain.ProjectAgentRecord, error)
@@ -372,15 +374,29 @@ func (c *Controller) applyProject(ctx context.Context, req ApplyRequest, lifecyc
 	if err != nil {
 		return ApplyResult{}, fmt.Errorf("apply project %s: load existing project: %w", normalized.Spec.Name, err)
 	}
-	project, err = c.store.UpsertProject(ctx, project)
-	if err != nil {
-		return ApplyResult{}, fmt.Errorf("apply project %s: upsert project: %w", normalized.Spec.Name, err)
-	}
 	specJSON, err := normalized.Spec.MarshalCanonicalJSON(false)
 	if err != nil {
 		return ApplyResult{}, fmt.Errorf("apply project %s: marshal project spec: %w", normalized.Spec.Name, err)
 	}
-	revision, revisionCreated, err := c.store.SaveProjectRevision(ctx, domain.ProjectRevisionRecord{
+	// project_revision references project, so the row must exist before the
+	// revision is reserved. Leave spec_hash empty here: the commit advances the
+	// hash together with the pointer, so a failed apply cannot report a hash
+	// that belongs to no visible revision.
+	if _, err := c.store.UpsertProject(ctx, domain.ProjectRecord{
+		ID:         project.ID,
+		Name:       project.Name,
+		SourcePath: project.SourcePath,
+		SourceJSON: project.SourceJSON,
+	}); err != nil {
+		return ApplyResult{}, fmt.Errorf("apply project %s: ensure project row: %w", normalized.Spec.Name, err)
+	}
+	// Reserve the revision first. Its pointer stays on the previous revision
+	// until CommitProjectApply writes every child and the pointer in one
+	// transaction, so a crash can never expose a revision whose agents or
+	// schedulers were only partly written. A revision that never reaches that
+	// commit stays invisible: every read joins the project row on
+	// current_revision.
+	revision, revisionCreated, err := c.store.AppendProjectRevision(ctx, domain.ProjectRevisionRecord{
 		ProjectID: project.ID,
 		SpecHash:  normalized.SpecHash,
 		SpecJSON:  string(specJSON),
@@ -388,10 +404,9 @@ func (c *Controller) applyProject(ctx context.Context, req ApplyRequest, lifecyc
 	if err != nil {
 		return ApplyResult{}, fmt.Errorf("apply project %s: save revision: %w", normalized.Spec.Name, err)
 	}
-	project, err = c.store.GetProject(ctx, project.ID)
-	if err != nil {
-		return ApplyResult{}, fmt.Errorf("apply project %s: reload project: %w", normalized.Spec.Name, err)
-	}
+	// Reflect the revision the commit will persist so the change report compares
+	// like for like with the stored project.
+	project.CurrentRevision = revision.Revision
 
 	agentRecords, agentDefinitions, schedulerRecords, schedulerDefinitions, err := c.projectArtifacts(ctx, project, revision.Revision, normalized)
 	if err != nil {
@@ -410,9 +425,6 @@ func (c *Controller) applyProject(ctx context.Context, req ApplyRequest, lifecyc
 		existingAgent, found, err := c.getProjectAgentIfExists(ctx, project.ID, agent.AgentName)
 		if err != nil {
 			return ApplyResult{}, fmt.Errorf("apply project %s: load agent %s: %w", normalized.Spec.Name, agent.AgentName, err)
-		}
-		if _, err := c.store.UpsertProjectAgent(ctx, agent); err != nil {
-			return ApplyResult{}, fmt.Errorf("apply project %s: upsert agent %s: %w", normalized.Spec.Name, agent.AgentName, err)
 		}
 		action := ProjectAgentChangeAction(existingAgent, found, agent)
 		agentActions[agent.ID] = action
@@ -440,73 +452,59 @@ func (c *Controller) applyProject(ctx context.Context, req ApplyRequest, lifecyc
 			Name:         definition.Name,
 		})
 	}
-	schedulerChanges, schedulersUnchanged, err := ReconcileSchedulers(ctx, c.store, ReconcileSchedulersRequest{
+	// Plan the scheduler writes without touching the store: the commit below
+	// applies them in the same transaction as the revision pointer, so a crash
+	// can never leave a scheduler disabled while the spec asked for it enabled.
+	plan, err := PlanSchedulerReconcile(ctx, c.store, ReconcileSchedulersRequest{
 		Project:     project,
 		Schedulers:  schedulerRecords,
 		Definitions: schedulerDefinitions,
-	}, ReconcileSchedulerOptions{
-		CleanupFailedScheduler: c.cleanupFailedSchedulerReconcile,
-		RefreshSchedulers:      c.refreshSchedulers,
 	})
+	changes = append(changes, plan.Changes...)
 	if err != nil {
-		changes = append(changes, schedulerChanges...)
-		if schedulerReconcileNeedsFailClosed(err) {
-			if failClosedErr := c.disableProjectSchedulersAfterReconcileFailure(ctx, project.ID); failClosedErr != nil {
-				err = errors.Join(err, failClosedErr)
-			}
-		}
-		agents, listAgentsErr := c.store.ListProjectAgents(ctx, project.ID)
-		if listAgentsErr != nil {
-			// The listing failure is reported for diagnosis only and is formatted
-			// with %v on purpose. projectWriteConnectError classifies this error with an
-			// ordered switch, so wrapping a second, unrelated cause would let the
-			// follow-up failure decide the status code instead of the reconcile
-			// failure that actually broke the apply.
-			//nolint:errorlint // secondary cause is diagnostic; see comment above
-			return ApplyResult{}, fmt.Errorf("apply project %s: %w; list project agents after reconcile failure: %v", normalized.Spec.Name, err, listAgentsErr)
-		}
-		schedulers, listSchedulersErr := c.store.ListProjectSchedulers(ctx, project.ID)
-		if listSchedulersErr != nil {
-			//nolint:errorlint // secondary cause is diagnostic; see comment above
-			return ApplyResult{}, fmt.Errorf("apply project %s: %w; list project schedulers after reconcile failure: %v", normalized.Spec.Name, err, listSchedulersErr)
-		}
-		return ApplyResult{
-			Project:      project,
-			Revision:     revision,
-			Agents:       agents,
-			Schedulers:   schedulers,
-			Changes:      changes,
-			Issues:       append(append(req.Issues, warnings...), ValidationIssue{Path: "reconcile.schedulers", Message: fmt.Sprintf("apply project %s: %v", normalized.Spec.Name, err), Reason: apierror.ReasonSchedulerReconcileFailed}),
-			Applied:      false,
-			Unchanged:    false,
-			RevisionSpec: normalized.Spec,
-			// The project and revision are already durable here; only the
-			// scheduler reconciliation failed.
-			Effect: apierror.EffectUnknown,
-		}, nil
+		return ApplyResult{}, fmt.Errorf("apply project %s: plan schedulers: %w", normalized.Spec.Name, err)
 	}
-	if !schedulersUnchanged {
+	if !plan.Unchanged {
 		agentsUnchanged = false
 	}
-	changes = append(changes, schedulerChanges...)
 
-	agents, err := c.store.ListProjectAgents(ctx, project.ID)
+	committed, err := c.store.CommitProjectApply(ctx, ProjectApplyCommit{
+		Project:           project,
+		Revision:          revision.Revision,
+		Agents:            agentRecords,
+		Schedulers:        plan.Writes,
+		RemovedSchedulers: plan.Removals,
+	})
 	if err != nil {
-		return ApplyResult{}, fmt.Errorf("apply project %s: list project agents: %w", normalized.Spec.Name, err)
+		return ApplyResult{}, fmt.Errorf("apply project %s: commit apply: %w", normalized.Spec.Name, err)
 	}
-	schedulers, err := c.store.ListProjectSchedulers(ctx, project.ID)
-	if err != nil {
-		return ApplyResult{}, fmt.Errorf("apply project %s: list project schedulers: %w", normalized.Spec.Name, err)
+	if err := c.refreshSchedulers(ctx); err != nil {
+		// The project, revision, agents, and schedulers are durable; only the
+		// in-memory scheduler controller is stale. Report UNKNOWN so the caller
+		// knows the apply landed but the runtime view may lag until the next
+		// refresh.
+		return ApplyResult{
+			Project:      committed.Project,
+			Revision:     revision,
+			Agents:       committed.Agents,
+			Schedulers:   committed.Schedulers,
+			Changes:      changes,
+			Issues:       append(append(req.Issues, warnings...), ValidationIssue{Path: "reconcile.schedulers", Message: fmt.Sprintf("apply project %s: %v", normalized.Spec.Name, err), Reason: apierror.ReasonSchedulerReconcileFailed}),
+			Applied:      true,
+			Unchanged:    false,
+			RevisionSpec: normalized.Spec,
+			Effect:       apierror.EffectUnknown,
+		}, nil
 	}
 	return ApplyResult{
-		Project:      project,
+		Project:      committed.Project,
 		Revision:     revision,
-		Agents:       agents,
-		Schedulers:   schedulers,
+		Agents:       committed.Agents,
+		Schedulers:   committed.Schedulers,
 		Changes:      changes,
 		Issues:       append(req.Issues, warnings...),
 		Applied:      true,
-		Unchanged:    projectFound && !revisionCreated && ProjectRecordUnchanged(existingProject, project) && agentsUnchanged,
+		Unchanged:    projectFound && !revisionCreated && ProjectRecordUnchanged(existingProject, committed.Project) && agentsUnchanged,
 		RevisionSpec: normalized.Spec,
 	}, nil
 }
@@ -846,48 +844,11 @@ func (c *Controller) validateProjectAgentDefinitions(normalized NormalizedProjec
 	return issues
 }
 
-func (c *Controller) cleanupFailedSchedulerReconcile(ctx context.Context, scheduler domain.ProjectSchedulerRecord, _ string) {
-	if c == nil || c.store == nil {
-		return
-	}
-	if strings.TrimSpace(scheduler.ProjectID) != "" && strings.TrimSpace(scheduler.SchedulerID) != "" {
-		_, _ = c.store.SetProjectSchedulerEnabled(ctx, scheduler.ProjectID, scheduler.SchedulerID, false)
-	}
-	_ = c.refreshSchedulers(ctx)
-}
-
 func (c *Controller) refreshSchedulers(ctx context.Context) error {
 	if c == nil || c.schedulers == nil {
 		return nil
 	}
 	return c.schedulers.Refresh(ctx)
-}
-
-// disableProjectSchedulersAfterReconcileFailure makes a partially applied
-// project fail closed. Without this compensation, schedulers that were enabled
-// before a later scheduler failed could continue running against a revision
-// whose complete scheduler set was never reconciled.
-func (c *Controller) disableProjectSchedulersAfterReconcileFailure(ctx context.Context, projectID string) error {
-	schedulers, err := c.store.ListProjectSchedulers(ctx, projectID)
-	if err != nil {
-		return fmt.Errorf("list schedulers while failing closed: %w", err)
-	}
-	var disableErr error
-	for _, scheduler := range schedulers {
-		if !scheduler.Enabled {
-			continue
-		}
-		if _, err := c.store.SetProjectSchedulerEnabled(ctx, projectID, scheduler.SchedulerID, false); err != nil {
-			disableErr = errors.Join(disableErr, fmt.Errorf("disable scheduler %s: %w", scheduler.SchedulerID, err))
-		}
-	}
-	if err := c.refreshSchedulers(ctx); err != nil {
-		disableErr = errors.Join(disableErr, fmt.Errorf("refresh scheduler controller after fail-closed compensation: %w", err))
-	}
-	if disableErr != nil {
-		return fmt.Errorf("fail-closed scheduler compensation: %w", disableErr)
-	}
-	return nil
 }
 
 func (c *Controller) getProjectAgentIfExists(ctx context.Context, projectID, agentName string) (domain.ProjectAgentRecord, bool, error) {

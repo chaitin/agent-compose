@@ -34,7 +34,21 @@ type projectStore struct {
 	runEventObserver RunEventObserver
 }
 
+// sqlExecer is the write half of a database handle. Both *sql.DB and the
+// reserved *sql.Conn an apply commit runs on satisfy it, so the same statement
+// runs inside or outside a transaction.
+type sqlExecer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
 func (s *projectStore) UpsertProject(ctx context.Context, project ProjectRecord) (ProjectRecord, error) {
+	if _, err := upsertProjectRow(ctx, s.db, project); err != nil {
+		return ProjectRecord{}, err
+	}
+	return s.GetProject(ctx, project.ID)
+}
+
+func upsertProjectRow(ctx context.Context, execer sqlExecer, project ProjectRecord) (ProjectRecord, error) {
 	project, err := projects.NormalizeRecord(project)
 	if err != nil {
 		return ProjectRecord{}, err
@@ -45,7 +59,7 @@ func (s *projectStore) UpsertProject(ctx context.Context, project ProjectRecord)
 	// Kept as SQL: the ON CONFLICT update keeps the stored spec_hash when the
 	// incoming hash is empty, a CASE over the existing row that ent's upsert
 	// setters cannot express without changing that behaviour.
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO project(
+	if _, err := execer.ExecContext(ctx, `INSERT INTO project(
 		id, name, short_id, source_path, source_json, current_revision, spec_hash, created_at, updated_at, removed_at
 	) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
 	ON CONFLICT(id) DO UPDATE SET
@@ -59,7 +73,7 @@ func (s *projectStore) UpsertProject(ctx context.Context, project ProjectRecord)
 		project.ID, project.Name, project.ShortID, project.SourcePath, project.SourceJSON, project.CurrentRevision, project.SpecHash, project.CreatedAt.Unix(), project.UpdatedAt.Unix()); err != nil {
 		return ProjectRecord{}, fmt.Errorf("upsert project %s: %w", project.ID, err)
 	}
-	return s.GetProject(ctx, project.ID)
+	return project, nil
 }
 
 func (s *projectStore) MarkProjectRemoved(ctx context.Context, projectID string) (ProjectRecord, error) {
@@ -92,7 +106,23 @@ func (s *projectStore) MarkProjectRemoved(ctx context.Context, projectID string)
 	return s.getProjectRequired(ctx, projectID, true)
 }
 
+// SaveProjectRevision appends a revision and advances the project's
+// current_revision pointer in one transaction.
 func (s *projectStore) SaveProjectRevision(ctx context.Context, revision ProjectRevisionRecord) (ProjectRevisionRecord, bool, error) {
+	return s.appendProjectRevision(ctx, revision, true)
+}
+
+// AppendProjectRevision reserves the next immutable revision without advancing
+// the project's current_revision pointer. The apply path appends the revision
+// first, then commits every child row and the pointer together, so a crash can
+// never expose a revision whose agents or schedulers were only partly written.
+// A revision that never reaches that commit stays invisible: every read joins
+// the project row on current_revision.
+func (s *projectStore) AppendProjectRevision(ctx context.Context, revision ProjectRevisionRecord) (ProjectRevisionRecord, bool, error) {
+	return s.appendProjectRevision(ctx, revision, false)
+}
+
+func (s *projectStore) appendProjectRevision(ctx context.Context, revision ProjectRevisionRecord, advancePointer bool) (ProjectRevisionRecord, bool, error) {
 	revision.ProjectID = strings.TrimSpace(revision.ProjectID)
 	revision.SpecHash = strings.TrimSpace(revision.SpecHash)
 	revision.SpecJSON = strings.TrimSpace(revision.SpecJSON)
@@ -168,15 +198,17 @@ func (s *projectStore) SaveProjectRevision(ctx context.Context, revision Project
 		VALUES(?, ?, ?, ?, ?)`, revision.ProjectID, revision.Revision, revision.SpecHash, revision.SpecJSON, revision.CreatedAt.Unix()); err != nil {
 		return ProjectRevisionRecord{}, false, fmt.Errorf("insert project revision %s/%d: %w", revision.ProjectID, revision.Revision, err)
 	}
-	// Kept as SQL: updates the project row in the same explicitly reserved
-	// transaction as the insert above.
-	result, err := conn.ExecContext(ctx, `UPDATE project SET current_revision = ?, spec_hash = ?, updated_at = ?, removed_at = 0 WHERE id = ?`,
-		revision.Revision, revision.SpecHash, now.Unix(), revision.ProjectID)
-	if err != nil {
-		return ProjectRevisionRecord{}, false, fmt.Errorf("update project revision pointer %s: %w", revision.ProjectID, err)
-	}
-	if rows, _ := result.RowsAffected(); rows == 0 {
-		return ProjectRevisionRecord{}, false, domain.ResourceError(domain.ErrNotFound, "project", revision.ProjectID, fmt.Sprintf("project %s not found", revision.ProjectID), nil)
+	if advancePointer {
+		// Kept as SQL: updates the project row in the same explicitly reserved
+		// transaction as the insert above.
+		result, err := conn.ExecContext(ctx, `UPDATE project SET current_revision = ?, spec_hash = ?, updated_at = ?, removed_at = 0 WHERE id = ?`,
+			revision.Revision, revision.SpecHash, now.Unix(), revision.ProjectID)
+		if err != nil {
+			return ProjectRevisionRecord{}, false, fmt.Errorf("update project revision pointer %s: %w", revision.ProjectID, err)
+		}
+		if rows, _ := result.RowsAffected(); rows == 0 {
+			return ProjectRevisionRecord{}, false, domain.ResourceError(domain.ErrNotFound, "project", revision.ProjectID, fmt.Sprintf("project %s not found", revision.ProjectID), nil)
+		}
 	}
 	if err := commit(); err != nil {
 		return ProjectRevisionRecord{}, false, err
@@ -212,12 +244,16 @@ func (s *projectStore) GetProjectRevision(ctx context.Context, projectID string,
 }
 
 func (s *projectStore) UpsertProjectAgent(ctx context.Context, agent ProjectAgentRecord) (ProjectAgentRecord, error) {
+	return upsertProjectAgentRecord(ctx, s.client, agent)
+}
+
+func upsertProjectAgentRecord(ctx context.Context, client *dao.Client, agent ProjectAgentRecord) (ProjectAgentRecord, error) {
 	agent, err := projects.NormalizeAgentRecord(agent)
 	if err != nil {
 		return ProjectAgentRecord{}, err
 	}
 	now := time.Now().UTC()
-	affected, err := s.client.ProjectAgent.Update().
+	affected, err := client.ProjectAgent.Update().
 		Where(projectagent.ProjectIDEQ(agent.ProjectID), projectagent.AgentNameEQ(agent.AgentName)).
 		SetName(agent.Name).
 		SetShortID(agent.ShortID).
@@ -239,11 +275,11 @@ func (s *projectStore) UpsertProjectAgent(ctx context.Context, agent ProjectAgen
 		return ProjectAgentRecord{}, fmt.Errorf("update project agent %s/%s: %w", agent.ProjectID, agent.AgentName, err)
 	}
 	if affected > 0 {
-		return s.GetProjectAgent(ctx, agent.ProjectID, agent.AgentName)
+		return getProjectAgentByKey(ctx, client, agent.ProjectID, agent.AgentName)
 	}
 	agent.CreatedAt = now
 	agent.UpdatedAt = now
-	if _, err := s.client.ProjectAgent.Create().
+	if _, err := client.ProjectAgent.Create().
 		SetID(agent.ID).
 		SetName(agent.Name).
 		SetShortID(agent.ShortID).
@@ -261,13 +297,17 @@ func (s *projectStore) UpsertProjectAgent(ctx context.Context, agent ProjectAgen
 		Save(ctx); err != nil {
 		return ProjectAgentRecord{}, fmt.Errorf("insert project agent %s/%s: %w", agent.ProjectID, agent.AgentName, err)
 	}
-	return s.GetProjectAgent(ctx, agent.ProjectID, agent.AgentName)
+	return getProjectAgentByKey(ctx, client, agent.ProjectID, agent.AgentName)
 }
 
 func (s *projectStore) GetProjectAgent(ctx context.Context, projectID, agentName string) (ProjectAgentRecord, error) {
+	return getProjectAgentByKey(ctx, s.client, projectID, agentName)
+}
+
+func getProjectAgentByKey(ctx context.Context, client *dao.Client, projectID, agentName string) (ProjectAgentRecord, error) {
 	projectID = strings.TrimSpace(projectID)
 	agentName = strings.TrimSpace(agentName)
-	entity, err := s.client.ProjectAgent.Query().
+	entity, err := client.ProjectAgent.Query().
 		Where(projectagent.ProjectIDEQ(projectID), projectagent.AgentNameEQ(agentName)).
 		Only(ctx)
 	if err != nil {
@@ -328,12 +368,16 @@ func (s *projectStore) ListProjectAgentsByIDs(ctx context.Context, agentIDs []st
 }
 
 func (s *projectStore) UpsertProjectScheduler(ctx context.Context, scheduler ProjectSchedulerRecord) (ProjectSchedulerRecord, error) {
+	return upsertProjectSchedulerRecord(ctx, s.client, scheduler)
+}
+
+func upsertProjectSchedulerRecord(ctx context.Context, client *dao.Client, scheduler ProjectSchedulerRecord) (ProjectSchedulerRecord, error) {
 	scheduler, err := projects.NormalizeSchedulerRecord(scheduler)
 	if err != nil {
 		return ProjectSchedulerRecord{}, err
 	}
 	now := time.Now().UTC()
-	affected, err := s.client.ProjectScheduler.Update().
+	affected, err := client.ProjectScheduler.Update().
 		Where(projectscheduler.ProjectIDEQ(scheduler.ProjectID), projectscheduler.IDEQ(scheduler.ID)).
 		SetSchedulerID(scheduler.SchedulerID).
 		SetShortID(scheduler.ShortID).
@@ -348,11 +392,11 @@ func (s *projectStore) UpsertProjectScheduler(ctx context.Context, scheduler Pro
 		return ProjectSchedulerRecord{}, fmt.Errorf("update project scheduler %s/%s: %w", scheduler.ProjectID, scheduler.SchedulerID, err)
 	}
 	if affected > 0 {
-		return s.GetProjectScheduler(ctx, scheduler.ProjectID, scheduler.SchedulerID)
+		return getProjectSchedulerByKey(ctx, client, scheduler.ProjectID, scheduler.SchedulerID)
 	}
 	scheduler.CreatedAt = now
 	scheduler.UpdatedAt = now
-	if _, err := s.client.ProjectScheduler.Create().
+	if _, err := client.ProjectScheduler.Create().
 		SetID(scheduler.ID).
 		SetSchedulerID(scheduler.ID).
 		SetShortID(scheduler.ShortID).
@@ -368,13 +412,17 @@ func (s *projectStore) UpsertProjectScheduler(ctx context.Context, scheduler Pro
 		Save(ctx); err != nil {
 		return ProjectSchedulerRecord{}, fmt.Errorf("insert project scheduler %s/%s: %w", scheduler.ProjectID, scheduler.SchedulerID, err)
 	}
-	return s.GetProjectScheduler(ctx, scheduler.ProjectID, scheduler.SchedulerID)
+	return getProjectSchedulerByKey(ctx, client, scheduler.ProjectID, scheduler.SchedulerID)
 }
 
 func (s *projectStore) GetProjectScheduler(ctx context.Context, projectID, schedulerID string) (ProjectSchedulerRecord, error) {
+	return getProjectSchedulerByKey(ctx, s.client, projectID, schedulerID)
+}
+
+func getProjectSchedulerByKey(ctx context.Context, client *dao.Client, projectID, schedulerID string) (ProjectSchedulerRecord, error) {
 	projectID = strings.TrimSpace(projectID)
 	schedulerID = strings.TrimSpace(schedulerID)
-	entity, err := s.client.ProjectScheduler.Query().
+	entity, err := client.ProjectScheduler.Query().
 		Where(projectscheduler.ProjectIDEQ(projectID), projectscheduler.IDEQ(schedulerID)).
 		Only(ctx)
 	if err != nil {
@@ -388,12 +436,16 @@ func (s *projectStore) GetProjectScheduler(ctx context.Context, projectID, sched
 }
 
 func (s *projectStore) SetProjectSchedulerEnabled(ctx context.Context, projectID, schedulerID string, enabled bool) (ProjectSchedulerRecord, error) {
+	return setProjectSchedulerEnabledRecord(ctx, s.client, projectID, schedulerID, enabled)
+}
+
+func setProjectSchedulerEnabledRecord(ctx context.Context, client *dao.Client, projectID, schedulerID string, enabled bool) (ProjectSchedulerRecord, error) {
 	projectID = strings.TrimSpace(projectID)
 	schedulerID = strings.TrimSpace(schedulerID)
 	if projectID == "" || schedulerID == "" {
 		return ProjectSchedulerRecord{}, fmt.Errorf("project scheduler id is required")
 	}
-	affected, err := s.client.ProjectScheduler.Update().
+	affected, err := client.ProjectScheduler.Update().
 		Where(projectscheduler.ProjectIDEQ(projectID), projectscheduler.IDEQ(schedulerID)).
 		SetEnabled(BoolToInt(enabled)).
 		SetUpdatedAt(time.Now().UTC().Unix()).
@@ -405,12 +457,16 @@ func (s *projectStore) SetProjectSchedulerEnabled(ctx context.Context, projectID
 		id := projectID + "/" + schedulerID
 		return ProjectSchedulerRecord{}, domain.ResourceError(domain.ErrNotFound, "project scheduler", id, fmt.Sprintf("project scheduler %s not found", id), nil)
 	}
-	return s.GetProjectScheduler(ctx, projectID, schedulerID)
+	return getProjectSchedulerByKey(ctx, client, projectID, schedulerID)
 }
 
 func (s *projectStore) ListProjectSchedulers(ctx context.Context, projectID string) ([]ProjectSchedulerRecord, error) {
+	return listProjectSchedulersByProject(ctx, s.client, projectID)
+}
+
+func listProjectSchedulersByProject(ctx context.Context, client *dao.Client, projectID string) ([]ProjectSchedulerRecord, error) {
 	projectID = strings.TrimSpace(projectID)
-	entities, err := s.client.ProjectScheduler.Query().
+	entities, err := client.ProjectScheduler.Query().
 		Where(projectscheduler.ProjectIDEQ(projectID)).
 		Order(projectscheduler.ByAgentName(), projectscheduler.ByID()).
 		All(ctx)

@@ -23,80 +23,13 @@ type Change struct {
 	Message      string
 }
 
+// ReconcileSchedulerStore is the read surface the scheduler plan needs. The
+// apply commits the plan's writes atomically with the project revision, so
+// planning never mutates a scheduler.
 type ReconcileSchedulerStore interface {
 	GetProjectScheduler(ctx context.Context, projectID, schedulerID string) (domain.ProjectSchedulerRecord, error)
-	UpsertProjectScheduler(ctx context.Context, scheduler domain.ProjectSchedulerRecord) (domain.ProjectSchedulerRecord, error)
-	SetProjectSchedulerEnabled(ctx context.Context, projectID, schedulerID string, enabled bool) (domain.ProjectSchedulerRecord, error)
-	SetSchedulerEnabled(ctx context.Context, schedulerID string, enabled bool) error
 	ListProjectSchedulers(ctx context.Context, projectID string) ([]domain.ProjectSchedulerRecord, error)
 	GetScheduler(ctx context.Context, schedulerID string) (domain.Scheduler, error)
-	ReplaceSchedulerTriggers(ctx context.Context, schedulerID string, triggers []domain.SchedulerTrigger) ([]domain.SchedulerTrigger, error)
-}
-
-type ReconcileSchedulerOptions struct {
-	CleanupFailedScheduler func(ctx context.Context, scheduler domain.ProjectSchedulerRecord, schedulerID string)
-	RefreshSchedulers      func(ctx context.Context) error
-}
-
-type schedulerReconcileError struct {
-	err                    error
-	storeChanged           bool
-	storeMutationUncertain bool
-	refreshOnly            bool
-}
-
-func (e schedulerReconcileError) Error() string { return e.err.Error() }
-func (e schedulerReconcileError) Unwrap() error { return e.err }
-
-func schedulerReconcileNeedsFailClosed(err error) bool {
-	var reconcileErr schedulerReconcileError
-	return errors.As(err, &reconcileErr) && (reconcileErr.storeChanged || reconcileErr.storeMutationUncertain) && !reconcileErr.refreshOnly
-}
-
-type mutationTrackingSchedulerStore struct {
-	ReconcileSchedulerStore
-	changed   bool
-	uncertain bool
-}
-
-func (s *mutationTrackingSchedulerStore) UpsertProjectScheduler(ctx context.Context, scheduler domain.ProjectSchedulerRecord) (domain.ProjectSchedulerRecord, error) {
-	record, err := s.ReconcileSchedulerStore.UpsertProjectScheduler(ctx, scheduler)
-	if err == nil {
-		s.changed = true
-	} else {
-		s.uncertain = true
-	}
-	return record, err
-}
-
-func (s *mutationTrackingSchedulerStore) SetProjectSchedulerEnabled(ctx context.Context, projectID, schedulerID string, enabled bool) (domain.ProjectSchedulerRecord, error) {
-	record, err := s.ReconcileSchedulerStore.SetProjectSchedulerEnabled(ctx, projectID, schedulerID, enabled)
-	if err == nil {
-		s.changed = true
-	} else if !errors.Is(err, domain.ErrNotFound) || enabled {
-		s.uncertain = true
-	}
-	return record, err
-}
-
-func (s *mutationTrackingSchedulerStore) ReplaceSchedulerTriggers(ctx context.Context, schedulerID string, triggers []domain.SchedulerTrigger) ([]domain.SchedulerTrigger, error) {
-	records, err := s.ReconcileSchedulerStore.ReplaceSchedulerTriggers(ctx, schedulerID, triggers)
-	if err == nil {
-		s.changed = true
-	} else {
-		s.uncertain = true
-	}
-	return records, err
-}
-
-func (s *mutationTrackingSchedulerStore) SetSchedulerEnabled(ctx context.Context, schedulerID string, enabled bool) error {
-	err := s.ReconcileSchedulerStore.SetSchedulerEnabled(ctx, schedulerID, enabled)
-	if err == nil {
-		s.changed = true
-	} else {
-		s.uncertain = true
-	}
-	return err
 }
 
 // ReconcileSchedulersRequest describes the project schedulers to reconcile
@@ -107,67 +40,107 @@ type ReconcileSchedulersRequest struct {
 	Definitions []domain.Scheduler
 }
 
-func ReconcileSchedulers(ctx context.Context, store ReconcileSchedulerStore, req ReconcileSchedulersRequest, options ReconcileSchedulerOptions) ([]Change, bool, error) {
-	if store == nil {
-		return nil, false, fmt.Errorf("config store is required")
-	}
-	trackedStore := &mutationTrackingSchedulerStore{ReconcileSchedulerStore: store}
-	changes, currentByID, unchanged, err := reconcileCurrentSchedulers(ctx, trackedStore, req, options)
-	if err != nil {
-		return changes, false, schedulerReconcileError{err: err, storeChanged: trackedStore.changed, storeMutationUncertain: trackedStore.uncertain}
-	}
-	removedChanges, removedUnchanged, err := disableRemovedSchedulers(ctx, trackedStore, req, currentByID)
-	changes = append(changes, removedChanges...)
-	if err != nil {
-		return changes, false, schedulerReconcileError{err: err, storeChanged: trackedStore.changed, storeMutationUncertain: trackedStore.uncertain}
-	}
-	if !removedUnchanged {
-		unchanged = false
-	}
-	if options.RefreshSchedulers != nil {
-		if err := options.RefreshSchedulers(ctx); err != nil {
-			return changes, false, schedulerReconcileError{
-				err:                    fmt.Errorf("refresh scheduler controller: %w", err),
-				storeChanged:           trackedStore.changed,
-				storeMutationUncertain: trackedStore.uncertain,
-				refreshOnly:            true,
-			}
-		}
-	}
-	return changes, unchanged, nil
+// SchedulerReconcileWrite is one scheduler the apply must write. Record carries
+// the desired enabled state, so the commit never stages a disabled row.
+type SchedulerReconcileWrite struct {
+	Record   domain.ProjectSchedulerRecord
+	Triggers []domain.SchedulerTrigger
+	// Reschedule recomputes the trigger next-fire times from the commit instant.
+	// A scheduler resuming from disabled skips the ticks it missed while paused;
+	// one that was already enabled keeps the times trigger replacement chose.
+	Reschedule bool
 }
 
-// reconcileCurrentSchedulers upserts each scheduler present in req.Schedulers,
-// returning the schedulers seen so disableRemovedSchedulers can identify the
-// ones that dropped out of the spec.
-func reconcileCurrentSchedulers(ctx context.Context, store ReconcileSchedulerStore, req ReconcileSchedulersRequest, options ReconcileSchedulerOptions) ([]Change, map[string]domain.ProjectSchedulerRecord, bool, error) {
+// SchedulerReconcileRemoval is a scheduler that dropped out of the spec and
+// must be disabled.
+type SchedulerReconcileRemoval struct {
+	ProjectID   string
+	SchedulerID string
+}
+
+// SchedulerReconcilePlan is the read-only result of reconciling a project's
+// schedulers against the spec. The apply commits Writes and Removals in the same
+// transaction as the project revision, so a crash can never leave a scheduler
+// disabled while the spec asked for it enabled.
+type SchedulerReconcilePlan struct {
+	Changes   []Change
+	Unchanged bool
+	Writes    []SchedulerReconcileWrite
+	Removals  []SchedulerReconcileRemoval
+}
+
+// ProjectApplyCommit is the single write transaction of a project apply. The
+// revision row is appended before it, but every child row and the
+// current_revision pointer commit here together, so a crash can never expose a
+// revision whose agents or schedulers were only partly written.
+type ProjectApplyCommit struct {
+	Project           domain.ProjectRecord
+	Revision          int64
+	Agents            []domain.ProjectAgentRecord
+	Schedulers        []SchedulerReconcileWrite
+	RemovedSchedulers []SchedulerReconcileRemoval
+}
+
+// ProjectApplyResult is the committed state of a project apply.
+type ProjectApplyResult struct {
+	Project    domain.ProjectRecord
+	Agents     []domain.ProjectAgentRecord
+	Schedulers []domain.ProjectSchedulerRecord
+}
+
+// PlanSchedulerReconcile reads the current scheduler state and returns the
+// writes an apply must commit. It performs no writes and no scheduler refresh:
+// the caller commits the plan and refreshes the scheduler controller afterwards.
+func PlanSchedulerReconcile(ctx context.Context, store ReconcileSchedulerStore, req ReconcileSchedulersRequest) (SchedulerReconcilePlan, error) {
+	if store == nil {
+		return SchedulerReconcilePlan{}, fmt.Errorf("config store is required")
+	}
+	plan, currentByID, err := planCurrentSchedulers(ctx, store, req)
+	if err != nil {
+		return plan, err
+	}
+	removals, removedChanges, removedUnchanged, err := planRemovedSchedulers(ctx, store, req, currentByID)
+	plan.Changes = append(plan.Changes, removedChanges...)
+	if err != nil {
+		return plan, err
+	}
+	plan.Removals = removals
+	if !removedUnchanged {
+		plan.Unchanged = false
+	}
+	return plan, nil
+}
+
+// planCurrentSchedulers plans each scheduler present in req.Schedulers and
+// returns the schedulers seen so planRemovedSchedulers can identify the ones
+// that dropped out of the spec.
+func planCurrentSchedulers(ctx context.Context, store ReconcileSchedulerStore, req ReconcileSchedulersRequest) (SchedulerReconcilePlan, map[string]domain.ProjectSchedulerRecord, error) {
 	schedulers := req.Schedulers
 	currentByID := make(map[string]domain.ProjectSchedulerRecord, len(schedulers))
 	definitionsByID := make(map[string]domain.Scheduler, len(req.Definitions))
 	for _, definition := range req.Definitions {
 		definitionsByID[definition.Summary.ID] = definition
 	}
-	changes := make([]Change, 0, len(schedulers))
-	unchanged := true
+	plan := SchedulerReconcilePlan{Unchanged: true}
 	for _, scheduler := range schedulers {
 		currentByID[scheduler.SchedulerID] = scheduler
 		existing, found, err := projectSchedulerIfExists(ctx, store, scheduler.ProjectID, scheduler.SchedulerID)
 		if err != nil {
-			return changes, currentByID, false, fmt.Errorf("load project scheduler %s/%s: %w", scheduler.ProjectID, scheduler.SchedulerID, err)
+			return plan, currentByID, fmt.Errorf("load project scheduler %s/%s: %w", scheduler.ProjectID, scheduler.SchedulerID, err)
 		}
 		definition, ok := definitionsByID[scheduler.ID]
 		if !ok {
-			return changes, currentByID, false, fmt.Errorf("scheduler definition %s for scheduler %s is missing", scheduler.ID, scheduler.SchedulerID)
+			return plan, currentByID, fmt.Errorf("scheduler definition %s for scheduler %s is missing", scheduler.ID, scheduler.SchedulerID)
 		}
 		var existingScheduler domain.Scheduler
 		if found {
 			existingScheduler, err = store.GetScheduler(ctx, definition.Summary.ID)
 			if err != nil {
-				return changes, currentByID, false, fmt.Errorf("load scheduler %s: %w", definition.Summary.ID, err)
+				return plan, currentByID, fmt.Errorf("load scheduler %s: %w", definition.Summary.ID, err)
 			}
 		}
 		if found && SchedulerRecordUnchanged(existing, scheduler) && SchedulerDefinitionUnchanged(existingScheduler, definition) {
-			changes = append(changes, Change{
+			plan.Changes = append(plan.Changes, Change{
 				Action:       ChangeActionUnchanged,
 				ResourceType: "scheduler",
 				ResourceID:   scheduler.ID,
@@ -175,66 +148,37 @@ func reconcileCurrentSchedulers(ctx context.Context, store ReconcileSchedulerSto
 			})
 			continue
 		}
-		stagedScheduler := scheduler
-		stagedScheduler.Enabled = false
-		saved, err := store.UpsertProjectScheduler(ctx, stagedScheduler)
-		if err != nil {
-			return changes, currentByID, false, fmt.Errorf("stage project scheduler %s/%s disabled: %w", scheduler.ProjectID, scheduler.SchedulerID, err)
-		}
-
-		if _, err := store.ReplaceSchedulerTriggers(ctx, saved.ID, definition.Triggers); err != nil {
-			cleanupFailedScheduler(ctx, options, saved, saved.ID)
-			return changes, currentByID, false, fmt.Errorf("replace scheduler triggers %s: %w", saved.ID, err)
-		}
-		if scheduler.Enabled {
-			enabledScheduler, enableErr := enableReconciledScheduler(ctx, store, existing, saved)
-			if enableErr != nil {
-				cleanupFailedScheduler(ctx, options, stagedScheduler, saved.ID)
-				return changes, currentByID, false, fmt.Errorf("enable project scheduler %s/%s: %w", scheduler.ProjectID, scheduler.SchedulerID, enableErr)
-			}
-			saved = enabledScheduler
-		} else {
-			saved = stagedScheduler
-		}
+		plan.Writes = append(plan.Writes, SchedulerReconcileWrite{
+			Record:     scheduler,
+			Triggers:   definition.Triggers,
+			Reschedule: found && !existing.Enabled && scheduler.Enabled,
+		})
 		action := SchedulerChangeAction(existing, found, scheduler)
 		schedulerAction := SchedulerDefinitionChangeAction(existingScheduler, found, definition)
 		if schedulerAction != ChangeActionUnchanged {
 			action = schedulerAction
 		}
 		if action != ChangeActionUnchanged {
-			unchanged = false
+			plan.Unchanged = false
 		}
-		changes = append(changes, Change{
+		plan.Changes = append(plan.Changes, Change{
 			Action:       action,
 			ResourceType: "scheduler",
-			ResourceID:   saved.ID,
-			Name:         saved.AgentName,
+			ResourceID:   scheduler.ID,
+			Name:         scheduler.AgentName,
 		})
 	}
-	return changes, currentByID, unchanged, nil
+	return plan, currentByID, nil
 }
 
-func enableReconciledScheduler(ctx context.Context, store ReconcileSchedulerStore, existing, staged domain.ProjectSchedulerRecord) (domain.ProjectSchedulerRecord, error) {
-	if existing.ID == "" || existing.Enabled {
-		return store.SetProjectSchedulerEnabled(ctx, staged.ProjectID, staged.SchedulerID, true)
-	}
-	// Explicit resumption uses the API's scheduling semantics: missed ticks while
-	// disabled are skipped. The temporary staging pause of an enabled scheduler
-	// must preserve its schedule, including any tick due during daemon downtime.
-	if err := store.SetSchedulerEnabled(ctx, staged.ID, true); err != nil {
-		return domain.ProjectSchedulerRecord{}, err
-	}
-	staged.Enabled = true
-	return staged, nil
-}
-
-// disableRemovedSchedulers disables any project scheduler that is no longer
-// present in currentByID (i.e. dropped from the project spec).
-func disableRemovedSchedulers(ctx context.Context, store ReconcileSchedulerStore, req ReconcileSchedulersRequest, currentByID map[string]domain.ProjectSchedulerRecord) ([]Change, bool, error) {
+// planRemovedSchedulers plans disabling every project scheduler that is no
+// longer present in currentByID (i.e. dropped from the project spec).
+func planRemovedSchedulers(ctx context.Context, store ReconcileSchedulerStore, req ReconcileSchedulersRequest, currentByID map[string]domain.ProjectSchedulerRecord) ([]SchedulerReconcileRemoval, []Change, bool, error) {
 	existingSchedulers, err := store.ListProjectSchedulers(ctx, req.Project.ID)
 	if err != nil {
-		return nil, false, fmt.Errorf("list project schedulers: %w", err)
+		return nil, nil, false, fmt.Errorf("list project schedulers: %w", err)
 	}
+	removals := make([]SchedulerReconcileRemoval, 0, len(existingSchedulers))
 	changes := make([]Change, 0, len(existingSchedulers))
 	unchanged := true
 	for _, existing := range existingSchedulers {
@@ -244,37 +188,17 @@ func disableRemovedSchedulers(ctx context.Context, store ReconcileSchedulerStore
 		if !existing.Enabled {
 			continue
 		}
-		disabled, err := store.SetProjectSchedulerEnabled(ctx, existing.ProjectID, existing.SchedulerID, false)
-		if err != nil {
-			if errors.Is(err, domain.ErrNotFound) {
-				unchanged = false
-				changes = append(changes, Change{
-					Action:       ChangeActionRemoved,
-					ResourceType: "scheduler",
-					ResourceID:   existing.ID,
-					Name:         existing.AgentName,
-					Message:      "already absent while disabling removed scheduler",
-				})
-				continue
-			}
-			return changes, false, fmt.Errorf("disable removed project scheduler %s/%s: %w", existing.ProjectID, existing.SchedulerID, err)
-		}
+		removals = append(removals, SchedulerReconcileRemoval{ProjectID: existing.ProjectID, SchedulerID: existing.SchedulerID})
 		unchanged = false
 		changes = append(changes, Change{
 			Action:       ChangeActionRemoved,
 			ResourceType: "scheduler",
-			ResourceID:   disabled.ID,
-			Name:         disabled.AgentName,
+			ResourceID:   existing.ID,
+			Name:         existing.AgentName,
 			Message:      "disabled because the scheduler is no longer present in the project spec",
 		})
 	}
-	return changes, unchanged, nil
-}
-
-func cleanupFailedScheduler(ctx context.Context, options ReconcileSchedulerOptions, scheduler domain.ProjectSchedulerRecord, schedulerID string) {
-	if options.CleanupFailedScheduler != nil {
-		options.CleanupFailedScheduler(ctx, scheduler, schedulerID)
-	}
+	return removals, changes, unchanged, nil
 }
 
 func projectSchedulerIfExists(ctx context.Context, store ReconcileSchedulerStore, projectID, schedulerID string) (domain.ProjectSchedulerRecord, bool, error) {

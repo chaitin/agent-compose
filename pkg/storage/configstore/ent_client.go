@@ -23,3 +23,11 @@ func newEntClient(db *sql.DB, d dialect.Dialect) *dao.Client {
 func newEntTxClient(d dialect.Dialect, tx *sql.Tx) *dao.Client {
 	return dao.NewClient(dao.Driver(entsql.NewDriver(d.EntDialect(), entsql.Conn{ExecQuerier: tx})))
 }
+
+// newEntConnClient binds a dao client to a reserved connection whose transaction
+// was opened with an explicit BEGIN statement. The project apply commit uses it
+// so SQLite's BEGIN IMMEDIATE write reservation (and PostgreSQL's row lock) is
+// held while typed ent builders and raw SQL write the same transaction.
+func newEntConnClient(d dialect.Dialect, conn *sql.Conn) *dao.Client {
+	return dao.NewClient(dao.Driver(entsql.NewDriver(d.EntDialect(), entsql.Conn{ExecQuerier: conn})))
+}
