@@ -1796,6 +1796,9 @@ message ListRunMessagesResponse {
 
 message RemoveSandboxRequest {
   string sandbox_id = 1;
+  // Stop and remove a running sandbox. When a project run is still active on
+  // the sandbox, force interrupts the run: the sandbox is still removed and
+  // the response names the interrupted runs.
   bool force = 2;
 }
 
@@ -1803,6 +1806,10 @@ message RemoveSandboxResponse {
   string sandbox_id = 1;
   bool stopped = 2;
   bool removed = 3;
+  // Project runs that were still active when a forced removal deleted their
+  // sandbox. They were interrupted, not completed; their own failure or cancel
+  // path finalizes them.
+  repeated string interrupted_run_ids = 4;
 }
 
 message PruneSandboxesRequest {

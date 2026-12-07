@@ -14,6 +14,7 @@ import (
 
 var (
 	ErrSandboxRunning   = errors.New("sandbox is running")
+	ErrSandboxInUse     = errors.New("sandbox is used by an active project run")
 	ErrOwnershipUnknown = errors.New("sandbox ownership is unknown")
 	ErrUnsafeResidue    = errors.New("runtime residue is unsafe to remove")
 )
@@ -43,6 +44,14 @@ type SandboxOwnershipTargetResolver interface {
 	ResolveSandboxTargets(context.Context, []*domain.Sandbox) (map[string]SandboxOwnershipTarget, error)
 }
 
+// SandboxActiveRunReader reports the project runs that still own a sandbox: a
+// run in pending or running state, or one whose completion is staged but not
+// finalized. Removing the sandbox under such a run strands the run on a missing
+// runtime, so removal refuses until the run reaches a terminal outcome.
+type SandboxActiveRunReader interface {
+	ActiveProjectRunsForSandbox(context.Context, string) ([]string, error)
+}
+
 type RuntimeResidue struct {
 	Driver         string
 	RuntimeID      string
@@ -63,6 +72,8 @@ type RemovalResult struct {
 	SandboxID string
 	Stopped   bool
 	Removed   bool
+	// InterruptedRunIDs names the active project runs a forced removal cut off.
+	InterruptedRunIDs []string
 }
 
 type PruneCandidateKind string
@@ -112,8 +123,12 @@ type RemovalCoordinator struct {
 	AccessRevoker SandboxAccessRevoker
 	Targets       SandboxOwnershipTargetResolver
 	Residues      RuntimeResidueManager
-	Locks         *LifecycleLocks
-	Now           func() time.Time
+	// ActiveRuns gates removal on project runs that still use the sandbox. A
+	// daemon always wires it; it stays optional so isolated unit tests and
+	// non-run compositions do not have to model run state.
+	ActiveRuns SandboxActiveRunReader
+	Locks      *LifecycleLocks
+	Now        func() time.Time
 	// StatusObserver receives a sandbox summary after a lifecycle status
 	// change such as the deletion intent or a rollback. It must not block.
 	StatusObserver func(*domain.SandboxSummary)
@@ -125,6 +140,23 @@ type RemovalCoordinator struct {
 }
 
 func (c *RemovalCoordinator) Remove(ctx context.Context, sandboxID string, force bool) (RemovalResult, error) {
+	return c.remove(ctx, sandboxID, force, false)
+}
+
+// RemoveForTerminalRun removes a sandbox whose owning project run has already
+// reached a terminal outcome. Completion cleanup runs before the run row is
+// finalized, so the run still reads as running while this removal happens. The
+// caller's terminal transition is the confirmation, and this entry point
+// therefore skips the active-run guard that Remove applies.
+func (c *RemovalCoordinator) RemoveForTerminalRun(ctx context.Context, sandboxID string) (RemovalResult, error) {
+	return c.remove(ctx, sandboxID, true, true)
+}
+
+// remove is the single removal flow. force stops a running runtime and
+// interrupts active project runs (reporting them in the result); terminalRun
+// marks a confirmed post-run cleanup that must not be blocked by the run that
+// is being finalized.
+func (c *RemovalCoordinator) remove(ctx context.Context, sandboxID string, force bool, terminalRun bool) (RemovalResult, error) {
 	if c == nil || c.Store == nil || c.Runtime == nil {
 		return RemovalResult{}, fmt.Errorf("sandbox removal coordinator is not configured")
 	}
@@ -146,9 +178,24 @@ func (c *RemovalCoordinator) Remove(ctx context.Context, sandboxID string, force
 			return RemovalResult{}, err
 		}
 	}
+	var interruptedRunIDs []string
 	if record.LifecycleState != "deleting" {
 		if sandboxErr != nil {
 			return RemovalResult{}, fmt.Errorf("%w: sandbox %s metadata is unavailable", ErrOwnershipUnknown, sandboxID)
+		}
+		// The run guard must run before the deletion intent is persisted: a
+		// rejected removal leaves the sandbox exactly as it was.
+		if !terminalRun && c.ActiveRuns != nil {
+			activeRuns, err := c.ActiveRuns.ActiveProjectRunsForSandbox(ctx, sandboxID)
+			if err != nil {
+				return RemovalResult{}, fmt.Errorf("list active project runs for sandbox %s: %w", sandboxID, err)
+			}
+			if len(activeRuns) > 0 && !force {
+				return RemovalResult{}, fmt.Errorf("%w: sandbox %s is used by active project runs %s", ErrSandboxInUse, sandboxID, strings.Join(activeRuns, ", "))
+			}
+			if len(activeRuns) > 0 {
+				interruptedRunIDs = activeRuns
+			}
 		}
 		if sandbox.Summary.VMStatus == domain.VMStatusRunning && !force {
 			return RemovalResult{}, fmt.Errorf("%w: %s", ErrSandboxRunning, sandboxID)
@@ -173,7 +220,7 @@ func (c *RemovalCoordinator) Remove(ctx context.Context, sandboxID string, force
 		c.observeStatus(&sandbox.Summary)
 	}
 
-	result := RemovalResult{SandboxID: sandboxID, Stopped: record.StopRequired && record.StageCompleted(DeletionStageRuntimeStop)}
+	result := RemovalResult{SandboxID: sandboxID, InterruptedRunIDs: interruptedRunIDs, Stopped: record.StopRequired && record.StageCompleted(DeletionStageRuntimeStop)}
 	runtimeStopPending := !record.StageCompleted(DeletionStageRuntimeStop)
 	if runtimeStopPending {
 		if sandboxErr != nil {

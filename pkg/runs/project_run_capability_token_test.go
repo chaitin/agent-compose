@@ -38,6 +38,10 @@ func (s projectRunRemovalStub) Remove(context.Context, string, bool) (sandboxes.
 	return s.result, s.err
 }
 
+func (s projectRunRemovalStub) RemoveForTerminalRun(context.Context, string) (sandboxes.RemovalResult, error) {
+	return s.result, s.err
+}
+
 func TestProjectRunCapabilityTokenLifecycle(t *testing.T) {
 	t.Run("start and resume index only after running state reload", func(t *testing.T) {
 		fixture := newControllerRunFixture(t)

@@ -13,7 +13,9 @@ func (c *Controller) cleanupProjectRunSandboxByPolicy(ctx context.Context, sandb
 	sandbox := sandboxResult.Sandbox
 	if CleanupPolicyRemovesSandbox(policy) && sandboxResult.Created {
 		if c.removal != nil {
-			result, err := c.removal.Remove(ctx, sandbox.Summary.ID, true)
+			// The run is finalizing, so its sandbox must be removable even
+			// though the run row still reads as active during cleanup.
+			result, err := c.removal.RemoveForTerminalRun(ctx, sandbox.Summary.ID)
 			if err == nil && result.Removed && c.capTokens != nil {
 				c.capTokens.RevokeSandbox(sandbox.Summary.ID)
 			}

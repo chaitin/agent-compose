@@ -67,13 +67,17 @@ func TestPruneSandboxesValidatesDurationAndCoordinatorErrors(t *testing.T) {
 }
 
 type sandboxPruneCoordinatorFake struct {
-	request sandboxes.PruneRequest
-	result  sandboxes.PruneResult
-	err     error
+	request      sandboxes.PruneRequest
+	result       sandboxes.PruneResult
+	err          error
+	removeResult sandboxes.RemovalResult
+	removeErr    error
+	removeForce  bool
 }
 
-func (f *sandboxPruneCoordinatorFake) Remove(context.Context, string, bool) (sandboxes.RemovalResult, error) {
-	return sandboxes.RemovalResult{}, nil
+func (f *sandboxPruneCoordinatorFake) Remove(_ context.Context, _ string, force bool) (sandboxes.RemovalResult, error) {
+	f.removeForce = force
+	return f.removeResult, f.removeErr
 }
 
 func (f *sandboxPruneCoordinatorFake) Prune(_ context.Context, request sandboxes.PruneRequest) (sandboxes.PruneResult, error) {

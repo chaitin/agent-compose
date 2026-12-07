@@ -89,6 +89,13 @@ func (s controllerCompletionStopper) Stop(ctx context.Context, sandbox *domain.S
 type controllerCompletionRemoval struct{ controller *Controller }
 
 func (r controllerCompletionRemoval) Remove(ctx context.Context, sandboxID string, _ bool) (sandboxes.RemovalResult, error) {
+	return r.RemoveForTerminalRun(ctx, sandboxID)
+}
+
+// RemoveForTerminalRun is the only removal this adapter performs: the
+// completion manager uses it to clean up after a run that is already being
+// finalized, so the active-run guard does not apply.
+func (r controllerCompletionRemoval) RemoveForTerminalRun(ctx context.Context, sandboxID string) (sandboxes.RemovalResult, error) {
 	sandbox, err := r.controller.store.GetSandbox(ctx, sandboxID)
 	if err != nil {
 		return sandboxes.RemovalResult{}, err

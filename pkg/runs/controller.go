@@ -177,6 +177,10 @@ type ControllerDependencies struct {
 
 type SandboxRemoval interface {
 	Remove(context.Context, string, bool) (sandboxes.RemovalResult, error)
+	// RemoveForTerminalRun removes the sandbox of a run that already reached a
+	// terminal outcome. Completion cleanup runs before the run row is
+	// finalized, so this path is exempt from the active-run guard.
+	RemoveForTerminalRun(context.Context, string) (sandboxes.RemovalResult, error)
 }
 
 func NewController(deps ControllerDependencies) *Controller {

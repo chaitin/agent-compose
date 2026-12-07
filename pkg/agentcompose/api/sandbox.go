@@ -617,7 +617,7 @@ func (h *SandboxHandler) RemoveSandbox(ctx context.Context, req *connect.Request
 	if h.removal != nil {
 		result, err := h.removal.Remove(ctx, sandboxID, req.Msg.GetForce())
 		if err != nil {
-			if errors.Is(err, sandboxes.ErrSandboxRunning) || errors.Is(err, sandboxes.ErrOwnershipUnknown) || errors.Is(err, sandboxes.ErrUnsafeResidue) {
+			if errors.Is(err, sandboxes.ErrSandboxRunning) || errors.Is(err, sandboxes.ErrSandboxInUse) || errors.Is(err, sandboxes.ErrOwnershipUnknown) || errors.Is(err, sandboxes.ErrUnsafeResidue) {
 				return nil, WriteErrorNotAppliedForCode(connect.CodeFailedPrecondition, ResourceSandbox, err)
 			}
 			return nil, ConnectErrorForDomainWrite(err, ResourceSandbox)
@@ -625,7 +625,12 @@ func (h *SandboxHandler) RemoveSandbox(ctx context.Context, req *connect.Request
 		if h.dashboard != nil {
 			h.dashboard.Notify("sandbox_removed")
 		}
-		return connect.NewResponse(&agentcomposev2.RemoveSandboxResponse{SandboxId: result.SandboxID, Stopped: result.Stopped, Removed: result.Removed}), nil
+		return connect.NewResponse(&agentcomposev2.RemoveSandboxResponse{
+			SandboxId:         result.SandboxID,
+			Stopped:           result.Stopped,
+			Removed:           result.Removed,
+			InterruptedRunIds: append([]string(nil), result.InterruptedRunIDs...),
+		}), nil
 	}
 	session, err := h.store.GetSandbox(ctx, sandboxID)
 	if err != nil {

@@ -392,7 +392,7 @@ func (m *CompletionManager) cleanup(ctx context.Context, run domain.ProjectRunRe
 		if m.removal == nil {
 			return fmt.Errorf("sandbox removal coordinator is required")
 		}
-		result, err := m.removal.Remove(ctx, run.SandboxID, true)
+		result, err := m.removal.RemoveForTerminalRun(ctx, run.SandboxID)
 		if err == nil && result.Removed {
 			return nil
 		}
