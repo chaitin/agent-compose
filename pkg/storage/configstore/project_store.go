@@ -540,7 +540,13 @@ func (s *projectStore) UpdateProjectRun(ctx context.Context, run ProjectRunRecor
 // row is gone, or it is terminal and the status guard refused the write.
 func projectRunUpdateRejected(ctx context.Context, client *dao.Client, runID string) error {
 	current, err := getProjectRunByClient(ctx, client, runID)
-	if err == nil && projectRunStatusTerminal(current.Status) {
+	if err != nil {
+		if !dao.IsNotFound(err) {
+			return err
+		}
+		return domain.ResourceError(domain.ErrNotFound, "project run", runID, fmt.Sprintf("project run %s not found", runID), nil)
+	}
+	if projectRunStatusTerminal(current.Status) {
 		return domain.ResourceError(
 			domain.ErrFailedPrecondition,
 			"project run",
