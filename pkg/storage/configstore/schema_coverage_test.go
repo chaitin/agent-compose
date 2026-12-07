@@ -14,6 +14,7 @@ import (
 	"github.com/chaitin/agent-compose/pkg/events"
 	"github.com/chaitin/agent-compose/pkg/llms"
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/pkg/schedulers"
 )
 
 func TestConfigStoreProjectSchemaMigrationWorkflows(t *testing.T) {
@@ -543,7 +544,17 @@ func testConfigStoreCRUDCoverageWorkflows(t *testing.T) {
 	if err := store.SetSchedulerTriggerEnabled(ctx, scheduler.Summary.ID, "missing", true); err == nil {
 		t.Fatalf("SetSchedulerTriggerEnabled missing trigger returned nil error")
 	}
-	if err := store.MarkSchedulerTriggerFired(ctx, scheduler.Summary.ID, "interval", time.Now().UTC(), time.Now().UTC().Add(time.Hour)); err != nil {
+	currentScheduler, err := store.GetScheduler(ctx, scheduler.Summary.ID)
+	if err != nil {
+		t.Fatalf("GetScheduler returned error: %v", err)
+	}
+	var currentNextFireAt time.Time
+	for _, trigger := range currentScheduler.Triggers {
+		if trigger.ID == "interval" {
+			currentNextFireAt = trigger.NextFireAt
+		}
+	}
+	if _, err := store.MarkSchedulerTriggerFired(ctx, schedulers.SchedulerFireMark{SchedulerID: scheduler.Summary.ID, TriggerID: "interval", ExpectedNextFireAt: currentNextFireAt, LastFiredAt: time.Now().UTC(), NextFireAt: time.Now().UTC().Add(time.Hour)}); err != nil {
 		t.Fatalf("MarkSchedulerTriggerFired returned error: %v", err)
 	}
 	if err := store.SetSchedulerTriggerNextFireAt(ctx, scheduler.Summary.ID, "interval", time.Now().UTC().Add(2*time.Hour)); err != nil {

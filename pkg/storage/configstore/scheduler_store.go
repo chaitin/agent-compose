@@ -342,15 +342,22 @@ func (s *schedulerStore) UpdateSchedulerLastError(ctx context.Context, scheduler
 	return nil
 }
 
-func (s *schedulerStore) MarkSchedulerTriggerFired(ctx context.Context, schedulerID, triggerID string, lastFiredAt, nextFireAt time.Time) error {
-	if _, err := s.client.SchedulerTrigger.Update().
-		Where(schedulertrigger.IDEQ(strings.TrimSpace(schedulerID)), schedulertrigger.TriggerIDEQ(strings.TrimSpace(triggerID))).
-		SetLastFiredAt(domain.NonZeroTimeUnixMilli(lastFiredAt)).
-		SetNextFireAt(domain.NonZeroTimeUnixMilli(nextFireAt)).
-		Save(ctx); err != nil {
-		return fmt.Errorf("update scheduler trigger fire state: %w", err)
+func (s *schedulerStore) MarkSchedulerTriggerFired(ctx context.Context, mark schedulers.SchedulerFireMark) (bool, error) {
+	affected, err := s.client.SchedulerTrigger.Update().
+		Where(
+			schedulertrigger.IDEQ(strings.TrimSpace(mark.SchedulerID)),
+			schedulertrigger.TriggerIDEQ(strings.TrimSpace(mark.TriggerID)),
+			// Compare-and-swap on the due time: two collectors that read the
+			// same next_fire_at must not both advance it and dispatch the tick.
+			schedulertrigger.NextFireAtEQ(domain.NonZeroTimeUnixMilli(mark.ExpectedNextFireAt)),
+		).
+		SetLastFiredAt(domain.NonZeroTimeUnixMilli(mark.LastFiredAt)).
+		SetNextFireAt(domain.NonZeroTimeUnixMilli(mark.NextFireAt)).
+		Save(ctx)
+	if err != nil {
+		return false, fmt.Errorf("update scheduler trigger fire state: %w", err)
 	}
-	return nil
+	return affected > 0, nil
 }
 
 func (s *schedulerStore) SetSchedulerTriggerNextFireAt(ctx context.Context, schedulerID, triggerID string, nextFireAt time.Time) error {

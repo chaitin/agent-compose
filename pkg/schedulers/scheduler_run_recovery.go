@@ -46,6 +46,11 @@ func (c *Controller) RecoverInterruptedRuns(ctx context.Context, startedAt time.
 		if err := c.closeInterruptedCells(ctx, run); err != nil {
 			recoveryErrors = append(recoveryErrors, fmt.Errorf("close interrupted cells of scheduler run %s/%s: %w", run.SchedulerID, run.ID, err))
 		}
+		// The delivery row is written by Prepare/Execute/Abort. Recovery is a
+		// fourth terminal writer, so it must also project the outcome: without
+		// this, an interrupted event-triggered run leaves its delivery at
+		// run_started forever and event tracing reports a live run.
+		c.UpdateTriggerEventDelivery(ctx, run)
 		if _, err := c.AddSchedulerEventRecord(ctx, SchedulerEventInput{
 			SchedulerID: run.SchedulerID, RunID: run.ID, TriggerID: run.TriggerID,
 			EventType: "scheduler.run.failed", Level: "error", Message: interruptedSchedulerRunError,

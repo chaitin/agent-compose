@@ -18,6 +18,13 @@ func TestRunHistoryAcceptsNormalPathsUnderPrefixedRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The fixture run is terminal; path recording is exercised on a live run
+	// because terminal rows are immutable.
+	run.RunID = identity.NewID(identity.ResourceRun, "paths", t.Name())
+	run.Status = domain.ProjectRunStatusRunning
+	if _, err := f.store.CreateProjectRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
 	run.LogsPath = filepath.Join(root, "sandboxes", identity.NewID(identity.ResourceSandbox, t.Name()), "state", "cells", "cell", "output.txt")
 	run.ArtifactsDir = filepath.Dir(run.LogsPath)
 	stored, err := f.store.UpdateProjectRunWithEvents(ctx, run, nil)

@@ -7,10 +7,14 @@ import (
 )
 
 type ScheduledRun struct {
-	Scheduler   domain.Scheduler
-	Trigger     domain.SchedulerTrigger
-	PayloadJSON string
-	Source      string
+	Scheduler domain.Scheduler
+	Trigger   domain.SchedulerTrigger
+	// PreviousNextFireAt is the stored next_fire_at the collector read. The
+	// fire mark compares against it so a concurrent collector cannot dispatch
+	// the same due time twice.
+	PreviousNextFireAt time.Time
+	PayloadJSON        string
+	Source             string
 }
 
 type ScheduleError struct {
@@ -34,6 +38,7 @@ func CollectDueScheduledRuns(items map[string]domain.Scheduler, now time.Time) (
 			if !trigger.Enabled || !TriggerUsesSchedule(trigger.Kind) || trigger.NextFireAt.IsZero() || trigger.NextFireAt.After(now) {
 				continue
 			}
+			fireAt := trigger.NextFireAt
 			nextFireAt, err := SchedulerTriggerNextFireAt(now, *trigger, true)
 			if err != nil {
 				errs = append(errs, ScheduleError{
@@ -47,10 +52,11 @@ func CollectDueScheduledRuns(items map[string]domain.Scheduler, now time.Time) (
 			trigger.LastFiredAt = now
 			trigger.NextFireAt = nextFireAt
 			jobs = append(jobs, ScheduledRun{
-				Scheduler:   CloneScheduler(scheduler),
-				Trigger:     *trigger,
-				PayloadJSON: "",
-				Source:      SchedulerTriggerSource(*trigger),
+				Scheduler:          CloneScheduler(scheduler),
+				Trigger:            *trigger,
+				PreviousNextFireAt: fireAt,
+				PayloadJSON:        "",
+				Source:             SchedulerTriggerSource(*trigger),
 			})
 			updated = true
 		}
