@@ -18,7 +18,7 @@ import (
 )
 
 var (
-	ErrInvalidRequest   = errors.New("invalid project request")
+	ErrInvalidRequest = errors.New("invalid project request")
 	// ErrRevisionConflict reports a stale apply: a concurrent apply committed a
 	// newer revision, or the expected spec hash no longer matches. Nothing from
 	// the stale apply is visible, so the caller should reload and retry.
@@ -472,11 +472,11 @@ func (c *Controller) applyProject(ctx context.Context, req ApplyRequest, lifecyc
 	}
 
 	committed, err := c.store.CommitProjectApply(ctx, ProjectApplyCommit{
-		Project:           project,
-		Revision:          revision.Revision,
-		Agents:            agentRecords,
-		Schedulers:        plan.Writes,
-		RemovedSchedulers: plan.Removals,
+		Project:      project,
+		Revision:     revision.Revision,
+		Agents:       agentRecords,
+		Schedulers:   plan.Writes,
+		SchedulerIDs: schedulerRecordIDs(schedulerRecords),
 	})
 	if err != nil {
 		if errors.Is(err, ErrRevisionConflict) {
@@ -912,6 +912,16 @@ func dryRunChanges(project domain.ProjectRecord, agents []domain.ProjectAgentRec
 		changes = append(changes, Change{Action: ChangeActionCreated, ResourceType: "scheduler", ResourceID: scheduler.ID, Name: scheduler.AgentName})
 	}
 	return changes
+}
+
+// schedulerRecordIDs returns every scheduler ID the spec declares, changed or
+// not. CommitProjectApply disables enabled schedulers outside this set.
+func schedulerRecordIDs(schedulers []domain.ProjectSchedulerRecord) []string {
+	ids := make([]string, 0, len(schedulers))
+	for _, scheduler := range schedulers {
+		ids = append(ids, scheduler.ID)
+	}
+	return ids
 }
 
 func downChangesToChanges(changes []DownChange) []Change {

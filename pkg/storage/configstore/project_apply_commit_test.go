@@ -147,8 +147,9 @@ func TestCommitProjectApplyIdempotentReapply(t *testing.T) {
 	// An unchanged scheduler plans no write, so committing the same revision
 	// leaves the trigger schedule untouched.
 	if _, err := store.CommitProjectApply(ctx, projects.ProjectApplyCommit{
-		Project:  domain.ProjectRecord{ID: project.ID, Name: project.Name, SpecHash: "spec-1"},
-		Revision: same.Revision,
+		Project:      domain.ProjectRecord{ID: project.ID, Name: project.Name, SpecHash: "spec-1"},
+		Revision:     same.Revision,
+		SchedulerIDs: []string{"scheduler-1"},
 	}); err != nil {
 		t.Fatalf("recommit same revision: %v", err)
 	}
@@ -218,8 +219,9 @@ func TestCommitProjectApplyRejectsStaleRevision(t *testing.T) {
 	}
 
 	stale := projects.ProjectApplyCommit{
-		Project:  domain.ProjectRecord{ID: project.ID, Name: project.Name, SpecHash: "spec-1"},
-		Revision: revision.Revision,
+		Project:      domain.ProjectRecord{ID: project.ID, Name: project.Name, SpecHash: "spec-1"},
+		Revision:     revision.Revision,
+		SchedulerIDs: []string{"scheduler-1"},
 		Agents: []domain.ProjectAgentRecord{{
 			ProjectID: project.ID, AgentName: "worker", Revision: revision.Revision, SpecJSON: `{"v":1}`,
 		}},
@@ -267,6 +269,116 @@ func TestCommitProjectApplyRejectsStaleRevision(t *testing.T) {
 	}
 	if len(loaded.Triggers) != 1 || loaded.Triggers[0].IntervalMs != 7_200_000 {
 		t.Fatalf("triggers = %#v, want the committed 7200000 interval", loaded.Triggers)
+	}
+}
+
+// TestGetProjectRevisionHidesUncommittedRevision pins that a reserved revision
+// stays invisible until CommitProjectApply advances the pointer past it.
+func TestGetProjectRevisionHidesUncommittedRevision(t *testing.T) {
+	ctx := context.Background()
+	store, project, revision := newProjectApplyFixture(t)
+	seedProjectApplyChildren(t, store, project, revision.Revision)
+
+	// Reserve revision 2 without committing it.
+	second, created, err := store.AppendProjectRevision(ctx, domain.ProjectRevisionRecord{
+		ProjectID: project.ID, SpecHash: "spec-2", SpecJSON: revision.SpecJSON,
+	})
+	if err != nil || !created {
+		t.Fatalf("append revision 2 created=%t err=%v", created, err)
+	}
+	if _, err := store.GetProjectRevision(ctx, project.ID, second.Revision); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("GetProjectRevision(uncommitted) error = %v, want ErrNotFound", err)
+	}
+	if got, err := store.GetProjectRevision(ctx, project.ID, revision.Revision); err != nil || got.Revision != revision.Revision {
+		t.Fatalf("GetProjectRevision(committed) = %#v, %v", got, err)
+	}
+
+	// Commit revision 2 and the pointer makes it visible.
+	if _, err := store.CommitProjectApply(ctx, projectApplyCommit(project, second.Revision, 7_200_000)); err != nil {
+		t.Fatalf("commit revision 2: %v", err)
+	}
+	if got, err := store.GetProjectRevision(ctx, project.ID, second.Revision); err != nil || got.Revision != second.Revision {
+		t.Fatalf("GetProjectRevision(committed 2) = %#v, %v", got, err)
+	}
+}
+
+// TestCommitProjectApplyDisablesSchedulerMissedByPlan pins the authoritative
+// sweep: a scheduler enabled when the plan ran but absent from the commit's
+// spec must be disabled by the commit transaction, not left enabled on an
+// older revision.
+func TestCommitProjectApplyDisablesSchedulerMissedByPlan(t *testing.T) {
+	ctx := context.Background()
+	store, project, revision := newProjectApplyFixture(t)
+	seedProjectApplyChildren(t, store, project, revision.Revision)
+
+	second, created, err := store.AppendProjectRevision(ctx, domain.ProjectRevisionRecord{
+		ProjectID: project.ID, SpecHash: "spec-2", SpecJSON: revision.SpecJSON,
+	})
+	if err != nil || !created {
+		t.Fatalf("append revision 2 created=%t err=%v", created, err)
+	}
+	// The plan for revision 2 saw no scheduler at all: the changed set and the
+	// spec set are both empty, but scheduler-1 is still enabled from revision 1.
+	if _, err := store.CommitProjectApply(ctx, projects.ProjectApplyCommit{
+		Project:  domain.ProjectRecord{ID: project.ID, Name: project.Name, SpecHash: "spec-2"},
+		Revision: second.Revision,
+		Agents: []domain.ProjectAgentRecord{{
+			ProjectID: project.ID, AgentName: "worker", Revision: second.Revision, SpecJSON: `{"v":2}`,
+		}},
+	}); err != nil {
+		t.Fatalf("commit revision 2: %v", err)
+	}
+
+	stored, err := store.GetProject(ctx, project.ID)
+	if err != nil {
+		t.Fatalf("reload project: %v", err)
+	}
+	if stored.CurrentRevision != second.Revision {
+		t.Fatalf("current revision = %d, want %d", stored.CurrentRevision, second.Revision)
+	}
+	scheduler, err := store.GetProjectScheduler(ctx, project.ID, "scheduler-1")
+	if err != nil {
+		t.Fatalf("reload scheduler: %v", err)
+	}
+	if scheduler.Enabled {
+		t.Fatalf("scheduler enabled = true, want the sweep to disable it")
+	}
+}
+
+// TestCommitProjectApplyKeepsPlannedSchedulerEnabled is the control: a
+// scheduler the spec still declares stays enabled even though the commit
+// changes nothing.
+func TestCommitProjectApplyKeepsPlannedSchedulerEnabled(t *testing.T) {
+	ctx := context.Background()
+	store, project, revision := newProjectApplyFixture(t)
+	seedProjectApplyChildren(t, store, project, revision.Revision)
+
+	second, created, err := store.AppendProjectRevision(ctx, domain.ProjectRevisionRecord{
+		ProjectID: project.ID, SpecHash: "spec-2", SpecJSON: revision.SpecJSON,
+	})
+	if err != nil || !created {
+		t.Fatalf("append revision 2 created=%t err=%v", created, err)
+	}
+	before, err := store.GetProjectScheduler(ctx, project.ID, "scheduler-1")
+	if err != nil {
+		t.Fatalf("load scheduler: %v", err)
+	}
+	if _, err := store.CommitProjectApply(ctx, projects.ProjectApplyCommit{
+		Project:      domain.ProjectRecord{ID: project.ID, Name: project.Name, SpecHash: "spec-2"},
+		Revision:     second.Revision,
+		SchedulerIDs: []string{"scheduler-1"},
+	}); err != nil {
+		t.Fatalf("commit revision 2: %v", err)
+	}
+	scheduler, err := store.GetProjectScheduler(ctx, project.ID, "scheduler-1")
+	if err != nil {
+		t.Fatalf("reload scheduler: %v", err)
+	}
+	if !scheduler.Enabled {
+		t.Fatal("scheduler enabled = false, want the spec's scheduler to stay enabled")
+	}
+	if !scheduler.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Fatalf("updated_at = %v, want %v (an unchanged row must not be rewritten)", scheduler.UpdatedAt, before.UpdatedAt)
 	}
 }
 
@@ -321,8 +433,9 @@ func seedProjectApplyChildren(t *testing.T, store *ConfigStore, project domain.P
 
 func projectApplyCommit(project domain.ProjectRecord, revision int64, intervalMs int64) projects.ProjectApplyCommit {
 	return projects.ProjectApplyCommit{
-		Project:  domain.ProjectRecord{ID: project.ID, Name: project.Name, SpecHash: "spec-2"},
-		Revision: revision,
+		Project:      domain.ProjectRecord{ID: project.ID, Name: project.Name, SpecHash: "spec-2"},
+		Revision:     revision,
+		SchedulerIDs: []string{"scheduler-1"},
 		Agents: []domain.ProjectAgentRecord{{
 			ProjectID: project.ID, AgentName: "worker", Revision: revision, SpecJSON: `{"v":2}`,
 		}},

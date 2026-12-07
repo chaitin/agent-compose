@@ -14,7 +14,6 @@ import (
 	"github.com/chaitin/agent-compose/ent/dao"
 	"github.com/chaitin/agent-compose/ent/dao/project"
 	"github.com/chaitin/agent-compose/ent/dao/projectagent"
-	"github.com/chaitin/agent-compose/ent/dao/projectrevision"
 	"github.com/chaitin/agent-compose/ent/dao/projectrun"
 	"github.com/chaitin/agent-compose/ent/dao/projectscheduler"
 	"github.com/chaitin/agent-compose/internal/projects"
@@ -230,17 +229,23 @@ func (s *projectStore) GetProject(ctx context.Context, projectID string) (Projec
 
 func (s *projectStore) GetProjectRevision(ctx context.Context, projectID string, revision int64) (ProjectRevisionRecord, error) {
 	projectID = strings.TrimSpace(projectID)
-	entity, err := s.client.ProjectRevision.Query().
-		Where(projectrevision.IDEQ(projectID), projectrevision.RevisionEQ(revision)).
-		Only(ctx)
+	// Kept as SQL: a revision is visible only after CommitProjectApply advanced
+	// project.current_revision past it, and project_revision has no ent edge to
+	// project to express that predicate. Reading by (project_id, revision) alone
+	// would expose a revision whose children were never committed.
+	row := s.db.QueryRowContext(ctx, `SELECT pr.project_id, pr.revision, pr.spec_hash, pr.spec_json, pr.created_at
+		FROM project_revision pr
+		JOIN project p ON p.id = pr.project_id
+		WHERE pr.project_id = ? AND pr.revision = ? AND pr.revision <= p.current_revision`, projectID, revision)
+	item, err := projects.ScanProjectRevision(row.Scan)
 	if err != nil {
-		if dao.IsNotFound(err) {
+		if errors.Is(err, sql.ErrNoRows) {
 			id := fmt.Sprintf("%s/%d", projectID, revision)
 			return ProjectRevisionRecord{}, domain.ResourceError(domain.ErrNotFound, "project revision", id, fmt.Sprintf("project revision %s not found", id), scanNotFound("project revision"))
 		}
 		return ProjectRevisionRecord{}, err
 	}
-	return projectRevisionFromEntity(entity), nil
+	return item, nil
 }
 
 func (s *projectStore) UpsertProjectAgent(ctx context.Context, agent ProjectAgentRecord) (ProjectAgentRecord, error) {
@@ -816,16 +821,6 @@ func projectFromEntity(entity *dao.Project) ProjectRecord {
 		item.ShortID = identity.ShortID(item.ID)
 	}
 	return item
-}
-
-func projectRevisionFromEntity(entity *dao.ProjectRevision) ProjectRevisionRecord {
-	return ProjectRevisionRecord{
-		ProjectID: entity.ID,
-		Revision:  entity.Revision,
-		SpecHash:  entity.SpecHash,
-		SpecJSON:  entity.SpecJSON,
-		CreatedAt: storedtime.ParseStoredTime(entity.CreatedAt),
-	}
 }
 
 func projectAgentFromEntity(entity *dao.ProjectAgent) ProjectAgentRecord {

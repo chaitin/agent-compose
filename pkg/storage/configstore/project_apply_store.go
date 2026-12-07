@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/chaitin/agent-compose/ent/dao/projectscheduler"
 	"github.com/chaitin/agent-compose/internal/projects"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
@@ -64,15 +65,20 @@ func (s *projectStore) CommitProjectApply(ctx context.Context, commit projects.P
 			return projects.ProjectApplyResult{}, err
 		}
 	}
-	for _, removal := range commit.RemovedSchedulers {
-		if _, err := setProjectSchedulerEnabledRecord(ctx, client, removal.ProjectID, removal.SchedulerID, false); err != nil {
-			// A scheduler that vanished between planning and commit is already
-			// in the state the apply wants.
-			if errors.Is(err, domain.ErrNotFound) {
-				continue
-			}
-			return projects.ProjectApplyResult{}, err
-		}
+	// PlanSchedulerReconcile runs outside this transaction, so a scheduler that
+	// another apply enabled between planning and commit is in neither Writes nor
+	// Removals. SchedulerIDs is the full set the spec declares, not the changed
+	// set: sweeping against Writes would also disable schedulers the spec left
+	// unchanged. Disabling every enabled row outside SchedulerIDs makes the
+	// committed enabled set authoritative. Rows the user disabled through the
+	// API stay untouched because only enabled=1 rows are updated.
+	sweep := client.ProjectScheduler.Update().
+		Where(projectscheduler.ProjectIDEQ(project.ID), projectscheduler.EnabledEQ(1))
+	if len(commit.SchedulerIDs) > 0 {
+		sweep = sweep.Where(projectscheduler.IDNotIn(commit.SchedulerIDs...))
+	}
+	if _, err := sweep.SetEnabled(0).SetUpdatedAt(time.Now().UTC().Unix()).Save(ctx); err != nil {
+		return projects.ProjectApplyResult{}, fmt.Errorf("disable project schedulers missing from apply %s: %w", project.ID, err)
 	}
 	// Kept as SQL: the pointer advance is the commit point of the apply and must
 	// share the reserved connection with the child writes above. The

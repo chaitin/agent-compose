@@ -64,10 +64,10 @@ func TestIntegrationReconcileSchedulerResumesWithoutCatchUp(t *testing.T) {
 						t.Fatal(err)
 					}
 					if _, err := store.CommitProjectApply(ctx, projects.ProjectApplyCommit{
-						Project:           project,
-						Revision:          record.Revision,
-						Schedulers:        plan.Writes,
-						RemovedSchedulers: plan.Removals,
+						Project:      project,
+						Revision:     record.Revision,
+						Schedulers:   plan.Writes,
+						SchedulerIDs: []string{record.ID},
 					}); err != nil {
 						t.Fatal(err)
 					}

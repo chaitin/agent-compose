@@ -74,11 +74,17 @@ type SchedulerReconcilePlan struct {
 // current_revision pointer commit here together, so a crash can never expose a
 // revision whose agents or schedulers were only partly written.
 type ProjectApplyCommit struct {
-	Project           domain.ProjectRecord
-	Revision          int64
-	Agents            []domain.ProjectAgentRecord
-	Schedulers        []SchedulerReconcileWrite
-	RemovedSchedulers []SchedulerReconcileRemoval
+	Project  domain.ProjectRecord
+	Revision int64
+	Agents   []domain.ProjectAgentRecord
+	// Schedulers is the set of scheduler rows this apply changes. It is not the
+	// full spec set: PlanSchedulerReconcile leaves unchanged schedulers out.
+	Schedulers []SchedulerReconcileWrite
+	// SchedulerIDs is every scheduler the spec declares, changed or not. The
+	// commit disables enabled rows outside this set, so the committed enabled
+	// set is authoritative even when the plan raced another apply. Removals
+	// stays a planning report only.
+	SchedulerIDs []string
 }
 
 // ProjectApplyResult is the committed state of a project apply.
