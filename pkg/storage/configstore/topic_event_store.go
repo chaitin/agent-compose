@@ -93,6 +93,24 @@ func (s *eventStore) ListEvents(ctx context.Context, filter domain.TopicEventFil
 	return topicEventsFromEntities(entities), total, nil
 }
 
+// settleOrLostClaim explains an update that matched no row. A row already
+// settled to the outcome this call wanted to record is a replay, not a lost
+// claim: one dispatch can be acknowledged by several runs (every subscriber of
+// the event), and the follow-up acks find the claim cleared by the first one.
+// Treating that replay as a loss would abort runs that are already executing.
+// Any other stored status means the claim really moved on, so the caller must
+// not act on its own copy.
+func (s *eventStore) settleOrLostClaim(ctx context.Context, verb, eventID string, settled string) error {
+	item, err := s.GetEvent(ctx, eventID)
+	if err != nil {
+		return fmt.Errorf("%s: %w: %w", verb, err, events.ErrEventClaimLost)
+	}
+	if item.DispatchStatus == settled {
+		return nil
+	}
+	return fmt.Errorf("%s: event %s claim lost: %w", verb, eventID, events.ErrEventClaimLost)
+}
+
 func (s *eventStore) MarkEventPublished(ctx context.Context, eventID, claimID string, dispatchedAt time.Time) error {
 	eventID = strings.TrimSpace(eventID)
 	claimID = strings.TrimSpace(claimID)
@@ -114,10 +132,7 @@ func (s *eventStore) MarkEventPublished(ctx context.Context, eventID, claimID st
 		return fmt.Errorf("mark event published: %w", err)
 	}
 	if affected == 0 {
-		if _, err := s.GetEvent(ctx, eventID); err != nil {
-			return fmt.Errorf("mark event published: %w: %w", err, events.ErrEventClaimLost)
-		}
-		return fmt.Errorf("mark event published: event %s claim lost: %w", eventID, events.ErrEventClaimLost)
+		return s.settleOrLostClaim(ctx, "mark event published", eventID, domain.TopicEventDispatchPublishedToBus)
 	}
 	return nil
 }
@@ -222,10 +237,14 @@ func (s *eventStore) ReleaseEventClaim(ctx context.Context, req events.ReleaseEv
 		return fmt.Errorf("release event claim: %w", err)
 	}
 	if affected == 0 {
-		if _, err := s.GetEvent(ctx, eventID); err != nil {
-			return fmt.Errorf("release event claim: %w: %w", err, events.ErrEventClaimLost)
+		// Only a terminal outcome can be replayed. A retrying status means the
+		// claim already moved on to another attempt, so the caller still has to
+		// learn that its copy is stale.
+		settled := ""
+		if status != domain.TopicEventDispatchRetrying {
+			settled = status
 		}
-		return fmt.Errorf("release event claim: event %s claim lost: %w", eventID, events.ErrEventClaimLost)
+		return s.settleOrLostClaim(ctx, "release event claim", eventID, settled)
 	}
 	return nil
 }
@@ -251,10 +270,7 @@ func (s *eventStore) MarkEventNoSubscriber(ctx context.Context, eventID, claimID
 		return fmt.Errorf("mark event no subscriber: %w", err)
 	}
 	if affected == 0 {
-		if _, err := s.GetEvent(ctx, eventID); err != nil {
-			return fmt.Errorf("mark event no subscriber: %w: %w", err, events.ErrEventClaimLost)
-		}
-		return fmt.Errorf("mark event no subscriber: event %s claim lost: %w", eventID, events.ErrEventClaimLost)
+		return s.settleOrLostClaim(ctx, "mark event no subscriber", eventID, domain.TopicEventDispatchNoSubscriber)
 	}
 	return nil
 }
