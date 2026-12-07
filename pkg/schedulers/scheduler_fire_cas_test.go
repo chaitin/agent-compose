@@ -121,3 +121,30 @@ func TestSchedulerCollectDueKeepsTickWhenFireMarkFails(t *testing.T) {
 		t.Fatalf("cached next_fire_at = %s, want %s", got, now.Add(time.Second))
 	}
 }
+
+// A loop without a store cannot persist the fire mark, but it must still advance
+// its in-memory schedule. Otherwise every loop iteration collects the same due
+// tick again and dispatches it forever.
+func TestSchedulerCollectDueAdvancesCacheWithoutStore(t *testing.T) {
+	now := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
+	scheduler, _ := tickCASFixture(now)
+	cached := map[string]domain.Scheduler{scheduler.Summary.ID: scheduler}
+	var replaced map[string]domain.Scheduler
+	loop := schedulers.NewScheduler(schedulers.SchedulerDependencies{
+		RootCtx:       context.Background(),
+		Snapshot:      func() map[string]domain.Scheduler { return cached },
+		ReplaceCached: func(updated map[string]domain.Scheduler) { replaced = updated },
+		RunTimeout:    func(time.Duration) time.Duration { return time.Second },
+		Run: func(context.Context, schedulers.RunTriggerRequest, ...func(context.Context) error) (domain.SchedulerRunSummary, error) {
+			return domain.SchedulerRunSummary{}, nil
+		},
+	})
+
+	jobs := loop.CollectDue(now)
+	if len(jobs) != 1 || jobs[0].Trigger.ID != "interval-1" {
+		t.Fatalf("jobs = %#v, want the due tick without a store", jobs)
+	}
+	if got := replaced[scheduler.Summary.ID].Triggers[0].NextFireAt; !got.Equal(now.Add(time.Second)) {
+		t.Fatalf("cached next_fire_at = %s, want %s", got, now.Add(time.Second))
+	}
+}

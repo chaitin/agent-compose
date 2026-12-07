@@ -118,11 +118,20 @@ func (s *Scheduler) NextFireAt() (time.Time, bool) {
 }
 
 func (s *Scheduler) CollectDue(now time.Time) []ScheduledRun {
-	scheduled, _, scheduleErrs := CollectDueScheduledRuns(s.snapshot(), now)
+	scheduled, updatedSchedulers, scheduleErrs := CollectDueScheduledRuns(s.snapshot(), now)
 	for _, item := range scheduleErrs {
 		slog.Warn("failed to compute next scheduler fire time", "scheduler_id", item.SchedulerID, "trigger_id", item.TriggerID, "trigger_kind", item.TriggerKind, "error", item.Err)
 	}
-	if len(scheduled) == 0 || s.deps.Store == nil {
+	if len(scheduled) == 0 {
+		return scheduled
+	}
+	if s.deps.Store == nil {
+		// Without a store there is no fire mark to persist, but the in-memory
+		// schedule still advances: otherwise the loop re-dispatches the same
+		// due tick forever.
+		if s.deps.ReplaceCached != nil && len(updatedSchedulers) > 0 {
+			s.deps.ReplaceCached(updatedSchedulers)
+		}
 		return scheduled
 	}
 	ctx := s.rootCtx()
