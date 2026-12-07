@@ -3,6 +3,7 @@ package runs_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/chaitin/agent-compose/pkg/internal/testutil"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/runs"
+	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/chaitin/agent-compose/pkg/storage/configstore"
 )
 
@@ -37,6 +39,39 @@ func TestCompletionCleanupAction(t *testing.T) {
 				t.Fatalf("CompletionCleanupAction() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// When another run still shares the sandbox, removing it would strand that
+// run's runtime. The finalizing run must still reach its terminal state, so the
+// conflict is treated as a skipped cleanup rather than a completion failure.
+func TestCompletionManagerTreatsSharedSandboxAsSkippedCleanup(t *testing.T) {
+	ctx := context.Background()
+	store := newCompletionTestStore(t)
+	run := createCompletionTestRun(t, store, domain.ProjectRunRecord{
+		RunID: "shared-sandbox-run", ProjectID: "project-1", AgentName: "worker", AgentID: "agent-1",
+		Status: domain.ProjectRunStatusRunning, SandboxID: "sandbox-1", SandboxCreated: true,
+		CleanupPolicy: domain.ProjectRunCleanupRemoveOnCompletion,
+	})
+	removal := &completionRemovalFake{err: fmt.Errorf("%w: sandbox is shared", sandboxes.ErrSandboxInUse)}
+	manager := runs.NewCompletionManager(runs.CompletionManagerDeps{
+		Store:     store,
+		Sandboxes: completionSandboxStoreFake{sandbox: &domain.Sandbox{Summary: domain.SandboxSummary{ID: run.SandboxID, VMStatus: domain.VMStatusRunning}}},
+		Lifecycle: &completionStopperFake{},
+		Removal:   removal,
+	})
+
+	completed, err := manager.Complete(ctx, runs.TransitionRequest{
+		RunID: run.RunID, Status: domain.ProjectRunStatusSucceeded, Output: "done",
+	})
+	if err != nil {
+		t.Fatalf("Complete with a shared sandbox: %v", err)
+	}
+	if completed.Status != domain.ProjectRunStatusSucceeded {
+		t.Fatalf("completed status = %q, want %q", completed.Status, domain.ProjectRunStatusSucceeded)
+	}
+	if removal.calls != 1 || removal.runID != run.RunID || removal.sandboxID != run.SandboxID {
+		t.Fatalf("terminal removal calls = %d for run %q sandbox %q, want 1 for %q/%q", removal.calls, removal.runID, removal.sandboxID, run.RunID, run.SandboxID)
 	}
 }
 
@@ -200,6 +235,24 @@ type completionStopperFake struct {
 	err    error
 	calls  int
 	onStop func()
+}
+
+type completionRemovalFake struct {
+	err       error
+	calls     int
+	runID     string
+	sandboxID string
+}
+
+func (r *completionRemovalFake) Remove(context.Context, string, bool) (sandboxes.RemovalResult, error) {
+	return sandboxes.RemovalResult{}, r.err
+}
+
+func (r *completionRemovalFake) RemoveForTerminalRun(_ context.Context, sandboxID, runID string) (sandboxes.RemovalResult, error) {
+	r.calls++
+	r.sandboxID = sandboxID
+	r.runID = runID
+	return sandboxes.RemovalResult{SandboxID: sandboxID}, r.err
 }
 
 func (s *completionStopperFake) Stop(context.Context, *domain.Sandbox) error {

@@ -9,13 +9,14 @@ import (
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 )
 
-func (c *Controller) cleanupProjectRunSandboxByPolicy(ctx context.Context, sandboxResult SandboxResult, policy agentcomposev2.RunSandboxCleanupPolicy) error {
+func (c *Controller) cleanupProjectRunSandboxByPolicy(ctx context.Context, sandboxResult SandboxResult, policy agentcomposev2.RunSandboxCleanupPolicy, runID string) error {
 	sandbox := sandboxResult.Sandbox
 	if CleanupPolicyRemovesSandbox(policy) && sandboxResult.Created {
 		if c.removal != nil {
-			// The run is finalizing, so its sandbox must be removable even
-			// though the run row still reads as active during cleanup.
-			result, err := c.removal.RemoveForTerminalRun(ctx, sandbox.Summary.ID)
+			// The run is finalizing, so it must not block its own sandbox
+			// removal even though the run row still reads as active during
+			// cleanup. Other active runs still do.
+			result, err := c.removal.RemoveForTerminalRun(ctx, sandbox.Summary.ID, runID)
 			if err == nil && result.Removed && c.capTokens != nil {
 				c.capTokens.RevokeSandbox(sandbox.Summary.ID)
 			}

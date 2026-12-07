@@ -140,32 +140,35 @@ type RemovalCoordinator struct {
 }
 
 func (c *RemovalCoordinator) Remove(ctx context.Context, sandboxID string, force bool) (RemovalResult, error) {
-	return c.remove(ctx, sandboxID, force, false)
+	return c.remove(ctx, sandboxID, force, "")
 }
 
 // RemoveForTerminalRun removes a sandbox whose owning project run has already
 // reached a terminal outcome. Completion cleanup runs before the run row is
-// finalized, so the run still reads as running while this removal happens. The
-// caller's terminal transition is the confirmation, and this entry point
-// therefore skips the active-run guard that Remove applies.
-func (c *RemovalCoordinator) RemoveForTerminalRun(ctx context.Context, sandboxID string) (RemovalResult, error) {
-	return c.remove(ctx, sandboxID, true, true)
+// finalized, so runID still reads as running while this removal happens. The
+// caller's terminal transition is the confirmation for that one run only: the
+// guard still refuses while any other project run remains active on the
+// sandbox, because deleting it would strand that run's runtime.
+func (c *RemovalCoordinator) RemoveForTerminalRun(ctx context.Context, sandboxID, runID string) (RemovalResult, error) {
+	return c.remove(ctx, sandboxID, true, runID)
 }
 
 // remove is the single removal flow. force stops a running runtime and
-// interrupts active project runs (reporting them in the result); terminalRun
-// marks a confirmed post-run cleanup that must not be blocked by the run that
-// is being finalized.
-func (c *RemovalCoordinator) remove(ctx context.Context, sandboxID string, force bool, terminalRun bool) (RemovalResult, error) {
+// interrupts active project runs (reporting them in the result). terminalRunID
+// names the run being finalized by a confirmed post-run cleanup; that run is
+// excluded from the guard, while any other active run still blocks removal.
+func (c *RemovalCoordinator) remove(ctx context.Context, sandboxID string, force bool, terminalRunID string) (RemovalResult, error) {
 	if c == nil || c.Store == nil || c.Runtime == nil {
 		return RemovalResult{}, fmt.Errorf("sandbox removal coordinator is not configured")
 	}
 	sandboxID = strings.TrimSpace(sandboxID)
+	terminalRunID = strings.TrimSpace(terminalRunID)
 	unlock := c.lock(sandboxID)
 	defer unlock()
 
 	record, recordErr := ReadOwnershipRecord(c.SandboxRoot, sandboxID)
 	sandbox, sandboxErr := c.Store.GetSandbox(ctx, sandboxID)
+	recordMissing := false
 	if recordErr != nil {
 		if !os.IsNotExist(recordErr) {
 			return RemovalResult{}, fmt.Errorf("%w: sandbox %s lifecycle record is invalid: %w", ErrOwnershipUnknown, sandboxID, recordErr)
@@ -173,10 +176,8 @@ func (c *RemovalCoordinator) remove(ctx context.Context, sandboxID string, force
 		if sandboxErr != nil {
 			return RemovalResult{}, fmt.Errorf("%w: sandbox %s has neither record nor metadata", ErrOwnershipUnknown, sandboxID)
 		}
+		recordMissing = true
 		record = ownershipFromSandbox(c.SandboxRoot, sandbox)
-		if err := WriteOwnershipRecord(c.SandboxRoot, record); err != nil {
-			return RemovalResult{}, err
-		}
 	}
 	var interruptedRunIDs []string
 	if record.LifecycleState != "deleting" {
@@ -184,13 +185,25 @@ func (c *RemovalCoordinator) remove(ctx context.Context, sandboxID string, force
 			return RemovalResult{}, fmt.Errorf("%w: sandbox %s metadata is unavailable", ErrOwnershipUnknown, sandboxID)
 		}
 		// The run guard must run before the deletion intent is persisted: a
-		// rejected removal leaves the sandbox exactly as it was.
-		if !terminalRun && c.ActiveRuns != nil {
+		// rejected removal leaves the sandbox exactly as it was, including its
+		// lifecycle record.
+		if c.ActiveRuns != nil {
 			activeRuns, err := c.ActiveRuns.ActiveProjectRunsForSandbox(ctx, sandboxID)
 			if err != nil {
 				return RemovalResult{}, fmt.Errorf("list active project runs for sandbox %s: %w", sandboxID, err)
 			}
-			if len(activeRuns) > 0 && !force {
+			if terminalRunID != "" {
+				remaining := make([]string, 0, len(activeRuns))
+				for _, activeRunID := range activeRuns {
+					if activeRunID != terminalRunID {
+						remaining = append(remaining, activeRunID)
+					}
+				}
+				activeRuns = remaining
+			}
+			// A terminal cleanup may confirm the removal of its own run only;
+			// unlike a forced operator removal it never interrupts other runs.
+			if len(activeRuns) > 0 && (terminalRunID != "" || !force) {
 				return RemovalResult{}, fmt.Errorf("%w: sandbox %s is used by active project runs %s", ErrSandboxInUse, sandboxID, strings.Join(activeRuns, ", "))
 			}
 			if len(activeRuns) > 0 {
@@ -199,6 +212,11 @@ func (c *RemovalCoordinator) remove(ctx context.Context, sandboxID string, force
 		}
 		if sandbox.Summary.VMStatus == domain.VMStatusRunning && !force {
 			return RemovalResult{}, fmt.Errorf("%w: %s", ErrSandboxRunning, sandboxID)
+		}
+		if recordMissing {
+			if err := WriteOwnershipRecord(c.SandboxRoot, record); err != nil {
+				return RemovalResult{}, err
+			}
 		}
 		record.StopRequired = sandbox.Summary.VMStatus == domain.VMStatusRunning
 		// Remember the status this intent is about to replace with DELETING, so a

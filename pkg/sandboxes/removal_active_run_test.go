@@ -61,6 +61,33 @@ func TestRemovalCoordinatorRejectsActiveProjectRunBeforeDeletionIntent(t *testin
 	}
 }
 
+// The rejection path must not create a lifecycle journal for a sandbox that
+// never had one; the sandbox stays exactly as it was.
+func TestRemovalCoordinatorRejectedRemovalDoesNotCreateLifecycleRecord(t *testing.T) {
+	root := t.TempDir()
+	sandbox := &domain.Sandbox{Summary: domain.SandboxSummary{
+		ID: "sandbox-no-record", Driver: "docker", VMStatus: domain.VMStatusStopped,
+		RuntimeRef: "runtime-sandbox-no-record", WorkspacePath: filepath.Join(root, "sandbox-no-record", "workspace"),
+	}}
+	store := &removalTestStore{sandboxes: map[string]*domain.Sandbox{sandbox.Summary.ID: sandbox}}
+	coordinator := &sandboxes.RemovalCoordinator{
+		SandboxRoot: root, Store: store, Runtime: &removalTestRuntime{},
+		ActiveRuns: &removalTestActiveRuns{runs: map[string][]string{sandbox.Summary.ID: {"run-1"}}},
+	}
+
+	_, err := coordinator.Remove(context.Background(), sandbox.Summary.ID, false)
+	if !errors.Is(err, sandboxes.ErrSandboxInUse) {
+		t.Fatalf("Remove with active run error = %v, want ErrSandboxInUse", err)
+	}
+	recordPath, err := sandboxes.OwnershipRecordPath(root, sandbox.Summary.ID)
+	if err != nil {
+		t.Fatalf("OwnershipRecordPath: %v", err)
+	}
+	if _, statErr := os.Stat(recordPath); !os.IsNotExist(statErr) {
+		t.Fatalf("rejected removal created a lifecycle record: %v", statErr)
+	}
+}
+
 // Force is the explicit way to remove a sandbox from under an active run: the
 // runs are interrupted, the sandbox is still removed, and the result names the
 // runs so the caller can report them instead of silently losing work.
@@ -92,10 +119,10 @@ func TestRemovalCoordinatorForceRemovesSandboxAndReportsInterruptedRuns(t *testi
 	}
 }
 
-// Post-run cleanup runs before the run row is finalized, so the run still reads
-// as active. It must use the confirmed terminal entry point instead of passing
-// force through the guarded public one.
-func TestRemovalCoordinatorRemoveForTerminalRunSkipsActiveRunGuard(t *testing.T) {
+// Post-run cleanup runs before the run row is finalized, so the finalizing run
+// still reads as active. The confirmed terminal entry point excludes exactly
+// that run from the guard.
+func TestRemovalCoordinatorRemoveForTerminalRunExcludesOnlyFinalizingRun(t *testing.T) {
 	root := t.TempDir()
 	sandbox := removalTestSandbox(t, removalTestSandboxSpec{Root: root, ID: "sandbox-terminal-run", Status: domain.VMStatusRunning, Updated: time.Now().Add(-time.Hour)})
 	store := &removalTestStore{sandboxes: map[string]*domain.Sandbox{sandbox.Summary.ID: sandbox}}
@@ -103,18 +130,62 @@ func TestRemovalCoordinatorRemoveForTerminalRunSkipsActiveRunGuard(t *testing.T)
 	activeRuns := &removalTestActiveRuns{runs: map[string][]string{sandbox.Summary.ID: {"run-finalizing"}}}
 	coordinator := &sandboxes.RemovalCoordinator{SandboxRoot: root, Store: store, Runtime: runtime, ActiveRuns: activeRuns}
 
-	result, err := coordinator.RemoveForTerminalRun(context.Background(), sandbox.Summary.ID)
+	result, err := coordinator.RemoveForTerminalRun(context.Background(), sandbox.Summary.ID, "run-finalizing")
 	if err != nil {
 		t.Fatalf("RemoveForTerminalRun: %v", err)
 	}
 	if !result.Removed {
 		t.Fatalf("RemoveForTerminalRun result = %#v, want removed", result)
 	}
-	if got := activeRuns.calls.Load(); got != 0 {
-		t.Fatalf("terminal-run cleanup consulted the active-run guard %d times, want 0", got)
+	if got := activeRuns.calls.Load(); got != 1 {
+		t.Fatalf("terminal-run cleanup consulted the active-run guard %d times, want 1", got)
 	}
 	if _, err := store.GetSandbox(context.Background(), sandbox.Summary.ID); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("sandbox remains after terminal-run removal: %v", err)
+	}
+}
+
+// Several project runs can share one sandbox. When the creating run finishes,
+// its cleanup must not remove the sandbox while a second run is still using the
+// runtime; once that second run is the only remaining user, it can finish the
+// cleanup.
+func TestRemovalCoordinatorTerminalRunKeepsSandboxSharedWithActiveRun(t *testing.T) {
+	root := t.TempDir()
+	sandbox := removalTestSandbox(t, removalTestSandboxSpec{Root: root, ID: "sandbox-shared", Status: domain.VMStatusRunning, Updated: time.Now().Add(-time.Hour)})
+	store := &removalTestStore{sandboxes: map[string]*domain.Sandbox{sandbox.Summary.ID: sandbox}}
+	runtime := &removalTestRuntime{}
+	activeRuns := &removalTestActiveRuns{runs: map[string][]string{sandbox.Summary.ID: {"run-a", "run-b"}}}
+	coordinator := &sandboxes.RemovalCoordinator{SandboxRoot: root, Store: store, Runtime: runtime, ActiveRuns: activeRuns}
+
+	_, err := coordinator.RemoveForTerminalRun(context.Background(), sandbox.Summary.ID, "run-a")
+	if !errors.Is(err, sandboxes.ErrSandboxInUse) {
+		t.Fatalf("terminal cleanup with a shared active run error = %v, want ErrSandboxInUse", err)
+	}
+	if stored := store.sandboxes[sandbox.Summary.ID]; stored.Summary.VMStatus != domain.VMStatusRunning {
+		t.Fatalf("shared sandbox status after rejected cleanup = %q, want unchanged %q", stored.Summary.VMStatus, domain.VMStatusRunning)
+	}
+	record, readErr := sandboxes.ReadOwnershipRecord(root, sandbox.Summary.ID)
+	if readErr != nil {
+		t.Fatalf("ReadOwnershipRecord: %v", readErr)
+	}
+	if record.LifecycleState != "active" || record.StageCompleted(sandboxes.DeletionStageIntent) {
+		t.Fatalf("rejected shared cleanup changed the journal: %#v", record)
+	}
+	if runtime.stopCalls != 0 || runtime.removeCalls != 0 || store.removeCalls != 0 {
+		t.Fatalf("rejected shared cleanup touched the runtime/store: stop=%d remove=%d store=%d", runtime.stopCalls, runtime.removeCalls, store.removeCalls)
+	}
+
+	// run-a has finalized; only run-b still owns the sandbox.
+	activeRuns.runs[sandbox.Summary.ID] = []string{"run-b"}
+	result, err := coordinator.RemoveForTerminalRun(context.Background(), sandbox.Summary.ID, "run-b")
+	if err != nil {
+		t.Fatalf("terminal cleanup after the sharing run finished: %v", err)
+	}
+	if !result.Removed {
+		t.Fatalf("terminal cleanup result = %#v, want removed", result)
+	}
+	if _, err := store.GetSandbox(context.Background(), sandbox.Summary.ID); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("sandbox remains after the last sharing run finished: %v", err)
 	}
 }
 

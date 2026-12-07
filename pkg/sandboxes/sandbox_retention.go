@@ -10,6 +10,7 @@ import (
 
 	"github.com/chaitin/agent-compose/pkg/cleanup"
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/google/uuid"
 )
 
 // SandboxRetentionCleaner archives and removes stopped sandboxes after their
@@ -22,7 +23,10 @@ type SandboxRetentionCleaner struct {
 	Removal     interface {
 		Remove(context.Context, string, bool) (RemovalResult, error)
 	}
-	Now func() time.Time
+	// ActiveRuns guards this force-driven removal path. Production wiring must
+	// set it to the project-run reader; nil disables the check.
+	ActiveRuns SandboxActiveRunReader
+	Now        func() time.Time
 }
 
 func (c *SandboxRetentionCleaner) Name() string { return "sandbox-retention" }
@@ -108,11 +112,23 @@ func (c *SandboxRetentionCleaner) cleanSandboxWhileLocked(ctx context.Context, s
 	// A validated archive authorizes formal removal retries even after the
 	// deletion journal changes the sandbox status from stopped to deleting.
 	if sandbox.Archive != nil && sandbox.Archive.State == domain.SandboxArchiveStateArchived {
+		blocked, err := c.activeRunsBlockRetention(ctx, sandboxID)
+		if err != nil || blocked {
+			return false, false, err
+		}
 		return true, false, nil
 	}
 	workspaceCleaner := c.workspaceCleaner()
 	eligibleAt, ok, err := workspaceCleaner.workspaceEligibleAt(sandbox)
 	if err != nil || !ok || eligibleAt.After(cutoff) {
+		return false, false, err
+	}
+	// Retention removes with force=true to retry a committed archive. That
+	// bypasses the removal coordinator's active-run guard, so check the runs
+	// here, under the same per-sandbox lifecycle lock and before archiving or
+	// deleting anything.
+	blocked, err := c.activeRunsBlockRetention(ctx, sandboxID)
+	if err != nil || blocked {
 		return false, false, err
 	}
 
@@ -131,6 +147,25 @@ func (c *SandboxRetentionCleaner) cleanSandboxWhileLocked(ctx context.Context, s
 		joined = errors.Join(joined, c.archiveSandbox(ctx, sandbox))
 	}
 	return matched, removed, joined
+}
+
+func (c *SandboxRetentionCleaner) activeRunsBlockRetention(ctx context.Context, sandboxID string) (bool, error) {
+	if c.ActiveRuns == nil {
+		return false, nil
+	}
+	activeRuns, err := c.ActiveRuns.ActiveProjectRunsForSandbox(ctx, sandboxID)
+	if err != nil {
+		return false, fmt.Errorf("list active project runs for sandbox %s: %w", sandboxID, err)
+	}
+	if len(activeRuns) == 0 {
+		return false, nil
+	}
+	_ = c.Store.AddEvent(ctx, sandboxID, domain.SandboxEvent{
+		ID: uuid.NewString(), Type: "sandbox.retention_skipped", Level: "info",
+		Message:   fmt.Sprintf("sandbox retention skipped: active project runs %s", strings.Join(activeRuns, ", ")),
+		CreatedAt: c.now(),
+	})
+	return true, nil
 }
 
 func (c *SandboxRetentionCleaner) workspaceCleaner() *WorkspaceCleaner {
