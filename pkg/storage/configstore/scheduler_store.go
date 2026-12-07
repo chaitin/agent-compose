@@ -384,7 +384,11 @@ func (s *schedulerStore) CreateSchedulerRun(ctx context.Context, run domain.Sche
 	if err := validateHistoryArtifactPaths(&schedulerRunOwner{SchedulerID: run.SchedulerID, RunID: run.ID}, run.ArtifactsDir); err != nil {
 		return err
 	}
-	if _, err := s.client.SchedulerRun.Create().
+	// Event-triggered runs use a stable id derived from (event, scheduler,
+	// trigger), so a redelivered event inserts the run that already exists.
+	// DO NOTHING keeps that run intact and reports the conflict as
+	// sql.ErrNoRows, exactly like RowsAffected() == 0.
+	err := s.client.SchedulerRun.Create().
 		SetID(strings.TrimSpace(run.ID)).
 		SetSchedulerID(strings.TrimSpace(run.SchedulerID)).
 		SetTriggerID(strings.TrimSpace(run.TriggerID)).
@@ -399,7 +403,12 @@ func (s *schedulerStore) CreateSchedulerRun(ctx context.Context, run domain.Sche
 		SetPayloadJSON(run.PayloadJSON).
 		SetSourceScriptSha256(run.SourceScriptHash).
 		SetArtifactsDir(strings.TrimSpace(run.ArtifactsDir)).
-		Save(ctx); err != nil {
+		OnConflict(entsql.ConflictColumns(schedulerrun.FieldID), entsql.DoNothing()).
+		Exec(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("insert scheduler run %s/%s: %w", run.SchedulerID, run.ID, schedulers.ErrSchedulerRunExists)
+	}
+	if err != nil {
 		return fmt.Errorf("insert scheduler run %s/%s: %w", run.SchedulerID, run.ID, err)
 	}
 	return nil

@@ -485,6 +485,15 @@ func (s *eventDeliveryStoreFake) UpsertEventDelivery(_ context.Context, delivery
 	return nil
 }
 
+func (s *eventDeliveryStoreFake) GetEventDelivery(_ context.Context, eventID, schedulerID, triggerID string) (domain.EventDelivery, bool, error) {
+	for _, delivery := range s.deliveries {
+		if delivery.EventID == eventID && delivery.SchedulerID == schedulerID && delivery.TriggerID == triggerID {
+			return delivery, true, nil
+		}
+	}
+	return domain.EventDelivery{}, false, nil
+}
+
 type schedulerStoreFake struct {
 	fired []domain.SchedulerTrigger
 }

@@ -78,6 +78,11 @@ func (s *SchedulerRunSupervisor) runTrigger(ctx context.Context, request RunTrig
 // runPrepared executes an already-persisted scheduler run under supervisor
 // ownership. Event delivery uses this after preparing all matched webhook runs.
 func (s *SchedulerRunSupervisor) runPrepared(ctx context.Context, prepared PreparedRun) (domain.SchedulerRunSummary, error) {
+	if prepared.Duplicate {
+		// The run for this event already exists and keeps its own execution
+		// owner; a redelivery must only ack the event.
+		return prepared.Run, nil
+	}
 	if SchedulerRunStatusIsTerminal(prepared.Run.Status) {
 		return prepared.Run, nil
 	}

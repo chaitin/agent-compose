@@ -13,6 +13,9 @@ import (
 
 type EventDeliveryStore interface {
 	UpsertEventDelivery(ctx context.Context, delivery domain.EventDelivery) error
+	// GetEventDelivery returns the delivery projection of one (event,
+	// scheduler, trigger), reporting false when it was never recorded.
+	GetEventDelivery(ctx context.Context, eventID, schedulerID, triggerID string) (domain.EventDelivery, bool, error)
 }
 
 type EventDispatcherDependencies struct {
@@ -64,6 +67,14 @@ func (d *EventDispatcher) Dispatch(event domain.SchedulerTopicEvent) {
 		d.ackNoSubscriber(event)
 		return
 	}
+	targets = d.pendingTargets(event, targets)
+	if len(targets) == 0 {
+		// Every matched trigger already has a run for this event, so a
+		// redelivery only owes the ack; preparing the run again would execute
+		// the same event a second time.
+		d.ack(event)
+		return
+	}
 	if d.shouldRetryForBusy(event, targets) {
 		d.retry(event, "scheduler is already running")
 		return
@@ -110,7 +121,7 @@ func (d *EventDispatcher) dispatchTargets(event domain.SchedulerTopicEvent, targ
 			defer cancel()
 			defer reservation.Release()
 			if _, err := d.deps.Run(runCtx, RunTriggerRequest{
-				Scheduler: target.Scheduler, Trigger: &target.Trigger, PayloadJSON: payloadJSON, Source: topic,
+				Scheduler: target.Scheduler, Trigger: &target.Trigger, EventID: event.EventID, PayloadJSON: payloadJSON, Source: topic,
 				Options: RunOptions{RetryWhenBusy: event.Source == domain.TopicEventSourceWebhook},
 			}, ack); err != nil {
 				if errors.Is(err, ErrRunBusyForRetry) {
@@ -144,7 +155,7 @@ func (d *EventDispatcher) dispatchWebhookTargets(event domain.SchedulerTopicEven
 	prepared := make([]PreparedRun, 0, len(targets))
 	for index, target := range targets {
 		preparedRun, err := d.deps.Prepare(d.rootCtx(), RunTriggerRequest{
-			Scheduler: target.Scheduler, Trigger: &target.Trigger, PayloadJSON: payloadJSON, Source: event.Topic, Options: RunOptions{AlreadyEntered: true},
+			Scheduler: target.Scheduler, Trigger: &target.Trigger, EventID: event.EventID, PayloadJSON: payloadJSON, Source: event.Topic, Options: RunOptions{AlreadyEntered: true},
 		})
 		if err != nil {
 			for _, item := range prepared {
@@ -197,6 +208,39 @@ func (d *EventDispatcher) recordMatched(event domain.SchedulerTopicEvent, target
 		Status:      domain.EventDeliveryStatusMatched,
 	}); err != nil {
 		slog.Warn("failed to record event delivery match", "event_id", event.EventID, "scheduler_id", target.Scheduler.Summary.ID, "trigger_id", target.Trigger.ID, "error", err)
+	}
+}
+
+// pendingTargets drops triggers that already have a run for this event. The
+// delivery row is the durable record of that run: an ack that failed after the
+// run started leaves it behind, and the run itself may also be found by its
+// stable id when the delivery projection has not caught up yet.
+func (d *EventDispatcher) pendingTargets(event domain.SchedulerTopicEvent, targets []EventTarget) []EventTarget {
+	if event.EventID == "" || d.deps.Store == nil {
+		return targets
+	}
+	pending := make([]EventTarget, 0, len(targets))
+	for _, target := range targets {
+		delivery, found, err := d.deps.Store.GetEventDelivery(d.rootCtx(), event.EventID, target.Scheduler.Summary.ID, target.Trigger.ID)
+		if err != nil {
+			slog.Warn("failed to read event delivery", "event_id", event.EventID, "scheduler_id", target.Scheduler.Summary.ID, "trigger_id", target.Trigger.ID, "error", err)
+			pending = append(pending, target)
+			continue
+		}
+		if found && strings.TrimSpace(delivery.RunID) != "" {
+			continue
+		}
+		pending = append(pending, target)
+	}
+	return pending
+}
+
+func (d *EventDispatcher) ack(event domain.SchedulerTopicEvent) {
+	if event.Ack == nil {
+		return
+	}
+	if err := event.Ack(d.rootCtx()); err != nil {
+		slog.Warn("failed to mark scheduler topic event published", "event_id", event.EventID, "topic", event.Topic, "error", err)
 	}
 }
 

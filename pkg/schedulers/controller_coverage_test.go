@@ -290,6 +290,15 @@ func (s *controllerTestStore) UpsertEventDelivery(_ context.Context, delivery do
 	return nil
 }
 
+func (s *controllerTestStore) GetEventDelivery(_ context.Context, eventID, schedulerID, triggerID string) (domain.EventDelivery, bool, error) {
+	for _, delivery := range s.deliveries {
+		if delivery.EventID == eventID && delivery.SchedulerID == schedulerID && delivery.TriggerID == triggerID {
+			return delivery, true, nil
+		}
+	}
+	return domain.EventDelivery{}, false, nil
+}
+
 type controllerTestNotifier struct {
 	reasons []string
 }
