@@ -310,6 +310,130 @@ func TestEventStopHandler(t *testing.T) {
 	}
 }
 
+// TestEventStopHandlerReportsDispatchCancelOutcome locks the outcomes a stop
+// request can report for the dispatch queue: a stale publishing claim is
+// canceled, a held claim can only be reported as pending, and an event that
+// already left the queue is final. #895 was the first case being reported as
+// stale without actually being canceled.
+func TestEventStopHandlerReportsDispatchCancelOutcome(t *testing.T) {
+	tests := []struct {
+		name                      string
+		dispatchStatus            string
+		cancellation              domain.EventDispatchCancellation
+		dispatchStatusAfterCancel string
+		reloadErr                 error
+		wantStatus                int
+		wantDispatchStatus        string
+		wantCancelStatus          string
+		wantStopRequested         bool
+		wantCanceledEvents        int
+		wantPendingEvents         int
+		wantError                 string
+	}{
+		{
+			name:                      "stale publishing claim is withdrawn",
+			dispatchStatus:            domain.TopicEventDispatchPublishing,
+			cancellation:              domain.EventDispatchCancellation{Canceled: 1},
+			dispatchStatusAfterCancel: domain.TopicEventDispatchCanceled,
+			wantStatus:                http.StatusOK,
+			wantDispatchStatus:        domain.TopicEventDispatchCanceled,
+			wantCancelStatus:          stopCancelStatusCanceled,
+			wantStopRequested:         true,
+			wantCanceledEvents:        1,
+		},
+		{
+			name:               "held publishing claim is only pending",
+			dispatchStatus:     domain.TopicEventDispatchPublishing,
+			cancellation:       domain.EventDispatchCancellation{InFlight: 1},
+			wantStatus:         http.StatusOK,
+			wantDispatchStatus: domain.TopicEventDispatchPublishing,
+			wantCancelStatus:   stopCancelStatusPending,
+			wantPendingEvents:  1,
+		},
+		{
+			name:               "repeat on a canceled event stays canceled",
+			dispatchStatus:     domain.TopicEventDispatchCanceled,
+			wantStatus:         http.StatusOK,
+			wantDispatchStatus: domain.TopicEventDispatchCanceled,
+			wantCancelStatus:   stopCancelStatusCanceled,
+		},
+		{
+			name:               "dispatched event has nothing left to withdraw",
+			dispatchStatus:     domain.TopicEventDispatchPublishedToBus,
+			wantStatus:         http.StatusOK,
+			wantDispatchStatus: domain.TopicEventDispatchPublishedToBus,
+			wantCancelStatus:   stopCancelStatusFinalized,
+		},
+		{
+			name:               "dead-lettered event has nothing left to withdraw",
+			dispatchStatus:     domain.TopicEventDispatchDeadLetter,
+			wantStatus:         http.StatusOK,
+			wantDispatchStatus: domain.TopicEventDispatchDeadLetter,
+			wantCancelStatus:   stopCancelStatusFinalized,
+		},
+		{
+			name:               "event claimed during the request must be retried",
+			dispatchStatus:     domain.TopicEventDispatchPending,
+			wantStatus:         http.StatusOK,
+			wantDispatchStatus: domain.TopicEventDispatchPending,
+			wantCancelStatus:   stopCancelStatusPending,
+		},
+		{
+			name:               "status reload failure reports the completed withdrawal",
+			dispatchStatus:     domain.TopicEventDispatchPublishing,
+			cancellation:       domain.EventDispatchCancellation{Canceled: 1},
+			reloadErr:          errors.New("reload failed"),
+			wantStatus:         http.StatusInternalServerError,
+			wantCancelStatus:   stopCancelStatusCanceled,
+			wantStopRequested:  true,
+			wantCanceledEvents: 1,
+			wantError:          "failed to reload event dispatch status",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			event := webhookStopEvent("event-1", "github")
+			event.DispatchStatus = tt.dispatchStatus
+			base := newWebhookRouteStore()
+			base.events[event.ID] = *event
+			store := &webhookStopStore{
+				webhookRouteStore:         base,
+				cancellation:              tt.cancellation,
+				dispatchStatusAfterCancel: tt.dispatchStatusAfterCancel,
+				reloadErr:                 tt.reloadErr,
+			}
+			app := echo.New()
+			RegisterRoutes(app, RouteOptions{Store: store, RunStopper: &recordingRunStopper{}})
+
+			req := httptest.NewRequest(http.MethodPost, "/api/webhooks/events/event-1/stop", strings.NewReader(`{"reason":"operator request"}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer token")
+			rec := httptest.NewRecorder()
+			app.ServeHTTP(rec, req)
+
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("status=%d, want %d; body=%s", rec.Code, tt.wantStatus, rec.Body.String())
+			}
+			var response stopEventResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if response.EventID != "event-1" || response.DispatchStatus != tt.wantDispatchStatus ||
+				response.CancelStatus != tt.wantCancelStatus || response.StopRequested != tt.wantStopRequested {
+				t.Fatalf("response=%+v, want dispatch=%q cancel=%q stop_requested=%v",
+					response, tt.wantDispatchStatus, tt.wantCancelStatus, tt.wantStopRequested)
+			}
+			if response.CanceledEvents != tt.wantCanceledEvents || response.PendingEvents != tt.wantPendingEvents {
+				t.Fatalf("canceled_events=%d pending_events=%d, want %d and %d",
+					response.CanceledEvents, response.PendingEvents, tt.wantCanceledEvents, tt.wantPendingEvents)
+			}
+			if response.Error != tt.wantError {
+				t.Fatalf("error=%q, want %q", response.Error, tt.wantError)
+			}
+		})
+	}
+}
+
 func webhookStopEvent(id, sourceID string) *domain.TopicEventRecord {
 	payload := `{}`
 	if sourceID != "" {
@@ -340,20 +464,33 @@ func equalStrings(got, want []string) bool {
 
 type webhookStopStore struct {
 	*webhookRouteStore
-	descendantIDs       []string
-	correlatedIDs       []string
-	deliveries          []domain.EventDelivery
-	cancellation        domain.EventDispatchCancellation
-	cancelErr           error
-	deliveryErr         error
-	gotRootEventID      string
-	gotDescendantLimit  int
-	gotCorrelatedLimit  int
-	gotEventIDs         []string
-	gotCancelEventIDs   []string
-	gotCancelReason     string
-	canceledBeforeStops bool
-	stopsStarted        bool
+	descendantIDs             []string
+	correlatedIDs             []string
+	deliveries                []domain.EventDelivery
+	cancellation              domain.EventDispatchCancellation
+	cancelErr                 error
+	deliveryErr               error
+	dispatchStatusAfterCancel string
+	reloadErr                 error
+	getEventCalls             int
+	gotRootEventID            string
+	gotDescendantLimit        int
+	gotCorrelatedLimit        int
+	gotEventIDs               []string
+	gotCancelEventIDs         []string
+	gotCancelReason           string
+	canceledBeforeStops       bool
+	stopsStarted              bool
+}
+
+// GetEvent records calls so a test can fail the status reload a stop request
+// performs after cancellation without breaking the initial event load.
+func (s *webhookStopStore) GetEvent(ctx context.Context, eventID string) (domain.TopicEventRecord, error) {
+	s.getEventCalls++
+	if s.reloadErr != nil && s.getEventCalls > 1 {
+		return domain.TopicEventRecord{}, s.reloadErr
+	}
+	return s.webhookRouteStore.GetEvent(ctx, eventID)
 }
 
 func (s *webhookStopStore) ListDescendantEventIDs(_ context.Context, rootEventID string, limit int) ([]string, error) {
@@ -390,6 +527,16 @@ func (s *webhookStopStore) CancelEventDispatch(_ context.Context, eventIDs []str
 	s.canceledBeforeStops = !s.stopsStarted
 	if s.cancelErr != nil {
 		return domain.EventDispatchCancellation{}, s.cancelErr
+	}
+	if s.dispatchStatusAfterCancel != "" {
+		for _, id := range eventIDs {
+			event, ok := s.events[id]
+			if !ok {
+				continue
+			}
+			event.DispatchStatus = s.dispatchStatusAfterCancel
+			s.events[id] = event
+		}
 	}
 	return s.cancellation, nil
 }

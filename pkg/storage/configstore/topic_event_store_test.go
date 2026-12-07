@@ -283,7 +283,7 @@ func (t *cancelAfterEventCommitTx) Commit() error {
 	return nil
 }
 
-func TestCancelEventDispatchOnlyWithdrawsWaitingEvents(t *testing.T) {
+func TestCancelEventDispatchWithdrawsWaitingAndStaleEvents(t *testing.T) {
 	ctx := context.Background()
 	store := FromDB(newMemoryDB(t))
 	if err := store.initSchema(ctx); err != nil {
@@ -318,18 +318,17 @@ func TestCancelEventDispatchOnlyWithdrawsWaitingEvents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CancelEventDispatch returned error: %v", err)
 	}
-	if cancellation.Canceled != 2 {
-		t.Fatalf("canceled=%d, want 2", cancellation.Canceled)
+	if cancellation.Canceled != 3 {
+		t.Fatalf("canceled=%d, want 3", cancellation.Canceled)
 	}
-	// The two publishing events must not be lumped together: only the one whose
-	// claim still holds produces its run in a moment. The expired one waits for
-	// another dispatch pass, so reporting it as in flight would tell the caller
-	// to retry immediately and find nothing.
+	// The two publishing events must not be lumped together: the expired claim
+	// is waiting for another dispatch pass and is withdrawn above, while the one
+	// whose claim still holds produces its run in a moment and stays in flight.
 	if cancellation.InFlight != 1 {
 		t.Fatalf("in flight=%d, want 1", cancellation.InFlight)
 	}
-	if cancellation.Stale != 1 {
-		t.Fatalf("stale=%d, want 1", cancellation.Stale)
+	if cancellation.Stale != 0 {
+		t.Fatalf("stale=%d, want 0: the expired claim was canceled", cancellation.Stale)
 	}
 
 	for id, original := range statuses {
@@ -338,7 +337,10 @@ func TestCancelEventDispatchOnlyWithdrawsWaitingEvents(t *testing.T) {
 			t.Fatalf("get %s event: %v", id, err)
 		}
 		want := original
-		if original == domain.TopicEventDispatchPending || original == domain.TopicEventDispatchRetrying {
+		switch {
+		case original == domain.TopicEventDispatchPending, original == domain.TopicEventDispatchRetrying:
+			want = domain.TopicEventDispatchCanceled
+		case id == "expired-claim":
 			want = domain.TopicEventDispatchCanceled
 		}
 		if event.DispatchStatus != want {
@@ -346,15 +348,15 @@ func TestCancelEventDispatchOnlyWithdrawsWaitingEvents(t *testing.T) {
 		}
 	}
 
-	// Waiting events must leave the dispatch queue, and their claims must be
-	// released. Publishing events remain in flight so an active worker can
-	// finish delivery and release its claim safely.
+	// Waiting and stale events must leave the dispatch queue, and their claims
+	// must be released. A publishing event with a held claim remains in flight
+	// so its worker can finish delivery and release the claim safely.
 	dispatchable, err := store.ListDispatchableEvents(ctx, time.UnixMilli(1000).UTC(), 100)
 	if err != nil {
 		t.Fatalf("ListDispatchableEvents returned error: %v", err)
 	}
 	for _, item := range dispatchable {
-		if item.ID == "waiting-pending" || item.ID == "waiting-retrying" {
+		if item.ID == "waiting-pending" || item.ID == "waiting-retrying" || item.ID == "expired-claim" {
 			t.Fatalf("withdrawn event %s is still dispatchable", item.ID)
 		}
 	}
@@ -376,8 +378,8 @@ func TestCancelEventDispatchOnlyWithdrawsWaitingEvents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListEvents returned error: %v", err)
 	}
-	if total != 2 || len(withdrawn) != 2 {
-		t.Fatalf("canceled events=%d total=%d, want 2 and 2", len(withdrawn), total)
+	if total != 3 || len(withdrawn) != 3 {
+		t.Fatalf("canceled events=%d total=%d, want 3 and 3", len(withdrawn), total)
 	}
 	for _, item := range withdrawn {
 		if item.DispatchStatus != domain.TopicEventDispatchCanceled {
@@ -385,14 +387,142 @@ func TestCancelEventDispatchOnlyWithdrawsWaitingEvents(t *testing.T) {
 		}
 	}
 
-	// The stale event is deliberately still dispatchable, which is exactly why
-	// it is reported apart from the in-flight one: its run appears only after
-	// another loop reclaims it.
+	// A canceled stale event must not be reclaimable: that is the behavior that
+	// made /stop ineffective in #895.
 	reclaimed, err := store.ClaimEvent(ctx, "expired-claim", "claim-3", time.UnixMilli(1000).UTC(), time.UnixMilli(31000).UTC())
 	if err != nil {
 		t.Fatalf("ClaimEvent returned error: %v", err)
 	}
-	if !reclaimed {
-		t.Fatal("stale event was not reclaimable, so stale_events would be misreported")
+	if reclaimed {
+		t.Fatal("canceled stale event was claimed for dispatch")
 	}
+}
+
+// TestCancelEventDispatchCancelsStalePublishingClaim is the regression test for
+// #895: an event left in publishing_to_bus with an expired claim is admitted by
+// both ListDispatchableEvents and ClaimEvent, so a stop request that only
+// counted it left the dispatcher free to reclaim it and start a run after the
+// caller had been told the event was withdrawn.
+func TestCancelEventDispatchCancelsStalePublishingClaim(t *testing.T) {
+	ctx := context.Background()
+	store := FromDB(newMemoryDB(t))
+	if err := store.initSchema(ctx); err != nil {
+		t.Fatalf("init schema: %v", err)
+	}
+	now := time.Now().UTC()
+	insertPublishingEvent := func(id string, claimUntil int64) {
+		t.Helper()
+		if _, err := store.db.ExecContext(ctx, `INSERT INTO event(
+			id, topic, source, correlation_id, payload_hash, payload_json,
+			dispatch_status, parent_event_id, created_at, claim_id, claim_until, next_attempt_at
+		) VALUES(?, 'webhook.test', 'webhook', '', 'hash', '{}', ?, '', 1, ?, ?, 0)`,
+			id, domain.TopicEventDispatchPublishing, "claim-"+id, claimUntil); err != nil {
+			t.Fatalf("insert %s event: %v", id, err)
+		}
+	}
+	insertPublishingEvent("stale-publishing", now.Add(-time.Minute).UnixMilli())
+	insertPublishingEvent("inflight-publishing", now.Add(time.Minute).UnixMilli())
+
+	// The stale row is queued for another dispatch pass before the stop
+	// request, which is what made the old behavior start a run after /stop.
+	dispatchable, err := store.ListDispatchableEvents(ctx, now, 100)
+	if err != nil {
+		t.Fatalf("ListDispatchableEvents returned error: %v", err)
+	}
+	if !containsEventID(dispatchable, "stale-publishing") {
+		t.Fatal("stale publishing event is not dispatchable, so the regression case is not reproducing the bug")
+	}
+	if containsEventID(dispatchable, "inflight-publishing") {
+		t.Fatal("event with a live claim must not be dispatchable")
+	}
+
+	first, err := store.CancelEventDispatch(ctx, []string{"stale-publishing", "inflight-publishing"}, "operator stop")
+	if err != nil {
+		t.Fatalf("CancelEventDispatch returned error: %v", err)
+	}
+	if first.Canceled != 1 || first.InFlight != 1 || first.Stale != 0 {
+		t.Fatalf("cancellation=%+v, want 1 canceled, 1 in flight and 0 stale", first)
+	}
+
+	staleEvent, err := store.GetEvent(ctx, "stale-publishing")
+	if err != nil {
+		t.Fatalf("get stale event: %v", err)
+	}
+	if staleEvent.DispatchStatus != domain.TopicEventDispatchCanceled {
+		t.Fatalf("stale event dispatch_status=%q, want %q", staleEvent.DispatchStatus, domain.TopicEventDispatchCanceled)
+	}
+	if !staleEvent.ClaimUntil.IsZero() || !staleEvent.NextAttemptAt.IsZero() || staleEvent.LastError != "operator stop" {
+		t.Fatalf("stale event was not released by the cancel: %+v", staleEvent)
+	}
+	dispatchable, err = store.ListDispatchableEvents(ctx, now.Add(time.Hour), 100)
+	if err != nil {
+		t.Fatalf("ListDispatchableEvents returned error: %v", err)
+	}
+	if containsEventID(dispatchable, "stale-publishing") {
+		t.Fatal("canceled stale event is still dispatchable")
+	}
+	claimed, err := store.ClaimEvent(ctx, "stale-publishing", "claim-reclaimed", now.Add(time.Hour), now.Add(2*time.Hour))
+	if err != nil {
+		t.Fatalf("ClaimEvent returned error: %v", err)
+	}
+	if claimed {
+		t.Fatal("canceled stale event was claimed for dispatch")
+	}
+
+	// A claim that still holds is not revoked: its delivery may be creating the
+	// run right now, so the caller must repeat the request later instead.
+	inflightEvent, err := store.GetEvent(ctx, "inflight-publishing")
+	if err != nil {
+		t.Fatalf("get in-flight event: %v", err)
+	}
+	if inflightEvent.DispatchStatus != domain.TopicEventDispatchPublishing ||
+		inflightEvent.ClaimID != "claim-inflight-publishing" ||
+		inflightEvent.ClaimUntil.UnixMilli() != now.Add(time.Minute).UnixMilli() {
+		t.Fatalf("in-flight event was changed by the cancel: %+v", inflightEvent)
+	}
+
+	second, err := store.CancelEventDispatch(ctx, []string{"stale-publishing", "inflight-publishing"}, "operator stop")
+	if err != nil {
+		t.Fatalf("repeated CancelEventDispatch returned error: %v", err)
+	}
+	if second.Canceled != 0 || second.InFlight != 1 || second.Stale != 0 {
+		t.Fatalf("repeated cancellation=%+v, want 0 canceled, 1 in flight and 0 stale", second)
+	}
+	repeated, err := store.GetEvent(ctx, "stale-publishing")
+	if err != nil {
+		t.Fatalf("get stale event after the repeat: %v", err)
+	}
+	if repeated.DispatchStatus != domain.TopicEventDispatchCanceled {
+		t.Fatalf("repeat changed the canceled event to %q", repeated.DispatchStatus)
+	}
+
+	// Once the held claim expires the event is stale again, so the retried
+	// stop request must withdraw it instead of reporting it forever.
+	if _, err := store.db.ExecContext(ctx, `UPDATE event SET claim_until = ? WHERE id = 'inflight-publishing'`,
+		now.Add(-time.Second).UnixMilli()); err != nil {
+		t.Fatalf("expire in-flight claim: %v", err)
+	}
+	third, err := store.CancelEventDispatch(ctx, []string{"inflight-publishing"}, "operator stop")
+	if err != nil {
+		t.Fatalf("CancelEventDispatch after claim expiry returned error: %v", err)
+	}
+	if third.Canceled != 1 || third.InFlight != 0 || third.Stale != 0 {
+		t.Fatalf("cancellation after expiry=%+v, want 1 canceled and none pending", third)
+	}
+	expired, err := store.GetEvent(ctx, "inflight-publishing")
+	if err != nil {
+		t.Fatalf("get expired event: %v", err)
+	}
+	if expired.DispatchStatus != domain.TopicEventDispatchCanceled {
+		t.Fatalf("expired event dispatch_status=%q, want %q", expired.DispatchStatus, domain.TopicEventDispatchCanceled)
+	}
+}
+
+func containsEventID(events []domain.TopicEventRecord, id string) bool {
+	for _, event := range events {
+		if event.ID == id {
+			return true
+		}
+	}
+	return false
 }

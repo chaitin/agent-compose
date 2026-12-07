@@ -26,6 +26,8 @@ type stopEventRequest struct {
 
 type stopEventResponse struct {
 	EventID        string   `json:"event_id"`
+	DispatchStatus string   `json:"dispatch_status,omitempty"`
+	CancelStatus   string   `json:"cancel_status,omitempty"`
 	StopRequested  bool     `json:"stop_requested"`
 	RequestedRuns  int      `json:"requested_runs"`
 	PendingRuns    int      `json:"pending_runs"`
@@ -98,6 +100,21 @@ func (h routeHandler) handleStopEvent(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to cancel pending event delivery"})
 	}
+	// Reload the root event so the response reports the dispatch state this
+	// request leaves behind, not the one it found: a stale publishing claim is
+	// canceled above, while a held claim is still publishing.
+	refreshed, err := h.store().GetEvent(ctx, eventID)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, stopEventResponse{
+			EventID:        eventID,
+			StopRequested:  cancellation.Canceled > 0,
+			CanceledEvents: cancellation.Canceled,
+			PendingEvents:  cancellation.InFlight,
+			StaleEvents:    cancellation.Stale,
+			CancelStatus:   stopEventCancelStatus(cancellation, ""),
+			Error:          "failed to reload event dispatch status",
+		})
+	}
 	deliveries, err := h.store().ListEventDeliveries(ctx, eventIDs)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, stopEventResponse{
@@ -106,6 +123,8 @@ func (h routeHandler) handleStopEvent(c echo.Context) error {
 			CanceledEvents: cancellation.Canceled,
 			PendingEvents:  cancellation.InFlight,
 			StaleEvents:    cancellation.Stale,
+			DispatchStatus: refreshed.DispatchStatus,
+			CancelStatus:   stopEventCancelStatus(cancellation, refreshed.DispatchStatus),
 			Error:          "failed to load event deliveries",
 		})
 	}
@@ -113,6 +132,8 @@ func (h routeHandler) handleStopEvent(c echo.Context) error {
 	response.CanceledEvents = cancellation.Canceled
 	response.PendingEvents = cancellation.InFlight
 	response.StaleEvents = cancellation.Stale
+	response.DispatchStatus = refreshed.DispatchStatus
+	response.CancelStatus = stopEventCancelStatus(cancellation, refreshed.DispatchStatus)
 	response.StopRequested = response.RequestedRuns > 0 || response.CanceledEvents > 0
 	if response.FailedRuns > 0 {
 		response.Error = "failed to stop one or more event runs"
