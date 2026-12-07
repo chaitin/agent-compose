@@ -85,8 +85,7 @@ func (d *Dispatcher) DispatchOnce(ctx context.Context, limit int) {
 	if d == nil || d.configDB == nil || d.bus == nil {
 		return
 	}
-	now := time.Now().UTC()
-	items, err := d.configDB.ListDispatchableEvents(ctx, now, limit)
+	items, err := d.configDB.ListDispatchableEvents(ctx, time.Now().UTC(), limit)
 	if err != nil {
 		slog.Warn("failed to list pending topic events", "error", err)
 		return
@@ -95,8 +94,12 @@ func (d *Dispatcher) DispatchOnce(ctx context.Context, limit int) {
 		if d.isInFlight(item.ID) {
 			continue
 		}
+		// Each claim gets its own clock: a batch can take long enough that a
+		// shared now would write claim_until in the past for the last items,
+		// making a live dispatcher manufacture expired claims.
+		claimNow := time.Now().UTC()
 		claimID := "claim_" + uuid.NewString()
-		claimed, err := d.configDB.ClaimEvent(ctx, item.ID, claimID, now, now.Add(30*time.Second))
+		claimed, err := d.configDB.ClaimEvent(ctx, item.ID, claimID, claimNow, claimNow.Add(30*time.Second))
 		if err != nil {
 			slog.Warn("failed to claim event", "event_id", item.ID, "error", err)
 			continue

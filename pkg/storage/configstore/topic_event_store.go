@@ -115,9 +115,9 @@ func (s *eventStore) MarkEventPublished(ctx context.Context, eventID, claimID st
 	}
 	if affected == 0 {
 		if _, err := s.GetEvent(ctx, eventID); err != nil {
-			return domain.ResourceError(domain.ErrNotFound, "event", eventID, fmt.Sprintf("event %s not found", eventID), err)
+			return fmt.Errorf("mark event published: %w: %w", err, events.ErrEventClaimLost)
 		}
-		return nil
+		return fmt.Errorf("mark event published: event %s claim lost: %w", eventID, events.ErrEventClaimLost)
 	}
 	return nil
 }
@@ -210,15 +210,22 @@ func (s *eventStore) ReleaseEventClaim(ctx context.Context, req events.ReleaseEv
 	if eventID == "" || claimID == "" || status == "" {
 		return fmt.Errorf("event claim release requires event, claim, and status")
 	}
-	if _, err := s.client.Event.Update().
+	affected, err := s.client.Event.Update().
 		Where(event.EventIDEQ(eventID), event.ClaimIDEQ(claimID)).
 		SetDispatchStatus(status).
 		SetClaimID("").
 		SetClaimUntil(0).
 		SetNextAttemptAt(domain.NonZeroTimeUnixMilli(req.NextAttemptAt)).
 		SetLastError(strings.TrimSpace(req.LastError)).
-		Save(ctx); err != nil {
+		Save(ctx)
+	if err != nil {
 		return fmt.Errorf("release event claim: %w", err)
+	}
+	if affected == 0 {
+		if _, err := s.GetEvent(ctx, eventID); err != nil {
+			return fmt.Errorf("release event claim: %w: %w", err, events.ErrEventClaimLost)
+		}
+		return fmt.Errorf("release event claim: event %s claim lost: %w", eventID, events.ErrEventClaimLost)
 	}
 	return nil
 }
@@ -245,9 +252,9 @@ func (s *eventStore) MarkEventNoSubscriber(ctx context.Context, eventID, claimID
 	}
 	if affected == 0 {
 		if _, err := s.GetEvent(ctx, eventID); err != nil {
-			return domain.ResourceError(domain.ErrNotFound, "event", eventID, fmt.Sprintf("event %s not found", eventID), err)
+			return fmt.Errorf("mark event no subscriber: %w: %w", err, events.ErrEventClaimLost)
 		}
-		return nil
+		return fmt.Errorf("mark event no subscriber: event %s claim lost: %w", eventID, events.ErrEventClaimLost)
 	}
 	return nil
 }

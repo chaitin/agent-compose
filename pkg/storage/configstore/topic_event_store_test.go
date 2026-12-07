@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chaitin/agent-compose/pkg/events"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	storagesqlite "github.com/chaitin/agent-compose/pkg/storage/sqlite"
 
@@ -515,6 +516,85 @@ func TestCancelEventDispatchCancelsStalePublishingClaim(t *testing.T) {
 	}
 	if expired.DispatchStatus != domain.TopicEventDispatchCanceled {
 		t.Fatalf("expired event dispatch_status=%q, want %q", expired.DispatchStatus, domain.TopicEventDispatchCanceled)
+	}
+}
+
+// TestLateDeliveryOutcomeCannotReviveCanceledClaim is the regression test for
+// the delivery-claim fence in #895: once a stop request clears the claim, a
+// worker that had already prepared a run must be told its claim is gone
+// instead of silently acknowledging (or retrying) the canceled event and
+// letting the prepared run execute.
+func TestLateDeliveryOutcomeCannotReviveCanceledClaim(t *testing.T) {
+	ctx := context.Background()
+	store := FromDB(newMemoryDB(t))
+	if err := store.initSchema(ctx); err != nil {
+		t.Fatalf("init schema: %v", err)
+	}
+	now := time.Now().UTC()
+	ids := []string{"late-ack", "late-no-subscriber", "late-retry"}
+	for _, id := range ids {
+		if _, err := store.db.ExecContext(ctx, `INSERT INTO event(
+			id, topic, source, correlation_id, payload_hash, payload_json,
+			dispatch_status, parent_event_id, created_at, claim_id, claim_until, next_attempt_at
+		) VALUES(?, 'webhook.test', 'webhook', '', 'hash', '{}', ?, '', 1, ?, ?, 0)`,
+			id, domain.TopicEventDispatchPublishing, "claim-"+id, now.Add(-time.Minute).UnixMilli()); err != nil {
+			t.Fatalf("insert %s event: %v", id, err)
+		}
+	}
+	cancellation, err := store.CancelEventDispatch(ctx, ids, "operator stop")
+	if err != nil {
+		t.Fatalf("CancelEventDispatch returned error: %v", err)
+	}
+	if cancellation.Canceled != len(ids) {
+		t.Fatalf("canceled=%d, want %d", cancellation.Canceled, len(ids))
+	}
+
+	lateOutcomes := []struct {
+		name string
+		call func() error
+	}{
+		{"published ack", func() error {
+			return store.MarkEventPublished(ctx, "late-ack", "claim-late-ack", now)
+		}},
+		{"no-subscriber ack", func() error {
+			return store.MarkEventNoSubscriber(ctx, "late-no-subscriber", "claim-late-no-subscriber", now)
+		}},
+		{"retry release", func() error {
+			return store.ReleaseEventClaim(ctx, events.ReleaseEventClaimRequest{
+				EventID:       "late-retry",
+				ClaimID:       "claim-late-retry",
+				Status:        domain.TopicEventDispatchRetrying,
+				LastError:     "transient failure",
+				NextAttemptAt: now.Add(time.Minute),
+			})
+		}},
+	}
+	for _, outcome := range lateOutcomes {
+		if err := outcome.call(); !errors.Is(err, events.ErrEventClaimLost) {
+			t.Fatalf("%s error = %v, want ErrEventClaimLost", outcome.name, err)
+		}
+	}
+
+	canceled, total, err := store.ListEvents(ctx, domain.TopicEventFilter{
+		Topic: "webhook.test", DispatchStatus: domain.TopicEventDispatchCanceled, Limit: 100,
+	})
+	if err != nil {
+		t.Fatalf("ListEvents returned error: %v", err)
+	}
+	if total != len(ids) || len(canceled) != len(ids) {
+		t.Fatalf("canceled events=%d total=%d, want %d and %d", len(canceled), total, len(ids), len(ids))
+	}
+	for _, item := range canceled {
+		if item.DispatchStatus != domain.TopicEventDispatchCanceled || item.ClaimID != "" {
+			t.Fatalf("late outcome revived event %s: %+v", item.ID, item)
+		}
+	}
+
+	// A vanished event is reported both as not found and as a lost claim, so a
+	// worker treats it like any other loss.
+	missingErr := store.MarkEventPublished(ctx, "gone", "claim-gone", now)
+	if !errors.Is(missingErr, events.ErrEventClaimLost) || !errors.Is(missingErr, domain.ErrNotFound) {
+		t.Fatalf("missing event error = %v, want claim lost and not found", missingErr)
 	}
 }
 

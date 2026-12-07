@@ -69,6 +69,18 @@ func TestStopEventCancelStatus(t *testing.T) {
 			dispatchStatus:   domain.TopicEventDispatchDeadLetter,
 			wantCancelStatus: stopCancelStatusFinalized,
 		},
+		{
+			// The reload failed or answered a status this build does not know:
+			// reporting dispatch_finalized would claim the queue is empty.
+			name:             "unknown dispatch status is unknown",
+			dispatchStatus:   "",
+			wantCancelStatus: stopCancelStatusUnknown,
+		},
+		{
+			name:             "unrecognized dispatch status is unknown",
+			dispatchStatus:   "some_future_status",
+			wantCancelStatus: stopCancelStatusUnknown,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

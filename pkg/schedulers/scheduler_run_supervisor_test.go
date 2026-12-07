@@ -3,12 +3,14 @@ package schedulers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/chaitin/agent-compose/pkg/events"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
@@ -88,6 +90,52 @@ func TestSchedulerRunSupervisorRunReturnsFinalResult(t *testing.T) {
 	run, err := supervisor.RunScheduler(context.Background(), SchedulerRunRequest{SchedulerID: "scheduler-1", TriggerID: "trigger-1"})
 	if err != nil || run.Status != domain.SchedulerRunStatusSucceeded || run.ResultJSON != `{"ok":true}` {
 		t.Fatalf("Run run=%#v err=%v", run, err)
+	}
+}
+
+// TestSchedulerRunSupervisorAbortsPreparedRunWhenEventClaimLost covers the
+// non-webhook event door: when the delivery ack reports that the stop request
+// already took the claim, the prepared run must be discarded, never executed.
+func TestSchedulerRunSupervisorAbortsPreparedRunWhenEventClaimLost(t *testing.T) {
+	ctx := context.Background()
+	executed, aborted := 0, 0
+	abortReason := ""
+	supervisor := newSchedulerRunSupervisor(schedulerRunSupervisorDependencies{
+		RootCtx: ctx,
+		Prepare: func(_ context.Context, req RunTriggerRequest) (PreparedRun, error) {
+			return PreparedRun{
+				Scheduler: req.Scheduler,
+				Trigger:   req.Trigger,
+				Run: domain.SchedulerRunSummary{
+					ID:          "run-claim-lost",
+					SchedulerID: req.Scheduler.Summary.ID,
+					Status:      domain.SchedulerRunStatusRunning,
+				},
+			}, nil
+		},
+		Execute: func(context.Context, PreparedRun) (domain.SchedulerRunSummary, error) {
+			executed++
+			return domain.SchedulerRunSummary{}, nil
+		},
+		Abort: func(_ context.Context, _ PreparedRun, reason string) {
+			aborted++
+			abortReason = reason
+		},
+	})
+	_, err := supervisor.runTrigger(ctx, RunTriggerRequest{
+		Scheduler: domain.Scheduler{Summary: domain.SchedulerSummary{ID: "scheduler-1"}},
+		Source:    domain.TopicEventSourceWebhook,
+	}, func(context.Context) error {
+		return fmt.Errorf("mark event published: %w", events.ErrEventClaimLost)
+	})
+	if !errors.Is(err, events.ErrEventClaimLost) {
+		t.Fatalf("runTrigger error = %v, want ErrEventClaimLost", err)
+	}
+	if executed != 0 || aborted != 1 {
+		t.Fatalf("executed=%d aborted=%d, want 0 and 1", executed, aborted)
+	}
+	if abortReason != "mark event published: event delivery claim lost" {
+		t.Fatalf("abort reason = %q", abortReason)
 	}
 }
 

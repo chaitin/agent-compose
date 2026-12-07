@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chaitin/agent-compose/pkg/events"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
@@ -32,6 +33,7 @@ type schedulerRunSupervisorDependencies struct {
 	LoadSchedulerForRun func(ctx context.Context, schedulerID, triggerID string) (domain.Scheduler, *domain.SchedulerTrigger, error)
 	Prepare             func(ctx context.Context, req RunTriggerRequest) (PreparedRun, error)
 	Execute             func(ctx context.Context, prepared PreparedRun) (domain.SchedulerRunSummary, error)
+	Abort               func(ctx context.Context, prepared PreparedRun, reason string)
 	RunTimeout          func(override time.Duration) time.Duration
 }
 
@@ -69,6 +71,15 @@ func (s *SchedulerRunSupervisor) runTrigger(ctx context.Context, request RunTrig
 	}
 	if len(triggerEventAck) > 0 && triggerEventAck[0] != nil {
 		if err := triggerEventAck[0](ctx); err != nil {
+			if errors.Is(err, events.ErrEventClaimLost) {
+				// The event was canceled or reclaimed while the run was being
+				// prepared. Executing it would start a run the stop request
+				// promised not to start, so discard the prepared run instead.
+				if s.deps.Abort != nil {
+					s.deps.Abort(context.WithoutCancel(ctx), prepared, err.Error())
+				}
+				return domain.SchedulerRunSummary{}, err
+			}
 			slog.Warn("failed to mark scheduler topic event published", "topic", request.Source, "error", err)
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chaitin/agent-compose/pkg/events"
 	"github.com/chaitin/agent-compose/pkg/events/webhooks"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
@@ -167,6 +168,15 @@ func (d *EventDispatcher) dispatchWebhookTargets(event domain.SchedulerTopicEven
 	}
 	if event.Ack != nil {
 		if err := event.Ack(d.rootCtx()); err != nil {
+			if errors.Is(err, events.ErrEventClaimLost) {
+				// The event was canceled (or reclaimed by another dispatcher
+				// pass) while these runs were being prepared. Executing them
+				// would start runs the stop request promised not to start, so
+				// abort them and leave the stored event alone. No retry: a
+				// retry would republish a canceled event.
+				d.abortPrepared(event, prepared, reservations, err)
+				return
+			}
 			slog.Warn("failed to mark scheduler topic event published", "event_id", event.EventID, "topic", event.Topic, "error", err)
 		}
 	}
@@ -183,6 +193,22 @@ func (d *EventDispatcher) dispatchWebhookTargets(event domain.SchedulerTopicEven
 				slog.Warn("scheduler event run failed", "scheduler_id", item.Scheduler.Summary.ID, "trigger_id", item.Run.TriggerID, "topic", event.Topic, "error", err)
 			}
 		}(item, reservation)
+	}
+}
+
+// abortPrepared discards prepared runs after their event lost its delivery
+// claim: the runs were persisted by Prepare, but the event is canceled or
+// owned by another worker, so none of them may execute.
+func (d *EventDispatcher) abortPrepared(event domain.SchedulerTopicEvent, prepared []PreparedRun, reservations []*webhooks.Reservation, cause error) {
+	abortCtx := context.WithoutCancel(d.rootCtx())
+	for _, item := range prepared {
+		d.deps.Abort(abortCtx, item, cause.Error())
+	}
+	for _, reservation := range reservations {
+		reservation.Release()
+	}
+	if event.Release != nil {
+		event.Release()
 	}
 }
 

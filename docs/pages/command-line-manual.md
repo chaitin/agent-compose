@@ -206,10 +206,12 @@ the request shortly and it stops. An expired claim is abandoned work that
 another dispatch pass would pick up, so the request withdraws that event too and
 counts it in `canceled_events`; such an event never starts a run.
 
-`stale_events` counts the remains of a race: a publishing event whose claim had
-expired but that another dispatch pass reclaimed before the withdrawal landed.
-It should be `0`; when it is not, repeat the request, which then reports the
-event as pending or already dispatched.
+`stale_events` counts publishing events that were still past their claim after
+the withdrawal: a row the request could not take because another dispatch pass
+reclaimed it with a claim that was itself already expired. A concurrent reclaim
+into a live claim is reported in `pending_events` instead, not here. It should
+be `0`; when it is not, repeat the request, which then reports the event as
+pending or already dispatched.
 
 `cancel_status` summarizes what the request left behind, and `dispatch_status`
 is the requested event's own dispatch status after it:
@@ -221,6 +223,10 @@ is the requested event's own dispatch status after it:
 - `dispatch_finalized` — the requested event had already been handed to the run
   scheduler or dead-lettered, so no dispatch was left to withdraw; runs that
   already exist are still stopped.
+- `unknown` — the daemon could not establish the requested event's dispatch
+  status (for example, reloading it failed), so it does not claim that no
+  dispatch was left to withdraw. Check the event before treating the stop as
+  complete.
 
 Repeating is always safe: withdrawn events and runs that are no longer active
 are left unchanged.

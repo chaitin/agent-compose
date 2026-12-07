@@ -388,6 +388,9 @@ func testConfigStoreTopicEventCoverageWorkflows(t *testing.T) {
 	if err := store.ReleaseEventClaim(ctx, events.ReleaseEventClaimRequest{EventID: event.ID, ClaimID: "claim-1", Status: domain.TopicEventDispatchRetrying, LastError: "retry", NextAttemptAt: now.Add(time.Millisecond)}); err != nil {
 		t.Fatalf("ReleaseEventClaim returned error: %v", err)
 	}
+	if err := store.ReleaseEventClaim(ctx, events.ReleaseEventClaimRequest{EventID: event.ID, ClaimID: "claim-1", Status: domain.TopicEventDispatchRetrying}); !errors.Is(err, events.ErrEventClaimLost) {
+		t.Fatalf("ReleaseEventClaim stale claim error = %v, want ErrEventClaimLost", err)
+	}
 	claimed, err = store.ClaimEvent(ctx, event.ID, "claim-2", now.Add(time.Second), now.Add(time.Minute))
 	if err != nil || !claimed {
 		t.Fatalf("ClaimEvent second claimed=%v err=%v", claimed, err)
@@ -398,8 +401,8 @@ func testConfigStoreTopicEventCoverageWorkflows(t *testing.T) {
 	if err := store.MarkEventPublished(ctx, "missing", "claim-missing", time.Time{}); err == nil {
 		t.Fatalf("MarkEventPublished missing event returned nil error")
 	}
-	if err := store.MarkEventPublished(ctx, event.ID, "wrong-claim", time.Time{}); err != nil {
-		t.Fatalf("MarkEventPublished stale claim returned error: %v", err)
+	if err := store.MarkEventPublished(ctx, event.ID, "wrong-claim", time.Time{}); !errors.Is(err, events.ErrEventClaimLost) {
+		t.Fatalf("MarkEventPublished stale claim error = %v, want ErrEventClaimLost", err)
 	}
 	claimed, err = store.ClaimEvent(ctx, child.ID, "claim-child", now, now.Add(time.Minute))
 	if err != nil || !claimed {
@@ -413,6 +416,9 @@ func testConfigStoreTopicEventCoverageWorkflows(t *testing.T) {
 	}
 	if err := store.MarkEventNoSubscriber(ctx, "missing", "claim-missing", time.Time{}); err == nil {
 		t.Fatalf("MarkEventNoSubscriber missing event returned nil error")
+	}
+	if err := store.MarkEventNoSubscriber(ctx, child.ID, "wrong-claim", time.Time{}); !errors.Is(err, events.ErrEventClaimLost) {
+		t.Fatalf("MarkEventNoSubscriber stale claim error = %v, want ErrEventClaimLost", err)
 	}
 	if ids, err := store.ListDescendantEventIDs(ctx, event.ID, 10); err != nil || len(ids) != 2 {
 		t.Fatalf("ListDescendantEventIDs ids=%#v err=%v", ids, err)

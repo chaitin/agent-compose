@@ -174,10 +174,11 @@ type WebhookSource struct {
 // will never start a run: waiting events, and events whose delivery claim had
 // expired and was withdrawn as stale. InFlight counts events already claimed
 // for delivery whose claim still holds, so a worker is delivering them and a
-// later request must stop the resulting run. Stale counts publishing events
-// whose claim was expired but that the cancel could not take because a dispatch
-// loop reclaimed them concurrently; a repeated request finds them in flight or
-// already final.
+// later request must stop the resulting run; a dispatch pass that reclaims an
+// event concurrently also lands here, because its fresh claim is valid. Stale
+// counts publishing events whose claim was expired but that the cancel could
+// not take because a dispatch loop reclaimed them with a claim that was itself
+// already expired; a repeated request finds them in flight or already final.
 type EventDispatchCancellation struct {
 	Canceled int
 	InFlight int
