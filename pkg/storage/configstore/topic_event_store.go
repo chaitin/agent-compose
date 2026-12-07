@@ -231,7 +231,7 @@ func (s *eventStore) ReleaseEventClaim(ctx context.Context, req events.ReleaseEv
 	if status == domain.TopicEventDispatchRetrying {
 		// Retry timing is derived from the stored attempt count, so the
 		// dispatcher cannot pick a fixed delay.
-		return s.releaseEventClaimForRetry(ctx, eventID, claimID, reason)
+		return s.releaseEventClaimForRetry(ctx, eventID, claimID, reason, req.Capacity)
 	}
 	nowMillis := time.Now().UTC().UnixMilli()
 	update := s.client.Event.Update().

@@ -1443,7 +1443,7 @@ Webhook 的例外成立的前提是只有运维方能配置 webhook source。只
 
 调小 `EVENT_DISPATCH_MAX_ATTEMPTS` 会立即生效，没有宽限期：`attempt_count` 已达到新上限的事件会在下一次被 claim 时转入 `dead_letter`；仍处于 `publishing` 的事件最多再等一个 claim 租期（约 30 秒）。调大只影响之后的 claim。
 
-预算同样覆盖瞬时失败。匹配的 scheduler 持续忙碌时，每次 busy 检查都会消耗一次尝试，webhook 事件可能在预算耗尽后进入 `dead_letter`，而上游 webhook 发送方早已收到 2xx 响应。按默认预算和默认 `SCHEDULER_RUN_TIMEOUT`（20 分钟），在长 run 刚开始时到达的事件可能在该 run 结束前就被死信，也就是事件被丢弃：请把这一点视为已知语义，调大 `EVENT_DISPATCH_MAX_ATTEMPTS`，或接受这种丢失。
+预算只计算真正尝试过投递的次数。因容量不足而回收 claim 的情况——dispatcher 的 bus 已满，或匹配的 scheduler 仍在运行——不会消耗尝试次数，因此满载的 daemon 或一个长时间运行的 run 不会把从未投递过的事件打入 `dead_letter`。这类释放仍按同样的退避等待，释放原因会写入事件的 `last_error`，直到下一次 claim。真正的投递失败才会消耗预算。
 
 重试无法解决的失败会跳过预算，在第一次发现时直接进入 `dead_letter`：载荷不是 JSON object，或匹配到的 scheduler/trigger 已不存在。被删除的 scheduler/trigger 通常在投递前就不再匹配，此时事件以 `no_subscriber` 结束。
 

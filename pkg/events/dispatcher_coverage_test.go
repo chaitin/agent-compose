@@ -35,6 +35,11 @@ func TestDispatcherDispatchOnceAckRetryAndDecodeWorkflows(t *testing.T) {
 	if store.retrying == 0 {
 		t.Fatalf("expected retry release, store=%#v", store)
 	}
+	// A full bus means the event was never attempted, so the release must not
+	// spend its delivery attempt budget.
+	if !store.lastRelease.Capacity {
+		t.Fatalf("bus-full release = %#v, want a capacity release", store.lastRelease)
+	}
 	dispatcher.setInFlight("event-3")
 	if !dispatcher.isInFlight("event-3") {
 		t.Fatalf("expected in-flight event")
@@ -69,10 +74,11 @@ func TestE2EDispatcherDispatchOnceAckRetryAndDecodeWorkflows(t *testing.T) {
 }
 
 type dispatcherCoverageStore struct {
-	events    []domain.TopicEventRecord
-	published int
-	released  int
-	retrying  int
+	events      []domain.TopicEventRecord
+	published   int
+	released    int
+	retrying    int
+	lastRelease ReleaseEventClaimRequest
 }
 
 func (s *dispatcherCoverageStore) ListDispatchableEvents(context.Context, time.Time, int) ([]domain.TopicEventRecord, error) {
@@ -85,6 +91,7 @@ func (s *dispatcherCoverageStore) ClaimEvent(context.Context, string, string, ti
 
 func (s *dispatcherCoverageStore) ReleaseEventClaim(_ context.Context, req ReleaseEventClaimRequest) error {
 	s.released++
+	s.lastRelease = req
 	if req.Status == domain.TopicEventDispatchRetrying {
 		s.retrying++
 	}

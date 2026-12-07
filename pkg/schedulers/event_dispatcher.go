@@ -119,7 +119,7 @@ func (d *EventDispatcher) dispatchTargets(event domain.SchedulerTopicEvent, targ
 				Options: RunOptions{RetryWhenBusy: event.Source == domain.TopicEventSourceWebhook},
 			}, ack); err != nil {
 				if errors.Is(err, ErrRunBusyForRetry) {
-					d.retry(event, "scheduler is already running")
+					d.retryCapacity(event, "scheduler is already running")
 					return
 				}
 				slog.Warn("scheduler event run failed", "scheduler_id", target.Scheduler.Summary.ID, "trigger_id", target.Trigger.ID, "topic", topic, "error", err)
@@ -147,7 +147,7 @@ func (d *EventDispatcher) dispatchWebhookTargets(event domain.SchedulerTopicEven
 			for _, reservation := range reservations {
 				reservation.Release()
 			}
-			d.retry(event, "scheduler is already running")
+			d.retryCapacity(event, "scheduler is already running")
 			return
 		}
 		acquiredSchedulerIDs = append(acquiredSchedulerIDs, target.Scheduler.Summary.ID)
@@ -169,7 +169,8 @@ func (d *EventDispatcher) dispatchWebhookTargets(event domain.SchedulerTopicEven
 			}
 			reason := err.Error()
 			if errors.Is(err, ErrRunBusyForRetry) {
-				reason = "scheduler is already running"
+				d.retryCapacity(event, "scheduler is already running")
+				return
 			}
 			if permanentEventDeliveryFailure(err) {
 				d.deadLetter(event, reason)
@@ -229,6 +230,24 @@ func (d *EventDispatcher) retry(event domain.SchedulerTopicEvent, reason string)
 	if event.Release != nil {
 		event.Release()
 	}
+}
+
+// retryCapacity releases an event the dispatcher could not attempt because the
+// scheduler had no capacity. It prefers the capacity callback so the release
+// does not spend the delivery attempt budget, and falls back to a normal retry
+// for in-process events that carry no persisted claim.
+func (d *EventDispatcher) retryCapacity(event domain.SchedulerTopicEvent, reason string) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "scheduler topic event retry requested"
+	}
+	if event.RetryCapacity != nil {
+		if err := event.RetryCapacity(d.rootCtx(), reason); err != nil {
+			slog.Warn("failed to retry scheduler topic event without spending its attempt budget", "event_id", event.EventID, "topic", event.Topic, "reason", reason, "error", err)
+		}
+		return
+	}
+	d.retry(event, reason)
 }
 
 // deadLetter ends delivery without another attempt. It is used for failures

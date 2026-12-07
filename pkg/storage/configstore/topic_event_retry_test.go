@@ -58,6 +58,56 @@ func listDispatchable(t *testing.T, store *ConfigStore, now time.Time) []domain.
 	return items
 }
 
+// TestTopicEventCapacityReleaseDoesNotSpendAttemptBudget pins the backpressure
+// path: a release the dispatcher could not attempt at all (a full bus, a
+// scheduler still running) schedules another delivery without consuming the
+// budget, so a saturated daemon cannot dead-letter an event it never
+// delivered. A real delivery failure still spends it.
+func TestTopicEventCapacityReleaseDoesNotSpendAttemptBudget(t *testing.T) {
+	ctx := context.Background()
+	store := newEventRetryTestStore(t, 3)
+	eventID := "event-capacity"
+	createDispatchableEvent(t, store, eventID)
+	start := time.Now().UTC()
+	for attempt := 0; attempt < 6; attempt++ { // twice the configured budget
+		claimNow := start.Add(time.Duration(attempt) * time.Minute)
+		claimID := fmt.Sprintf("claim-capacity-%d", attempt)
+		claimed, err := store.ClaimEvent(ctx, eventID, claimID, claimNow, claimNow.Add(time.Minute))
+		if err != nil || !claimed {
+			t.Fatalf("capacity claim %d claimed=%v err=%v", attempt, claimed, err)
+		}
+		if err := store.ReleaseEventClaim(ctx, events.ReleaseEventClaimRequest{
+			EventID: eventID, ClaimID: claimID, Status: domain.TopicEventDispatchRetrying,
+			LastError: "scheduler bus is full", Capacity: true,
+		}); err != nil {
+			t.Fatalf("capacity release %d: %v", attempt, err)
+		}
+		item := loadEvent(t, store, eventID)
+		if item.DispatchStatus != domain.TopicEventDispatchRetrying || item.AttemptCount != 0 {
+			t.Fatalf("after capacity release %d: status=%q attempts=%d, want retrying with 0 attempts",
+				attempt, item.DispatchStatus, item.AttemptCount)
+		}
+	}
+
+	// A delivery failure is a real attempt and still spends the budget the
+	// capacity releases left untouched.
+	claimNow := start.Add(10 * time.Minute)
+	claimed, err := store.ClaimEvent(ctx, eventID, "claim-failure", claimNow, claimNow.Add(time.Minute))
+	if err != nil || !claimed {
+		t.Fatalf("failure claim claimed=%v err=%v", claimed, err)
+	}
+	if err := store.ReleaseEventClaim(ctx, events.ReleaseEventClaimRequest{
+		EventID: eventID, ClaimID: "claim-failure", Status: domain.TopicEventDispatchRetrying, LastError: "engine exploded",
+	}); err != nil {
+		t.Fatalf("failure release: %v", err)
+	}
+	item := loadEvent(t, store, eventID)
+	if item.DispatchStatus != domain.TopicEventDispatchRetrying || item.AttemptCount != 1 {
+		t.Fatalf("after delivery failure: status=%q attempts=%d, want retrying with 1 attempt",
+			item.DispatchStatus, item.AttemptCount)
+	}
+}
+
 // TestTopicEventRetryBacksOffUntilDeadLetter drives one event through its whole
 // attempt budget. Every failed attempt must be retried with a growing delay
 // while the budget holds, and the final one must dead-letter the event with a

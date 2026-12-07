@@ -21,6 +21,10 @@ type ReleaseEventClaimRequest struct {
 	ClaimID   string
 	Status    string
 	LastError string
+	// Capacity marks a release the dispatcher could not attempt because the bus
+	// or the scheduler had no capacity. Such a release schedules another
+	// delivery without spending the attempt budget.
+	Capacity bool
 }
 
 type Store interface {
@@ -144,6 +148,10 @@ func (d *Dispatcher) publishOne(ctx context.Context, item domain.TopicEventRecor
 			defer d.clearInFlight(item.ID)
 			return d.configDB.ReleaseEventClaim(ctx, ReleaseEventClaimRequest{EventID: item.ID, ClaimID: claimID, Status: domain.TopicEventDispatchRetrying, LastError: reason})
 		},
+		RetryCapacity: func(ctx context.Context, reason string) error {
+			defer d.clearInFlight(item.ID)
+			return d.configDB.ReleaseEventClaim(ctx, ReleaseEventClaimRequest{EventID: item.ID, ClaimID: claimID, Status: domain.TopicEventDispatchRetrying, LastError: reason, Capacity: true})
+		},
 		DeadLetter: func(ctx context.Context, reason string) error {
 			defer d.clearInFlight(item.ID)
 			return d.configDB.ReleaseEventClaim(ctx, ReleaseEventClaimRequest{EventID: item.ID, ClaimID: claimID, Status: domain.TopicEventDispatchDeadLetter, LastError: reason})
@@ -153,7 +161,7 @@ func (d *Dispatcher) publishOne(ctx context.Context, item domain.TopicEventRecor
 		},
 	}); !ok {
 		d.clearInFlight(item.ID)
-		_ = d.configDB.ReleaseEventClaim(ctx, ReleaseEventClaimRequest{EventID: item.ID, ClaimID: claimID, Status: domain.TopicEventDispatchRetrying, LastError: "scheduler bus is full"})
+		_ = d.configDB.ReleaseEventClaim(ctx, ReleaseEventClaimRequest{EventID: item.ID, ClaimID: claimID, Status: domain.TopicEventDispatchRetrying, LastError: "scheduler bus is full", Capacity: true})
 		return false
 	}
 	return true

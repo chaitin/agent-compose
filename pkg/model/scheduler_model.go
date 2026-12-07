@@ -230,6 +230,10 @@ type SchedulerTopicEvent struct {
 	// attempt from the persisted attempt count, so the delay is not the
 	// dispatcher's to choose.
 	Retry func(context.Context, string) error `json:"-"`
+	// RetryCapacity releases the claim as retryable without spending the
+	// delivery attempt budget: the event was never delivered because the bus
+	// or the scheduler had no capacity. A nil callback falls back to Retry.
+	RetryCapacity func(context.Context, string) error `json:"-"`
 	// DeadLetter releases the claim as permanently failed without retrying. It
 	// is used when another attempt cannot succeed.
 	DeadLetter func(context.Context, string) error `json:"-"`
