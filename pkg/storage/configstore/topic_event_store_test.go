@@ -598,6 +598,45 @@ func TestLateDeliveryOutcomeCannotReviveCanceledClaim(t *testing.T) {
 	}
 }
 
+// TestStaleClaimAckCannotReplayAnotherClaimsSettlement is the regression test
+// for claim attribution in the replay fix: one dispatch can be acknowledged by
+// several runs, so a repeated ack of the same claim is a replay. The settled
+// row keeps the claim id that settled it, which is what distinguishes that
+// replay from a claim a later dispatch pass replaced.
+func TestStaleClaimAckCannotReplayAnotherClaimsSettlement(t *testing.T) {
+	ctx := context.Background()
+	store := FromDB(newMemoryDB(t))
+	if err := store.initSchema(ctx); err != nil {
+		t.Fatalf("init schema: %v", err)
+	}
+	now := time.Now().UTC()
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO event(
+		id, topic, source, correlation_id, payload_hash, payload_json,
+		dispatch_status, parent_event_id, created_at, claim_id, claim_until, next_attempt_at
+	) VALUES(?, 'webhook.test', 'webhook', '', 'hash', '{}', ?, '', 1, ?, ?, 0)`,
+		"stale-ack", domain.TopicEventDispatchPublishing, "claim-old", now.Add(-time.Minute).UnixMilli()); err != nil {
+		t.Fatalf("insert event: %v", err)
+	}
+	// The old claim expired, so the next dispatch pass takes the event over.
+	claimed, err := store.ClaimEvent(ctx, "stale-ack", "claim-new", now, now.Add(time.Minute))
+	if err != nil || !claimed {
+		t.Fatalf("ClaimEvent claimed=%v err=%v", claimed, err)
+	}
+	if err := store.MarkEventPublished(ctx, "stale-ack", "claim-new", now); err != nil {
+		t.Fatalf("MarkEventPublished returned error: %v", err)
+	}
+	// The superseded worker still holds claim-old: the stored outcome looks
+	// like the one it wanted to record, but the claim is not its own, so it
+	// must abort its prepared run instead of treating the ack as a replay.
+	if err := store.MarkEventPublished(ctx, "stale-ack", "claim-old", now); !errors.Is(err, events.ErrEventClaimLost) {
+		t.Fatalf("stale ack error = %v, want ErrEventClaimLost", err)
+	}
+	// The claim that recorded the outcome can replay its ack.
+	if err := store.MarkEventPublished(ctx, "stale-ack", "claim-new", now); err != nil {
+		t.Fatalf("settling ack replay error = %v, want nil", err)
+	}
+}
+
 func containsEventID(events []domain.TopicEventRecord, id string) bool {
 	for _, event := range events {
 		if event.ID == id {

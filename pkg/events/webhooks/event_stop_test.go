@@ -434,6 +434,50 @@ func TestEventStopHandlerReportsDispatchCancelOutcome(t *testing.T) {
 	}
 }
 
+// TestEventStopHandlerStopsRunsWhenDispatchStatusReloadFails is the regression
+// test for the reload path: the reload only fills the reported dispatch status,
+// so a failure there must still stop the runs the withdrawn events started.
+func TestEventStopHandlerStopsRunsWhenDispatchStatusReloadFails(t *testing.T) {
+	event := webhookStopEvent("event-1", "github")
+	event.DispatchStatus = domain.TopicEventDispatchPublishing
+	base := newWebhookRouteStore()
+	base.events[event.ID] = *event
+	store := &webhookStopStore{
+		webhookRouteStore: base,
+		deliveries:        []domain.EventDelivery{{EventID: "event-1", SchedulerID: "scheduler-1", RunID: "run-1"}},
+		reloadErr:         errors.New("reload failed"),
+	}
+	stopper := &recordingRunStopper{results: []bool{true}, store: store}
+	app := echo.New()
+	RegisterRoutes(app, RouteOptions{Store: store, RunStopper: stopper})
+
+	req := httptest.NewRequest(http.MethodPost, "/api/webhooks/events/event-1/stop", strings.NewReader(`{"reason":"operator request"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer token")
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+
+	if !equalStrings(stopper.runIDs, []string{"run-1"}) {
+		t.Fatalf("stopped runs=%v, want [run-1]", stopper.runIDs)
+	}
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status=%d, want %d; body=%s", rec.Code, http.StatusInternalServerError, rec.Body.String())
+	}
+	var response stopEventResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if response.Error != "failed to reload event dispatch status" {
+		t.Fatalf("error=%q, want the reload failure", response.Error)
+	}
+	if response.CancelStatus != stopCancelStatusUnknown {
+		t.Fatalf("cancel_status=%q, want %q", response.CancelStatus, stopCancelStatusUnknown)
+	}
+	if response.RequestedRuns != 1 || response.DispatchStatus != "" {
+		t.Fatalf("response=%+v, want one requested run and no reported dispatch status", response)
+	}
+}
+
 func webhookStopEvent(id, sourceID string) *domain.TopicEventRecord {
 	payload := `{}`
 	if sourceID != "" {

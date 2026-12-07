@@ -102,18 +102,15 @@ func (h routeHandler) handleStopEvent(c echo.Context) error {
 	}
 	// Reload the root event so the response reports the dispatch state this
 	// request leaves behind, not the one it found: a stale publishing claim is
-	// canceled above, while a held claim is still publishing.
-	refreshed, err := h.store().GetEvent(ctx, eventID)
-	if err != nil {
-		return c.JSON(http.StatusInternalServerError, stopEventResponse{
-			EventID:        eventID,
-			StopRequested:  cancellation.Canceled > 0,
-			CanceledEvents: cancellation.Canceled,
-			PendingEvents:  cancellation.InFlight,
-			StaleEvents:    cancellation.Stale,
-			CancelStatus:   stopEventCancelStatus(cancellation, ""),
-			Error:          "failed to reload event dispatch status",
-		})
+	// canceled above, while a held claim is still publishing. The reload only
+	// fills the reported status, so a failure there must not skip stopping the
+	// runs the withdrawn events already started.
+	dispatchStatus := ""
+	var reloadErr error
+	if refreshed, err := h.store().GetEvent(ctx, eventID); err != nil {
+		reloadErr = err
+	} else {
+		dispatchStatus = refreshed.DispatchStatus
 	}
 	deliveries, err := h.store().ListEventDeliveries(ctx, eventIDs)
 	if err != nil {
@@ -123,8 +120,8 @@ func (h routeHandler) handleStopEvent(c echo.Context) error {
 			CanceledEvents: cancellation.Canceled,
 			PendingEvents:  cancellation.InFlight,
 			StaleEvents:    cancellation.Stale,
-			DispatchStatus: refreshed.DispatchStatus,
-			CancelStatus:   stopEventCancelStatus(cancellation, refreshed.DispatchStatus),
+			DispatchStatus: dispatchStatus,
+			CancelStatus:   stopEventCancelStatus(cancellation, dispatchStatus),
 			Error:          "failed to load event deliveries",
 		})
 	}
@@ -132,11 +129,18 @@ func (h routeHandler) handleStopEvent(c echo.Context) error {
 	response.CanceledEvents = cancellation.Canceled
 	response.PendingEvents = cancellation.InFlight
 	response.StaleEvents = cancellation.Stale
-	response.DispatchStatus = refreshed.DispatchStatus
-	response.CancelStatus = stopEventCancelStatus(cancellation, refreshed.DispatchStatus)
+	response.DispatchStatus = dispatchStatus
+	response.CancelStatus = stopEventCancelStatus(cancellation, dispatchStatus)
 	response.StopRequested = response.RequestedRuns > 0 || response.CanceledEvents > 0
 	if response.FailedRuns > 0 {
 		response.Error = "failed to stop one or more event runs"
+		return c.JSON(http.StatusInternalServerError, response)
+	}
+	if reloadErr != nil {
+		// The runs are stopped and the waiting events are withdrawn; only the
+		// dispatch state could not be confirmed. Report that instead of a clean
+		// success, and note that a retry is safe.
+		response.Error = "failed to reload event dispatch status"
 		return c.JSON(http.StatusInternalServerError, response)
 	}
 	return c.JSON(http.StatusOK, response)

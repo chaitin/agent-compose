@@ -93,20 +93,17 @@ func (s *eventStore) ListEvents(ctx context.Context, filter domain.TopicEventFil
 	return topicEventsFromEntities(entities), total, nil
 }
 
-// settleOrLostClaim explains an update that matched no row. A row already
-// settled to the outcome this call wanted to record is a replay, not a lost
-// claim: one dispatch can be acknowledged by several runs (every subscriber of
-// the event), and the follow-up acks find the claim cleared by the first one.
-// Treating that replay as a loss would abort runs that are already executing.
-// Any other stored status means the claim really moved on, so the caller must
-// not act on its own copy.
-func (s *eventStore) settleOrLostClaim(ctx context.Context, verb, eventID string, settled string) error {
-	item, err := s.GetEvent(ctx, eventID)
-	if err != nil {
+// lostClaim is the error a settlement reports when its update matched no row.
+// A terminal settlement keeps the claim id that recorded it, so every
+// acknowledgement of that same dispatch still matches the row and rewrites the
+// same outcome: one dispatch can be acknowledged by several runs (every
+// subscriber of the event). Reaching this function therefore means the row
+// belongs to another claim generation, or a stop request cleared the claim. The
+// caller must not act on its own copy in that case, even when the stored
+// outcome happens to look like the one it wanted to record.
+func (s *eventStore) lostClaim(ctx context.Context, verb, eventID string) error {
+	if _, err := s.GetEvent(ctx, eventID); err != nil {
 		return fmt.Errorf("%s: %w: %w", verb, err, events.ErrEventClaimLost)
-	}
-	if item.DispatchStatus == settled {
-		return nil
 	}
 	return fmt.Errorf("%s: event %s claim lost: %w", verb, eventID, events.ErrEventClaimLost)
 }
@@ -124,7 +121,6 @@ func (s *eventStore) MarkEventPublished(ctx context.Context, eventID, claimID st
 		Where(event.EventIDEQ(eventID), event.ClaimIDEQ(claimID)).
 		SetDispatchStatus(domain.TopicEventDispatchPublishedToBus).
 		SetDispatchedAt(dispatchedAt.UTC().UnixMilli()).
-		SetClaimID("").
 		SetClaimUntil(0).
 		SetLastError("").
 		Save(ctx)
@@ -132,7 +128,7 @@ func (s *eventStore) MarkEventPublished(ctx context.Context, eventID, claimID st
 		return fmt.Errorf("mark event published: %w", err)
 	}
 	if affected == 0 {
-		return s.settleOrLostClaim(ctx, "mark event published", eventID, domain.TopicEventDispatchPublishedToBus)
+		return s.lostClaim(ctx, "mark event published", eventID)
 	}
 	return nil
 }
@@ -225,10 +221,17 @@ func (s *eventStore) ReleaseEventClaim(ctx context.Context, req events.ReleaseEv
 	if eventID == "" || claimID == "" || status == "" {
 		return fmt.Errorf("event claim release requires event, claim, and status")
 	}
+	// A terminal release keeps its claim id so a replay of the same release
+	// still matches the row. A retrying release hands the claim back and clears
+	// it, so the next dispatch pass starts from an unclaimed row.
+	settledClaimID := ""
+	if status != domain.TopicEventDispatchRetrying && status != domain.TopicEventDispatchPending {
+		settledClaimID = claimID
+	}
 	affected, err := s.client.Event.Update().
 		Where(event.EventIDEQ(eventID), event.ClaimIDEQ(claimID)).
 		SetDispatchStatus(status).
-		SetClaimID("").
+		SetClaimID(settledClaimID).
 		SetClaimUntil(0).
 		SetNextAttemptAt(domain.NonZeroTimeUnixMilli(req.NextAttemptAt)).
 		SetLastError(strings.TrimSpace(req.LastError)).
@@ -237,14 +240,7 @@ func (s *eventStore) ReleaseEventClaim(ctx context.Context, req events.ReleaseEv
 		return fmt.Errorf("release event claim: %w", err)
 	}
 	if affected == 0 {
-		// Only a terminal outcome can be replayed. A retrying status means the
-		// claim already moved on to another attempt, so the caller still has to
-		// learn that its copy is stale.
-		settled := ""
-		if status != domain.TopicEventDispatchRetrying {
-			settled = status
-		}
-		return s.settleOrLostClaim(ctx, "release event claim", eventID, settled)
+		return s.lostClaim(ctx, "release event claim", eventID)
 	}
 	return nil
 }
@@ -262,7 +258,6 @@ func (s *eventStore) MarkEventNoSubscriber(ctx context.Context, eventID, claimID
 		Where(event.EventIDEQ(eventID), event.ClaimIDEQ(claimID)).
 		SetDispatchStatus(domain.TopicEventDispatchNoSubscriber).
 		SetDispatchedAt(dispatchedAt.UTC().UnixMilli()).
-		SetClaimID("").
 		SetClaimUntil(0).
 		SetLastError("").
 		Save(ctx)
@@ -270,7 +265,7 @@ func (s *eventStore) MarkEventNoSubscriber(ctx context.Context, eventID, claimID
 		return fmt.Errorf("mark event no subscriber: %w", err)
 	}
 	if affected == 0 {
-		return s.settleOrLostClaim(ctx, "mark event no subscriber", eventID, domain.TopicEventDispatchNoSubscriber)
+		return s.lostClaim(ctx, "mark event no subscriber", eventID)
 	}
 	return nil
 }
