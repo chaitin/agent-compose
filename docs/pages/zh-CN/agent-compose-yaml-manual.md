@@ -1437,11 +1437,17 @@ Webhook 的例外成立的前提是只有运维方能配置 webhook source。只
 
 #### 事件投递重试
 
-无法投递的主题事件按指数退避重试：第一次失败后等 1 秒，之后每次翻倍，上限 5 分钟，并带抖动，避免 daemon 重启后所有事件在同一时刻重试。`EVENT_DISPATCH_MAX_ATTEMPTS` 设置一个事件最多可以尝试投递的次数（默认 `10`）。
+无法投递的主题事件按指数退避重试。第一次重试等 0.5–1 秒，之后名义等待每次翻倍，并叠加 equal jitter，实际等待是名义值的 50%–100%，避免 daemon 重启后所有事件在同一时刻重试。`EVENT_DISPATCH_MAX_ATTEMPTS` 设置一个事件最多可以尝试投递的次数（默认 `10`）。默认预算下名义等待为 1、2、4……256 秒（带抖动合计约 4–9 分钟）；单次 5 分钟的上限只在把 `EVENT_DISPATCH_MAX_ATTEMPTS` 调到大于 `10` 时才生效。
 
 预算内失败的事件保持 `retrying` 状态，并记录下一次尝试时间和最后一次错误。用满预算的那次失败把事件转入 `dead_letter`，同时写入 `dead_letter_at` 和最终错误；进入 `dead_letter` 的事件不会再被投递。
 
+调小 `EVENT_DISPATCH_MAX_ATTEMPTS` 会立即生效，没有宽限期：`attempt_count` 已达到新上限的事件会在下一次被 claim 时转入 `dead_letter`；仍处于 `publishing` 的事件最多再等一个 claim 租期（约 30 秒）。调大只影响之后的 claim。
+
+预算同样覆盖瞬时失败。匹配的 scheduler 持续忙碌时，每次 busy 检查都会消耗一次尝试，webhook 事件可能在预算耗尽后进入 `dead_letter`，而上游 webhook 发送方早已收到 2xx 响应。按默认预算和默认 `SCHEDULER_RUN_TIMEOUT`（20 分钟），在长 run 刚开始时到达的事件可能在该 run 结束前就被死信，也就是事件被丢弃：请把这一点视为已知语义，调大 `EVENT_DISPATCH_MAX_ATTEMPTS`，或接受这种丢失。
+
 重试无法解决的失败会跳过预算，在第一次发现时直接进入 `dead_letter`：载荷不是 JSON object，或匹配到的 scheduler/trigger 已不存在。被删除的 scheduler/trigger 通常在投递前就不再匹配，此时事件以 `no_subscriber` 结束。
+
+目前没有针对 `dead_letter` 事件的重放/重新入队入口。定位并修复原因后，需要在来源处重新创建事件（重新发送 webhook，或从 scheduler 脚本重新发布主题）；重放入口会另行跟进。
 
 #### 内联脚本
 

@@ -111,7 +111,7 @@ func (d *EventDispatcher) dispatchTargets(event domain.SchedulerTopicEvent, targ
 		reservation := reservations[0]
 		reservations = reservations[1:]
 		runCtx, cancel := context.WithTimeout(d.rootCtx(), d.runTimeoutFor(target.Scheduler, 0))
-		go func(target EventTarget, payloadJSON string, topic string, ack func(context.Context) error, release func(), reservation *webhooks.Reservation) {
+		go func(target EventTarget, payloadJSON string, topic string, ack func(context.Context) error, reservation *webhooks.Reservation) {
 			defer cancel()
 			defer reservation.Release()
 			if _, err := d.deps.Run(runCtx, RunTriggerRequest{
@@ -127,11 +127,13 @@ func (d *EventDispatcher) dispatchTargets(event domain.SchedulerTopicEvent, targ
 					d.deadLetter(event, err.Error())
 					return
 				}
-				if release != nil {
-					release()
-				}
+				// Retry through the store like the webhook path: the claim
+				// release it replaces also waited for the lease to expire
+				// before the event was offered again, so this only adds
+				// backoff and the failure reason.
+				d.retry(event, err.Error())
 			}
-		}(target, payloadJSON, event.Topic, event.Ack, event.Release, reservation)
+		}(target, payloadJSON, event.Topic, event.Ack, reservation)
 	}
 }
 

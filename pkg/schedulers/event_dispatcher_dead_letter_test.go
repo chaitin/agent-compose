@@ -15,7 +15,8 @@ import (
 // TestEventDispatcherDeadLettersPermanentFailures pins which delivery failures
 // end the event instead of retrying: an unencodable payload and a matched
 // scheduler or trigger that no longer exists cannot be fixed by another
-// attempt. Busy and transient failures must still retry or release.
+// attempt. Busy and transient failures must still retry through the store so
+// the claim keeps the failure reason.
 func TestEventDispatcherDeadLettersPermanentFailures(t *testing.T) {
 	ctx := context.Background()
 	scheduler := domain.Scheduler{
@@ -60,8 +61,8 @@ func TestEventDispatcherDeadLettersPermanentFailures(t *testing.T) {
 			want:   "retry", wantReason: "scheduler is already running",
 		},
 		{
-			name: "transient failure releases", source: domain.TopicEventSourceScheduler,
-			runErr: errors.New("engine exploded"), want: "release",
+			name: "transient failure retries", source: domain.TopicEventSourceScheduler,
+			runErr: errors.New("engine exploded"), want: "retry", wantReason: "engine exploded",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -98,14 +99,7 @@ func TestEventDispatcherDeadLettersPermanentFailures(t *testing.T) {
 
 			select {
 			case got := <-outcome:
-				wantPrefix := test.want + ":"
-				if test.want == "release" {
-					if got != "release" {
-						t.Fatalf("outcome = %q, want release", got)
-					}
-					return
-				}
-				if !strings.HasPrefix(got, wantPrefix) || !strings.Contains(got, test.wantReason) {
+				if !strings.HasPrefix(got, test.want+":") || !strings.Contains(got, test.wantReason) {
 					t.Fatalf("outcome = %q, want %q containing %q", got, test.want, test.wantReason)
 				}
 			case <-time.After(2 * time.Second):
