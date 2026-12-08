@@ -46,10 +46,6 @@ func (pr551NoopVolumeManager) ListProjectVolumes(context.Context, string) (map[s
 	return map[string]domain.VolumeRecord{}, nil
 }
 
-func (pr551NoopVolumeManager) ReplaceProjectVolumes(context.Context, string, map[string]domain.ProjectVolumeLink) error {
-	return nil
-}
-
 func (pr551NoopVolumeManager) RemoveProjectVolumes(context.Context, string) error {
 	return nil
 }
@@ -86,9 +82,15 @@ func (s *pr551Store) MarkProjectRemoved(_ context.Context, _ string) (domain.Pro
 	return domain.ProjectRecord{}, nil
 }
 
-func (s *pr551Store) SaveProjectRevision(_ context.Context, r domain.ProjectRevisionRecord) (domain.ProjectRevisionRecord, bool, error) {
+func (s *pr551Store) AppendProjectRevision(_ context.Context, r domain.ProjectRevisionRecord) (domain.ProjectRevisionRecord, bool, error) {
 	s.revision = r
 	return r, true, nil
+}
+
+func (s *pr551Store) CommitProjectApply(_ context.Context, commit ProjectApplyCommit) (ProjectApplyResult, error) {
+	s.project = commit.Project
+	s.project.CurrentRevision = commit.Revision
+	return ProjectApplyResult{Project: s.project, Agents: commit.Agents}, nil
 }
 
 func (s *pr551Store) GetProjectRevision(_ context.Context, _ string, _ int64) (domain.ProjectRevisionRecord, error) {
@@ -97,10 +99,6 @@ func (s *pr551Store) GetProjectRevision(_ context.Context, _ string, _ int64) (d
 
 func (s *pr551Store) GetProjectAgent(_ context.Context, _ string, _ string) (domain.ProjectAgentRecord, error) {
 	return domain.ProjectAgentRecord{}, sql.ErrNoRows
-}
-
-func (s *pr551Store) UpsertProjectAgent(_ context.Context, _ domain.ProjectAgentRecord) (domain.ProjectAgentRecord, error) {
-	return domain.ProjectAgentRecord{}, nil
 }
 
 func (s *pr551Store) ListProjectAgents(_ context.Context, _ string) ([]domain.ProjectAgentRecord, error) {

@@ -95,11 +95,31 @@ func (s *schedulerStore) hydrateSchedulerSummaryCounts(ctx context.Context, summ
 }
 
 func (s *schedulerStore) ReplaceSchedulerTriggers(ctx context.Context, schedulerID string, triggers []domain.SchedulerTrigger) ([]domain.SchedulerTrigger, error) {
+	tx, err := s.client.Tx(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin scheduler trigger tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	normalized, err := replaceSchedulerTriggers(ctx, tx.Client(), schedulerID, triggers, false)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit scheduler trigger tx: %w", err)
+	}
+	return normalized, nil
+}
+
+// replaceSchedulerTriggers replaces a scheduler's trigger set using client. The
+// caller owns the transaction. When reschedule is set, every enabled schedule is
+// recomputed from now, which is how a scheduler resuming from disabled skips the
+// ticks it missed while paused.
+func replaceSchedulerTriggers(ctx context.Context, client *dao.Client, schedulerID string, triggers []domain.SchedulerTrigger, reschedule bool) ([]domain.SchedulerTrigger, error) {
 	schedulerID = strings.TrimSpace(schedulerID)
 	if schedulerID == "" {
 		return nil, fmt.Errorf("scheduler id is required")
 	}
-	existing, err := s.listSchedulerTriggers(ctx, schedulerID)
+	existing, err := listSchedulerTriggersByScheduler(ctx, client, schedulerID)
 	if err != nil {
 		return nil, err
 	}
@@ -129,6 +149,13 @@ func (s *schedulerStore) ReplaceSchedulerTriggers(ctx context.Context, scheduler
 				sameSchedule = true
 			}
 		}
+		if reschedule {
+			// A scheduler resuming from disabled skips the ticks it missed while
+			// paused, so its next fire time is recomputed from now even when the
+			// schedule itself did not change.
+			sameSchedule = false
+			current.NextFireAt = time.Time{}
+		}
 		if !current.Enabled {
 			current.NextFireAt = time.Time{}
 		} else {
@@ -153,13 +180,6 @@ func (s *schedulerStore) ReplaceSchedulerTriggers(ctx context.Context, scheduler
 		}
 		normalized = append(normalized, current)
 	}
-
-	tx, err := s.client.Tx(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("begin scheduler trigger tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	client := tx.Client()
 
 	if _, err := client.SchedulerTrigger.Delete().
 		Where(schedulertrigger.IDEQ(schedulerID)).
@@ -188,9 +208,6 @@ func (s *schedulerStore) ReplaceSchedulerTriggers(ctx context.Context, scheduler
 		Save(ctx); err != nil {
 		return nil, fmt.Errorf("touch scheduler after trigger replace: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit scheduler trigger tx: %w", err)
-	}
 	sort.Slice(normalized, func(i, j int) bool {
 		if normalized[i].Kind != normalized[j].Kind {
 			return normalized[i].Kind < normalized[j].Kind
@@ -201,7 +218,11 @@ func (s *schedulerStore) ReplaceSchedulerTriggers(ctx context.Context, scheduler
 }
 
 func (s *schedulerStore) listSchedulerTriggers(ctx context.Context, schedulerID string) ([]domain.SchedulerTrigger, error) {
-	entities, err := s.client.SchedulerTrigger.Query().
+	return listSchedulerTriggersByScheduler(ctx, s.client, schedulerID)
+}
+
+func listSchedulerTriggersByScheduler(ctx context.Context, client *dao.Client, schedulerID string) ([]domain.SchedulerTrigger, error) {
+	entities, err := client.SchedulerTrigger.Query().
 		Where(schedulertrigger.IDEQ(schedulerID)).
 		Order(schedulertrigger.ByKind(), schedulertrigger.ByTriggerID()).
 		All(ctx)

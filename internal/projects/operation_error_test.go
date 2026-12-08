@@ -55,6 +55,36 @@ agents:
 	return NormalizedProject{Spec: spec, SpecHash: hash, SourcePath: "/repo/agent-compose.yaml"}
 }
 
+func normalizedProjectWithoutScheduler(t *testing.T) NormalizedProject {
+	t.Helper()
+	raw, err := compose.Parse([]byte(`
+name: conflict-project
+workspaces:
+  default:
+    provider: file
+    path: .
+agents:
+  worker:
+    provider: codex
+    model: gpt-test
+    image: guest:latest
+    driver:
+      docker: {}
+`))
+	if err != nil {
+		t.Fatalf("Parse returned error: %v", err)
+	}
+	spec, err := compose.Normalize(raw, compose.NormalizeOptions{ProjectDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Normalize returned error: %v", err)
+	}
+	hash, err := spec.Hash()
+	if err != nil {
+		t.Fatalf("Hash returned error: %v", err)
+	}
+	return NormalizedProject{Spec: spec, SpecHash: hash, SourcePath: "/repo/agent-compose.yaml"}
+}
+
 func TestSchedulerScriptIssueCarriesReasonAndNotApplied(t *testing.T) {
 	ctx := context.Background()
 	controller := NewController(ControllerDependencies{
@@ -118,6 +148,31 @@ func TestPreWriteApplyFailuresAreMarkedNotApplied(t *testing.T) {
 	_, err = controller.ApplyProject(ctx, ApplyRequest{Normalized: normalized})
 	if !apierror.IsNotApplied(err) {
 		t.Fatalf("missing store error %v is not marked not-applied", err)
+	}
+}
+
+// TestApplyProjectReportsRevisionConflictAsRetryable pins the controller
+// contract for a stale apply: the commit rolled back, so the caller must see a
+// retryable NOT_APPLIED conflict instead of a silent success.
+func TestApplyProjectReportsRevisionConflictAsRetryable(t *testing.T) {
+	ctx := context.Background()
+	normalized := normalizedProjectWithoutScheduler(t)
+	store := &controllerCoverageStore{commitErr: ErrRevisionConflict}
+	controller := NewController(ControllerDependencies{
+		Config:  &appconfig.Config{RuntimeDriver: driverpkg.RuntimeDriverDocker},
+		Store:   store,
+		Images:  pr551NoopImagesBackend{},
+		Volumes: pr551NoopVolumeManager{},
+	})
+	result, err := controller.ApplyProject(ctx, ApplyRequest{Normalized: normalized})
+	if err == nil {
+		t.Fatalf("ApplyProject = %#v, want revision conflict", result)
+	}
+	if !apierror.IsNotApplied(err) {
+		t.Fatalf("ApplyProject error %v is not marked not-applied", err)
+	}
+	if !errors.Is(err, ErrRevisionConflict) {
+		t.Fatalf("ApplyProject error %v does not wrap ErrRevisionConflict", err)
 	}
 }
 

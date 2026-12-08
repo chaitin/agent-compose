@@ -252,7 +252,21 @@ func (s *volumeStore) ReplaceProjectVolumes(ctx context.Context, projectID strin
 		return fmt.Errorf("begin replace project volumes %s: %w", projectID, err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	client := tx.Client()
+	if err := replaceProjectVolumeLinks(ctx, tx.Client(), projectID, links); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit replace project volumes %s: %w", projectID, err)
+	}
+	return nil
+}
+
+// replaceProjectVolumeLinks rewrites a project's volume links through client.
+// The caller owns the transaction: ReplaceProjectVolumes opens its own, and
+// CommitProjectApply passes the client bound to the transaction that also
+// writes the revision pointer, so a failed apply cannot leave the previous
+// revision pointing at new volumes.
+func replaceProjectVolumeLinks(ctx context.Context, client *dao.Client, projectID string, links map[string]domain.ProjectVolumeLink) error {
 	if _, err := client.ProjectVolume.Delete().Where(projectvolume.IDEQ(projectID)).Exec(ctx); err != nil {
 		return fmt.Errorf("clear project volumes %s: %w", projectID, err)
 	}
@@ -273,9 +287,6 @@ func (s *volumeStore) ReplaceProjectVolumes(ctx context.Context, projectID strin
 			Save(ctx); err != nil {
 			return fmt.Errorf("replace project volume %s/%s: %w", projectID, key, err)
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit replace project volumes %s: %w", projectID, err)
 	}
 	return nil
 }
