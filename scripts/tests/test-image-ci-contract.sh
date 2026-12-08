@@ -759,9 +759,10 @@ fi
 # A file written in one layer stays in the image even after a later layer
 # deletes it, so the runtime and its SDK are built in their own stage and the
 # guest stage receives only the packed tarballs. The guest stage is everything
-# after the last FROM: it must not resolve a dependency tree or receive the
-# runtime sources, and it installs the runtime without the optional platform
-# CLI binaries its SDKs bundle.
+# after the last FROM: it must not receive the runtime sources or resolve a tree
+# with dev dependencies, and it installs the runtime's production tree without
+# the optional platform CLI binaries its SDKs bundle. `npm install -g` ignores
+# --omit=optional, so the runtime is not installed that way.
 for guest_dockerfile in "$GUEST_DOCKERFILE" "$ARCHLINUX_GUEST_DOCKERFILE"; do
   [[ -f $guest_dockerfile ]] || continue
   guest_label=$(basename "$guest_dockerfile")
@@ -770,14 +771,18 @@ for guest_dockerfile in "$GUEST_DOCKERFILE" "$ARCHLINUX_GUEST_DOCKERFILE"; do
     "runtime builder stage on the build platform in $guest_label"
   guest_stage_start=$(grep -n '^FROM[[:space:]]' "$guest_dockerfile" | tail -n 1 | cut -d: -f1)
   guest_stage_source=$(tail -n "+$guest_stage_start" "$guest_dockerfile")
-  forbid_regex "$guest_stage_source" 'npm[[:space:]]+ci' \
-    "dependency tree resolved in the final stage of $guest_label"
+  forbid_regex "$guest_stage_source" 'npm[[:space:]]+ci[[:space:]]*($|&&|\\)' \
+    "full dependency tree resolved in the final stage of $guest_label"
   forbid_regex "$guest_stage_source" '^COPY[[:space:]]+runtime/(javascript|agent-compose-runtime-sdk)([[:space:]/]|$)' \
     "runtime sources copied into the final stage of $guest_label"
   require_regex "$guest_stage_source" '--mount=type=bind,from=runtime-builder,' \
     "runtime tarball mounted from the builder stage in $guest_label"
-  require_regex "$guest_stage_source" 'npm[[:space:]]+install[[:space:]]+-g[[:space:]]+--omit=optional[[:space:]]+[^[:space:]]*/agent-compose-runtime\.tgz' \
-    "runtime installed without bundled platform CLIs in $guest_label"
+  forbid_regex "$guest_stage_source" 'npm[[:space:]]+install[[:space:]]+-g[^&]*agent-compose-runtime\.tgz' \
+    "global npm install of the runtime tarball in $guest_label"
+  require_regex "$guest_stage_source" 'npm[[:space:]]+ci[[:space:]]+--omit=dev[[:space:]]+--omit=optional' \
+    "runtime production tree installed without bundled platform CLIs in $guest_label"
+  require_regex "$guest_stage_source" "-name 'codex-linux-\*' -o -name 'claude-agent-sdk-linux-\*'" \
+    "build-time check that the bundled platform CLIs stay out of $guest_label"
   require_regex "$guest_stage_source" 'COPY[[:space:]]+--from=runtime-builder[[:space:]]+/out/agent-compose-runtime-sdk\.tgz[[:space:]]+/opt/agent-compose/npm/agent-compose-runtime-sdk\.tgz' \
     "offline runtime SDK copied from the builder stage in $guest_label"
 done
