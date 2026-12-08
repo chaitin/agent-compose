@@ -292,6 +292,14 @@ func TestGetProjectRevisionHidesUncommittedRevision(t *testing.T) {
 	if got, err := store.GetProjectRevision(ctx, project.ID, revision.Revision); err != nil || got.Revision != revision.Revision {
 		t.Fatalf("GetProjectRevision(committed) = %#v, %v", got, err)
 	}
+	// The reserved row still exists; only the pointer hides it.
+	var count int
+	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM project_revision WHERE project_id = ? AND revision = ?`, project.ID, second.Revision).Scan(&count); err != nil {
+		t.Fatalf("count reserved revision: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("reserved revision %d row count = %d, want 1", second.Revision, count)
+	}
 
 	// Commit revision 2 and the pointer makes it visible.
 	if _, err := store.CommitProjectApply(ctx, projectApplyCommit(project, second.Revision, 7_200_000)); err != nil {
@@ -299,6 +307,53 @@ func TestGetProjectRevisionHidesUncommittedRevision(t *testing.T) {
 	}
 	if got, err := store.GetProjectRevision(ctx, project.ID, second.Revision); err != nil || got.Revision != second.Revision {
 		t.Fatalf("GetProjectRevision(committed 2) = %#v, %v", got, err)
+	}
+}
+
+// TestCommitProjectApplyDropsReservedRevisionSkippedByPointer pins that a
+// revision reserved by a failed apply is removed once a later commit advances
+// the pointer past it. MAX(revision)+1 leaves a hole, so `revision <=
+// current_revision` would otherwise expose a spec whose children rolled back.
+func TestCommitProjectApplyDropsReservedRevisionSkippedByPointer(t *testing.T) {
+	ctx := context.Background()
+	store, project, revision := newProjectApplyFixture(t)
+	seedProjectApplyChildren(t, store, project, revision.Revision)
+
+	// A failed apply reserves revision 2 without committing it.
+	skipped, created, err := store.AppendProjectRevision(ctx, domain.ProjectRevisionRecord{
+		ProjectID: project.ID, SpecHash: "spec-2", SpecJSON: revision.SpecJSON,
+	})
+	if err != nil || !created {
+		t.Fatalf("append skipped revision created=%t err=%v", created, err)
+	}
+
+	// The retry reserves revision 3 and commits it.
+	next, created, err := store.AppendProjectRevision(ctx, domain.ProjectRevisionRecord{
+		ProjectID: project.ID, SpecHash: "spec-3", SpecJSON: revision.SpecJSON,
+	})
+	if err != nil || !created {
+		t.Fatalf("append committed revision created=%t err=%v", created, err)
+	}
+	if _, err := store.CommitProjectApply(ctx, projects.ProjectApplyCommit{
+		Project:      domain.ProjectRecord{ID: project.ID, Name: project.Name, SpecHash: "spec-3"},
+		Revision:     next.Revision,
+		SchedulerIDs: []string{"scheduler-1"},
+	}); err != nil {
+		t.Fatalf("commit revision %d: %v", next.Revision, err)
+	}
+
+	if _, err := store.GetProjectRevision(ctx, project.ID, skipped.Revision); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("GetProjectRevision(skipped %d) error = %v, want ErrNotFound", skipped.Revision, err)
+	}
+	if got, err := store.GetProjectRevision(ctx, project.ID, next.Revision); err != nil || got.Revision != next.Revision {
+		t.Fatalf("GetProjectRevision(committed %d) = %#v, %v", next.Revision, got, err)
+	}
+	var count int
+	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM project_revision WHERE project_id = ? AND revision = ?`, project.ID, skipped.Revision).Scan(&count); err != nil {
+		t.Fatalf("count skipped revision: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("project_revision still has the skipped revision %d", skipped.Revision)
 	}
 }
 

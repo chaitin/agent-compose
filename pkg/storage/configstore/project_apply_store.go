@@ -48,6 +48,19 @@ func (s *projectStore) CommitProjectApply(ctx context.Context, commit projects.P
 	}()
 	client := newEntConnClient(s.dialect, conn)
 
+	// Read the pointer before the upsert: a first insert writes current_revision,
+	// while the ON CONFLICT branch leaves it alone, so this is the only place that
+	// sees the revision the commit is about to advance past. The read takes the
+	// project row lock (BEGIN IMMEDIATE already holds SQLite's write lock;
+	// PostgreSQL needs FOR UPDATE) so another apply cannot commit between this
+	// read, the CAS below, and the skipped-revision sweep.
+	var oldRevision int64
+	if err := conn.QueryRowContext(ctx, `SELECT current_revision FROM project WHERE id = ?`+s.dialect.ForUpdateClause(), project.ID).Scan(&oldRevision); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			return projects.ProjectApplyResult{}, fmt.Errorf("load project revision pointer %s: %w", project.ID, err)
+		}
+		oldRevision = 0
+	}
 	project.CurrentRevision = commit.Revision
 	if _, err := upsertProjectRow(ctx, conn, project); err != nil {
 		return projects.ProjectApplyResult{}, err
@@ -103,6 +116,20 @@ func (s *projectStore) CommitProjectApply(ctx context.Context, commit projects.P
 			return projects.ProjectApplyResult{}, fmt.Errorf("load project revision pointer %s: %w", project.ID, err)
 		}
 		return projects.ProjectApplyResult{}, fmt.Errorf("%w: project %s current revision %d is ahead of revision %d", projects.ErrRevisionConflict, project.ID, current, commit.Revision)
+	}
+	// Kept as SQL: the sweep must share the reserved transaction with the pointer
+	// advance. AppendProjectRevision allocates with MAX(revision)+1, so a failed
+	// apply leaves a reserved row behind. Once a later apply advances the pointer
+	// past it, `revision <= current_revision` alone would expose that
+	// never-committed spec, so the skipped rows are removed here. The pointer was
+	// read and the CAS ran under the project row lock, so an apply that reserved
+	// a number in (oldRevision, commit.Revision) cannot have committed: its CAS
+	// runs after this commit and fails with a conflict, rolling back its whole
+	// transaction. Rows at or above commit.Revision are other reservations and
+	// stay untouched.
+	if _, err := conn.ExecContext(ctx, `DELETE FROM project_revision WHERE project_id = ? AND revision > ? AND revision < ?`,
+		project.ID, oldRevision, commit.Revision); err != nil {
+		return projects.ProjectApplyResult{}, fmt.Errorf("drop skipped project revisions %s: %w", project.ID, err)
 	}
 	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
 		return projects.ProjectApplyResult{}, fmt.Errorf("commit project apply tx: %w", err)
