@@ -60,16 +60,20 @@ func (s *eventStore) claimedEventAttempts(ctx context.Context, eventID, claimID 
 
 // releaseEventClaimForRetry records a failed attempt. While the budget allows,
 // it schedules the next claim with exponential backoff; the final failed
-// attempt becomes a dead letter instead. The stored attempt count fences the
-// update, so a claim another worker already reclaimed is left alone.
+// attempt becomes a dead letter instead. A claim that is already gone (canceled
+// or reclaimed by another dispatcher) is left alone and reported as lost, so a
+// caller that prepared work for it does not treat its copy as settled.
 //
 // capacity marks a release the dispatcher could not attempt at all (a full
 // bus, a scheduler still running): that is not a delivery failure, so the
 // attempt the claim just spent is refunded instead of debited.
 func (s *eventStore) releaseEventClaimForRetry(ctx context.Context, eventID, claimID, reason string, capacity bool) error {
 	attempts, ok, err := s.claimedEventAttempts(ctx, eventID, claimID)
-	if err != nil || !ok {
+	if err != nil {
 		return err
+	}
+	if !ok {
+		return s.lostClaim(ctx, "release event claim for retry", eventID)
 	}
 	policy := s.eventRetryPolicy()
 	now := time.Now().UTC()

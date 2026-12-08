@@ -206,6 +206,7 @@ func (c *Controller) init() {
 			LoadSchedulerForRun: c.LoadSchedulerForRun,
 			Prepare:             c.Prepare,
 			Execute:             c.Execute,
+			Abort:               c.Abort,
 			RunTimeout:          c.runTimeout,
 		})
 	}

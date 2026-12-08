@@ -180,12 +180,13 @@ stoppable; do not reuse the GitHub signature secret as the token.
 
 For every descendant or correlated event in scope, the request covers both runs
 already started and deliveries not started yet. Events still waiting in the
-dispatch queue are withdrawn so they never start a run, and `canceled_events`
-counts them. Active runs receive an asynchronous cancellation request counted
-by `requested_runs`.
+dispatch queue, including events whose delivery claim expired, are withdrawn so
+they never start a run, and `canceled_events` counts them. Active runs receive
+an asynchronous cancellation request counted by `requested_runs`.
 
 ```json
-{"event_id":"evt_123","stop_requested":true,"requested_runs":2,"pending_runs":0,
+{"event_id":"evt_123","dispatch_status":"canceled","cancel_status":"canceled",
+ "stop_requested":true,"requested_runs":2,"pending_runs":0,
  "canceled_events":1,"pending_events":0,"stale_events":0,"failed_runs":0}
 ```
 
@@ -198,17 +199,34 @@ in this state until startup reconciliation moves it to `failed`, so repeating
 does not stop it and no run is still executing. This is reported with `200`, not
 as a failure.
 
-`pending_events` and `stale_events` both count events that had already been
-claimed for delivery when the request arrived, so this request could not stop
-them. They differ in when the run appears, which decides when to repeat the
-request:
+`pending_events` counts events that had already been claimed for delivery when
+the request arrived and whose claim still holds, so this request could not stop
+them: a worker is delivering the event and its run exists in a moment. Repeat
+the request shortly and it stops. An expired claim is abandoned work that
+another dispatch pass would pick up, so the request withdraws that event too and
+counts it in `canceled_events`; such an event never starts a run.
 
-- `pending_events` — the claim still holds, so a worker is delivering the event
-  and its run exists in a moment. Repeat the request shortly and it stops.
-- `stale_events` — the claim expired, so the delivering worker is gone and the
-  event waits for another dispatch pass to pick it up. An immediate repeat finds
-  nothing to stop; repeat once the run appears in
-  `GET /api/events/<event-id>/runs`.
+`stale_events` counts publishing events that were still past their claim after
+the withdrawal: a row the request could not take because another dispatch pass
+reclaimed it with a claim that was itself already expired. A concurrent reclaim
+into a live claim is reported in `pending_events` instead, not here. It should
+be `0`; when it is not, repeat the request, which then reports the event as
+pending or already dispatched.
+
+`cancel_status` summarizes what the request left behind, and `dispatch_status`
+is the requested event's own dispatch status after it:
+
+- `canceled` — every event still waiting in the dispatch queue was withdrawn.
+  Repeating the request changes nothing.
+- `cancel_pending` — at least one event is still claimed for delivery, so the
+  request could not withdraw everything. Repeat it once that claim expires.
+- `dispatch_finalized` — the requested event had already been handed to the run
+  scheduler or dead-lettered, so no dispatch was left to withdraw; runs that
+  already exist are still stopped.
+- `unknown` — the daemon could not establish the requested event's dispatch
+  status (for example, reloading it failed), so it does not claim that no
+  dispatch was left to withdraw. Check the event before treating the stop as
+  complete.
 
 Repeating is always safe: withdrawn events and runs that are no longer active
 are left unchanged.

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chaitin/agent-compose/pkg/events"
 	"github.com/chaitin/agent-compose/pkg/events/webhooks"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
@@ -183,7 +184,18 @@ func (d *EventDispatcher) dispatchWebhookTargets(event domain.SchedulerTopicEven
 	}
 	if event.Ack != nil {
 		if err := event.Ack(d.rootCtx()); err != nil {
-			slog.Warn("failed to mark scheduler topic event published", "event_id", event.EventID, "topic", event.Topic, "error", err)
+			// Only a confirmed settlement may be followed by execution. Any
+			// ack error leaves the stored outcome unknown: a stop request may
+			// have canceled the event (possibly after the write failed), or
+			// another dispatcher pass may own it now. Abort the prepared runs
+			// and leave the event row alone. If the settlement did not land,
+			// the row keeps this claim and becomes dispatchable again once the
+			// claim expires; retrying here could republish a canceled event.
+			if !errors.Is(err, events.ErrEventClaimLost) {
+				slog.Warn("failed to mark scheduler topic event published", "event_id", event.EventID, "topic", event.Topic, "error", err)
+			}
+			d.abortPrepared(event, prepared, reservations, err)
+			return
 		}
 	}
 	for index, item := range prepared {
@@ -199,6 +211,22 @@ func (d *EventDispatcher) dispatchWebhookTargets(event domain.SchedulerTopicEven
 				slog.Warn("scheduler event run failed", "scheduler_id", item.Scheduler.Summary.ID, "trigger_id", item.Run.TriggerID, "topic", event.Topic, "error", err)
 			}
 		}(item, reservation)
+	}
+}
+
+// abortPrepared discards prepared runs whose event could not be confirmed
+// settled: the runs were persisted by Prepare, but the event is canceled, owned
+// by another worker, or its settlement failed, so none of them may execute.
+func (d *EventDispatcher) abortPrepared(event domain.SchedulerTopicEvent, prepared []PreparedRun, reservations []*webhooks.Reservation, cause error) {
+	abortCtx := context.WithoutCancel(d.rootCtx())
+	for _, item := range prepared {
+		d.deps.Abort(abortCtx, item, cause.Error())
+	}
+	for _, reservation := range reservations {
+		reservation.Release()
+	}
+	if event.Release != nil {
+		event.Release()
 	}
 }
 

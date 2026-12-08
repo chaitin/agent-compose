@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chaitin/agent-compose/pkg/events"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
@@ -32,6 +33,7 @@ type schedulerRunSupervisorDependencies struct {
 	LoadSchedulerForRun func(ctx context.Context, schedulerID, triggerID string) (domain.Scheduler, *domain.SchedulerTrigger, error)
 	Prepare             func(ctx context.Context, req RunTriggerRequest) (PreparedRun, error)
 	Execute             func(ctx context.Context, prepared PreparedRun) (domain.SchedulerRunSummary, error)
+	Abort               func(ctx context.Context, prepared PreparedRun, reason string)
 	RunTimeout          func(override time.Duration) time.Duration
 }
 
@@ -69,7 +71,18 @@ func (s *SchedulerRunSupervisor) runTrigger(ctx context.Context, request RunTrig
 	}
 	if len(triggerEventAck) > 0 && triggerEventAck[0] != nil {
 		if err := triggerEventAck[0](ctx); err != nil {
-			slog.Warn("failed to mark scheduler topic event published", "topic", request.Source, "error", err)
+			// Only a confirmed settlement may be followed by execution. Any
+			// ack error leaves the stored outcome unknown: the event may have
+			// been canceled while the run was being prepared. Discard the run
+			// and leave the event row alone so an unconfirmed settlement is
+			// retried after its claim expires.
+			if !errors.Is(err, events.ErrEventClaimLost) {
+				slog.Warn("failed to mark scheduler topic event published", "topic", request.Source, "error", err)
+			}
+			if s.deps.Abort != nil {
+				s.deps.Abort(context.WithoutCancel(ctx), prepared, err.Error())
+			}
+			return domain.SchedulerRunSummary{}, err
 		}
 	}
 	return s.runPrepared(ctx, prepared)
