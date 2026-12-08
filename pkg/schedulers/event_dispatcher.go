@@ -70,12 +70,12 @@ func (d *EventDispatcher) Dispatch(event domain.SchedulerTopicEvent) {
 		return
 	}
 	if d.shouldRetryForBusy(event, targets) {
-		d.retry(event, "scheduler is already running")
+		d.retryCapacity(event, "scheduler is already running")
 		return
 	}
 	reservations, ok := d.reserveQueueSlots(event, len(targets))
 	if !ok {
-		d.retry(event, "webhook queue is full")
+		d.retryCapacity(event, "webhook queue is full")
 		return
 	}
 	if event.Source == domain.TopicEventSourceWebhook {
