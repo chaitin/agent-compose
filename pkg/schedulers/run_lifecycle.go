@@ -137,9 +137,11 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 		return PreparedRun{}, err
 	}
 	runID := identity.NewRandomID(identity.ResourceRun)
+	stableRunID := ""
 	if trigger != nil {
-		if eventRunID := eventRunID(req.EventID, scheduler.Summary.ID, trigger.ID); eventRunID != "" {
-			runID = eventRunID
+		stableRunID = eventRunID(req.EventID, scheduler.Summary.ID, trigger.ID)
+		if stableRunID != "" {
+			runID = stableRunID
 		}
 	}
 	now := time.Now().UTC()
@@ -161,7 +163,10 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 
 	entered := options.AlreadyEntered
 	if !entered && !e.enterRun(scheduler) {
-		if options.RetryWhenBusy {
+		if options.RetryWhenBusy || stableRunID != "" {
+			// An event-triggered run must not spend its stable id on a skipped
+			// record: the redelivery would match that id and never execute.
+			// Leave the event undelivered so the dispatcher retries it.
 			return PreparedRun{}, ErrRunBusyForRetry
 		}
 		release, ok := e.beginSkipRecord(scheduler.Summary.ID)
@@ -178,14 +183,10 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 		run.Status = domain.SchedulerRunStatusSkipped
 		run.CompletedAt = now
 		run.Error = "scheduler is already running"
-		created, err := e.createRunIfAbsent(ctx, run)
-		if err != nil {
+		if err := e.deps.Store.CreateSchedulerRun(ctx, run); err != nil {
+			// The id is random here, so a duplicate means a real storage
+			// problem rather than this event's run already existing.
 			return PreparedRun{}, err
-		}
-		if !created {
-			// A previous dispatch of this event already produced its run; a
-			// second skip would rewrite that run's history.
-			return PreparedRun{Scheduler: scheduler, Trigger: trigger, Run: run, PayloadJSON: payloadJSON, Duplicate: true}, nil
 		}
 		e.updateTriggerEventDelivery(ctx, run)
 		e.notify("scheduler_run_updated")
@@ -209,17 +210,17 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 	}
 	_ = e.writeArtifact(run.ArtifactsDir, "payload.json", payloadJSON)
 
-	created, err := e.createRunIfAbsent(ctx, run)
-	if err != nil {
-		e.leaveRun(scheduler.Summary.ID)
-		return PreparedRun{}, err
-	}
-	if !created {
+	err = e.deps.Store.CreateSchedulerRun(ctx, run)
+	if errors.Is(err, ErrSchedulerRunExists) {
 		// The run for this event already exists (a redelivery after a lost
 		// ack, or two dispatchers racing the same claim). Release the slot
 		// this prepare took; the existing run keeps executing.
 		e.leaveRun(scheduler.Summary.ID)
 		return PreparedRun{Scheduler: scheduler, Trigger: trigger, Run: run, PayloadJSON: payloadJSON, Duplicate: true}, nil
+	}
+	if err != nil {
+		e.leaveRun(scheduler.Summary.ID)
+		return PreparedRun{}, err
 	}
 	e.updateTriggerEventDelivery(ctx, run)
 	e.notify("scheduler_run_updated")
@@ -234,21 +235,6 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 		Payload:     map[string]any{"source": run.TriggerSource},
 	})
 	return PreparedRun{Scheduler: scheduler, Trigger: trigger, Run: run, PayloadJSON: payloadJSON}, nil
-}
-
-// createRunIfAbsent persists a new run and reports whether this call created
-// it. Event-triggered runs use a stable id, so a redelivery that already
-// produced the run reports false instead of overwriting it.
-func (e *RunExecutor) createRunIfAbsent(ctx context.Context, run domain.SchedulerRunSummary) (bool, error) {
-	err := e.deps.Store.CreateSchedulerRun(ctx, run)
-	switch {
-	case err == nil:
-		return true, nil
-	case errors.Is(err, ErrSchedulerRunExists):
-		return false, nil
-	default:
-		return false, err
-	}
 }
 
 func (e *RunExecutor) Execute(ctx context.Context, prepared PreparedRun) (domain.SchedulerRunSummary, error) {

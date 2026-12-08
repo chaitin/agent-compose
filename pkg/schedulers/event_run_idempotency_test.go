@@ -133,6 +133,11 @@ func (s *deliveryProjectionFake) seed(delivery domain.EventDelivery) {
 // what the daemon stores: the run id plus the status derived from the run.
 func newIdempotentExecutor(t *testing.T, store RunStore, engine SchedulerEngine, deliveries *deliveryProjectionFake, eventID string) *RunExecutor {
 	t.Helper()
+	return newIdempotentExecutorEntering(t, store, engine, deliveries, eventID, func(domain.Scheduler) bool { return true })
+}
+
+func newIdempotentExecutorEntering(t *testing.T, store RunStore, engine SchedulerEngine, deliveries *deliveryProjectionFake, eventID string, enter func(domain.Scheduler) bool) *RunExecutor {
+	t.Helper()
 	artifactsDir := t.TempDir()
 	return NewRunExecutor(RunExecutorDependencies{
 		Store:       store,
@@ -142,7 +147,7 @@ func newIdempotentExecutor(t *testing.T, store RunStore, engine SchedulerEngine,
 			return filepath.Join(artifactsDir, schedulerID, runID)
 		},
 		WriteArtifact:     func(string, string, string) error { return nil },
-		EnterRun:          func(domain.Scheduler) bool { return true },
+		EnterRun:          enter,
 		LeaveRun:          func(string) {},
 		AddSchedulerEvent: func(context.Context, SchedulerEventInput) error { return nil },
 		UpdateTriggerEventDelivery: func(ctx context.Context, run domain.SchedulerRunSummary) {

@@ -47,12 +47,20 @@ func NewEventDispatcher(deps EventDispatcherDependencies) *EventDispatcher {
 // TopicEventCallbackPayloadJSON is the payload a scheduler callback receives
 // for a bus-delivered topic event: the event payload wrapped in a
 // {topic, createdAt, payload} envelope.
+//
+// The envelope also carries the topic event id at its top level when the event
+// has one. The delivery projection reads this document, so the id must not
+// depend on the producer having embedded one in the payload body.
 func TopicEventCallbackPayloadJSON(event domain.SchedulerTopicEvent) (string, error) {
-	return domain.MarshalJSONCompact(map[string]any{
+	document := map[string]any{
 		"topic":     event.Topic,
 		"createdAt": event.CreatedAt.Format(time.RFC3339Nano),
 		"payload":   event.Payload,
-	})
+	}
+	if eventID := strings.TrimSpace(event.EventID); eventID != "" {
+		document["eventId"] = eventID
+	}
+	return domain.MarshalJSONCompact(document)
 }
 
 func (d *EventDispatcher) Dispatch(event domain.SchedulerTopicEvent) {

@@ -27,13 +27,15 @@ const eventPromptFormatterName = "agentComposeTriggerEvent"
 //	</trigger-event>
 //
 // Bus delivery wraps the payload in the {topic, createdAt, payload} envelope
-// built by schedulers.TopicEventCallbackPayloadJSON, while StartSchedulerRun
+// built by schedulers.TopicEventCallbackPayloadJSON, which also carries the
+// topic event id as a top-level eventId for bus events, while StartSchedulerRun
 // hands the callback the raw request payload. The envelope is unwrapped and
 // the raw payload is paired with the declared topic, so the agent sees the
 // same block for either path. The envelope is recognized by its exact shape,
-// so a manual run replaying a stored run's payload_json renders like the
-// original delivery. A run without a payload, or with an empty object (what a
-// manual run without one sends), gets the declared prompt unchanged.
+// with and without the optional eventId, so a manual run replaying a stored
+// run's payload_json renders like the original delivery. A run without a
+// payload, or with an empty object (what a manual run without one sends), gets
+// the declared prompt unchanged.
 //
 // Neither the topic nor the payload can end the block early: the topic is
 // escaped as an attribute value, and "</trigger-event" in the payload JSON is
@@ -41,8 +43,10 @@ const eventPromptFormatterName = "agentComposeTriggerEvent"
 var eventPromptFormatterSource = strings.ReplaceAll(`function agentComposeTriggerEvent(topic, event) {
   if (event === undefined || event === null) { return ""; }
   var payload = event;
+  var keys = (typeof event === "object" && !Array.isArray(event)) ? Object.keys(event).sort().join(",") : "";
   if (typeof event === "object" && !Array.isArray(event) && typeof event.topic === "string" &&
-      typeof event.createdAt === "string" && Object.keys(event).sort().join(",") === "createdAt,payload,topic") {
+      typeof event.createdAt === "string" &&
+      (keys === "createdAt,payload,topic" || keys === "createdAt,eventId,payload,topic")) {
     topic = event.topic;
     payload = event.payload;
   }
