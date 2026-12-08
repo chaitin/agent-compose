@@ -168,16 +168,18 @@ func (d *EventDispatcher) dispatchWebhookTargets(event domain.SchedulerTopicEven
 	}
 	if event.Ack != nil {
 		if err := event.Ack(d.rootCtx()); err != nil {
-			if errors.Is(err, events.ErrEventClaimLost) {
-				// The event was canceled (or reclaimed by another dispatcher
-				// pass) while these runs were being prepared. Executing them
-				// would start runs the stop request promised not to start, so
-				// abort them and leave the stored event alone. No retry: a
-				// retry would republish a canceled event.
-				d.abortPrepared(event, prepared, reservations, err)
-				return
+			// Only a confirmed settlement may be followed by execution. Any
+			// ack error leaves the stored outcome unknown: a stop request may
+			// have canceled the event (possibly after the write failed), or
+			// another dispatcher pass may own it now. Abort the prepared runs
+			// and leave the event row alone. If the settlement did not land,
+			// the row keeps this claim and becomes dispatchable again once the
+			// claim expires; retrying here could republish a canceled event.
+			if !errors.Is(err, events.ErrEventClaimLost) {
+				slog.Warn("failed to mark scheduler topic event published", "event_id", event.EventID, "topic", event.Topic, "error", err)
 			}
-			slog.Warn("failed to mark scheduler topic event published", "event_id", event.EventID, "topic", event.Topic, "error", err)
+			d.abortPrepared(event, prepared, reservations, err)
+			return
 		}
 	}
 	for index, item := range prepared {
@@ -196,9 +198,9 @@ func (d *EventDispatcher) dispatchWebhookTargets(event domain.SchedulerTopicEven
 	}
 }
 
-// abortPrepared discards prepared runs after their event lost its delivery
-// claim: the runs were persisted by Prepare, but the event is canceled or
-// owned by another worker, so none of them may execute.
+// abortPrepared discards prepared runs whose event could not be confirmed
+// settled: the runs were persisted by Prepare, but the event is canceled, owned
+// by another worker, or its settlement failed, so none of them may execute.
 func (d *EventDispatcher) abortPrepared(event domain.SchedulerTopicEvent, prepared []PreparedRun, reservations []*webhooks.Reservation, cause error) {
 	abortCtx := context.WithoutCancel(d.rootCtx())
 	for _, item := range prepared {

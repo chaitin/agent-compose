@@ -361,64 +361,77 @@ func TestEventDispatcherWebhookAndWrapperWorkflows(t *testing.T) {
 	}
 }
 
-// TestWebhookDispatchAbortsPreparedRunsWhenClaimLost is the regression test for
-// the #895 blocker: when a stop request clears the delivery claim while the
-// webhook dispatcher is preparing runs, the ack fails and the already prepared
-// runs must be aborted instead of executed.
-func TestWebhookDispatchAbortsPreparedRunsWhenClaimLost(t *testing.T) {
-	ctx := context.Background()
-	first := domain.Scheduler{Summary: domain.SchedulerSummary{ID: "scheduler-1", Enabled: true}}
-	second := domain.Scheduler{Summary: domain.SchedulerSummary{ID: "scheduler-2", Enabled: true}}
-	aborted := make([]string, 0, 2)
-	executed := 0
-	released := false
-	dispatcher := schedulers.NewEventDispatcher(schedulers.EventDispatcherDependencies{
-		RootCtx: ctx,
-		Targets: func(domain.SchedulerTopicEvent) []schedulers.EventTarget {
-			return []schedulers.EventTarget{{Scheduler: first}, {Scheduler: second}}
-		},
-		ReserveSlots: func(domain.SchedulerTopicEvent, int) ([]*webhooks.Reservation, bool) {
-			return webhooks.NoopReservations(2), true
-		},
-		RunTimeout: func(time.Duration) time.Duration { return time.Second },
-		Prepare: func(_ context.Context, req schedulers.RunTriggerRequest) (schedulers.PreparedRun, error) {
-			return schedulers.PreparedRun{
-				Scheduler: req.Scheduler,
-				Run: domain.SchedulerRunSummary{
-					ID:          "run-" + req.Scheduler.Summary.ID,
-					SchedulerID: req.Scheduler.Summary.ID,
-					Status:      domain.SchedulerRunStatusRunning,
+// TestWebhookDispatchAbortsPreparedRunsWhenAckFails is the regression test for
+// the #895 blocker: when the delivery ack does not confirm settlement while the
+// webhook dispatcher is preparing runs, the already prepared runs must be
+// aborted instead of executed. A lost claim means a stop request canceled the
+// event; any other ack error (for example a transient database write failure)
+// leaves the stored outcome unknown, so it must fence off execution too.
+func TestWebhookDispatchAbortsPreparedRunsWhenAckFails(t *testing.T) {
+	cases := []struct {
+		name   string
+		ackErr error
+	}{
+		{name: "claim lost", ackErr: fmt.Errorf("mark event published: %w", events.ErrEventClaimLost)},
+		{name: "settlement write failed", ackErr: errors.New("mark event published: database is locked")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			first := domain.Scheduler{Summary: domain.SchedulerSummary{ID: "scheduler-1", Enabled: true}}
+			second := domain.Scheduler{Summary: domain.SchedulerSummary{ID: "scheduler-2", Enabled: true}}
+			aborted := make([]string, 0, 2)
+			executed := 0
+			released := false
+			dispatcher := schedulers.NewEventDispatcher(schedulers.EventDispatcherDependencies{
+				RootCtx: ctx,
+				Targets: func(domain.SchedulerTopicEvent) []schedulers.EventTarget {
+					return []schedulers.EventTarget{{Scheduler: first}, {Scheduler: second}}
 				},
-			}, nil
-		},
-		Execute: func(context.Context, schedulers.PreparedRun) (domain.SchedulerRunSummary, error) {
-			executed++
-			return domain.SchedulerRunSummary{}, nil
-		},
-		Abort: func(_ context.Context, prepared schedulers.PreparedRun, _ string) {
-			aborted = append(aborted, prepared.Run.SchedulerID)
-		},
-	})
-	dispatcher.Dispatch(domain.SchedulerTopicEvent{
-		EventID:   "evt-canceled",
-		Topic:     "topic.webhook",
-		Source:    domain.TopicEventSourceWebhook,
-		CreatedAt: time.Now().UTC(),
-		Ack: func(context.Context) error {
-			return fmt.Errorf("mark event published: %w", events.ErrEventClaimLost)
-		},
-		Release: func() {
-			released = true
-		},
-	})
-	if executed != 0 {
-		t.Fatalf("prepared runs executed after the claim was lost: %d", executed)
-	}
-	if len(aborted) != 2 || aborted[0] != "scheduler-1" || aborted[1] != "scheduler-2" {
-		t.Fatalf("aborted runs = %#v, want both prepared runs", aborted)
-	}
-	if !released {
-		t.Fatal("event in-flight flag was not released after the claim was lost")
+				ReserveSlots: func(domain.SchedulerTopicEvent, int) ([]*webhooks.Reservation, bool) {
+					return webhooks.NoopReservations(2), true
+				},
+				RunTimeout: func(time.Duration) time.Duration { return time.Second },
+				Prepare: func(_ context.Context, req schedulers.RunTriggerRequest) (schedulers.PreparedRun, error) {
+					return schedulers.PreparedRun{
+						Scheduler: req.Scheduler,
+						Run: domain.SchedulerRunSummary{
+							ID:          "run-" + req.Scheduler.Summary.ID,
+							SchedulerID: req.Scheduler.Summary.ID,
+							Status:      domain.SchedulerRunStatusRunning,
+						},
+					}, nil
+				},
+				Execute: func(context.Context, schedulers.PreparedRun) (domain.SchedulerRunSummary, error) {
+					executed++
+					return domain.SchedulerRunSummary{}, nil
+				},
+				Abort: func(_ context.Context, prepared schedulers.PreparedRun, _ string) {
+					aborted = append(aborted, prepared.Run.SchedulerID)
+				},
+			})
+			dispatcher.Dispatch(domain.SchedulerTopicEvent{
+				EventID:   "evt-canceled",
+				Topic:     "topic.webhook",
+				Source:    domain.TopicEventSourceWebhook,
+				CreatedAt: time.Now().UTC(),
+				Ack: func(context.Context) error {
+					return tc.ackErr
+				},
+				Release: func() {
+					released = true
+				},
+			})
+			if executed != 0 {
+				t.Fatalf("prepared runs executed after an unconfirmed ack: %d", executed)
+			}
+			if len(aborted) != 2 || aborted[0] != "scheduler-1" || aborted[1] != "scheduler-2" {
+				t.Fatalf("aborted runs = %#v, want both prepared runs", aborted)
+			}
+			if !released {
+				t.Fatal("event in-flight flag was not released after an unconfirmed ack")
+			}
+		})
 	}
 }
 
@@ -477,57 +490,68 @@ func TestSchedulerCollectDueAndDispatch(t *testing.T) {
 	}
 }
 
-// TestRunExecutorAbortsPreparedRunWhenClaimLost covers RunExecutor.Run: a run
-// prepared before the ack learns the claim was lost must be discarded, never
-// executed.
-func TestRunExecutorAbortsPreparedRunWhenClaimLost(t *testing.T) {
-	ctx := context.Background()
-	scheduler := domain.Scheduler{
-		Summary: domain.SchedulerSummary{ID: "scheduler-1", Runtime: domain.SchedulerRuntimeScheduler},
-		Script:  "script",
+// TestRunExecutorAbortsPreparedRunWhenAckFails covers RunExecutor.Run: a run
+// prepared before the ack fails must be discarded, never executed, because an
+// unconfirmed settlement cannot rule out that the event was canceled.
+func TestRunExecutorAbortsPreparedRunWhenAckFails(t *testing.T) {
+	cases := []struct {
+		name   string
+		ackErr error
+	}{
+		{name: "claim lost", ackErr: fmt.Errorf("mark event published: %w", events.ErrEventClaimLost)},
+		{name: "settlement write failed", ackErr: errors.New("mark event published: database is locked")},
 	}
-	store := &runStoreFake{}
-	engine := &countingEngine{}
-	var leaves []string
-	executor := schedulers.NewRunExecutor(schedulers.RunExecutorDependencies{
-		Store:  store,
-		Engine: engine,
-		HostFactory: func(domain.Scheduler, schedulers.RuntimeExecutionContext, schedulers.TriggerEventMetadata) schedulers.RunHost {
-			return &runHostFake{}
-		},
-		ArtifactsDir: func(schedulerID, runID string) string {
-			return filepath.Join(t.TempDir(), schedulerID, runID)
-		},
-		WriteArtifact: func(string, string, string) error { return nil },
-		EnterRun:      func(domain.Scheduler) bool { return true },
-		LeaveRun:      func(schedulerID string) { leaves = append(leaves, schedulerID) },
-		AddSchedulerEvent: func(context.Context, schedulers.SchedulerEventInput) error {
-			return nil
-		},
-		UpdateTriggerEventDelivery: func(context.Context, domain.SchedulerRunSummary) {},
-		Notify:                     func(string) {},
-	})
-	_, err := executor.Run(ctx, schedulers.RunTriggerRequest{
-		Scheduler:   scheduler,
-		PayloadJSON: `{}`,
-		Source:      "topic",
-	}, func(context.Context) error {
-		return events.ErrEventClaimLost
-	})
-	if !errors.Is(err, events.ErrEventClaimLost) {
-		t.Fatalf("Run error = %v, want ErrEventClaimLost", err)
-	}
-	if engine.executed != 0 {
-		t.Fatalf("engine executed a run whose event claim was lost: %d", engine.executed)
-	}
-	if len(store.created) != 1 || len(store.updated) != 1 {
-		t.Fatalf("created/updated runs = %d/%d, want 1 prepared and 1 aborted", len(store.created), len(store.updated))
-	}
-	if store.updated[0].Status != domain.SchedulerRunStatusFailed || store.updated[0].Error == "" {
-		t.Fatalf("aborted run = %+v, want a failed run with a reason", store.updated[0])
-	}
-	if len(leaves) != 1 || leaves[0] != scheduler.Summary.ID {
-		t.Fatalf("leaves = %#v, want the prepared scheduler to be released", leaves)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			scheduler := domain.Scheduler{
+				Summary: domain.SchedulerSummary{ID: "scheduler-1", Runtime: domain.SchedulerRuntimeScheduler},
+				Script:  "script",
+			}
+			store := &runStoreFake{}
+			engine := &countingEngine{}
+			var leaves []string
+			executor := schedulers.NewRunExecutor(schedulers.RunExecutorDependencies{
+				Store:  store,
+				Engine: engine,
+				HostFactory: func(domain.Scheduler, schedulers.RuntimeExecutionContext, schedulers.TriggerEventMetadata) schedulers.RunHost {
+					return &runHostFake{}
+				},
+				ArtifactsDir: func(schedulerID, runID string) string {
+					return filepath.Join(t.TempDir(), schedulerID, runID)
+				},
+				WriteArtifact: func(string, string, string) error { return nil },
+				EnterRun:      func(domain.Scheduler) bool { return true },
+				LeaveRun:      func(schedulerID string) { leaves = append(leaves, schedulerID) },
+				AddSchedulerEvent: func(context.Context, schedulers.SchedulerEventInput) error {
+					return nil
+				},
+				UpdateTriggerEventDelivery: func(context.Context, domain.SchedulerRunSummary) {},
+				Notify:                     func(string) {},
+			})
+			_, err := executor.Run(ctx, schedulers.RunTriggerRequest{
+				Scheduler:   scheduler,
+				PayloadJSON: `{}`,
+				Source:      "topic",
+			}, func(context.Context) error {
+				return tc.ackErr
+			})
+			if !errors.Is(err, tc.ackErr) {
+				t.Fatalf("Run error = %v, want %v", err, tc.ackErr)
+			}
+			if engine.executed != 0 {
+				t.Fatalf("engine executed a run after an unconfirmed ack: %d", engine.executed)
+			}
+			if len(store.created) != 1 || len(store.updated) != 1 {
+				t.Fatalf("created/updated runs = %d/%d, want 1 prepared and 1 aborted", len(store.created), len(store.updated))
+			}
+			if store.updated[0].Status != domain.SchedulerRunStatusFailed || store.updated[0].Error != tc.ackErr.Error() {
+				t.Fatalf("aborted run = %+v, want a failed run carrying the ack error", store.updated[0])
+			}
+			if len(leaves) != 1 || leaves[0] != scheduler.Summary.ID {
+				t.Fatalf("leaves = %#v, want the prepared scheduler to be released", leaves)
+			}
+		})
 	}
 }
 
