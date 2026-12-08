@@ -10,12 +10,10 @@ import (
 )
 
 type projectVolumeManagerStub struct {
-	ensured      map[string]domain.VolumeRecord
-	inspected    map[string]domain.VolumeRecord
-	listed       map[string]domain.VolumeRecord
-	replaced     map[string]domain.ProjectVolumeLink
-	replacedProj string
-	removeCalls  []string
+	ensured     map[string]domain.VolumeRecord
+	inspected   map[string]domain.VolumeRecord
+	listed      map[string]domain.VolumeRecord
+	removeCalls []string
 }
 
 func (m *projectVolumeManagerStub) ListProjectVolumes(_ context.Context, _ string) (map[string]domain.VolumeRecord, error) {
@@ -40,21 +38,12 @@ func (m *projectVolumeManagerStub) Inspect(_ context.Context, nameOrID string) (
 	return domain.VolumeRecord{}, fmt.Errorf("unexpected Inspect %s", nameOrID)
 }
 
-func (m *projectVolumeManagerStub) ReplaceProjectVolumes(_ context.Context, projectID string, links map[string]domain.ProjectVolumeLink) error {
-	m.replacedProj = projectID
-	m.replaced = make(map[string]domain.ProjectVolumeLink, len(links))
-	for key, link := range links {
-		m.replaced[key] = link
-	}
-	return nil
-}
-
 func (m *projectVolumeManagerStub) RemoveProjectVolumes(_ context.Context, projectID string) error {
 	m.removeCalls = append(m.removeCalls, projectID)
 	return nil
 }
 
-func TestEnsureProjectVolumesReplacesCurrentLinks(t *testing.T) {
+func TestPrepareProjectVolumesReturnsCurrentLinks(t *testing.T) {
 	ctx := context.Background()
 	manager := &projectVolumeManagerStub{ensured: map[string]domain.VolumeRecord{
 		"demo_cache":  {ID: "vol-cache", Name: "demo_cache"},
@@ -69,34 +58,30 @@ func TestEnsureProjectVolumesReplacesCurrentLinks(t *testing.T) {
 			"logs":  {Name: "custom-logs", Driver: domain.VolumeDriverLocal},
 		},
 	}
-	if err := controller.ensureProjectVolumes(ctx, project, spec); err != nil {
-		t.Fatalf("ensureProjectVolumes: %v", err)
+	links, err := controller.prepareProjectVolumes(ctx, project, spec)
+	if err != nil {
+		t.Fatalf("prepareProjectVolumes: %v", err)
 	}
-	if manager.replacedProj != project.ID {
-		t.Fatalf("replaced project = %q, want %q", manager.replacedProj, project.ID)
-	}
-	if len(manager.replaced) != 2 || manager.replaced["cache"].VolumeID != "vol-cache" || manager.replaced["logs"].VolumeID != "vol-logs" {
-		t.Fatalf("replaced links = %#v", manager.replaced)
+	if len(links) != 2 || links["cache"].VolumeID != "vol-cache" || links["logs"].VolumeID != "vol-logs" {
+		t.Fatalf("links = %#v", links)
 	}
 }
 
-func TestEnsureProjectVolumesClearsRemovedLinksWhenSpecEmpty(t *testing.T) {
+func TestPrepareProjectVolumesReturnsNilWhenSpecEmpty(t *testing.T) {
 	ctx := context.Background()
 	manager := &projectVolumeManagerStub{}
 	controller := &Controller{volumes: manager}
 	project := domain.ProjectRecord{ID: "project-1", Name: "demo"}
-	if err := controller.ensureProjectVolumes(ctx, project, &compose.NormalizedProjectSpec{Name: "demo"}); err != nil {
-		t.Fatalf("ensureProjectVolumes empty spec: %v", err)
+	links, err := controller.prepareProjectVolumes(ctx, project, &compose.NormalizedProjectSpec{Name: "demo"})
+	if err != nil {
+		t.Fatalf("prepareProjectVolumes empty spec: %v", err)
 	}
-	if manager.replacedProj != project.ID {
-		t.Fatalf("replaced project = %q, want %q", manager.replacedProj, project.ID)
-	}
-	if len(manager.replaced) != 0 {
-		t.Fatalf("replaced links = %#v, want empty", manager.replaced)
+	if links != nil {
+		t.Fatalf("links = %#v, want nil so the commit clears every link", links)
 	}
 }
 
-func TestEnsureProjectVolumesReusesImplicitVolumeAfterProjectRename(t *testing.T) {
+func TestPrepareProjectVolumesReusesImplicitVolumeAfterProjectRename(t *testing.T) {
 	ctx := context.Background()
 	manager := &projectVolumeManagerStub{
 		listed: map[string]domain.VolumeRecord{
@@ -115,10 +100,11 @@ func TestEnsureProjectVolumesReusesImplicitVolumeAfterProjectRename(t *testing.T
 		},
 	}
 
-	if err := controller.ensureProjectVolumes(ctx, project, spec); err != nil {
-		t.Fatalf("ensureProjectVolumes after rename: %v", err)
+	links, err := controller.prepareProjectVolumes(ctx, project, spec)
+	if err != nil {
+		t.Fatalf("prepareProjectVolumes after rename: %v", err)
 	}
-	if link := manager.replaced["cache"]; link.VolumeID != "vol-cache" {
+	if link := links["cache"]; link.VolumeID != "vol-cache" {
 		t.Fatalf("cache link = %#v, want preserved volume vol-cache", link)
 	}
 }

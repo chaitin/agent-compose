@@ -10,16 +10,21 @@ import (
 	"github.com/chaitin/agent-compose/pkg/projectdef"
 )
 
-func (c *Controller) ensureProjectVolumes(ctx context.Context, project domain.ProjectRecord, spec *projectdef.NormalizedProjectSpec) error {
+// prepareProjectVolumes inspects or creates the volumes the spec declares and
+// returns the mapping to commit. It deliberately does not write the mapping:
+// CommitProjectApply replaces the project's links in the same transaction as
+// the revision pointer, so a failed apply leaves the previous revision's
+// volumes in place.
+func (c *Controller) prepareProjectVolumes(ctx context.Context, project domain.ProjectRecord, spec *projectdef.NormalizedProjectSpec) (map[string]domain.ProjectVolumeLink, error) {
 	if c.volumes == nil {
-		return fmt.Errorf("volume manager is required")
+		return nil, fmt.Errorf("volume manager is required")
 	}
 	if spec == nil || len(spec.Volumes) == 0 {
-		return c.volumes.ReplaceProjectVolumes(ctx, project.ID, nil)
+		return nil, nil
 	}
 	existing, err := c.volumes.ListProjectVolumes(ctx, project.ID)
 	if err != nil {
-		return fmt.Errorf("list project volumes: %w", err)
+		return nil, fmt.Errorf("list project volumes: %w", err)
 	}
 	links := make(map[string]domain.ProjectVolumeLink, len(spec.Volumes))
 	for key, volumeSpec := range spec.Volumes {
@@ -36,9 +41,9 @@ func (c *Controller) ensureProjectVolumes(ctx context.Context, project domain.Pr
 			record, err = c.volumes.Inspect(ctx, name)
 			if err != nil {
 				if errors.Is(err, domain.ErrNotFound) {
-					return fmt.Errorf("%w: external volume %s: %w", ErrVolumeNotFound, name, err)
+					return nil, fmt.Errorf("%w: external volume %s: %w", ErrVolumeNotFound, name, err)
 				}
-				return fmt.Errorf("%w: external volume %s: %w", ErrVolumeUnavailable, name, err)
+				return nil, fmt.Errorf("%w: external volume %s: %w", ErrVolumeUnavailable, name, err)
 			}
 		} else {
 			record, _, err = c.volumes.Ensure(ctx, domain.VolumeRecord{
@@ -49,10 +54,10 @@ func (c *Controller) ensureProjectVolumes(ctx context.Context, project domain.Pr
 				ProjectID: project.ID,
 			})
 			if err != nil {
-				return fmt.Errorf("%w: ensure volume %s: %w", ErrVolumeUnavailable, name, err)
+				return nil, fmt.Errorf("%w: ensure volume %s: %w", ErrVolumeUnavailable, name, err)
 			}
 		}
 		links[key] = domain.ProjectVolumeLink{VolumeID: record.ID, External: volumeSpec.External}
 	}
-	return c.volumes.ReplaceProjectVolumes(ctx, project.ID, links)
+	return links, nil
 }

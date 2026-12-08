@@ -488,10 +488,6 @@ func (m *controllerCoverageVolumeManager) ListProjectVolumes(context.Context, st
 	return nil, nil
 }
 
-func (m *controllerCoverageVolumeManager) ReplaceProjectVolumes(context.Context, string, map[string]domain.ProjectVolumeLink) error {
-	return nil
-}
-
 func (m *controllerCoverageVolumeManager) RemoveProjectVolumes(_ context.Context, projectID string) error {
 	m.removedProjects = append(m.removedProjects, projectID)
 	return m.removeErr

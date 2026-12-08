@@ -46,10 +46,6 @@ func (pr551NoopVolumeManager) ListProjectVolumes(context.Context, string) (map[s
 	return map[string]domain.VolumeRecord{}, nil
 }
 
-func (pr551NoopVolumeManager) ReplaceProjectVolumes(context.Context, string, map[string]domain.ProjectVolumeLink) error {
-	return nil
-}
-
 func (pr551NoopVolumeManager) RemoveProjectVolumes(context.Context, string) error {
 	return nil
 }

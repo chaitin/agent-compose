@@ -51,39 +51,39 @@ type SchedulerReconcileWrite struct {
 	Reschedule bool
 }
 
-// SchedulerReconcileRemoval is a scheduler that dropped out of the spec and
-// must be disabled.
-type SchedulerReconcileRemoval struct {
-	ProjectID   string
-	SchedulerID string
-}
-
 // SchedulerReconcilePlan is the read-only result of reconciling a project's
-// schedulers against the spec. The apply commits Writes and Removals in the same
-// transaction as the project revision, so a crash can never leave a scheduler
-// disabled while the spec asked for it enabled.
+// schedulers against the spec. The apply commits Writes in the same transaction
+// as the project revision, so a crash can never leave a scheduler disabled while
+// the spec asked for it enabled. A scheduler that dropped out of the spec is
+// reported in Changes; the commit disables it through the SchedulerIDs sweep
+// rather than through a separate removal write.
 type SchedulerReconcilePlan struct {
 	Changes   []Change
 	Unchanged bool
 	Writes    []SchedulerReconcileWrite
-	Removals  []SchedulerReconcileRemoval
 }
 
 // ProjectApplyCommit is the single write transaction of a project apply. The
-// revision row is appended before it, but every child row and the
-// current_revision pointer commit here together, so a crash can never expose a
-// revision whose agents or schedulers were only partly written.
+// revision row is appended before it, but every child row (agents, volume links,
+// schedulers) and the current_revision pointer commit here together, so a crash
+// can never expose a revision whose children were only partly written.
 type ProjectApplyCommit struct {
 	Project  domain.ProjectRecord
 	Revision int64
 	Agents   []domain.ProjectAgentRecord
+	// VolumeLinks is the complete spec-key-to-volume mapping this apply commits.
+	// The volume records are created before the transaction, but the mapping is
+	// replaced inside it: a failed apply must leave the previous revision's
+	// volumes in place. A nil map clears every link, matching a spec without
+	// volumes.
+	VolumeLinks map[string]domain.ProjectVolumeLink
 	// Schedulers is the set of scheduler rows this apply changes. It is not the
 	// full spec set: PlanSchedulerReconcile leaves unchanged schedulers out.
 	Schedulers []SchedulerReconcileWrite
 	// SchedulerIDs is every scheduler the spec declares, changed or not. The
 	// commit disables enabled rows outside this set, so the committed enabled
-	// set is authoritative even when the plan raced another apply. Removals
-	// stays a planning report only.
+	// set is authoritative even when the plan raced another apply; a scheduler
+	// that dropped out of the spec is simply outside this set.
 	SchedulerIDs []string
 }
 
@@ -105,12 +105,11 @@ func PlanSchedulerReconcile(ctx context.Context, store ReconcileSchedulerStore, 
 	if err != nil {
 		return plan, err
 	}
-	removals, removedChanges, removedUnchanged, err := planRemovedSchedulers(ctx, store, req, currentByID)
-	plan.Changes = append(plan.Changes, removedChanges...)
+	removedChanges, removedUnchanged, err := planRemovedSchedulers(ctx, store, req, currentByID)
 	if err != nil {
 		return plan, err
 	}
-	plan.Removals = removals
+	plan.Changes = append(plan.Changes, removedChanges...)
 	if !removedUnchanged {
 		plan.Unchanged = false
 	}
@@ -177,14 +176,15 @@ func planCurrentSchedulers(ctx context.Context, store ReconcileSchedulerStore, r
 	return plan, currentByID, nil
 }
 
-// planRemovedSchedulers plans disabling every project scheduler that is no
-// longer present in currentByID (i.e. dropped from the project spec).
-func planRemovedSchedulers(ctx context.Context, store ReconcileSchedulerStore, req ReconcileSchedulersRequest, currentByID map[string]domain.ProjectSchedulerRecord) ([]SchedulerReconcileRemoval, []Change, bool, error) {
+// planRemovedSchedulers reports every project scheduler that is no longer
+// present in currentByID (i.e. dropped from the project spec). The commit
+// disables those rows through its authoritative SchedulerIDs sweep; this
+// function only produces the change report.
+func planRemovedSchedulers(ctx context.Context, store ReconcileSchedulerStore, req ReconcileSchedulersRequest, currentByID map[string]domain.ProjectSchedulerRecord) ([]Change, bool, error) {
 	existingSchedulers, err := store.ListProjectSchedulers(ctx, req.Project.ID)
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("list project schedulers: %w", err)
+		return nil, false, fmt.Errorf("list project schedulers: %w", err)
 	}
-	removals := make([]SchedulerReconcileRemoval, 0, len(existingSchedulers))
 	changes := make([]Change, 0, len(existingSchedulers))
 	unchanged := true
 	for _, existing := range existingSchedulers {
@@ -194,7 +194,6 @@ func planRemovedSchedulers(ctx context.Context, store ReconcileSchedulerStore, r
 		if !existing.Enabled {
 			continue
 		}
-		removals = append(removals, SchedulerReconcileRemoval{ProjectID: existing.ProjectID, SchedulerID: existing.SchedulerID})
 		unchanged = false
 		changes = append(changes, Change{
 			Action:       ChangeActionRemoved,
@@ -204,7 +203,7 @@ func planRemovedSchedulers(ctx context.Context, store ReconcileSchedulerStore, r
 			Message:      "disabled because the scheduler is no longer present in the project spec",
 		})
 	}
-	return removals, changes, unchanged, nil
+	return changes, unchanged, nil
 }
 
 func projectSchedulerIfExists(ctx context.Context, store ReconcileSchedulerStore, projectID, schedulerID string) (domain.ProjectSchedulerRecord, bool, error) {

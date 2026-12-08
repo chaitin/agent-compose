@@ -92,10 +92,9 @@ func TestPlanSchedulerReconcileRemovalIsIdempotent(t *testing.T) {
 		name        string
 		enabled     bool
 		wantChanges int
-		wantRemoval int
 		wantSame    bool
 	}{
-		{name: "enabled scheduler is removed", enabled: true, wantChanges: 1, wantRemoval: 1},
+		{name: "enabled scheduler is removed", enabled: true, wantChanges: 1},
 		{name: "disabled scheduler is already removed", wantSame: true},
 	}
 	for _, tt := range tests {
@@ -107,14 +106,11 @@ func TestPlanSchedulerReconcileRemovalIsIdempotent(t *testing.T) {
 			if err != nil {
 				t.Fatalf("PlanSchedulerReconcile returned error: %v", err)
 			}
-			if plan.Unchanged != tt.wantSame || len(plan.Changes) != tt.wantChanges || len(plan.Removals) != tt.wantRemoval {
-				t.Fatalf("unchanged/changes/removals = %t/%#v/%#v, want %t/%d/%d", plan.Unchanged, plan.Changes, plan.Removals, tt.wantSame, tt.wantChanges, tt.wantRemoval)
+			if plan.Unchanged != tt.wantSame || len(plan.Changes) != tt.wantChanges {
+				t.Fatalf("unchanged/changes = %t/%#v, want %t/%d", plan.Unchanged, plan.Changes, tt.wantSame, tt.wantChanges)
 			}
 			if tt.wantChanges == 1 {
 				assertUnifiedSchedulerChange(t, plan.Changes, ChangeActionRemoved, record.ID)
-				if plan.Removals[0].SchedulerID != record.SchedulerID {
-					t.Fatalf("removal = %#v, want scheduler %s", plan.Removals[0], record.SchedulerID)
-				}
 			}
 		})
 	}

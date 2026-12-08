@@ -437,6 +437,83 @@ func TestCommitProjectApplyKeepsPlannedSchedulerEnabled(t *testing.T) {
 	}
 }
 
+// TestCommitProjectApplyCommitsVolumeLinks pins that the project's volume
+// mapping moves with the revision pointer. The volume rows exist before the
+// transaction, but the mapping from spec key to volume must commit with the
+// pointer: a failed apply may not leave the previous revision pointing at the
+// new volumes.
+func TestCommitProjectApplyCommitsVolumeLinks(t *testing.T) {
+	tests := []struct {
+		name       string
+		failCommit bool
+	}{
+		{name: "failed apply keeps the previous mapping", failCommit: true},
+		{name: "successful apply replaces the mapping"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			store, project, revision := newProjectApplyFixture(t)
+			seedProjectApplyChildren(t, store, project, revision.Revision)
+			original, err := store.CreateVolume(ctx, domain.VolumeRecord{Name: "original-data", Driver: domain.VolumeDriverLocal})
+			if err != nil {
+				t.Fatalf("create original volume: %v", err)
+			}
+			replacement, err := store.CreateVolume(ctx, domain.VolumeRecord{Name: "replacement-data", Driver: domain.VolumeDriverLocal})
+			if err != nil {
+				t.Fatalf("create replacement volume: %v", err)
+			}
+			if err := store.ReplaceProjectVolumes(ctx, project.ID, map[string]domain.ProjectVolumeLink{
+				"data": {VolumeID: original.ID},
+			}); err != nil {
+				t.Fatalf("seed project volumes: %v", err)
+			}
+			if tt.failCommit {
+				// Fail a write that runs after the volume mapping: the volume
+				// replacement must roll back with the rest of the apply.
+				if _, err := store.db.ExecContext(ctx, `CREATE TRIGGER fail_apply BEFORE INSERT ON scheduler_trigger BEGIN SELECT RAISE(ABORT, 'injected trigger failure'); END`); err != nil {
+					t.Fatalf("install failure trigger: %v", err)
+				}
+			}
+
+			second, created, err := store.AppendProjectRevision(ctx, domain.ProjectRevisionRecord{
+				ProjectID: project.ID, SpecHash: "spec-2", SpecJSON: revision.SpecJSON,
+			})
+			if err != nil || !created {
+				t.Fatalf("append revision 2 created=%t err=%v", created, err)
+			}
+			commit := projectApplyCommit(project, second.Revision, 7_200_000)
+			commit.VolumeLinks = map[string]domain.ProjectVolumeLink{
+				"data": {VolumeID: replacement.ID},
+			}
+			if _, err := store.CommitProjectApply(ctx, commit); (err != nil) != tt.failCommit {
+				t.Fatalf("CommitProjectApply error = %v, want failure %t", err, tt.failCommit)
+			}
+			if tt.failCommit {
+				stored, err := store.GetProject(ctx, project.ID)
+				if err != nil {
+					t.Fatalf("reload project: %v", err)
+				}
+				if stored.CurrentRevision != revision.Revision {
+					t.Fatalf("current revision = %d, want %d", stored.CurrentRevision, revision.Revision)
+				}
+			}
+
+			links, err := store.ListProjectVolumes(ctx, project.ID)
+			if err != nil {
+				t.Fatalf("list project volumes: %v", err)
+			}
+			want := replacement.ID
+			if tt.failCommit {
+				want = original.ID
+			}
+			if links["data"].ID != want {
+				t.Fatalf("project volume data = %q, want %q", links["data"].ID, want)
+			}
+		})
+	}
+}
+
 func newProjectApplyFixture(t *testing.T) (*ConfigStore, domain.ProjectRecord, domain.ProjectRevisionRecord) {
 	t.Helper()
 	ctx := context.Background()

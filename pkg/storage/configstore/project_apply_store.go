@@ -12,9 +12,10 @@ import (
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
-// CommitProjectApply writes the project row, every agent, every reconciled
-// scheduler, and the current_revision pointer in one transaction. A failure
-// anywhere leaves the previously committed revision fully intact.
+// CommitProjectApply writes the project row, every agent, the project's volume
+// links, every reconciled scheduler, and the current_revision pointer in one
+// transaction. A failure anywhere leaves the previously committed revision
+// fully intact.
 func (s *projectStore) CommitProjectApply(ctx context.Context, commit projects.ProjectApplyCommit) (projects.ProjectApplyResult, error) {
 	if commit.Revision <= 0 {
 		return projects.ProjectApplyResult{}, fmt.Errorf("project revision is required")
@@ -70,6 +71,13 @@ func (s *projectStore) CommitProjectApply(ctx context.Context, commit projects.P
 			return projects.ProjectApplyResult{}, err
 		}
 	}
+	// The volume records were created before this transaction, but the mapping
+	// from spec key to volume commits here with the pointer: replacing it in its
+	// own transaction would let a failed apply leave the previous revision
+	// preparing runs against the new volumes.
+	if err := replaceProjectVolumeLinks(ctx, client, project.ID, commit.VolumeLinks); err != nil {
+		return projects.ProjectApplyResult{}, fmt.Errorf("replace project volumes %s: %w", project.ID, err)
+	}
 	for _, write := range commit.Schedulers {
 		if _, err := upsertProjectSchedulerRecord(ctx, client, write.Record); err != nil {
 			return projects.ProjectApplyResult{}, err
@@ -79,9 +87,10 @@ func (s *projectStore) CommitProjectApply(ctx context.Context, commit projects.P
 		}
 	}
 	// PlanSchedulerReconcile runs outside this transaction, so a scheduler that
-	// another apply enabled between planning and commit is in neither Writes nor
-	// Removals. SchedulerIDs is the full set the spec declares, not the changed
-	// set: sweeping against Writes would also disable schedulers the spec left
+	// another apply enabled between planning and commit is not in Writes, and a
+	// scheduler that dropped out of the spec has no removal write at all.
+	// SchedulerIDs is the full set the spec declares, not the changed set:
+	// sweeping against Writes would also disable schedulers the spec left
 	// unchanged. Disabling every enabled row outside SchedulerIDs makes the
 	// committed enabled set authoritative. Rows the user disabled through the
 	// API stay untouched because only enabled=1 rows are updated.

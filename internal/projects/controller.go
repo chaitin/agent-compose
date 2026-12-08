@@ -98,7 +98,6 @@ type VolumeManager interface {
 	Ensure(ctx context.Context, item domain.VolumeRecord) (domain.VolumeRecord, bool, error)
 	Inspect(ctx context.Context, nameOrID string) (domain.VolumeRecord, error)
 	ListProjectVolumes(ctx context.Context, projectID string) (map[string]domain.VolumeRecord, error)
-	ReplaceProjectVolumes(ctx context.Context, projectID string, links map[string]domain.ProjectVolumeLink) error
 	RemoveProjectVolumes(ctx context.Context, projectID string) error
 }
 
@@ -367,7 +366,8 @@ func (c *Controller) applyProject(ctx context.Context, req ApplyRequest, lifecyc
 		}
 		return ApplyResult{}, applyErr
 	}
-	if err := c.ensureProjectVolumes(ctx, project, normalized.Spec); err != nil {
+	volumeLinks, err := c.prepareProjectVolumes(ctx, project, normalized.Spec)
+	if err != nil {
 		// A volume may already have been created before the failure, so this
 		// is not proof that nothing happened: no NotApplied marker.
 		return ApplyResult{}, fmt.Errorf("apply project %s: %w", normalized.Spec.Name, err)
@@ -475,6 +475,7 @@ func (c *Controller) applyProject(ctx context.Context, req ApplyRequest, lifecyc
 		Project:      project,
 		Revision:     revision.Revision,
 		Agents:       agentRecords,
+		VolumeLinks:  volumeLinks,
 		Schedulers:   plan.Writes,
 		SchedulerIDs: schedulerRecordIDs(schedulerRecords),
 	})
