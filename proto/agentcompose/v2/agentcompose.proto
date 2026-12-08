@@ -1693,6 +1693,14 @@ message RunLogSummary {
   // journal discarded records. Reasoning stopping at its own budget does not
   // count.
   bool truncated = 10;
+  // Sequence of the log's last entry, fixed once the log was closed when the
+  // run finished: no entry with a greater seq follows. Entries are numbered
+  // densely from 1, so a client that holds every entry up to last_seq holds
+  // the whole log; content dropped by the size limit or a guest journal gap is
+  // one entry saying so, not a missing seq. Whether all of the run's output
+  // reached the log is RunSummary.log_incomplete. Zero when the log has no
+  // entries or the summary predates this field.
+  uint64 last_seq = 11;
 }
 
 message StopRunRequest {
