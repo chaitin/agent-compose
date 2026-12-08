@@ -149,16 +149,6 @@ func (s *compiledDriverBoundaryStore) UpsertProject(_ context.Context, item doma
 	return item, nil
 }
 
-func (s *compiledDriverBoundaryStore) SaveProjectRevision(_ context.Context, item domain.ProjectRevisionRecord) (domain.ProjectRevisionRecord, bool, error) {
-	s.recordWrite("revision")
-	return item, true, nil
-}
-
-func (s *compiledDriverBoundaryStore) UpsertProjectAgent(_ context.Context, item domain.ProjectAgentRecord) (domain.ProjectAgentRecord, error) {
-	s.recordWrite("project_agent")
-	return item, nil
-}
-
 func (s *compiledDriverBoundaryStore) UpsertManagedAgentDefinition(_ context.Context, item domain.AgentDefinition) (domain.AgentDefinition, error) {
 	s.recordWrite("agent_definition")
 	return item, nil

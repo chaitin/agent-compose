@@ -390,10 +390,6 @@ func (s *controllerCoverageStore) MarkProjectRemoved(_ context.Context, projectI
 	return domain.ProjectRecord{}, sql.ErrNoRows
 }
 
-func (s *controllerCoverageStore) SaveProjectRevision(context.Context, domain.ProjectRevisionRecord) (domain.ProjectRevisionRecord, bool, error) {
-	return domain.ProjectRevisionRecord{}, false, nil
-}
-
 func (s *controllerCoverageStore) AppendProjectRevision(context.Context, domain.ProjectRevisionRecord) (domain.ProjectRevisionRecord, bool, error) {
 	return domain.ProjectRevisionRecord{Revision: 1}, true, nil
 }
@@ -411,10 +407,6 @@ func (s *controllerCoverageStore) GetProjectRevision(context.Context, string, in
 
 func (s *controllerCoverageStore) GetProjectAgent(context.Context, string, string) (domain.ProjectAgentRecord, error) {
 	return domain.ProjectAgentRecord{}, sql.ErrNoRows
-}
-
-func (s *controllerCoverageStore) UpsertProjectAgent(context.Context, domain.ProjectAgentRecord) (domain.ProjectAgentRecord, error) {
-	return domain.ProjectAgentRecord{}, nil
 }
 
 func (s *controllerCoverageStore) ListProjectAgents(context.Context, string) ([]domain.ProjectAgentRecord, error) {

@@ -82,11 +82,6 @@ func (s *pr551Store) MarkProjectRemoved(_ context.Context, _ string) (domain.Pro
 	return domain.ProjectRecord{}, nil
 }
 
-func (s *pr551Store) SaveProjectRevision(_ context.Context, r domain.ProjectRevisionRecord) (domain.ProjectRevisionRecord, bool, error) {
-	s.revision = r
-	return r, true, nil
-}
-
 func (s *pr551Store) AppendProjectRevision(_ context.Context, r domain.ProjectRevisionRecord) (domain.ProjectRevisionRecord, bool, error) {
 	s.revision = r
 	return r, true, nil
@@ -104,10 +99,6 @@ func (s *pr551Store) GetProjectRevision(_ context.Context, _ string, _ int64) (d
 
 func (s *pr551Store) GetProjectAgent(_ context.Context, _ string, _ string) (domain.ProjectAgentRecord, error) {
 	return domain.ProjectAgentRecord{}, sql.ErrNoRows
-}
-
-func (s *pr551Store) UpsertProjectAgent(_ context.Context, _ domain.ProjectAgentRecord) (domain.ProjectAgentRecord, error) {
-	return domain.ProjectAgentRecord{}, nil
 }
 
 func (s *pr551Store) ListProjectAgents(_ context.Context, _ string) ([]domain.ProjectAgentRecord, error) {

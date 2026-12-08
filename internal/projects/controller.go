@@ -73,12 +73,10 @@ type ControllerStore interface {
 	ListProjects(context.Context, domain.ProjectListOptions) (domain.ProjectListResult, error)
 	UpsertProject(context.Context, domain.ProjectRecord) (domain.ProjectRecord, error)
 	MarkProjectRemoved(context.Context, string) (domain.ProjectRecord, error)
-	SaveProjectRevision(context.Context, domain.ProjectRevisionRecord) (domain.ProjectRevisionRecord, bool, error)
 	AppendProjectRevision(context.Context, domain.ProjectRevisionRecord) (domain.ProjectRevisionRecord, bool, error)
 	CommitProjectApply(context.Context, ProjectApplyCommit) (ProjectApplyResult, error)
 	GetProjectRevision(context.Context, string, int64) (domain.ProjectRevisionRecord, error)
 	GetProjectAgent(context.Context, string, string) (domain.ProjectAgentRecord, error)
-	UpsertProjectAgent(context.Context, domain.ProjectAgentRecord) (domain.ProjectAgentRecord, error)
 	ListProjectAgents(context.Context, string) ([]domain.ProjectAgentRecord, error)
 	ListProjectSchedulers(context.Context, string) ([]domain.ProjectSchedulerRecord, error)
 	ReconcileSchedulerStore
