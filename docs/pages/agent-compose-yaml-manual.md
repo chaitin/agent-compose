@@ -1481,6 +1481,20 @@ The webhook exception assumes only the operator can configure webhook sources. T
 
 Neither `agent-compose.yml` nor a scheduler script can change the scope, and a topic name grants no access: under `project` scope, subscribing to `*` still receives only the Project's own events. A control plane can read the scope in effect with `SettingsService.GetEventDeliveryScope`. A daemon shared by a single user that relies on cross-Project events sets `EVENT_DELIVERY_SCOPE=daemon`.
 
+#### Event delivery retries
+
+A topic event that cannot be delivered is retried with exponential backoff. The first retry waits 0.5 to 1 second, then the nominal delay doubles, and equal jitter turns every wait into 50%-100% of its nominal value so a daemon restart does not retry every event at the same instant. `EVENT_DISPATCH_MAX_ATTEMPTS` sets how many delivery attempts an event may make (default `10`). With the default budget the nominal delays run 1, 2, 4, ... 256 seconds (about 4-9 minutes in total after jitter); the 5 minute single-delay cap only applies when `EVENT_DISPATCH_MAX_ATTEMPTS` is raised above `10`.
+
+An attempt below that budget leaves the event in `retrying` with its next attempt time and the last error. The attempt that spends the budget moves the event to `dead_letter` and records `dead_letter_at` together with the final error; a dead-lettered event is never dispatched again.
+
+Lowering `EVENT_DISPATCH_MAX_ATTEMPTS` takes effect immediately and without a grace period: an event whose stored `attempt_count` already reaches the new budget moves to `dead_letter` the next time a dispatcher tries to claim it. An event still in `publishing` waits at most one claim lease (about 30 seconds) for the same transition. Raising the value only affects future claims.
+
+The budget counts only attempts that could have delivered the event. A release caused by exhausted capacity — a full dispatcher bus, or a matched scheduler that is still running — gives the claim back without spending an attempt, so a saturated daemon or one long run cannot dead-letter an event it never delivered. Those releases still wait out the same backoff, and the event keeps the release reason in `last_error` until the next claim. A real delivery failure does spend the budget.
+
+A failure that another attempt cannot fix skips the budget and dead-letters the event on its first observation: a payload that is not a JSON object, and a matched scheduler or trigger that no longer exists. A deleted scheduler or trigger usually stops matching before delivery, in which case the event ends as `no_subscriber` instead.
+
+There is no replay or requeue entry point for a dead-lettered event yet. After fixing the cause, create the event again at its source (resend the webhook, or publish the topic again from the scheduler script); a replay entry point is tracked separately.
+
 #### Inline script
 
 ```yaml

@@ -561,11 +561,10 @@ func TestLateDeliveryOutcomeCannotReviveCanceledClaim(t *testing.T) {
 		}},
 		{"retry release", func() error {
 			return store.ReleaseEventClaim(ctx, events.ReleaseEventClaimRequest{
-				EventID:       "late-retry",
-				ClaimID:       "claim-late-retry",
-				Status:        domain.TopicEventDispatchRetrying,
-				LastError:     "transient failure",
-				NextAttemptAt: now.Add(time.Minute),
+				EventID:   "late-retry",
+				ClaimID:   "claim-late-retry",
+				Status:    domain.TopicEventDispatchRetrying,
+				LastError: "transient failure",
 			})
 		}},
 	}

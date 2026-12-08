@@ -13,19 +13,27 @@ import (
 )
 
 // ReleaseEventClaimRequest describes how to release a previously claimed
-// topic event: the outcome status, an optional error message, and (for a
-// retryable outcome) when the event becomes eligible for redelivery.
+// topic event: the outcome status and an optional error message. A retryable
+// outcome leaves the next attempt to the store, which derives the delay from
+// the persisted attempt count.
 type ReleaseEventClaimRequest struct {
-	EventID       string
-	ClaimID       string
-	Status        string
-	LastError     string
-	NextAttemptAt time.Time
+	EventID   string
+	ClaimID   string
+	Status    string
+	LastError string
+	// Capacity marks a release the dispatcher could not attempt because the bus
+	// or the scheduler had no capacity. Such a release schedules another
+	// delivery without spending the attempt budget.
+	Capacity bool
 }
 
 type Store interface {
 	ListDispatchableEvents(context.Context, time.Time, int) ([]domain.TopicEventRecord, error)
+	// ClaimEvent claims a dispatchable event. An event whose attempt budget is
+	// spent is refused and moved to dead_letter instead of being offered again.
 	ClaimEvent(context.Context, string, string, time.Time, time.Time) (bool, error)
+	// ReleaseEventClaim records the claim outcome. A retrying release dead-letters
+	// the event once the attempt budget is spent.
 	ReleaseEventClaim(context.Context, ReleaseEventClaimRequest) error
 	MarkEventPublished(context.Context, string, string, time.Time) error
 	MarkEventNoSubscriber(context.Context, string, string, time.Time) error
@@ -139,16 +147,24 @@ func (d *Dispatcher) publishOne(ctx context.Context, item domain.TopicEventRecor
 			defer d.clearInFlight(item.ID)
 			return d.configDB.MarkEventNoSubscriber(ctx, item.ID, claimID, time.Now().UTC())
 		},
-		Retry: func(ctx context.Context, reason string, nextAttemptAt time.Time) error {
+		Retry: func(ctx context.Context, reason string) error {
 			defer d.clearInFlight(item.ID)
-			return d.configDB.ReleaseEventClaim(ctx, ReleaseEventClaimRequest{EventID: item.ID, ClaimID: claimID, Status: domain.TopicEventDispatchRetrying, LastError: reason, NextAttemptAt: nextAttemptAt})
+			return d.configDB.ReleaseEventClaim(ctx, ReleaseEventClaimRequest{EventID: item.ID, ClaimID: claimID, Status: domain.TopicEventDispatchRetrying, LastError: reason})
+		},
+		RetryCapacity: func(ctx context.Context, reason string) error {
+			defer d.clearInFlight(item.ID)
+			return d.configDB.ReleaseEventClaim(ctx, ReleaseEventClaimRequest{EventID: item.ID, ClaimID: claimID, Status: domain.TopicEventDispatchRetrying, LastError: reason, Capacity: true})
+		},
+		DeadLetter: func(ctx context.Context, reason string) error {
+			defer d.clearInFlight(item.ID)
+			return d.configDB.ReleaseEventClaim(ctx, ReleaseEventClaimRequest{EventID: item.ID, ClaimID: claimID, Status: domain.TopicEventDispatchDeadLetter, LastError: reason})
 		},
 		Release: func() {
 			d.clearInFlight(item.ID)
 		},
 	}); !ok {
 		d.clearInFlight(item.ID)
-		_ = d.configDB.ReleaseEventClaim(ctx, ReleaseEventClaimRequest{EventID: item.ID, ClaimID: claimID, Status: domain.TopicEventDispatchRetrying, LastError: "scheduler bus is full", NextAttemptAt: time.Now().UTC().Add(time.Second)})
+		_ = d.configDB.ReleaseEventClaim(ctx, ReleaseEventClaimRequest{EventID: item.ID, ClaimID: claimID, Status: domain.TopicEventDispatchRetrying, LastError: "scheduler bus is full", Capacity: true})
 		return false
 	}
 	return true
