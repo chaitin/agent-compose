@@ -54,6 +54,55 @@ COPY cmd/ac-init ./cmd/ac-init
 RUN CGO_ENABLED=0 GOOS=linux GOARCH="${TARGETARCH:-amd64}" \
     go build -trimpath -ldflags='-s -w' -o /out/ac-init ./cmd/ac-init
 
+# The runtime and its SDK are built here and only their packed tarballs reach
+# the guest image. A file written in one layer stays in the image even after a
+# later layer deletes it, so building in the guest stage itself kept every
+# dependency tree npm ci resolved, dev dependencies included, in the published
+# image. The tarballs are plain JavaScript, so this stage runs on the build
+# platform and never under emulation.
+#
+# The dependency trees still resolve before the sources arrive: npm ci reads
+# only the manifests, so a source-only change repackages the runtime without
+# downloading the tree again. The runtime's tree omits optional dependencies:
+# those are the platform CLI binaries its SDKs bundle, which neither tsc nor
+# npm pack reads.
+FROM --platform=${BUILDPLATFORM} ${REGISTRY_MIRROR}/library/node:${NODE_MAJOR}-bookworm-slim AS runtime-builder
+ARG NPM_CONFIG_REGISTRY
+ENV NPM_CONFIG_REGISTRY=${NPM_CONFIG_REGISTRY} \
+    NPM_CONFIG_FUND=false \
+    NPM_CONFIG_UPDATE_NOTIFIER=false
+
+COPY runtime/javascript/package.json runtime/javascript/package-lock.json /tmp/agent-compose-runtime/
+RUN cd /tmp/agent-compose-runtime && \
+    npm ci --omit=optional && \
+    npm cache clean --force && \
+    rm -rf /root/.npm
+
+COPY runtime/agent-compose-runtime-sdk/package.json runtime/agent-compose-runtime-sdk/package-lock.json /tmp/agent-compose-runtime-sdk/
+RUN cd /tmp/agent-compose-runtime-sdk && \
+    npm ci && \
+    npm cache clean --force && \
+    rm -rf /root/.npm
+
+COPY runtime/javascript /tmp/agent-compose-runtime
+COPY runtime/agent-compose-runtime-sdk /tmp/agent-compose-runtime-sdk
+
+RUN mkdir -p /out && \
+    cd /tmp/agent-compose-runtime && \
+    RUNTIME_TARBALL="$(npm pack --silent --pack-destination /out | tail -n 1)" && \
+    mv "/out/${RUNTIME_TARBALL}" /out/agent-compose-runtime.tgz && \
+    cp package-lock.json /out/agent-compose-runtime-package-lock.json && \
+    npm cache clean --force && \
+    rm -rf /root/.npm
+
+RUN cd /tmp/agent-compose-runtime-sdk && \
+    npm run pack:runtime-bundle -- --pack-destination /out --filename agent-compose-runtime-sdk.tgz && \
+    mkdir -p /tmp/agent-compose-runtime-sdk-empty-cache && \
+    npm install --offline --cache /tmp/agent-compose-runtime-sdk-empty-cache /out/agent-compose-runtime-sdk.tgz --prefix /tmp/agent-compose-runtime-sdk-offline-check && \
+    node -e "const { runtime } = require('/tmp/agent-compose-runtime-sdk-offline-check/node_modules/@chaitin-ai/agent-compose-runtime-sdk'); if (typeof runtime.shell !== 'function') process.exit(1)" && \
+    npm cache clean --force && \
+    rm -rf /root/.npm
+
 FROM ${REGISTRY_MIRROR}/library/debian:bookworm-slim
 ARG PIP_INDEX_URL
 ARG PIP_TRUSTED_HOST
@@ -142,32 +191,28 @@ COPY runtime/jupyter-javascript-kernel/kernel.json /usr/local/share/jupyter/kern
 # its own compiled provider matrix.
 COPY guest-images/guest-abi.json /etc/agent-compose/guest-abi.json
 
-# Resolve the dependency trees before the runtime sources arrive. npm ci reads
-# only the manifests, so keeping it in its own layer means a source-only change
-# repackages the runtime without downloading the tree again. Each layer clears
-# the npm cache inside itself; a later `rm -rf` would only add a whiteout and
-# the cached tarballs would stay in that layer's diff.
-COPY runtime/javascript/package.json runtime/javascript/package-lock.json /tmp/agent-compose-runtime/
-RUN cd /tmp/agent-compose-runtime && \
-    npm ci && \
-    npm cache clean --force && \
-    rm -rf /root/.npm
-
-COPY runtime/agent-compose-runtime-sdk/package.json runtime/agent-compose-runtime-sdk/package-lock.json /tmp/agent-compose-runtime-sdk/
-RUN cd /tmp/agent-compose-runtime-sdk && \
-    npm ci && \
-    npm cache clean --force && \
-    rm -rf /root/.npm
-
-COPY runtime/javascript /tmp/agent-compose-runtime
-COPY runtime/agent-compose-runtime-sdk /tmp/agent-compose-runtime-sdk
-
-RUN cd /tmp/agent-compose-runtime && \
-    RUNTIME_TARBALL="$(npm pack --silent | tail -n 1)" && \
-    npm install -g "./${RUNTIME_TARBALL}" && \
+# The runtime tarball is mounted from runtime-builder rather than copied, so it
+# never lands in a layer. Its production tree installs from the runtime's lockfile
+# without optional dependencies: they are the Codex and Claude Code binaries the
+# runtime's SDKs bundle, a second copy of the CLIs installed above, and the
+# runtime runs /usr/bin/codex and /usr/bin/claude. The package is unpacked into
+# the global prefix and installed there because `npm install -g` ignores
+# --omit=optional and installs them anyway; the check after the install fails the
+# build if they come back. Each layer clears the npm cache inside itself; a later
+# `rm -rf` would only add a whiteout and the cached tarballs would stay in that
+# layer's diff.
+RUN --mount=type=bind,from=runtime-builder,source=/out,target=/tmp/agent-compose-runtime-out \
+    RUNTIME_DIR="$(npm root -g)/@chaitin-ai/agent-compose-runtime" && \
+    mkdir -p "${RUNTIME_DIR}" && \
+    tar -xzf /tmp/agent-compose-runtime-out/agent-compose-runtime.tgz -C "${RUNTIME_DIR}" --strip-components=1 && \
+    cp /tmp/agent-compose-runtime-out/agent-compose-runtime-package-lock.json "${RUNTIME_DIR}/package-lock.json" && \
+    cd "${RUNTIME_DIR}" && \
+    npm ci --omit=dev --omit=optional && \
+    if [ -n "$(find node_modules -mindepth 2 -maxdepth 2 \( -name 'codex-linux-*' -o -name 'claude-agent-sdk-linux-*' \) -print -quit)" ]; then \
+      echo 'agent-compose-runtime installed the platform CLI binaries its SDKs bundle' >&2; exit 1; \
+    fi && \
     npm cache clean --force && \
     rm -rf /root/.npm && \
-    rm -rf /tmp/agent-compose-runtime && \
     ln -sfv ../lib/node_modules/@chaitin-ai/agent-compose-runtime/dist/cli.js /usr/bin/agent-compose-runtime && \
     ln -sf ../lib/node_modules/@openai/codex/bin/codex.js /usr/bin/codex && \
     ln -sf ../lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/bin/claude && \
@@ -195,15 +240,8 @@ RUN cd /tmp/agent-compose-runtime && \
     fi && \
     rm -rf /tmp/dsh-profile-smoke-sessions /tmp/dsh-profile-smoke-prompt.txt /tmp/dsh-profile-smoke-context.txt /tmp/dsh-profile-smoke.err
 
-RUN mkdir -p /opt/agent-compose/npm && \
-    cd /tmp/agent-compose-runtime-sdk && \
-    npm run pack:runtime-bundle -- --pack-destination /opt/agent-compose/npm --filename agent-compose-runtime-sdk.tgz && \
-    mkdir -p /tmp/agent-compose-runtime-sdk-empty-cache && \
-    npm install --offline --cache /tmp/agent-compose-runtime-sdk-empty-cache /opt/agent-compose/npm/agent-compose-runtime-sdk.tgz --prefix /tmp/agent-compose-runtime-sdk-offline-check && \
-    node -e "const { runtime } = require('/tmp/agent-compose-runtime-sdk-offline-check/node_modules/@chaitin-ai/agent-compose-runtime-sdk'); if (typeof runtime.shell !== 'function') process.exit(1)" && \
-    npm cache clean --force && \
-    rm -rf /root/.npm && \
-    rm -rf /tmp/agent-compose-runtime-sdk /tmp/agent-compose-runtime-sdk-offline-check /tmp/agent-compose-runtime-sdk-empty-cache
+# Built and checked to install offline in runtime-builder.
+COPY --from=runtime-builder /out/agent-compose-runtime-sdk.tgz /opt/agent-compose/npm/agent-compose-runtime-sdk.tgz
 
 ENV HOME=/root \
     OPENCODE_DISABLE_AUTOUPDATE=true \
