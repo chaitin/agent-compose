@@ -108,7 +108,16 @@ func (e *RunExecutor) Run(ctx context.Context, req RunTriggerRequest, triggerEve
 	}
 	if len(triggerEventAck) > 0 && triggerEventAck[0] != nil {
 		if err := triggerEventAck[0](ctx); err != nil {
-			slog.Warn("failed to mark scheduler topic event published", "topic", req.Source, "error", err)
+			// Only a confirmed settlement may be followed by execution. Any
+			// ack error leaves the stored outcome unknown: the event may have
+			// been canceled while the run was being prepared. Discard the run
+			// and leave the event row alone so an unconfirmed settlement is
+			// retried after its claim expires.
+			if !errors.Is(err, events.ErrEventClaimLost) {
+				slog.Warn("failed to mark scheduler topic event published", "topic", req.Source, "error", err)
+			}
+			e.Abort(context.WithoutCancel(ctx), prepared, err.Error())
+			return domain.SchedulerRunSummary{}, err
 		}
 	}
 	return e.Execute(ctx, prepared)

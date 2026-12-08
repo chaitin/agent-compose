@@ -159,12 +159,13 @@ endpoint。若这些事件需要支持停止，应另外配置 source token，�
 signature secret 当作 token 使用。
 
 对于停止范围内的每个后代或关联事件，该请求同时覆盖已经启动的 run 和尚未启动的
-投递。仍在投递队列中等待的事件会被撤回，不会再启动 run，数量记在
-`canceled_events`；已经活跃的 run 会收到异步取消请求，数量记在
-`requested_runs`。
+投递。仍在投递队列中等待的事件——包括 delivery 认领已经过期的事件——会被撤回，
+不会再启动 run，数量记在 `canceled_events`；已经活跃的 run 会收到异步取消请求，
+数量记在 `requested_runs`。
 
 ```json
-{"event_id":"evt_123","stop_requested":true,"requested_runs":2,"pending_runs":0,
+{"event_id":"evt_123","dispatch_status":"canceled","cancel_status":"canceled",
+ "stop_requested":true,"requested_runs":2,"pending_runs":0,
  "canceled_events":1,"pending_events":0,"stale_events":0,"failed_runs":0}
 ```
 
@@ -174,14 +175,26 @@ signature secret 当作 token 使用。
 这个状态直到启动对账把它改成 `failed`，此时重复调用不会停掉它，也没有 run 仍在执行。
 这种情况返回 `200`，不按失败处理。
 
-`pending_events` 和 `stale_events` 都表示请求到达时已经被领取投递的事件，本次请求
-停不掉它们。两者的区别在于 run 何时出现，这决定了什么时候重复调用：
+`pending_events` 表示请求到达时已经被领取投递、且认领仍然有效的事件，本次请求停不
+掉它们：worker 正在投递，run 马上就会出现。稍后重复调用一次即可停掉。认领已过期则
+属于被放弃的投递，下一轮派发会重新领取它，所以本次请求会把这类事件一并撤回并记入
+`canceled_events`，它们不会再启动 run。
 
-- `pending_events`：认领仍然有效，worker 正在投递，run 马上就会出现。稍后重复调用
-  一次即可停掉。
-- `stale_events`：认领已过期，原投递方已经失联，事件要等下一轮派发才会被重新领取。
-  立刻重复调用什么也停不到；应等到 `GET /api/events/<event-id>/runs` 中出现该 run
-  之后再调用。
+`stale_events` 表示撤回之后仍处于认领过期状态的 publishing 事件：本次请求没能撤回
+它们，是因为另一轮派发刚把它们重新置为 publishing，而那次认领本身也已经过期。并发
+重领得到有效认领的事件记在 `pending_events`，不记在这里。正常情况下它是 `0`；不为
+`0` 时重复调用，响应会说明该事件仍在投递或者已经派发完成。
+
+`cancel_status` 概括本次请求留下的状态，`dispatch_status` 是请求事件自身在请求之后的
+派发状态：
+
+- `canceled`：投递队列中仍在等待的事件都已被撤回，重复调用不会再改变任何状态。
+- `cancel_pending`：至少还有一个事件处于已领取投递状态，本次请求无法全部撤回；等该
+  认领过期后再重复调用。
+- `dispatch_finalized`：请求事件在请求到达前就已经交给 run 调度器或已进入 dead
+  letter，没有可撤回的派发；已经存在的 run 仍会照常停止。
+- `unknown`：daemon 无法确定请求事件的派发状态（例如重读失败），因此不会声称已无
+  可撤回的派发；在确认停止完成之前应先再次查询该事件。
 
 重复调用始终是安全的：已撤回的事件和不再活跃的 run 都不会发生变化。
 

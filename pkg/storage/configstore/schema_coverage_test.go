@@ -388,18 +388,28 @@ func testConfigStoreTopicEventCoverageWorkflows(t *testing.T) {
 	if err := store.ReleaseEventClaim(ctx, events.ReleaseEventClaimRequest{EventID: event.ID, ClaimID: "claim-1", Status: domain.TopicEventDispatchRetrying, LastError: "retry", NextAttemptAt: now.Add(time.Millisecond)}); err != nil {
 		t.Fatalf("ReleaseEventClaim returned error: %v", err)
 	}
+	if err := store.ReleaseEventClaim(ctx, events.ReleaseEventClaimRequest{EventID: event.ID, ClaimID: "claim-1", Status: domain.TopicEventDispatchRetrying}); !errors.Is(err, events.ErrEventClaimLost) {
+		t.Fatalf("ReleaseEventClaim stale claim error = %v, want ErrEventClaimLost", err)
+	}
 	claimed, err = store.ClaimEvent(ctx, event.ID, "claim-2", now.Add(time.Second), now.Add(time.Minute))
 	if err != nil || !claimed {
 		t.Fatalf("ClaimEvent second claimed=%v err=%v", claimed, err)
 	}
+	// A claim mismatch while the dispatch is still unacknowledged is a lost
+	// claim: the caller must not treat its copy as published.
+	if err := store.MarkEventPublished(ctx, event.ID, "wrong-claim", time.Time{}); !errors.Is(err, events.ErrEventClaimLost) {
+		t.Fatalf("MarkEventPublished stale claim error = %v, want ErrEventClaimLost", err)
+	}
 	if err := store.MarkEventPublished(ctx, event.ID, "claim-2", now); err != nil {
 		t.Fatalf("MarkEventPublished returned error: %v", err)
 	}
+	// Every subscriber run acknowledges the same dispatch, so repeating the ack
+	// replays a settled outcome instead of reporting a lost claim.
+	if err := store.MarkEventPublished(ctx, event.ID, "claim-2", now); err != nil {
+		t.Fatalf("MarkEventPublished repeated ack error = %v, want nil", err)
+	}
 	if err := store.MarkEventPublished(ctx, "missing", "claim-missing", time.Time{}); err == nil {
 		t.Fatalf("MarkEventPublished missing event returned nil error")
-	}
-	if err := store.MarkEventPublished(ctx, event.ID, "wrong-claim", time.Time{}); err != nil {
-		t.Fatalf("MarkEventPublished stale claim returned error: %v", err)
 	}
 	claimed, err = store.ClaimEvent(ctx, child.ID, "claim-child", now, now.Add(time.Minute))
 	if err != nil || !claimed {
@@ -408,8 +418,14 @@ func testConfigStoreTopicEventCoverageWorkflows(t *testing.T) {
 	if err := store.MarkEventNoSubscriber(ctx, "", "claim-child", time.Time{}); err == nil {
 		t.Fatalf("MarkEventNoSubscriber empty id returned nil error")
 	}
+	if err := store.MarkEventNoSubscriber(ctx, child.ID, "wrong-claim", time.Time{}); !errors.Is(err, events.ErrEventClaimLost) {
+		t.Fatalf("MarkEventNoSubscriber stale claim error = %v, want ErrEventClaimLost", err)
+	}
 	if err := store.MarkEventNoSubscriber(ctx, child.ID, "claim-child", now); err != nil {
 		t.Fatalf("MarkEventNoSubscriber returned error: %v", err)
+	}
+	if err := store.MarkEventNoSubscriber(ctx, child.ID, "claim-child", now); err != nil {
+		t.Fatalf("MarkEventNoSubscriber repeated ack error = %v, want nil", err)
 	}
 	if err := store.MarkEventNoSubscriber(ctx, "missing", "claim-missing", time.Time{}); err == nil {
 		t.Fatalf("MarkEventNoSubscriber missing event returned nil error")
