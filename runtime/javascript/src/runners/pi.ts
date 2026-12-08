@@ -66,7 +66,6 @@ export class PiRunner {
           PI_CODING_AGENT_DIR: agentDir,
           PI_OFFLINE: "1",
           PI_SKIP_VERSION_CHECK: "1",
-          PI_TELEMETRY: "0",
         },
         stdio: ["ignore", "pipe", "pipe"],
         signal: this.options.abortController?.signal,

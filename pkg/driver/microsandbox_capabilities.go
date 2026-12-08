@@ -13,6 +13,6 @@ func microsandboxRuntimeCapabilityFacts() RuntimeCapabilityFacts {
 		},
 		CredentialPlaceholder: "the Go SDK exposes microsandbox.WithSecrets but the driver binds no secret",
 		CheckpointReason:      reasonNotConfigured,
-		CheckpointObserved:    "the Go SDK exposes SandboxHandle.Snapshot and microsandbox.RestoreSandbox but the driver binds neither",
+		CheckpointObserved:    "the Go SDK exposes Sandbox.Checkpoint and the snapshot restore API but the driver binds neither",
 	})
 }

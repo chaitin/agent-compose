@@ -335,7 +335,7 @@ daemon 会自行使用配置的 port、root directory、base URL 和 token 启�
 
 ### 6.1 可选 Arch Linux Guest
 
-仓库还提供 `guest-images/Dockerfile.agent-compose-guest-archlinux`。它使用 Arch Linux 和 `pacman`，同时保留默认 guest 的 provider CLI、Jupyter 支持、JavaScript runtime、离线 runtime SDK bundle、root 用户、目录、entrypoint 和启动命令。与默认 guest 一样，其最终镜像不包含 Go 工具链；Go 只在隔离的 builder stage 中用于构建 `grpcurl`。镜像安装 Node.js 22 LTS，并且只安装 npm 原生依赖所需的编译器软件包，而不是完整的 Arch `base-devel` 软件包组。
+仓库还提供 `guest-images/Dockerfile.agent-compose-guest-archlinux`。它使用 Arch Linux 和 `pacman`，同时保留默认 guest 的 provider CLI、Jupyter 支持、JavaScript runtime、离线 runtime SDK bundle、root 用户、目录、entrypoint 和启动命令。与默认 guest 一样，其最终镜像不包含 Go 工具链；Go 只在隔离的 builder stage 中用于构建 `grpcurl`。镜像安装 Node.js 24 LTS，并且只安装 npm 原生依赖所需的编译器软件包，而不是完整的 Arch `base-devel` 软件包组。
 
 在仓库根目录执行以下命令进行本地构建：
 

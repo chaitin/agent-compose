@@ -567,7 +567,12 @@ func (r *microsandboxRuntime) StopSandbox(ctx context.Context, session *Sandbox,
 		}
 		return false, err
 	}
-	if handle.Status() != microsandbox.SandboxStatusRunning && handle.Status() != microsandbox.SandboxStatusDraining {
+	defer closeMicrosandboxHandle(handle)
+	status, err := handle.Status(ctx)
+	if err != nil {
+		return false, err
+	}
+	if status != microsandbox.SandboxStatusRunning && status != microsandbox.SandboxStatusDraining {
 		r.discardLifecycleHandle(name)
 		return false, nil
 	}
@@ -801,7 +806,12 @@ func (r *microsandboxRuntime) Stats(ctx context.Context, session *Sandbox, vmSta
 		}
 		return SandboxStats{}, err
 	}
-	if handle.Status() != microsandbox.SandboxStatusRunning && handle.Status() != microsandbox.SandboxStatusDraining {
+	defer closeMicrosandboxHandle(handle)
+	status, err := handle.Status(ctx)
+	if err != nil {
+		return SandboxStats{}, err
+	}
+	if status != microsandbox.SandboxStatusRunning && status != microsandbox.SandboxStatusDraining {
 		return SandboxStats{}, fmt.Errorf("sandbox box is not running")
 	}
 	metrics, err := handle.Metrics(ctx)
@@ -821,7 +831,7 @@ func (r *microsandboxRuntime) ensureReady(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// The v0.7 SDK replaced EnsureInstalled(WithSkipDownload) with an explicit
+	// The v0.8 SDK replaced EnsureInstalled(WithSkipDownload) with an explicit
 	// runtime resolution that takes no context, so honor caller cancellation
 	// before entering it.
 	if err := ctx.Err(); err != nil {
@@ -848,16 +858,17 @@ func (r *microsandboxRuntime) ensureReady(ctx context.Context) error {
 }
 
 // prepareEnvironment provisions the microsandbox home and the mounted runtime
-// artifacts, then returns the home the v0.7 SDK resolves before any sandbox
+// artifacts, then returns the home the v0.8 SDK resolves before any sandbox
 // operation.
 func (r *microsandboxRuntime) prepareEnvironment() (microsandbox.RuntimeConfig, error) {
 	if err := os.MkdirAll(r.config.MicrosandboxHome, 0o755); err != nil {
 		return microsandbox.RuntimeConfig{}, fmt.Errorf("create microsandbox home: %w", err)
 	}
-	// The v0.7 SDK's native backend keeps sandbox state under fixed home
-	// subdirectories (sandboxes/, agent/) and no longer creates them itself
-	// before creating a sandbox directory, so a bare home leaves the parent
-	// missing and the first sandbox start fails with ENOENT. Pre-create them.
+	// The v0.8 SDK's native backend keeps sandbox state under fixed home
+	// subdirectories (sandboxes/, plus the legacy agent/ path) and does not
+	// create them itself before creating a sandbox directory, so a bare home
+	// leaves the parent missing and the first sandbox start fails with ENOENT.
+	// Pre-create them.
 	for _, sub := range []string{"sandboxes", "agent"} {
 		if err := os.MkdirAll(filepath.Join(r.config.MicrosandboxHome, sub), 0o755); err != nil {
 			return microsandbox.RuntimeConfig{}, fmt.Errorf("create microsandbox %s dir: %w", sub, err)
@@ -1093,19 +1104,22 @@ func (r *microsandboxRuntime) isStaleMicrosandboxConnectionError(name string, er
 	return false
 }
 
-func (r *microsandboxRuntime) connectLiveSandbox(ctx context.Context, handle *microsandbox.SandboxHandle, name string) (*microsandbox.Sandbox, bool, error) {
-	sandbox, err := handle.Connect(ctx)
-	if err == nil {
-		return sandbox, false, nil
-	}
-	if microsandbox.IsKind(err, microsandbox.ErrSandboxNotFound) || r.isStaleMicrosandboxConnectionError(name, err) {
-		if cleanupErr := r.cleanupStaleSandboxState(name); cleanupErr != nil {
-			return nil, false, cleanupErr
+func (r *microsandboxRuntime) connectLiveSandbox(ctx context.Context, handle *microsandbox.Sandbox, name string) (*microsandbox.Sandbox, bool, error) {
+	// v0.8 unified lookup and connection: the returned resource is used
+	// directly and guest operations prepare it. Ping is the cheap probe that
+	// the guest agent is still reachable, replacing the removed Connect call.
+	if _, pingErr := handle.Ping(ctx); pingErr != nil {
+		closeMicrosandboxHandle(handle)
+		if microsandbox.IsKind(pingErr, microsandbox.ErrSandboxNotFound) || r.isStaleMicrosandboxConnectionError(name, pingErr) {
+			if cleanupErr := r.cleanupStaleSandboxState(name); cleanupErr != nil {
+				return nil, false, cleanupErr
+			}
+			slog.Warn("agent-compose microsandbox cleaned stale sandbox state", "sandbox", name, "error", pingErr)
+			return nil, true, nil
 		}
-		slog.Warn("agent-compose microsandbox cleaned stale sandbox state", "sandbox", name, "error", err)
-		return nil, true, nil
+		return nil, false, pingErr
 	}
-	return nil, false, err
+	return handle, false, nil
 }
 
 // NeedsCreate reports whether the sandbox's runtime does not yet exist or has
@@ -1128,7 +1142,12 @@ func (r *microsandboxRuntime) NeedsCreate(ctx context.Context, session *Sandbox,
 		}
 		return false, err
 	}
-	if handle.Status() != microsandbox.SandboxStatusRunning && handle.Status() != microsandbox.SandboxStatusDraining {
+	defer closeMicrosandboxHandle(handle)
+	status, err := handle.Status(ctx)
+	if err != nil {
+		return false, err
+	}
+	if status != microsandbox.SandboxStatusRunning && status != microsandbox.SandboxStatusDraining {
 		// A stopped sandbox is reused via Start and does not need a fresh create;
 		// its runtime already holds the environment it was created with.
 		return false, nil
@@ -1159,7 +1178,12 @@ func (r *microsandboxRuntime) IsSandboxAlive(ctx context.Context, session *Sandb
 		}
 		return false, err
 	}
-	if handle.Status() != microsandbox.SandboxStatusRunning && handle.Status() != microsandbox.SandboxStatusDraining {
+	defer closeMicrosandboxHandle(handle)
+	status, err := handle.Status(ctx)
+	if err != nil {
+		return false, err
+	}
+	if status != microsandbox.SandboxStatusRunning && status != microsandbox.SandboxStatusDraining {
 		r.discardLifecycleHandle(name)
 		return false, nil
 	}
@@ -1219,7 +1243,12 @@ func (r *microsandboxRuntime) getOrCreateSandbox(ctx context.Context, session *S
 		}
 		return sandbox, true, true, err
 	}
-	if handle.Status() == microsandbox.SandboxStatusRunning || handle.Status() == microsandbox.SandboxStatusDraining {
+	status, err := handle.Status(ctx)
+	if err != nil {
+		closeMicrosandboxHandle(handle)
+		return nil, false, false, err
+	}
+	if status == microsandbox.SandboxStatusRunning || status == microsandbox.SandboxStatusDraining {
 		sandbox, stale, err := r.connectLiveSandbox(ctx, handle, name)
 		if err != nil {
 			return nil, false, false, err
@@ -1231,20 +1260,21 @@ func (r *microsandboxRuntime) getOrCreateSandbox(ctx context.Context, session *S
 			}
 			return sandbox, true, true, err
 		}
-		if err := requireReusedMicrosandboxResourceLimits(handle, session.ResourceLimits); err != nil {
+		if err := requireReusedMicrosandboxResourceLimits(ctx, handle, session.ResourceLimits); err != nil {
 			r.releaseSandboxHandle(name, sandbox)
 			return nil, false, false, err
 		}
 		return sandbox, false, false, nil
 	}
-	if err := requireReusedMicrosandboxResourceLimits(handle, session.ResourceLimits); err != nil {
+	if err := requireReusedMicrosandboxResourceLimits(ctx, handle, session.ResourceLimits); err != nil {
 		return nil, false, false, err
 	}
-	sandbox, err := handle.Start(ctx)
-	if err == nil {
-		r.trackLifecycleHandle(name, sandbox)
+	if err := handle.EnsureRunning(ctx); err != nil {
+		closeMicrosandboxHandle(handle)
+		return nil, false, false, err
 	}
-	return sandbox, false, true, err
+	r.trackLifecycleHandle(name, handle)
+	return handle, false, true, nil
 }
 
 func (r *microsandboxRuntime) connectSandbox(ctx context.Context, session *Sandbox, vmState VMState, startIfStopped bool) (*microsandbox.Sandbox, error) {
@@ -1256,7 +1286,12 @@ func (r *microsandboxRuntime) connectSandbox(ctx context.Context, session *Sandb
 		}
 		return nil, err
 	}
-	if handle.Status() == microsandbox.SandboxStatusRunning || handle.Status() == microsandbox.SandboxStatusDraining {
+	status, err := handle.Status(ctx)
+	if err != nil {
+		closeMicrosandboxHandle(handle)
+		return nil, err
+	}
+	if status == microsandbox.SandboxStatusRunning || status == microsandbox.SandboxStatusDraining {
 		sandbox, stale, err := r.connectLiveSandbox(ctx, handle, name)
 		if err != nil {
 			return nil, err
@@ -1267,6 +1302,7 @@ func (r *microsandboxRuntime) connectSandbox(ctx context.Context, session *Sandb
 		return sandbox, nil
 	}
 	if !startIfStopped {
+		closeMicrosandboxHandle(handle)
 		return nil, fmt.Errorf("sandbox box is not running")
 	}
 	defer func() {
@@ -1274,11 +1310,12 @@ func (r *microsandboxRuntime) connectSandbox(ctx context.Context, session *Sandb
 			panic(r)
 		}
 	}()
-	sandbox, startErr := handle.Start(ctx)
-	if startErr == nil {
-		r.trackLifecycleHandle(name, sandbox)
+	if startErr := handle.EnsureRunning(ctx); startErr != nil {
+		closeMicrosandboxHandle(handle)
+		return nil, startErr
 	}
-	return sandbox, startErr
+	r.trackLifecycleHandle(name, handle)
+	return handle, nil
 }
 
 func (r *microsandboxRuntime) createSandbox(ctx context.Context, session *Sandbox, vmState VMState, proxyState ProxyState, name string) (*microsandbox.Sandbox, error) {
@@ -1586,6 +1623,10 @@ func (r *microsandboxRuntime) isTrackedLifecycleHandle(name string, sandbox *mic
 }
 
 func (r *microsandboxRuntime) closeSandboxHandle(sandbox *microsandbox.Sandbox) {
+	closeMicrosandboxHandle(sandbox)
+}
+
+func closeMicrosandboxHandle(sandbox *microsandbox.Sandbox) {
 	if sandbox == nil {
 		return
 	}

@@ -4,7 +4,7 @@ package driver
 
 /*
 #cgo CFLAGS: -I${SRCDIR}/../../build/boxlite/include
-// BoxLite v0.13.0 builds libboxlite.a with LLVM LTO (".llvmbc" sections), which
+// BoxLite releases build libboxlite.a with LLVM LTO (".llvmbc" sections), which
 // Go's cgo linker rejects, so link the shared library instead. The rpath makes
 // the binary resolve libboxlite.so relative to its own location (a local
 // build/agent-compose finds build/boxlite/lib, the image's /app/agent-compose

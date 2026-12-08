@@ -7,12 +7,13 @@ ARG ARCHLINUX_MIRROR
 ARG PIP_INDEX_URL=https://pypi.org/simple
 ARG PIP_TRUSTED_HOST
 ARG NPM_CONFIG_REGISTRY=https://registry.npmjs.org
-ARG CODEX_VERSION=0.163.0
-ARG CLAUDE_CODE_VERSION=2.1.304
-ARG OPENCODE_VERSION=1.18.9
-ARG PI_AGENT_VERSION=1.3.0
-# @deepseek-ai/dsh-root's engines is ^22.19.0 || >=24.0.0. Arch's
-# nodejs-lts-jod package provides Node.js 22; keep it compatible when bumping DSH_VERSION.
+ARG CODEX_VERSION=0.174.0
+ARG CLAUDE_CODE_VERSION=2.1.337
+ARG OPENCODE_VERSION=1.19.6
+ARG PI_AGENT_VERSION=1.8.0
+# @deepseek-ai/dsh declares engines.node ">=24.9.0" and no longer supports
+# Node.js 22. Arch's nodejs-lts-krypton package provides Node.js 24; keep it
+# compatible when bumping DSH_VERSION.
 # The agent-compose profile's runner uses the DSH persona-prefix API (0.1.5+)
 # and the build-time profile smoke below needs `--dump-config-schema` (0.1.7+),
 # The smoke also boots the profile for real, because `--dump-config-schema` only
@@ -23,7 +24,7 @@ ARG PI_AGENT_VERSION=1.3.0
 # `|| true` stays scoped inside its own `{ ...; }` group: a trailing `|| true` on
 # the `&&` chain would swallow a failure from any earlier step and misreport it
 # as an inactive runner.
-ARG DSH_VERSION=0.2.0-rc.1
+ARG DSH_VERSION=0.2.2-rc.5
 
 FROM ${REGISTRY_MIRROR}/library/golang:${GO_VERSION}-alpine AS grpcurl-builder
 ARG GOPROXY
@@ -89,7 +90,7 @@ RUN if [ -n "${BUILDPLATFORM}" ] && [ "${BUILDPLATFORM}" != "${TARGETPLATFORM}" 
       gcc \
       git \
       make \
-      nodejs-lts-jod \
+      nodejs-lts-krypton \
       npm \
       pkgconf \
       protobuf \

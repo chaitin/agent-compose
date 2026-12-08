@@ -11,7 +11,7 @@ import (
 // registry. It is narrower than stableIdentifierPattern: no underscores, and
 // hyphens only singly between alphanumeric runs. It mirrors SKILL_NAME in
 // @deepseek-ai/dsh-skill at the DSH_VERSION pinned by
-// guest-images/Dockerfile.agent-compose-guest (0.2.0-rc.1); recheck it when
+// guest-images/Dockerfile.agent-compose-guest (0.2.2-rc.5); recheck it when
 // that version is bumped.
 var dshSkillNamePattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 

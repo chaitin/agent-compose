@@ -1187,11 +1187,11 @@ automatically deployed.
 
 | Provider in the default guest | Managed native export |
 | --- | --- |
-| Codex 0.163.0 | Logs, traces and metrics; per-invocation SDK configuration overrides |
-| Claude Code 2.1.304 | Metrics and logs/events; beta traces are not enabled |
-| OpenCode 1.18.9 | Infrastructure logs and traces; LLM spans require content opt-in |
+| Codex 0.174.0 | Logs, traces and metrics; per-invocation SDK configuration overrides |
+| Claude Code 2.1.337 | Metrics and logs/events; beta traces are not enabled |
+| OpenCode 1.19.6 | Infrastructure logs and traces; LLM spans require content opt-in |
 | DeepSeek Harness | FULL session logs only with content opt-in and a backend that actually exports `SessionTelemetryMode.FULL` |
-| Pi 1.3.0 | No integrated official native exporter; a runtime warning is emitted and collector credentials are not passed to Pi |
+| Pi 1.8.0 | No integrated official native exporter; a runtime warning is emitted and collector credentials are not passed to Pi |
 
 All native signals listed for a provider are enabled together; there is no
 per-signal selector in this initial integration. The same endpoint also makes the
@@ -1218,10 +1218,8 @@ on spans and events, so metrics never become a per-run identity store.
 
 Daemon instrumentation records operation status only: the daemon never synthesizes
 spans from agent-compose's event stream, and never exports prompt, tool, or error
-text. Pi 1.3.0 ships no integrated OTLP exporter. Its
-[environment-variable reference](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/environment-variables.md)
-documents `PI_TELEMETRY` as installation and update statistics, not an OTLP
-switch.
+text. Pi 1.8.0 ships no integrated OTLP exporter, and it no longer reports
+installation statistics.
 
 An empty endpoint disables daemon-managed export. Explicit native settings supplied
 by the guest/user remain native settings; disabling this feature does not erase

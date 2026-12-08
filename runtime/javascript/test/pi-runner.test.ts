@@ -112,7 +112,6 @@ describe("PiRunner", () => {
         PI_CODING_AGENT_DIR: "/managed/pi-agent",
         PI_OFFLINE: "1",
         PI_SKIP_VERSION_CHECK: "1",
-        PI_TELEMETRY: "0",
       });
       const systemPath = call.args[call.args.indexOf("--append-system-prompt") + 1];
       await expect(fs.access(systemPath)).rejects.toThrow();

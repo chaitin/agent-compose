@@ -172,7 +172,7 @@ scan() { # $1=case name, spec on stdin
     esac
   done
 
-  printf '{"guestAbi":1,"nodeMajor":22,"packages":{%s}}\n' "${provider_entries%,}" >"$scan_dir/lock.json"
+  printf '{"guestAbi":1,"nodeMajor":24,"packages":{%s}}\n' "${provider_entries%,}" >"$scan_dir/lock.json"
   printf '{"drivers":{%s}}\n' "${driver_entries%,}" >"$scan_dir/drivers.lock.json"
   # A malformed fixture would make every assertion below vacuous.
   jq -e . "$scan_dir/lock.json" >/dev/null
