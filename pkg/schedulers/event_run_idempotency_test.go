@@ -288,7 +288,7 @@ func TestEventDispatcherAcksEventWhoseRunAlreadyExists(t *testing.T) {
 			acks++
 			return nil
 		},
-		Retry: func(context.Context, string, time.Time) error {
+		Retry: func(context.Context, string) error {
 			retries++
 			return nil
 		},
