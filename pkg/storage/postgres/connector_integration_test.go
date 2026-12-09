@@ -118,6 +118,32 @@ func TestPostgresConnectorIntegration(t *testing.T) {
 		t.Fatalf("count = %d, want 1 after rollback", count)
 	}
 
+	// PostgreSQL text rejects NUL (SQLSTATE 22021); the driver stores U+FFFD,
+	// and a lookup by the original value finds the row, prepared or not.
+	if _, err := db.ExecContext(ctx, `INSERT INTO sample(name, enabled, created_at) VALUES(?, 0, 0)`, "bin\x00ary"); err != nil {
+		t.Fatalf("insert text with NUL: %v", err)
+	}
+	nulStmt, err := db.PrepareContext(ctx, `INSERT INTO sample(name, enabled, created_at) VALUES(?, 0, 0)`)
+	if err != nil {
+		t.Fatalf("prepare insert: %v", err)
+	}
+	defer func() { _ = nulStmt.Close() }()
+	if _, err := nulStmt.ExecContext(ctx, "pre\x00pared"); err != nil {
+		t.Fatalf("prepared insert text with NUL: %v", err)
+	}
+	for value, want := range map[string]string{"bin\x00ary": "bin\uFFFDary", "pre\x00pared": "pre\uFFFDpared"} {
+		var stored string
+		if err := db.QueryRowContext(ctx, `SELECT name FROM sample WHERE name = ?`, value).Scan(&stored); err != nil {
+			t.Fatalf("query by NUL value %q: %v", value, err)
+		}
+		if stored != want {
+			t.Fatalf("stored name = %q, want %q", stored, want)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `DELETE FROM sample WHERE created_at = 0`); err != nil {
+		t.Fatalf("delete NUL rows: %v", err)
+	}
+
 	stmt, err := db.PrepareContext(ctx, `SELECT name FROM sample WHERE id = ?`)
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
