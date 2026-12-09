@@ -57,7 +57,7 @@ func TestEventDispatcherRedeliversBusyEventAndRunsItOnceIdle(t *testing.T) {
 			acked <- struct{}{}
 			return nil
 		},
-		Retry: func(context.Context, string, time.Time) error {
+		Retry: func(context.Context, string) error {
 			retries.Add(1)
 			retried <- struct{}{}
 			return nil
