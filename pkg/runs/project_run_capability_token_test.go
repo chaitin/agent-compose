@@ -38,6 +38,10 @@ func (s projectRunRemovalStub) Remove(context.Context, string, bool) (sandboxes.
 	return s.result, s.err
 }
 
+func (s projectRunRemovalStub) RemoveForTerminalRun(context.Context, string, string) (sandboxes.RemovalResult, error) {
+	return s.result, s.err
+}
+
 func TestProjectRunCapabilityTokenLifecycle(t *testing.T) {
 	t.Run("start and resume index only after running state reload", func(t *testing.T) {
 		fixture := newControllerRunFixture(t)
@@ -161,7 +165,7 @@ func TestProjectRunCapabilityTokenLifecycle(t *testing.T) {
 				indexer := &recordingCapabilitySandboxIndexer{}
 				controller := NewController(ControllerDependencies{CapTokens: indexer, Removal: projectRunRemovalStub{result: tc.result, err: tc.err}})
 				sandbox := &domain.Sandbox{Summary: domain.SandboxSummary{ID: "sandbox-1"}}
-				err := controller.cleanupProjectRunSandboxByPolicy(context.Background(), SandboxResult{Sandbox: sandbox, Created: true}, agentcomposev2.RunSandboxCleanupPolicy_RUN_SANDBOX_CLEANUP_POLICY_REMOVE_ON_COMPLETION)
+				err := controller.cleanupProjectRunSandboxByPolicy(context.Background(), SandboxResult{Sandbox: sandbox, Created: true}, agentcomposev2.RunSandboxCleanupPolicy_RUN_SANDBOX_CLEANUP_POLICY_REMOVE_ON_COMPLETION, "run-1")
 				if !errors.Is(err, tc.err) {
 					t.Fatalf("cleanup error = %v, want %v", err, tc.err)
 				}
@@ -182,6 +186,7 @@ func TestProjectRunCapabilityTokenLifecycle(t *testing.T) {
 			fixture.ctx,
 			SandboxResult{Sandbox: sandbox, Created: true},
 			agentcomposev2.RunSandboxCleanupPolicy_RUN_SANDBOX_CLEANUP_POLICY_REMOVE_ON_COMPLETION,
+			"run-1",
 		)
 		if err != nil {
 			t.Fatalf("cleanupProjectRunSandboxByPolicy: %v", err)

@@ -688,7 +688,9 @@ agent-compose rm --force <sandbox>
 
 - 删除非 running 状态的 sandbox 时，`rm` 会删除 sandbox 记录和相关运行态资源。
 - 对 running 状态的 sandbox 执行 `rm` 会失败，并提示 sandbox is running。
+- sandbox 仍被活跃 project run（`pending` 或 `running`）使用时，`rm` 会以 sandbox is in use 错误拒绝删除，sandbox 保持不变。
 - 如果确认要删除 running sandbox，必须显式使用 `--force`。强制删除会先停止 sandbox，再删除相关资源。
+- 对仍有活跃 project run 的 sandbox 执行强制删除会中断这些 run：sandbox 仍会被删除，响应中会列出被中断的 run ID。
 - 删除 sandbox 不会删除 project 配置。
 
 示例：

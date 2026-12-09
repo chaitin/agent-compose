@@ -64,7 +64,8 @@ func (c *Controller) completeProjectRunWithoutJournal(ctx context.Context, trans
 			if action == domain.ProjectRunCompletionActionRemove {
 				policy = agentcomposev2.RunSandboxCleanupPolicy_RUN_SANDBOX_CLEANUP_POLICY_REMOVE_ON_COMPLETION
 			}
-			if err := c.cleanupProjectRunSandboxByPolicy(ctx, SandboxResult{Sandbox: sandbox, Created: current.SandboxCreated}, policy); err != nil {
+			err := c.cleanupProjectRunSandboxByPolicy(ctx, SandboxResult{Sandbox: sandbox, Created: current.SandboxCreated}, policy, current.RunID)
+			if err != nil && !errors.Is(err, sandboxes.ErrSandboxInUse) {
 				before := current
 				current.Status = domain.ProjectRunStatusRunning
 				current.CleanupError = err.Error()
@@ -89,11 +90,19 @@ func (s controllerCompletionStopper) Stop(ctx context.Context, sandbox *domain.S
 type controllerCompletionRemoval struct{ controller *Controller }
 
 func (r controllerCompletionRemoval) Remove(ctx context.Context, sandboxID string, _ bool) (sandboxes.RemovalResult, error) {
+	return r.RemoveForTerminalRun(ctx, sandboxID, "")
+}
+
+// RemoveForTerminalRun is the only removal this adapter performs: the
+// completion manager uses it to clean up after a run that is already being
+// finalized, so that run is excluded from the active-run guard. Other active
+// runs still block removal.
+func (r controllerCompletionRemoval) RemoveForTerminalRun(ctx context.Context, sandboxID, runID string) (sandboxes.RemovalResult, error) {
 	sandbox, err := r.controller.store.GetSandbox(ctx, sandboxID)
 	if err != nil {
 		return sandboxes.RemovalResult{}, err
 	}
-	if err := r.controller.cleanupProjectRunSandboxByPolicy(ctx, SandboxResult{Sandbox: sandbox, Created: true}, agentcomposev2.RunSandboxCleanupPolicy_RUN_SANDBOX_CLEANUP_POLICY_REMOVE_ON_COMPLETION); err != nil {
+	if err := r.controller.cleanupProjectRunSandboxByPolicy(ctx, SandboxResult{Sandbox: sandbox, Created: true}, agentcomposev2.RunSandboxCleanupPolicy_RUN_SANDBOX_CLEANUP_POLICY_REMOVE_ON_COMPLETION, runID); err != nil {
 		return sandboxes.RemovalResult{SandboxID: sandboxID}, err
 	}
 	return sandboxes.RemovalResult{SandboxID: sandboxID, Stopped: true, Removed: true}, nil

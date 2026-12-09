@@ -725,7 +725,9 @@ Rules:
 
 - Removing a non-running sandbox deletes its sandbox record and runtime resources.
 - Removing a running sandbox without `--force` fails with an `is running` error.
+- Removing a sandbox that still has an active project run (`pending` or `running`) fails with a `sandbox is in use` error and leaves the sandbox unchanged.
 - To remove a running sandbox, explicitly use `--force`. Forced removal stops the sandbox first, then removes related resources.
+- Forced removal of a sandbox with an active project run interrupts those runs. The sandbox is still removed, and the response names the interrupted run IDs.
 - Removing a sandbox does not delete the project config.
 
 Examples:

@@ -268,6 +268,7 @@ func NewSandboxRemovalCoordinator(di do.Injector) (*sandboxes.RemovalCoordinator
 		Accessories:   workspaces.SnapshotAccessoryReleaser{Config: config, Store: do.MustInvoke[*sandboxstore.Store](di)},
 		AccessRevoker: do.MustInvoke[*adapters.CapabilitySandboxResolver](di),
 		Residues:      adapters.NewRuntimeResidueManager(config, do.MustInvoke[*adapters.SandboxDriver](di)),
+		ActiveRuns:    do.MustInvoke[*configstore.ConfigStore](di),
 		Locks:         do.MustInvoke[*sandboxes.LifecycleLocks](di),
 		StatusObserver: func(summary *domain.SandboxSummary) {
 			do.MustInvoke[*sandboxes.StreamBroker](di).PublishSandboxUpdated(summary)
@@ -311,6 +312,7 @@ func NewCleanupRunner(di do.Injector) (*cleanup.Runner, error) {
 		{TTL: config.SandboxRetentionTTL, Cleaner: &sandboxes.SandboxRetentionCleaner{
 			Store: store, Locks: do.MustInvoke[*sandboxes.LifecycleLocks](di), ArchiveRoot: config.SandboxArchiveRoot,
 			Removal: do.MustInvoke[*sandboxes.RemovalCoordinator](di), SandboxRoot: config.SandboxRoot,
+			ActiveRuns: do.MustInvoke[*configstore.ConfigStore](di),
 		}},
 		{TTL: config.RunLogRetentionTTL, Cleaner: &runhistory.LogArchiver{
 			DataRoot: config.DataRoot, ArchiveRoot: config.RunLogArchiveRoot,

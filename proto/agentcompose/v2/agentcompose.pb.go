@@ -12038,9 +12038,12 @@ func (x *ListRunMessagesResponse) GetNextPageToken() string {
 }
 
 type RemoveSandboxRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SandboxId     string                 `protobuf:"bytes,1,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
-	Force         bool                   `protobuf:"varint,2,opt,name=force,proto3" json:"force,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SandboxId string                 `protobuf:"bytes,1,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
+	// Stop and remove a running sandbox. When a project run is still active on
+	// the sandbox, force interrupts the run: the sandbox is still removed and
+	// the response names the interrupted runs.
+	Force         bool `protobuf:"varint,2,opt,name=force,proto3" json:"force,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -12090,12 +12093,16 @@ func (x *RemoveSandboxRequest) GetForce() bool {
 }
 
 type RemoveSandboxResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SandboxId     string                 `protobuf:"bytes,1,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
-	Stopped       bool                   `protobuf:"varint,2,opt,name=stopped,proto3" json:"stopped,omitempty"`
-	Removed       bool                   `protobuf:"varint,3,opt,name=removed,proto3" json:"removed,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SandboxId string                 `protobuf:"bytes,1,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
+	Stopped   bool                   `protobuf:"varint,2,opt,name=stopped,proto3" json:"stopped,omitempty"`
+	Removed   bool                   `protobuf:"varint,3,opt,name=removed,proto3" json:"removed,omitempty"`
+	// Project runs that were still active when a forced removal deleted their
+	// sandbox. They were interrupted, not completed; their own failure or cancel
+	// path finalizes them.
+	InterruptedRunIds []string `protobuf:"bytes,4,rep,name=interrupted_run_ids,json=interruptedRunIds,proto3" json:"interrupted_run_ids,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *RemoveSandboxResponse) Reset() {
@@ -12147,6 +12154,13 @@ func (x *RemoveSandboxResponse) GetRemoved() bool {
 		return x.Removed
 	}
 	return false
+}
+
+func (x *RemoveSandboxResponse) GetInterruptedRunIds() []string {
+	if x != nil {
+		return x.InterruptedRunIds
+	}
+	return nil
 }
 
 type PruneSandboxesRequest struct {
@@ -26794,12 +26808,13 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\x14RemoveSandboxRequest\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x14\n" +
-	"\x05force\x18\x02 \x01(\bR\x05force\"j\n" +
+	"\x05force\x18\x02 \x01(\bR\x05force\"\x9a\x01\n" +
 	"\x15RemoveSandboxResponse\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x18\n" +
 	"\astopped\x18\x02 \x01(\bR\astopped\x12\x18\n" +
-	"\aremoved\x18\x03 \x01(\bR\aremoved\"\x92\x02\n" +
+	"\aremoved\x18\x03 \x01(\bR\aremoved\x12.\n" +
+	"\x13interrupted_run_ids\x18\x04 \x03(\tR\x11interruptedRunIds\"\x92\x02\n" +
 	"\x15PruneSandboxesRequest\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x126\n" +

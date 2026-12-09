@@ -392,12 +392,21 @@ func (m *CompletionManager) cleanup(ctx context.Context, run domain.ProjectRunRe
 		if m.removal == nil {
 			return fmt.Errorf("sandbox removal coordinator is required")
 		}
-		result, err := m.removal.Remove(ctx, run.SandboxID, true)
+		result, err := m.removal.RemoveForTerminalRun(ctx, run.SandboxID, run.RunID)
 		if err == nil && result.Removed {
 			return nil
 		}
 		if err == nil {
 			return fmt.Errorf("sandbox removal did not complete")
+		}
+		if errors.Is(err, sandboxes.ErrSandboxInUse) {
+			// Another run still shares this sandbox. Finalizing this run must
+			// not fail, and removing the sandbox would strand the other run's
+			// runtime, so leave the sandbox to its remaining user or to the
+			// retention cleaner.
+			m.logger.Warn("project run sandbox is shared with an active run; skipping removal",
+				"run_id", run.RunID, "sandbox_id", run.SandboxID)
+			return nil
 		}
 		if errors.Is(err, sandboxes.ErrOwnershipUnknown) && m.sandboxMissing(ctx, run.SandboxID) {
 			return nil
