@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -60,9 +61,10 @@ func (c *rebindConnector) Driver() driver.Driver {
 	return c.base.Driver()
 }
 
-// rebindConn translates '?' placeholders before forwarding to the underlying
-// driver. database/sql routes Tx and Conn queries through the same driver
-// connection, so transactions need no separate wrapper.
+// rebindConn translates '?' placeholders and replaces NUL in text arguments
+// (see postgresTextArgs) before forwarding to the underlying driver.
+// database/sql routes Tx and Conn queries through the same driver connection,
+// so transactions need no separate wrapper.
 type rebindConn struct {
 	driver.Conn
 }
@@ -72,7 +74,11 @@ func (c *rebindConn) Prepare(query string) (driver.Stmt, error) {
 	if err != nil {
 		return nil, err
 	}
-	return c.Conn.Prepare(rewritten)
+	stmt, err := c.Conn.Prepare(rewritten)
+	if err != nil {
+		return nil, err
+	}
+	return textArgsStmt{Stmt: stmt}, nil
 }
 
 func (c *rebindConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
@@ -80,10 +86,11 @@ func (c *rebindConn) PrepareContext(ctx context.Context, query string) (driver.S
 	if err != nil {
 		return nil, err
 	}
-	if preparer, ok := c.Conn.(driver.ConnPrepareContext); ok {
-		return preparer.PrepareContext(ctx, rewritten)
+	stmt, err := prepareStatement(ctx, c.Conn, rewritten)
+	if err != nil {
+		return nil, err
 	}
-	return c.Conn.Prepare(rewritten)
+	return textArgsStmt{Stmt: stmt}, nil
 }
 
 func (c *rebindConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
@@ -91,6 +98,7 @@ func (c *rebindConn) ExecContext(ctx context.Context, query string, args []drive
 	if err != nil {
 		return nil, err
 	}
+	args = postgresTextArgs(args)
 	if execer, ok := c.Conn.(driver.ExecerContext); ok {
 		return execer.ExecContext(ctx, rewritten, args)
 	}
@@ -102,6 +110,7 @@ func (c *rebindConn) QueryContext(ctx context.Context, query string, args []driv
 	if err != nil {
 		return nil, err
 	}
+	args = postgresTextArgs(args)
 	if queryer, ok := c.Conn.(driver.QueryerContext); ok {
 		return queryer.QueryContext(ctx, rewritten, args)
 	}
@@ -151,6 +160,61 @@ func (c *rebindConn) CheckNamedValue(value *driver.NamedValue) error {
 		return checker.CheckNamedValue(value)
 	}
 	return driver.ErrSkip
+}
+
+// textArgsStmt applies postgresTextArgs to statements prepared explicitly
+// through database/sql, which bypass the connection's ExecContext/QueryContext.
+type textArgsStmt struct {
+	driver.Stmt
+}
+
+func (s textArgsStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
+	args = postgresTextArgs(args)
+	if execer, ok := s.Stmt.(driver.StmtExecContext); ok {
+		return execer.ExecContext(ctx, args)
+	}
+	values, err := namedValues(args)
+	if err != nil {
+		return nil, err
+	}
+	return s.Stmt.Exec(values) //nolint:staticcheck // fallback for drivers without StmtExecContext.
+}
+
+func (s textArgsStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
+	args = postgresTextArgs(args)
+	if queryer, ok := s.Stmt.(driver.StmtQueryContext); ok {
+		return queryer.QueryContext(ctx, args)
+	}
+	values, err := namedValues(args)
+	if err != nil {
+		return nil, err
+	}
+	return s.Stmt.Query(values) //nolint:staticcheck // fallback for drivers without StmtQueryContext.
+}
+
+// postgresTextArgs replaces NUL in string arguments with U+FFFD. PostgreSQL
+// text cannot store NUL (SQLSTATE 22021) while SQLite can, and run records
+// capture raw agent tool output, which carries NUL whenever a command prints a
+// binary file. Doing it here applies one rule to every store and to the
+// SQLite-to-PostgreSQL copy, and makes a lookup by a NUL-bearing value match
+// the stored row. []byte arguments are bytea and stay byte-exact. The input is
+// never mutated: a copy is made only when a replacement is needed.
+func postgresTextArgs(args []driver.NamedValue) []driver.NamedValue {
+	var out []driver.NamedValue
+	for i, arg := range args {
+		text, ok := arg.Value.(string)
+		if !ok || !strings.ContainsRune(text, 0) {
+			continue
+		}
+		if out == nil {
+			out = append([]driver.NamedValue(nil), args...)
+		}
+		out[i].Value = strings.ReplaceAll(text, "\x00", "\uFFFD")
+	}
+	if out == nil {
+		return args
+	}
+	return out
 }
 
 func execWithPreparedStatement(ctx context.Context, conn driver.Conn, query string, args []driver.NamedValue) (driver.Result, error) {
@@ -204,6 +268,8 @@ func namedValues(args []driver.NamedValue) ([]driver.Value, error) {
 }
 
 var (
+	_ driver.StmtExecContext    = textArgsStmt{}
+	_ driver.StmtQueryContext   = textArgsStmt{}
 	_ driver.Conn               = (*rebindConn)(nil)
 	_ driver.ConnPrepareContext = (*rebindConn)(nil)
 	_ driver.ExecerContext      = (*rebindConn)(nil)

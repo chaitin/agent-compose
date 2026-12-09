@@ -61,6 +61,13 @@ func TestPostgresCopyIntegration(t *testing.T) {
 	if project.Name != "copy-project" {
 		t.Fatalf("project name = %q", project.Name)
 	}
+	run, err := store.GetProjectRun(ctx, "run-copy")
+	if err != nil {
+		t.Fatalf("read copied run: %v", err)
+	}
+	if run.Output != "out\uFFFDput" {
+		t.Fatalf("copied run output = %q, want NUL replaced by U+FFFD", run.Output)
+	}
 	events, err := store.ListProjectRunEvents(ctx, "run-copy", 0, 10)
 	if err != nil {
 		t.Fatalf("read copied run events: %v", err)
@@ -108,6 +115,8 @@ func seedSQLiteSource(t *testing.T, ctx context.Context) string {
 	run, err := store.CreateProjectRun(ctx, domain.ProjectRunRecord{
 		RunID: "run-copy", ProjectID: project.ID, AgentName: "worker", AgentID: agent.ID,
 		Status: domain.ProjectRunStatusSucceeded,
+		// A shell tool printing a binary file puts NUL into the run output.
+		Output: "out\x00put",
 	})
 	if err != nil {
 		t.Fatalf("seed run: %v", err)
