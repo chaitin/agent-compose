@@ -60,6 +60,12 @@ func (s *conflictRunStore) updateCount() int {
 	return len(s.updates)
 }
 
+func (s *conflictRunStore) runUpdates() []domain.SchedulerRunSummary {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]domain.SchedulerRunSummary(nil), s.updates...)
+}
+
 type countingEngine struct {
 	mu    sync.Mutex
 	calls int
@@ -372,9 +378,12 @@ func TestConcurrentDispatchersCreateOneRun(t *testing.T) {
 	}
 }
 
-// A dispatcher that published the event but lost the ack redelivers it; the run
-// already recorded for the event must absorb the redelivery.
-func TestEventDispatcherRedeliveryAfterLostAckRunsOnce(t *testing.T) {
+// A dispatcher whose ack did not confirm settlement fences the prepared run off
+// instead of executing it, and the recorded delivery absorbs the redelivery:
+// the redelivery is a pure ack and the event never executes. Restoring
+// execution on redelivery needs the abort and the stable run id to agree, which
+// is tracked in #913; this test pins the current contract.
+func TestEventDispatcherLostAckFencesExecutionAndRedeliveryOnlyAcks(t *testing.T) {
 	ctx := context.Background()
 	scheduler, trigger := eventTriggeredScheduler()
 	store := newConflictRunStore()
@@ -382,11 +391,12 @@ func TestEventDispatcherRedeliveryAfterLostAckRunsOnce(t *testing.T) {
 	deliveries := newDeliveryProjectionFake()
 	executor := newIdempotentExecutor(t, store, engine, deliveries, "evt-4")
 
+	ackErr := errors.New("connection reset while marking the event published")
 	var acks int
 	ack := func(context.Context) error {
 		acks++
 		if acks == 1 {
-			return errors.New("connection reset while marking the event published")
+			return ackErr
 		}
 		return nil
 	}
@@ -405,18 +415,28 @@ func TestEventDispatcherRedeliveryAfterLostAckRunsOnce(t *testing.T) {
 		Payload: map[string]any{"eventId": "evt-4"},
 		Ack:     ack,
 	}
+	wantID := eventRunID("evt-4", "scheduler-1", "trigger-1")
 
 	dispatcher.Dispatch(event)
 	select {
 	case delivery := <-deliveries.finished:
-		if delivery.RunID == "" {
-			t.Fatalf("finished delivery = %+v, want the run id", delivery)
+		if delivery.RunID != wantID || delivery.Status != domain.EventDeliveryStatusRunFailed {
+			t.Fatalf("finished delivery = %+v, want the aborted run %q", delivery, wantID)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for the first dispatch to finish its run")
+		t.Fatal("timed out waiting for the dispatch whose ack failed")
+	}
+	if acks != 1 {
+		t.Fatalf("acks = %d, want the failed ack attempted once", acks)
+	}
+	if calls := engine.callCount(); calls != 0 {
+		t.Fatalf("engine calls = %d, want no execution before a confirmed ack", calls)
+	}
+	if updates := store.runUpdates(); len(updates) != 1 || updates[0].Status != domain.SchedulerRunStatusFailed || updates[0].Error != ackErr.Error() {
+		t.Fatalf("run updates = %+v, want the prepared run aborted with the ack error", updates)
 	}
 	if runs := store.createdRuns(); len(runs) != 1 {
-		t.Fatalf("created runs after the first dispatch = %#v", runs)
+		t.Fatalf("created runs after the failed ack = %#v, want the prepared run", runs)
 	}
 
 	dispatcher.Dispatch(event)
@@ -424,18 +444,17 @@ func TestEventDispatcherRedeliveryAfterLostAckRunsOnce(t *testing.T) {
 	if acks != 2 {
 		t.Fatalf("acks = %d, want the redelivery acknowledged", acks)
 	}
-	if calls := engine.callCount(); calls != 1 {
-		t.Fatalf("engine calls = %d, want the redelivery to reuse the run", calls)
+	if calls := engine.callCount(); calls != 0 {
+		t.Fatalf("engine calls = %d, want the fenced run to stay unexecuted", calls)
 	}
 	if runs := store.createdRuns(); len(runs) != 1 {
-		t.Fatalf("created runs after redelivery = %#v, want one run", runs)
+		t.Fatalf("created runs after redelivery = %#v, want the single aborted run", runs)
 	}
-	wantID := eventRunID("evt-4", "scheduler-1", "trigger-1")
 	delivery, found, err := deliveries.GetEventDelivery(ctx, "evt-4", "scheduler-1", "trigger-1")
 	if err != nil || !found {
 		t.Fatalf("delivery = %+v/%v/%v", delivery, found, err)
 	}
-	if delivery.RunID != wantID || delivery.Status != domain.EventDeliveryStatusRunSucceeded {
-		t.Fatalf("delivery = %+v, want the stable succeeded run %q", delivery, wantID)
+	if delivery.RunID != wantID || delivery.Status != domain.EventDeliveryStatusRunFailed || delivery.Error != ackErr.Error() {
+		t.Fatalf("delivery = %+v, want the failed run %q and the ack error", delivery, wantID)
 	}
 }
