@@ -694,8 +694,8 @@ if [[ -f $ARCHLINUX_GUEST_DOCKERFILE ]]; then
     'Arch Linux package installation'
   require_regex "$archlinux_guest_source" 'cat[[:space:]]+/etc/pacman\.d/mirrorlist' \
     'Arch Linux package mirror fallback'
-  require_regex "$archlinux_guest_source" 'nodejs-lts-jod' \
-    'Node.js 22 LTS in Arch Linux guest image'
+  require_regex "$archlinux_guest_source" 'nodejs-lts-krypton' \
+    'Node.js 24 LTS in Arch Linux guest image'
   require_regex "$archlinux_guest_source" 'ARG[[:space:]]+PI_AGENT_VERSION=[0-9]+\.[0-9]+\.[0-9]+' \
     'pinned Pi coding agent version in Arch Linux guest image'
   require_regex "$archlinux_guest_source" '"@earendil-works/pi-coding-agent@\$\{PI_AGENT_VERSION\}"' \

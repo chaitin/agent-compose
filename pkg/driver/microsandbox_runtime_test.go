@@ -616,7 +616,7 @@ func TestMicrosandboxPrepareEnvironmentPreservesDockerDisks(t *testing.T) {
 			t.Fatalf("path %s missing after prepareEnvironment: %v", path, err)
 		}
 	}
-	// The v0.7 SDK's native backend creates sandbox state under these fixed
+	// The v0.8 SDK's native backend creates sandbox state under these fixed
 	// home subdirectories and assumes they already exist; the driver must
 	// pre-create them so the first sandbox start does not fail with ENOENT.
 	for _, sub := range []string{"sandboxes", "agent"} {

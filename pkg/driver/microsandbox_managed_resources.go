@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	microsandbox "github.com/superradcompany/microsandbox/sdk/go"
@@ -33,16 +34,30 @@ func ListMicrosandboxManagedResources(ctx context.Context, config *appconfig.Con
 		if handle == nil {
 			continue
 		}
-		cfg, configErr := handle.Config()
+		// List returns live resources, each holding a native handle that must
+		// be released. The metadata needed below is copied out before closing.
+		cfg, configErr := handle.Config(ctx)
 		sandboxID := ""
 		if configErr == nil && cfg != nil {
-			sandboxID = strings.TrimSpace(cfg.Labels[microsandboxSandboxIDLabel])
+			sandboxID = strings.TrimSpace(cfg.Spec.Labels[microsandboxSandboxIDLabel])
+		}
+		info, infoErr := handle.Info(ctx)
+		status := microsandbox.SandboxStatus("")
+		updatedAt := time.Time{}
+		if infoErr == nil && info != nil {
+			status = info.Status
+			if info.UpdatedAt != nil {
+				updatedAt = info.UpdatedAt.UTC()
+			}
 		}
 		valid := sandboxID != ""
-		removable := valid && !strings.EqualFold(string(handle.Status()), "running")
-		resource := &ManagedRuntimeResource{Driver: RuntimeDriverMicrosandbox, RuntimeID: handle.Name(), SandboxID: sandboxID, UpdatedAt: handle.UpdatedAt().UTC(), OwnershipValid: valid, Removable: removable}
+		removable := valid && infoErr == nil && !strings.EqualFold(string(status), "running")
+		resource := &ManagedRuntimeResource{Driver: RuntimeDriverMicrosandbox, RuntimeID: handle.Name(), SandboxID: sandboxID, UpdatedAt: updatedAt, OwnershipValid: valid, Removable: removable}
 		if configErr != nil {
 			resource.BlockedReasons = append(resource.BlockedReasons, "microsandbox config cannot be decoded")
+		}
+		if infoErr != nil {
+			resource.BlockedReasons = append(resource.BlockedReasons, "microsandbox status cannot be read")
 		}
 		if !valid {
 			resource.BlockedReasons = append(resource.BlockedReasons, "microsandbox sandbox id label is missing")
@@ -51,6 +66,7 @@ func ListMicrosandboxManagedResources(ctx context.Context, config *appconfig.Con
 			resource.BlockedReasons = append(resource.BlockedReasons, "microsandbox runtime is active")
 		}
 		bySandbox[sandboxID+"\x00"+handle.Name()] = resource
+		closeMicrosandboxHandle(handle)
 	}
 	warnings := appendMicrosandboxDiskResources(config, bySandbox, nil)
 	result := make([]ManagedRuntimeResource, 0, len(bySandbox))
@@ -62,9 +78,9 @@ func ListMicrosandboxManagedResources(ctx context.Context, config *appconfig.Con
 
 type microsandboxSandboxPageLister func(context.Context, ...microsandbox.SandboxListOption) (*microsandbox.SandboxPage, error)
 
-func listMicrosandboxManagedSandboxes(ctx context.Context, listPage microsandboxSandboxPageLister) ([]*microsandbox.SandboxHandle, error) {
+func listMicrosandboxManagedSandboxes(ctx context.Context, listPage microsandboxSandboxPageLister) ([]*microsandbox.Sandbox, error) {
 	labels := microsandbox.WithListLabels(map[string]string{microsandboxManagedLabel: "true"})
-	var handles []*microsandbox.SandboxHandle
+	var handles []*microsandbox.Sandbox
 	var cursor string
 	seenCursors := make(map[string]struct{})
 	for {

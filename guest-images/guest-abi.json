@@ -2,7 +2,7 @@
   "guestAbi": 1,
   "providers": {
     "codex": {
-      "version": "0.163.0",
+      "version": "0.174.0",
       "features": [
         "structured_output",
         "session_resume",
@@ -10,7 +10,7 @@
       ]
     },
     "claude": {
-      "version": "2.1.304",
+      "version": "2.1.337",
       "features": [
         "structured_output",
         "session_resume",
@@ -19,7 +19,7 @@
       ]
     },
     "opencode": {
-      "version": "1.18.9",
+      "version": "1.19.6",
       "features": [
         "session_resume",
         "streaming",
@@ -27,7 +27,7 @@
       ]
     },
     "pi": {
-      "version": "1.3.0",
+      "version": "1.8.0",
       "features": [
         "session_resume",
         "streaming",
@@ -35,7 +35,7 @@
       ]
     },
     "dsh": {
-      "version": "0.2.0-rc.1",
+      "version": "0.2.2-rc.5",
       "features": [
         "session_resume",
         "streaming",

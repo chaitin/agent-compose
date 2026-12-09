@@ -13,11 +13,11 @@ import (
 
 func TestListMicrosandboxManagedSandboxesCollectsEveryPage(t *testing.T) {
 	firstCursor := "next"
-	first := &microsandbox.SandboxHandle{}
-	second := &microsandbox.SandboxHandle{}
+	first := &microsandbox.Sandbox{}
+	second := &microsandbox.Sandbox{}
 	pages := []*microsandbox.SandboxPage{
-		{Sandboxes: []*microsandbox.SandboxHandle{first}, NextCursor: &firstCursor},
-		{Sandboxes: []*microsandbox.SandboxHandle{second}},
+		{Sandboxes: []*microsandbox.Sandbox{first}, NextCursor: &firstCursor},
+		{Sandboxes: []*microsandbox.Sandbox{second}},
 	}
 	calls := 0
 

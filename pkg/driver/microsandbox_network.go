@@ -19,17 +19,17 @@ import (
 // adapter that turns a plan into *microsandbox.NetworkConfig lives beside the
 // runtime that imports the SDK.
 //
-// SDK uncertainty: go.mod requires
-// github.com/superradcompany/microsandbox/sdk/go v0.7.14. The mapping was written
-// against that version's options.go, where NetworkConfig carries
+// SDK coupling: go.mod requires
+// github.com/superradcompany/microsandbox/sdk/go v0.8.4. The mapping was written
+// against that version's network model, where NetworkConfig carries
 // Rules []PolicyRule, DefaultEgress, DefaultIngress, DenyDomains, DenyDomainSuffixes,
 // DNS *DNSConfig, and DNSRebindProtection, and PolicyRule carries
-// Action/Direction/Destination/Protocol(s)/Port(s). A v0.7.14 SDK is available in
-// the module cache here, so the field names are confirmed, but the sandbox
-// hypervisor semantics of a domain-suffix destination (".example.com") versus a
-// label wildcard ("*.example.com") are not verified without a real KVM run. The
-// plan therefore converts a single leading wildcard label to the SDK's suffix
-// form and refuses any other pattern rather than guessing.
+// Action/Direction/Destination/Protocol(s)/Port(s); the v0.8.4 field set is
+// unchanged from v0.7.14. The sandbox hypervisor semantics of a domain-suffix
+// destination (".example.com") versus a label wildcard ("*.example.com") remain
+// verified only by a real KVM run. The plan therefore converts a single leading
+// wildcard label to the SDK's suffix form and refuses any other pattern rather
+// than guessing.
 
 // microsandboxNetworkPlan is the SDK-independent rendering of a sandbox network
 // policy for the Microsandbox runtime.

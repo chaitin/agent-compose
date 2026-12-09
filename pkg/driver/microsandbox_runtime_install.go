@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 )
 
-// The v0.7 SDK resolves its home runtime as bin/msb plus the released
+// The v0.8 SDK resolves its home runtime as bin/msb plus the released
 // libkrunfw filename (for example libkrunfw.so.5.6.1), and publishes these
 // stable links beside it. A mounted runtime that provides only a link has no
 // released filename for the resolver to find, so the installer rejects it

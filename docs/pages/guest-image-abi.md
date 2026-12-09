@@ -519,7 +519,7 @@ The repository also provides
 JavaScript runtime, offline runtime SDK bundle, root user, directories,
 entrypoint, and startup command. Like the default guest, its final image does
 not contain the Go toolchain; Go is used only in an isolated builder stage to
-produce `grpcurl`. It installs Node.js 22 LTS and only the compiler packages
+produce `grpcurl`. It installs Node.js 24 LTS and only the compiler packages
 needed by native npm dependencies rather than the full Arch `base-devel` group.
 
 Build it locally from the repository root:

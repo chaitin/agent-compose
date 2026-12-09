@@ -1,10 +1,10 @@
 {
   "guestAbi": 1,
-  "nodeMajor": 22,
+  "nodeMajor": 24,
   "packages": {
     "codex": {
       "npm": "@openai/codex",
-      "version": "0.163.0",
+      "version": "0.174.0",
       "buildArg": "CODEX_VERSION",
       "bin": "codex",
       "features": [
@@ -15,7 +15,7 @@
     },
     "claude": {
       "npm": "@anthropic-ai/claude-code",
-      "version": "2.1.304",
+      "version": "2.1.337",
       "buildArg": "CLAUDE_CODE_VERSION",
       "bin": "claude",
       "features": [
@@ -31,7 +31,7 @@
     },
     "opencode": {
       "npm": "opencode-ai",
-      "version": "1.18.9",
+      "version": "1.19.6",
       "buildArg": "OPENCODE_VERSION",
       "bin": "opencode",
       "features": [
@@ -42,7 +42,7 @@
     },
     "pi": {
       "npm": "@earendil-works/pi-coding-agent",
-      "version": "1.3.0",
+      "version": "1.8.0",
       "buildArg": "PI_AGENT_VERSION",
       "bin": "pi",
       "features": [
@@ -53,10 +53,10 @@
     },
     "dsh": {
       "npm": "@deepseek-ai/dsh",
-      "version": "0.2.0-rc.1",
+      "version": "0.2.2-rc.5",
       "buildArg": "DSH_VERSION",
       "bin": "dsh",
-      "requiresNode": "^22.19.0 || >=24.0.0",
+      "requiresNode": ">=24.9.0",
       "features": [
         "session_resume",
         "streaming",

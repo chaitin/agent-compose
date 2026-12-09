@@ -11,8 +11,8 @@ import type { AgentResult, Provider, RunnerOptions } from "../src/types.js";
 
 // Fixtures are real recorded runs of one prompt ("write hello.txt, read it
 // back") against each provider. They exist to catch provider field drift —
-// codex, for instance, sends a cache_write_input_tokens that its own SDK type
-// does not declare.
+// codex, for instance, sends cache_write_input_tokens, which its SDK type only
+// declared from 0.174.0 onward.
 const fixturesDir = path.join(import.meta.dirname, "fixtures", "providers");
 
 function readFixture(provider: Provider): Record<string, unknown>[] {
