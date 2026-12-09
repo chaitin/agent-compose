@@ -122,6 +122,7 @@ func TestDeclaredEventTriggerUnwrapsDispatchedWebhookEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	payloadJSON, err := schedulers.TopicEventCallbackPayloadJSON(domain.SchedulerTopicEvent{
+		EventID:   "event-1",
 		Topic:     "webhook.github.push",
 		Payload:   stored,
 		CreatedAt: time.Date(2026, 9, 28, 0, 0, 0, 0, time.UTC),

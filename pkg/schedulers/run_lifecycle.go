@@ -49,8 +49,12 @@ type RunOptions struct {
 // options identifying which run to prepare/execute, shared by Run and
 // Prepare on both Controller and RunExecutor.
 type RunTriggerRequest struct {
-	Scheduler   domain.Scheduler
-	Trigger     *domain.SchedulerTrigger
+	Scheduler domain.Scheduler
+	Trigger   *domain.SchedulerTrigger
+	// EventID is the topic event that triggered this run. It is set only for
+	// event-triggered runs; together with the scheduler and trigger it makes
+	// the run id stable across redeliveries.
+	EventID     string
 	PayloadJSON string
 	Source      string
 	Options     RunOptions
@@ -61,6 +65,10 @@ type PreparedRun struct {
 	Trigger     *domain.SchedulerTrigger
 	Run         domain.SchedulerRunSummary
 	PayloadJSON string
+	// Duplicate reports that a run for this (event, scheduler, trigger) is
+	// already stored. The event must be acked but the run must not execute a
+	// second time.
+	Duplicate bool
 }
 
 type RunExecutorDependencies struct {
@@ -87,6 +95,11 @@ type RunExecutor struct {
 }
 
 var ErrRunBusyForRetry = errors.New("scheduler is already running")
+
+// ErrSchedulerRunExists reports that a scheduler run with the same id is
+// already stored. Event-triggered runs use a stable id per (event, scheduler,
+// trigger), so a redelivered event maps to the run that already exists.
+var ErrSchedulerRunExists = errors.New("scheduler run already exists")
 
 const schedulerHistoryRemovingMessage = "scheduler run history removal in progress"
 
@@ -132,9 +145,17 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 		}
 		return PreparedRun{}, err
 	}
+	runID := identity.NewRandomID(identity.ResourceRun)
+	stableRunID := ""
+	if trigger != nil {
+		stableRunID = eventRunID(req.EventID, scheduler.Summary.ID, trigger.ID)
+		if stableRunID != "" {
+			runID = stableRunID
+		}
+	}
 	now := time.Now().UTC()
 	run := domain.SchedulerRunSummary{
-		ID:               identity.NewRandomID(identity.ResourceRun),
+		ID:               runID,
 		SchedulerID:      scheduler.Summary.ID,
 		TriggerSource:    strings.TrimSpace(source),
 		Status:           domain.SchedulerRunStatusRunning,
@@ -151,7 +172,10 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 
 	entered := options.AlreadyEntered
 	if !entered && !e.enterRun(scheduler) {
-		if options.RetryWhenBusy {
+		if options.RetryWhenBusy || stableRunID != "" {
+			// An event-triggered run must not spend its stable id on a skipped
+			// record: the redelivery would match that id and never execute.
+			// Leave the event undelivered so the dispatcher retries it.
 			return PreparedRun{}, ErrRunBusyForRetry
 		}
 		release, ok := e.beginSkipRecord(scheduler.Summary.ID)
@@ -169,6 +193,8 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 		run.CompletedAt = now
 		run.Error = "scheduler is already running"
 		if err := e.deps.Store.CreateSchedulerRun(ctx, run); err != nil {
+			// The id is random here, so a duplicate means a real storage
+			// problem rather than this event's run already existing.
 			return PreparedRun{}, err
 		}
 		e.updateTriggerEventDelivery(ctx, run)
@@ -193,7 +219,15 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 	}
 	_ = e.writeArtifact(run.ArtifactsDir, "payload.json", payloadJSON)
 
-	if err := e.deps.Store.CreateSchedulerRun(ctx, run); err != nil {
+	err = e.deps.Store.CreateSchedulerRun(ctx, run)
+	if errors.Is(err, ErrSchedulerRunExists) {
+		// The run for this event already exists (a redelivery after a lost
+		// ack, or two dispatchers racing the same claim). Release the slot
+		// this prepare took; the existing run keeps executing.
+		e.leaveRun(scheduler.Summary.ID)
+		return PreparedRun{Scheduler: scheduler, Trigger: trigger, Run: run, PayloadJSON: payloadJSON, Duplicate: true}, nil
+	}
+	if err != nil {
 		e.leaveRun(scheduler.Summary.ID)
 		return PreparedRun{}, err
 	}
@@ -213,6 +247,9 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 }
 
 func (e *RunExecutor) Execute(ctx context.Context, prepared PreparedRun) (domain.SchedulerRunSummary, error) {
+	if prepared.Duplicate {
+		return prepared.Run, nil
+	}
 	if prepared.Run.Status == domain.SchedulerRunStatusSkipped {
 		return prepared.Run, nil
 	}
@@ -311,6 +348,11 @@ func (e *RunExecutor) Execute(ctx context.Context, prepared PreparedRun) (domain
 }
 
 func (e *RunExecutor) Abort(ctx context.Context, prepared PreparedRun, reason string) {
+	if prepared.Duplicate {
+		// The run belongs to an earlier dispatch that is still executing it;
+		// aborting here would rewrite another dispatch's history.
+		return
+	}
 	if prepared.Run.Status == domain.SchedulerRunStatusSkipped {
 		return
 	}

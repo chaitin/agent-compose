@@ -118,19 +118,30 @@ func UpdatePublishedTopicEventSequence(event PublishedTopicEvent, sequence int64
 	return event.Record, nil
 }
 
+// ParseTriggerEventMetadata reads the trigger metadata of a run payload.
+//
+// TopicEventCallbackPayloadJSON writes the topic event id next to the payload,
+// so that top-level id is authoritative. Runs stored before that key existed,
+// and payloads written by producers that embed the id in the body, still carry
+// it as payload.eventId; that stays the fallback.
 func ParseTriggerEventMetadata(payloadJSON string) TriggerEventMetadata {
 	payloadJSON = strings.TrimSpace(payloadJSON)
 	if payloadJSON == "" {
 		return TriggerEventMetadata{}
 	}
 	var envelope struct {
+		EventID string         `json:"eventId"`
 		Payload map[string]any `json:"payload"`
 	}
 	if err := json.Unmarshal([]byte(payloadJSON), &envelope); err != nil {
 		return TriggerEventMetadata{}
 	}
+	eventID := strings.TrimSpace(envelope.EventID)
+	if eventID == "" {
+		eventID = StringFromMap(envelope.Payload, "eventId")
+	}
 	return TriggerEventMetadata{
-		EventID:       StringFromMap(envelope.Payload, "eventId"),
+		EventID:       eventID,
 		CorrelationID: StringFromMap(envelope.Payload, "correlationId"),
 		Sequence:      Int64FromMap(envelope.Payload, "sequence"),
 	}
