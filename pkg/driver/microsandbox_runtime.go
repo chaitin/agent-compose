@@ -1267,6 +1267,7 @@ func (r *microsandboxRuntime) getOrCreateSandbox(ctx context.Context, session *S
 		return sandbox, false, false, nil
 	}
 	if err := requireReusedMicrosandboxResourceLimits(ctx, handle, session.ResourceLimits); err != nil {
+		closeMicrosandboxHandle(handle)
 		return nil, false, false, err
 	}
 	if err := handle.EnsureRunning(ctx); err != nil {
