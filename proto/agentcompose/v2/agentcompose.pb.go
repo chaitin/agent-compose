@@ -11115,7 +11115,15 @@ type RunLogSummary struct {
 	// Part of the log is missing: it reached its size limit or the guest
 	// journal discarded records. Reasoning stopping at its own budget does not
 	// count.
-	Truncated     bool `protobuf:"varint,10,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	Truncated bool `protobuf:"varint,10,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	// Sequence of the log's last entry, fixed once the log was closed when the
+	// run finished: no entry with a greater seq follows. Entries are numbered
+	// densely from 1, so a client that holds every entry up to last_seq holds
+	// the whole log; content dropped by the size limit or a guest journal gap is
+	// one entry saying so, not a missing seq. Whether all of the run's output
+	// reached the log is RunSummary.log_incomplete. Zero when the log has no
+	// entries or the summary predates this field.
+	LastSeq       uint64 `protobuf:"varint,11,opt,name=last_seq,json=lastSeq,proto3" json:"last_seq,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -11218,6 +11226,13 @@ func (x *RunLogSummary) GetTruncated() bool {
 		return x.Truncated
 	}
 	return false
+}
+
+func (x *RunLogSummary) GetLastSeq() uint64 {
+	if x != nil {
+		return x.LastSeq
+	}
+	return 0
 }
 
 type StopRunRequest struct {
@@ -26723,7 +26738,7 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"final_text\x18\x02 \x01(\tR\tfinalText\"T\n" +
 	"\x0fRunLogTruncated\x12#\n" +
 	"\rdropped_bytes\x18\x01 \x01(\x04R\fdroppedBytes\x12\x1c\n" +
-	"\treasoning\x18\x02 \x01(\bR\treasoning\"\xd9\x02\n" +
+	"\treasoning\x18\x02 \x01(\bR\treasoning\"\xf4\x02\n" +
 	"\rRunLogSummary\x12\x14\n" +
 	"\x05turns\x18\x01 \x01(\rR\x05turns\x12\x1d\n" +
 	"\n" +
@@ -26737,7 +26752,8 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\n" +
 	"last_error\x18\t \x01(\tR\tlastError\x12\x1c\n" +
 	"\ttruncated\x18\n" +
-	" \x01(\bR\ttruncated\"?\n" +
+	" \x01(\bR\ttruncated\x12\x19\n" +
+	"\blast_seq\x18\v \x01(\x04R\alastSeq\"?\n" +
 	"\x0eStopRunRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\"f\n" +

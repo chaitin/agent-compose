@@ -282,7 +282,7 @@ func TestIntegrationRunLogFileChangesAndRepeatedToolIDsReachBothViews(t *testing
 			}
 		}
 	}
-	if len(turns) != 2 || turns[0] != 1 || turns[1] != 2 || chunks[len(chunks)-1].GetRun().GetLogSummary().GetToolCalls() != 2 {
+	if summary := chunks[len(chunks)-1].GetRun().GetLogSummary(); len(turns) != 2 || turns[0] != 1 || turns[1] != 2 || summary.GetToolCalls() != 2 || summary.GetLastSeq() != entries[len(entries)-1].Seq {
 		t.Fatalf("turns=%v chunks=%v", turns, chunks)
 	}
 	var text strings.Builder

@@ -45,6 +45,7 @@ func runLogSummaryToProto(summaryJSON string) *agentcomposev2.RunLogSummary {
 		Turns: uint32(summary.Turns), ToolCalls: uint32(summary.ToolCalls), ToolFailures: uint32(summary.ToolFailures),
 		InputTokens: summary.InputTokens, OutputTokens: summary.OutputTokens, ReasoningTokens: summary.ReasoningTokens,
 		CachedTokens: summary.CachedTokens, CostUsd: summary.CostUSD, LastError: summary.LastError, Truncated: summary.Truncated,
+		LastSeq: summary.LastSeq,
 	}
 }
 
