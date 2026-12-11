@@ -428,6 +428,18 @@ func (s *cancelRunStore) UpdateSchedulerLastError(_ context.Context, _ string, l
 	return nil
 }
 
+func (s *cancelRunStore) RollbackSchedulerRun(_ context.Context, run domain.SchedulerRunSummary) (bool, error) {
+	created := s.created[:0]
+	for _, existing := range s.created {
+		if existing.SchedulerID == run.SchedulerID && existing.ID == run.ID {
+			continue
+		}
+		created = append(created, existing)
+	}
+	s.created = created
+	return true, nil
+}
+
 type supervisorRunStore struct {
 	mu   sync.Mutex
 	runs map[string]domain.SchedulerRunSummary
@@ -461,6 +473,17 @@ func (s *supervisorRunStore) UpdateSchedulerRun(_ context.Context, run domain.Sc
 
 func (*supervisorRunStore) UpdateSchedulerLastError(context.Context, string, string) error {
 	return nil
+}
+
+func (s *supervisorRunStore) RollbackSchedulerRun(_ context.Context, run domain.SchedulerRunSummary) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := run.SchedulerID + "/" + run.ID
+	if _, ok := s.runs[key]; !ok {
+		return false, nil
+	}
+	delete(s.runs, key)
+	return true, nil
 }
 
 func (s *supervisorRunStore) GetSchedulerRun(_ context.Context, schedulerID, runID string) (domain.SchedulerRunSummary, error) {
