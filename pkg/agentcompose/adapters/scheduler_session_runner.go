@@ -577,7 +577,7 @@ func (r *SchedulerSandboxRunner) guestImage(request domain.SchedulerAgentRequest
 }
 
 func (r *SchedulerSandboxRunner) resolveVolumeMounts(ctx context.Context, scheduler domain.Scheduler, request domain.SchedulerAgentRequest, agentDefinition *domain.AgentDefinition, driver string) ([]domain.SandboxVolumeMount, []string, error) {
-	specs, err := mergeSchedulerVolumeMountSpecs(agentDefinitionVolumes(agentDefinition), scheduler.Volumes, request.Volumes)
+	specs, err := volumes.MergeMountSpecs(agentDefinitionVolumes(agentDefinition), scheduler.Volumes, request.Volumes)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -651,27 +651,6 @@ func schedulerProjectRoot(project domain.ProjectRecord) string {
 		return sourcePath
 	}
 	return filepath.Dir(sourcePath)
-}
-
-func mergeSchedulerVolumeMountSpecs(groups ...[]domain.VolumeMountSpec) ([]domain.VolumeMountSpec, error) {
-	var merged []domain.VolumeMountSpec
-	byTarget := make(map[string]int)
-	for _, group := range groups {
-		normalized, err := volumes.NormalizeMountSpecs(group)
-		if err != nil {
-			return nil, err
-		}
-		for _, spec := range normalized {
-			target := filepath.Clean(spec.Target)
-			if index, ok := byTarget[target]; ok {
-				merged[index] = spec
-				continue
-			}
-			byTarget[target] = len(merged)
-			merged = append(merged, spec)
-		}
-	}
-	return merged, nil
 }
 
 func agentDefinitionVolumes(agentDefinition *domain.AgentDefinition) []domain.VolumeMountSpec {

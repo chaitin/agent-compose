@@ -390,7 +390,7 @@ func (h *RuntimeHost) ensureCommandSession(ctx context.Context, request domain.S
 	if !cleanupSession {
 		return h.deps.Sessions.Ensure(ctx, h.scheduler, request, false)
 	}
-	configKey, err := commandSandboxConfigKey(request)
+	configKey, err := commandSandboxConfigKey(h.scheduler, request)
 	if err != nil {
 		return nil, "", fmt.Errorf("resolve command sandbox configuration: %w", err)
 	}

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/volumes"
 )
@@ -52,26 +53,46 @@ func CommandRequestOverridesSandbox(request domain.SchedulerCommandRequest) bool
 		len(request.Volumes) > 0
 }
 
-// commandSandboxConfigKey identifies the sandbox configuration a scheduler
-// command asks for. Shell/exec steps of one run may share one command sandbox,
-// so the host reuses that sandbox only while the next step asks for the same
-// configuration; a step whose driver, image, workspace, environment, volumes,
-// or Jupyter setting differ must get a sandbox of its own instead of silently
-// running in the previous step's. The request is hashed whole, minus the fields
-// that shape only how the command executes or is presented, so a sandbox option
+// commandSandboxConfigKey identifies the effective sandbox configuration a
+// scheduler command asks for. Shell/exec steps of one run may share one command
+// sandbox, so the host reuses that sandbox only while the next step asks for the
+// same configuration; a step whose driver, image, workspace, environment,
+// volumes, or Jupyter setting differ must get a sandbox of its own instead of
+// silently running in the previous step's. Omitted options are resolved against
+// the scheduler the same way the sandbox runner resolves them, so omitting an
+// option and repeating the value it inherits ask for the same sandbox.
+//
+// The sandbox policy is not part of the key: this key is only consulted for
+// commands that already asked for a sandbox of their own (a new policy or a
+// sandbox override), and that sandbox is never bound as sticky, so the policy
+// does not change the sandbox the step gets. Title is presentation only (the
+// command path passes titleOverridesSession=false), and Timeout plus
+// OutputSchema configure an agent run, not the sandbox.
+//
+// The request is hashed whole after those adjustments, so a sandbox option
 // added to SchedulerAgentRequest later participates without editing this
-// function. Scheduler- and agent-definition-level inputs are not part of the
-// key: the host compares the requests of one run, and those inputs come from
-// the run's scheduler and project agent rather than from the step.
-func commandSandboxConfigKey(request domain.SchedulerAgentRequest) (string, error) {
+// function. Defaults the host cannot see (the daemon default driver or image,
+// or an agent-definition-only fallback) are run-level: an explicit value equal
+// to such a default can still split the cache, which costs one extra sandbox
+// and never reuses a different configuration.
+func commandSandboxConfigKey(scheduler domain.Scheduler, request domain.SchedulerAgentRequest) (string, error) {
 	key := request
-	// Title is presentation only: a command does not let it force a sandbox of
-	// its own (Ensure is called with titleOverridesSession false). Timeout and
-	// OutputSchema configure an agent run, not the sandbox.
 	key.Title, key.Timeout, key.OutputSchema = "", 0, ""
-	key.SandboxPolicy = NormalizeSandboxPolicy(key.SandboxPolicy)
-	key.SandboxEnv = domain.NormalizeEnvItems(key.SandboxEnv)
-	mounts, err := volumes.NormalizeMountSpecs(key.Volumes)
+	key.SandboxPolicy = ""
+	key.Agent = domain.NormalizeAgentKind(key.Agent)
+	key.PullPolicy = strings.TrimSpace(key.PullPolicy)
+	key.Driver = firstNonEmpty(strings.TrimSpace(request.Driver), strings.TrimSpace(scheduler.Summary.Driver))
+	if key.Driver != "" {
+		driver, err := driverpkg.ResolveSandboxRuntimeDriver(key.Driver, key.Driver)
+		if err != nil {
+			return "", err
+		}
+		key.Driver = driver
+	}
+	key.GuestImage = firstNonEmpty(strings.TrimSpace(request.GuestImage), strings.TrimSpace(scheduler.Summary.GuestImage))
+	key.WorkspaceID = firstNonEmpty(strings.TrimSpace(request.WorkspaceID), strings.TrimSpace(scheduler.Summary.WorkspaceID))
+	key.SandboxEnv = domain.MergeEnvItems(scheduler.EnvItems, request.SandboxEnv)
+	mounts, err := volumes.MergeMountSpecs(scheduler.Volumes, request.Volumes)
 	if err != nil {
 		return "", err
 	}

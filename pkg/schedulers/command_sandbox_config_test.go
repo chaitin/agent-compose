@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
 )
@@ -15,15 +16,18 @@ const commandConfigSchedulerDriver = "microsandbox"
 
 // A scheduler run runs its shell/exec steps in a command sandbox of their own
 // rather than in the scheduler's sticky sandbox. Steps may share that one
-// sandbox, but only while they ask for the same sandbox configuration: a step
-// that declares its own driver, guest image, workspace, sandbox environment, or
-// volumes must run in the sandbox it asked for, not in the previous step's.
+// sandbox, but only while they ask for the same effective sandbox
+// configuration: a step that declares its own driver, guest image, workspace,
+// sandbox environment, or volumes must run in the sandbox it asked for, not in
+// the previous step's. Omitting an option and repeating the value it inherits
+// from the scheduler must still share.
 func TestRuntimeHostCommandSandboxReuseRequiresTheSameConfig(t *testing.T) {
 	firstVolume := domain.VolumeMountSpec{Type: domain.VolumeMountTypeBind, Source: "./src", Target: "/workspace/src"}
 	secondVolume := domain.VolumeMountSpec{Type: domain.VolumeMountTypeBind, Source: "./testdata", Target: "/workspace/testdata"}
 
 	tests := []struct {
 		name       string
+		configure  func(*domain.Scheduler)
 		first      domain.SchedulerCommandRequest
 		second     domain.SchedulerCommandRequest
 		wantEnsure int
@@ -58,6 +62,87 @@ func TestRuntimeHostCommandSandboxReuseRequiresTheSameConfig(t *testing.T) {
 			name:       "a different title still shares the command sandbox",
 			first:      commandSandboxRequest(func(request *domain.SchedulerCommandRequest) { request.Title = "build" }),
 			second:     commandSandboxRequest(func(request *domain.SchedulerCommandRequest) { request.Title = "test" }),
+			wantEnsure: 1,
+		},
+		{
+			name:      "a step that repeats the scheduler policy shares",
+			configure: func(scheduler *domain.Scheduler) { scheduler.Summary.SandboxPolicy = domain.SchedulerSandboxPolicyNew },
+			first:     plainCommandRequest(nil),
+			second: plainCommandRequest(func(request *domain.SchedulerCommandRequest) {
+				request.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+			}),
+			wantEnsure: 1,
+		},
+		{
+			name:      "a step that names the inherited driver by alias shares",
+			configure: func(scheduler *domain.Scheduler) { scheduler.Summary.SandboxPolicy = domain.SchedulerSandboxPolicyNew },
+			first: plainCommandRequest(func(request *domain.SchedulerCommandRequest) {
+				request.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+			}),
+			second: plainCommandRequest(func(request *domain.SchedulerCommandRequest) {
+				request.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+				request.Driver = "msb"
+			}),
+			wantEnsure: 1,
+		},
+		{
+			name: "a step that repeats the scheduler guest image shares",
+			configure: func(scheduler *domain.Scheduler) {
+				scheduler.Summary.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+				scheduler.Summary.GuestImage = "guest:base"
+			},
+			first: plainCommandRequest(func(request *domain.SchedulerCommandRequest) {
+				request.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+			}),
+			second: plainCommandRequest(func(request *domain.SchedulerCommandRequest) {
+				request.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+				request.GuestImage = "guest:base"
+			}),
+			wantEnsure: 1,
+		},
+		{
+			name: "a step that repeats the scheduler workspace shares",
+			configure: func(scheduler *domain.Scheduler) {
+				scheduler.Summary.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+				scheduler.Summary.WorkspaceID = "workspace-base"
+			},
+			first: plainCommandRequest(func(request *domain.SchedulerCommandRequest) {
+				request.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+			}),
+			second: plainCommandRequest(func(request *domain.SchedulerCommandRequest) {
+				request.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+				request.WorkspaceID = "workspace-base"
+			}),
+			wantEnsure: 1,
+		},
+		{
+			name: "a step that repeats the scheduler environment shares",
+			configure: func(scheduler *domain.Scheduler) {
+				scheduler.Summary.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+				scheduler.EnvItems = []domain.SandboxEnvVar{{Name: "BASE", Value: "1"}}
+			},
+			first: plainCommandRequest(func(request *domain.SchedulerCommandRequest) {
+				request.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+			}),
+			second: plainCommandRequest(func(request *domain.SchedulerCommandRequest) {
+				request.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+				request.SandboxEnv = []domain.SandboxEnvVar{{Name: "BASE", Value: "1"}}
+			}),
+			wantEnsure: 1,
+		},
+		{
+			name: "a step that repeats the scheduler volumes shares",
+			configure: func(scheduler *domain.Scheduler) {
+				scheduler.Summary.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+				scheduler.Volumes = []domain.VolumeMountSpec{firstVolume}
+			},
+			first: plainCommandRequest(func(request *domain.SchedulerCommandRequest) {
+				request.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+			}),
+			second: plainCommandRequest(func(request *domain.SchedulerCommandRequest) {
+				request.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+				request.Volumes = []domain.VolumeMountSpec{firstVolume}
+			}),
 			wantEnsure: 1,
 		},
 		{
@@ -109,9 +194,13 @@ func TestRuntimeHostCommandSandboxReuseRequiresTheSameConfig(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := context.Background()
-			sessions := &commandConfigSessionsFake{schedulerDriver: commandConfigSchedulerDriver}
+			scheduler := commandConfigScheduler(domain.SchedulerSandboxPolicySticky)
+			if test.configure != nil {
+				test.configure(&scheduler)
+			}
+			sessions := &commandConfigSessionsFake{schedulerDriver: scheduler.Summary.Driver}
 			executor := &commandConfigExecutorFake{}
-			host := newCommandConfigHost(t, commandConfigScheduler(domain.SchedulerSandboxPolicySticky), sessions, executor)
+			host := newCommandConfigHost(t, scheduler, sessions, executor)
 
 			requests := []domain.SchedulerCommandRequest{test.first, test.second}
 			for step, request := range requests {
@@ -127,8 +216,8 @@ func TestRuntimeHostCommandSandboxReuseRequiresTheSameConfig(t *testing.T) {
 				t.Fatalf("executed commands = %d, want %d", len(executor.sandboxes), len(requests))
 			}
 			for step, request := range requests {
-				if got := executor.sandboxes[step].Summary.Driver; got != commandSandboxDriver(request) {
-					t.Fatalf("step %d ran with driver %q, want %q", step+1, got, commandSandboxDriver(request))
+				if got, want := executor.sandboxes[step].Summary.Driver, commandSandboxDriver(scheduler, request); got != want {
+					t.Fatalf("step %d ran with driver %q, want %q", step+1, got, want)
 				}
 			}
 			if same := executor.sandboxes[0].Summary.ID == executor.sandboxes[1].Summary.ID; same != (test.wantEnsure == 1) {
@@ -146,19 +235,39 @@ func TestRuntimeHostCommandSandboxReuseRequiresTheSameConfig(t *testing.T) {
 // A command whose sandbox options cannot be resolved must fail before a sandbox
 // is created instead of falling back to an earlier command's sandbox.
 func TestRuntimeHostCommandRejectsAnUnresolvableSandboxConfig(t *testing.T) {
-	sessions := &commandConfigSessionsFake{schedulerDriver: commandConfigSchedulerDriver}
-	executor := &commandConfigExecutorFake{}
-	host := newCommandConfigHost(t, commandConfigScheduler(domain.SchedulerSandboxPolicySticky), sessions, executor)
-	request := commandSandboxRequest(func(request *domain.SchedulerCommandRequest) {
-		request.Volumes = []domain.VolumeMountSpec{{Type: domain.VolumeMountTypeBind, Target: "/workspace/src"}}
-	})
-
-	_, err := host.Command(context.Background(), request)
-	if err == nil || !strings.Contains(err.Error(), "resolve command sandbox configuration") || !strings.Contains(err.Error(), "bind mount source is required") {
-		t.Fatalf("Command error = %v, want the volume normalization failure", err)
+	tests := []struct {
+		name    string
+		request domain.SchedulerCommandRequest
+		wantErr string
+	}{
+		{
+			name: "invalid volumes",
+			request: commandSandboxRequest(func(request *domain.SchedulerCommandRequest) {
+				request.Volumes = []domain.VolumeMountSpec{{Type: domain.VolumeMountTypeBind, Target: "/workspace/src"}}
+			}),
+			wantErr: "bind mount source is required",
+		},
+		{
+			name:    "unsupported driver",
+			request: commandSandboxRequest(func(request *domain.SchedulerCommandRequest) { request.Driver = "bogus" }),
+			wantErr: `unsupported agent-compose runtime driver "bogus"`,
+		},
 	}
-	if sessions.ensureCalls != 0 || executor.calls != 0 {
-		t.Fatalf("ensure/exec calls = %d/%d, want 0/0", sessions.ensureCalls, executor.calls)
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			sessions := &commandConfigSessionsFake{schedulerDriver: commandConfigSchedulerDriver}
+			executor := &commandConfigExecutorFake{}
+			host := newCommandConfigHost(t, commandConfigScheduler(domain.SchedulerSandboxPolicySticky), sessions, executor)
+
+			_, err := host.Command(context.Background(), test.request)
+			if err == nil || !strings.Contains(err.Error(), "resolve command sandbox configuration") || !strings.Contains(err.Error(), test.wantErr) {
+				t.Fatalf("Command error = %v, want %q", err, test.wantErr)
+			}
+			if sessions.ensureCalls != 0 || executor.calls != 0 {
+				t.Fatalf("ensure/exec calls = %d/%d, want 0/0", sessions.ensureCalls, executor.calls)
+			}
+		})
 	}
 }
 
@@ -222,11 +331,29 @@ func commandSandboxRequest(mutate func(*domain.SchedulerCommandRequest)) domain.
 	return request
 }
 
-func commandSandboxDriver(request domain.SchedulerCommandRequest) string {
-	if driver := strings.TrimSpace(request.Driver); driver != "" {
-		return driver
+func plainCommandRequest(mutate func(*domain.SchedulerCommandRequest)) domain.SchedulerCommandRequest {
+	request := domain.SchedulerCommandRequest{
+		Mode: "exec", Command: "make", Args: []string{"test"},
 	}
-	return commandConfigSchedulerDriver
+	if mutate != nil {
+		mutate(&request)
+	}
+	return request
+}
+
+func commandSandboxDriver(scheduler domain.Scheduler, request domain.SchedulerCommandRequest) string {
+	value := strings.TrimSpace(request.Driver)
+	if value == "" {
+		value = strings.TrimSpace(scheduler.Summary.Driver)
+	}
+	if value == "" {
+		return ""
+	}
+	driver, err := driverpkg.ResolveSandboxRuntimeDriver(value, value)
+	if err != nil {
+		return value
+	}
+	return driver
 }
 
 func commandConfigScheduler(policy string) domain.Scheduler {
