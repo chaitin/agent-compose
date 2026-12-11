@@ -21673,9 +21673,12 @@ type StreamSchedulerRunsRequest struct {
 	// Opaque change_cursor from an earlier response. When set, the scan returns
 	// only runs whose returned fields changed after that cursor (including a
 	// sandbox newly linked to the run), oldest change first, each run at most
-	// once with its current state. status must be unset, and agent_name and
-	// trigger_id must match the request that produced the cursor; a malformed or
-	// mismatched cursor fails with INVALID_ARGUMENT. A cursor for another project
+	// once with its current state. Each incremental scan is bounded by the change
+	// sequence at its start. Runs updated beyond that bound before being read
+	// are deferred to the next scan; this is not a historical snapshot or an
+	// event log. status must be unset, and agent_name and trigger_id must match
+	// the request that produced the cursor; a malformed or mismatched cursor
+	// fails with INVALID_ARGUMENT. A cursor for another project
 	// instance (the project was removed and applied again) or beyond the daemon's
 	// change history (for example after a data restore) fails with
 	// FAILED_PRECONDITION; the caller must rescan without a cursor. Empty keeps
@@ -21772,10 +21775,13 @@ type StreamSchedulerRunsResponse struct {
 	EmittedCount uint64                 `protobuf:"varint,4,opt,name=emitted_count,json=emittedCount,proto3" json:"emitted_count,omitempty"`
 	Truncated    bool                   `protobuf:"varint,5,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	// Resumable position for changed_after. A full scan returns it only on a
-	// complete message that is not truncated; it marks the change history at the
-	// start of the scan, so changes made during the scan are returned again by
-	// the next incremental read. An incremental scan returns it on every
-	// message: resuming from any of them never skips a change.
+	// complete message that is not truncated and only when status is unset;
+	// it marks the change history at the start of the scan, so changes made
+	// during the scan are returned again by the next incremental read. An incremental scan returns it on every
+	// message: a data batch or truncated completion marks the last returned
+	// change, while an untruncated completion marks the scan's starting bound,
+	// even when no runs matched. Resuming never skips a retained run's latest
+	// state; intermediate states are not preserved.
 	ChangeCursor  string `protobuf:"bytes,6,opt,name=change_cursor,json=changeCursor,proto3" json:"change_cursor,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

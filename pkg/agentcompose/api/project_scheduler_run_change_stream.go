@@ -31,6 +31,11 @@ func (h *ProjectHandler) schedulerRunChangeStore() (ProjectSchedulerRunChangeSto
 // therefore returned again by the next incremental read. A store without
 // change tracking keeps the full scan working and simply returns no cursor.
 func (h *ProjectHandler) fullScanSchedulerRunChangeCursor(ctx context.Context, selection schedulerRunStreamSelection) (string, error) {
+	// A status-filtered scan has not covered the selection accepted by
+	// changed_after, which requires status to be unset.
+	if selection.status != "" {
+		return "", nil
+	}
 	store, ok := h.store.(ProjectSchedulerRunChangeStore)
 	if !ok {
 		return "", nil
@@ -78,7 +83,8 @@ func (h *ProjectHandler) sendChangedSchedulerRunPages(ctx context.Context, strea
 			return stream.Send(changedSchedulerRunResponse(selection, after, emitted, nil, true))
 		}
 		runs, err := store.ListSchedulerRunsChangedAfter(ctx, schedulers.SchedulerRunChangeFilter{
-			SchedulerIDs: selection.schedulerIDs, RequireTrigger: true, TriggerID: selection.triggerID, AfterChangeSeq: after, Limit: pageSize + 1,
+			SchedulerIDs: selection.schedulerIDs, RequireTrigger: true, TriggerID: selection.triggerID,
+			AfterChangeSeq: after, ThroughChangeSeq: current, Limit: pageSize + 1,
 		})
 		if err != nil {
 			return ConnectErrorForDomain(err)
@@ -103,7 +109,9 @@ func (h *ProjectHandler) sendChangedSchedulerRunPages(ctx context.Context, strea
 			return stream.Send(changedSchedulerRunResponse(selection, after, emitted, nil, true))
 		}
 	}
-	return stream.Send(changedSchedulerRunResponse(selection, after, emitted, nil, false))
+	// All remaining rows at or below the starting bound were covered. Rows
+	// moved beyond it by concurrent updates remain eligible for the next scan.
+	return stream.Send(changedSchedulerRunResponse(selection, current, emitted, nil, false))
 }
 
 // changedSchedulerRunResponse builds one incremental message. A nil items

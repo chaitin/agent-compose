@@ -72,6 +72,7 @@ func TestPostgresSchedulerRunChangeSequenceIntegration(t *testing.T) {
 	seen := map[string]string{}
 	read := func() {
 		t.Helper()
+		filter.ThroughChangeSeq = currentChangeSeq(t, store)
 		for {
 			runs, err := store.ListSchedulerRunsChangedAfter(ctx, filter)
 			if err != nil {
@@ -114,4 +115,5 @@ func TestPostgresSchedulerRunChangeSequenceIntegration(t *testing.T) {
 	if seq, err := store.CurrentSchedulerRunChangeSeq(ctx); err != nil || seq != int64(2*writers*runsPerWriter) {
 		t.Fatalf("change seq = %d err=%v, want %d", seq, err, 2*writers*runsPerWriter)
 	}
+	assertSchedulerRunChangeBounds(t, ctx, store, scheduler.ID)
 }

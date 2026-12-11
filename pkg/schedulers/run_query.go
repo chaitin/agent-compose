@@ -14,14 +14,16 @@ type SchedulerRunPageFilter struct {
 	Limit             int
 }
 
-// SchedulerRunChangeFilter selects runs whose change_seq is above
-// AfterChangeSeq, for incremental StreamSchedulerRuns reads.
+// SchedulerRunChangeFilter selects runs in (AfterChangeSeq, ThroughChangeSeq].
+// ThroughChangeSeq is captured once at the start of an incremental scan, so
+// changes committed during pagination are deferred to the next scan.
 type SchedulerRunChangeFilter struct {
-	SchedulerIDs   []string
-	RequireTrigger bool
-	TriggerID      string
-	AfterChangeSeq int64
-	Limit          int
+	SchedulerIDs     []string
+	RequireTrigger   bool
+	TriggerID        string
+	AfterChangeSeq   int64
+	ThroughChangeSeq int64
+	Limit            int
 }
 
 type SchedulerRunKey struct {

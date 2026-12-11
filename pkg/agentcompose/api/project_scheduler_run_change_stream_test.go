@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 type schedulerRunChangeStoreFake struct {
 	*schedulerRunProjectStoreFake
 	currentChangeSeq int64
+	beforeList       func()
 }
 
 func (s *schedulerRunChangeStoreFake) CurrentSchedulerRunChangeSeq(context.Context) (int64, error) {
@@ -27,9 +29,12 @@ func (s *schedulerRunChangeStoreFake) CurrentSchedulerRunChangeSeq(context.Conte
 }
 
 func (s *schedulerRunChangeStoreFake) ListSchedulerRunsChangedAfter(_ context.Context, filter schedulers.SchedulerRunChangeFilter) ([]domain.SchedulerRunSummary, error) {
+	if s.beforeList != nil {
+		s.beforeList()
+	}
 	var out []domain.SchedulerRunSummary
 	for _, run := range s.runs {
-		if run.ChangeSeq > filter.AfterChangeSeq && (filter.TriggerID == "" || run.TriggerID == filter.TriggerID) {
+		if run.ChangeSeq > filter.AfterChangeSeq && run.ChangeSeq <= filter.ThroughChangeSeq && (filter.TriggerID == "" || run.TriggerID == filter.TriggerID) {
 			out = append(out, run)
 		}
 	}
@@ -137,11 +142,17 @@ func TestStreamSchedulerRunsIncrementalResumesFromAnyFrame(t *testing.T) {
 }
 
 func TestStreamSchedulerRunsIncrementalLimitTruncatesAndResumes(t *testing.T) {
-	_, client := newSchedulerRunChangeFixture(t)
+	store, client := newSchedulerRunChangeFixture(t)
+	// Other projects may have advanced the global counter beyond our rows.
+	store.currentChangeSeq = 9
 	start := encodeSchedulerRunChangeCursor(schedulerRunChangeCursor{ProjectID: "project-1", ChangeSeq: 1})
 	first := streamSchedulerRuns(t, client, &agentcomposev2.StreamSchedulerRunsRequest{ChangedAfter: start, Limit: 2})
 	if first.err != nil || len(first.runIDs) != 2 || !first.last().GetComplete() || !first.last().GetTruncated() {
 		t.Fatalf("limited incremental read = %+v err=%v", first.runIDs, first.err)
+	}
+	cursor, err := decodeSchedulerRunChangeCursor(first.last().GetChangeCursor())
+	if err != nil || cursor.ChangeSeq != 3 {
+		t.Fatalf("truncated cursor = %+v err=%v, want last returned sequence 3", cursor, err)
 	}
 	rest := streamSchedulerRuns(t, client, &agentcomposev2.StreamSchedulerRunsRequest{ChangedAfter: first.last().GetChangeCursor()})
 	if rest.err != nil || len(rest.runIDs) != 1 || rest.runIDs[0] != "run-1" || rest.last().GetTruncated() {
@@ -190,5 +201,95 @@ func TestStreamSchedulerRunsWithoutChangeTrackingKeepsFullScan(t *testing.T) {
 	got := streamSchedulerRuns(t, client, &agentcomposev2.StreamSchedulerRunsRequest{})
 	if got.err != nil || len(got.runIDs) != 1 || got.last().GetChangeCursor() != "" {
 		t.Fatalf("full scan without change tracking = %+v err=%v", got.runIDs, got.err)
+	}
+}
+
+func TestStreamSchedulerRunsStatusFilteredScanReturnsNoChangeCursor(t *testing.T) {
+	for _, status := range []agentcomposev2.SchedulerRunStatus{
+		agentcomposev2.SchedulerRunStatus_SCHEDULER_RUN_STATUS_SUCCEEDED,
+		agentcomposev2.SchedulerRunStatus_SCHEDULER_RUN_STATUS_RUNNING,
+		agentcomposev2.SchedulerRunStatus_SCHEDULER_RUN_STATUS_FAILED,
+	} {
+		t.Run(status.String(), func(t *testing.T) {
+			_, client := newSchedulerRunChangeFixture(t)
+			got := streamSchedulerRuns(t, client, &agentcomposev2.StreamSchedulerRunsRequest{Status: status, BatchSize: 1})
+			if got.err != nil || !got.last().GetComplete() || got.last().GetTruncated() {
+				t.Fatalf("filtered scan = %+v err=%v", got.last(), got.err)
+			}
+			for _, frame := range got.frames {
+				if frame.GetChangeCursor() != "" {
+					t.Fatalf("filtered scan returned an incremental cursor: %+v", frame)
+				}
+			}
+		})
+	}
+}
+
+func TestStreamSchedulerRunsIncrementalDefersConcurrentUpdates(t *testing.T) {
+	store, client := newSchedulerRunChangeFixture(t)
+	calls := 0
+	store.beforeList = func() {
+		calls++
+		if calls != 2 {
+			return
+		}
+		// Rewrite both an already-emitted row and a not-yet-emitted row.
+		// These changes and a new row all belong to the next scan.
+		store.runs[1].ChangeSeq = 5
+		store.runs[0].ChangeSeq = 6
+		store.runs = append(store.runs, domain.SchedulerRunSummary{ID: "run-4", SchedulerID: store.scheduler.ID, TriggerID: "trigger-1", ChangeSeq: 7})
+		store.currentChangeSeq = 7
+	}
+	start := encodeSchedulerRunChangeCursor(schedulerRunChangeCursor{ProjectID: "project-1", ChangeSeq: 1})
+	first := streamSchedulerRuns(t, client, &agentcomposev2.StreamSchedulerRunsRequest{ChangedAfter: start, BatchSize: 1})
+	if first.err != nil || !slices.Equal(first.runIDs, []string{"run-2", "run-1"}) || !first.last().GetComplete() || first.last().GetTruncated() {
+		t.Fatalf("bounded scan = %v final=%+v err=%v", first.runIDs, first.last(), first.err)
+	}
+	cursor, err := decodeSchedulerRunChangeCursor(first.last().GetChangeCursor())
+	if err != nil || cursor.ChangeSeq != 4 {
+		t.Fatalf("completion cursor = %+v err=%v, want bound 4", cursor, err)
+	}
+	next := streamSchedulerRuns(t, client, &agentcomposev2.StreamSchedulerRunsRequest{ChangedAfter: first.last().GetChangeCursor(), BatchSize: 1})
+	if next.err != nil || !slices.Equal(next.runIDs, []string{"run-2", "run-3", "run-4"}) {
+		t.Fatalf("next scan = %v err=%v, want all deferred changes", next.runIDs, next.err)
+	}
+	resumed := streamSchedulerRuns(t, client, &agentcomposev2.StreamSchedulerRunsRequest{ChangedAfter: first.frames[0].GetChangeCursor()})
+	if resumed.err != nil || !slices.Equal(resumed.runIDs, []string{"run-1", "run-2", "run-3", "run-4"}) {
+		t.Fatalf("resume from data frame = %v err=%v", resumed.runIDs, resumed.err)
+	}
+}
+
+func TestStreamSchedulerRunsIncrementalCompletionAdvancesToBound(t *testing.T) {
+	_, client := newSchedulerRunChangeFixture(t)
+	// No rows match this trigger, but the completed scan still covers the bound.
+	start := encodeSchedulerRunChangeCursor(schedulerRunChangeCursor{ProjectID: "project-1", TriggerID: "missing", ChangeSeq: 1})
+	got := streamSchedulerRuns(t, client, &agentcomposev2.StreamSchedulerRunsRequest{ChangedAfter: start, TriggerId: "missing"})
+	if got.err != nil || len(got.runIDs) != 0 || !got.last().GetComplete() || got.last().GetTruncated() {
+		t.Fatalf("empty scan = %+v err=%v", got.last(), got.err)
+	}
+	cursor, err := decodeSchedulerRunChangeCursor(got.last().GetChangeCursor())
+	if err != nil || cursor.ChangeSeq != 4 {
+		t.Fatalf("empty completion cursor = %+v err=%v, want 4", cursor, err)
+	}
+}
+
+func TestStreamSchedulerRunsIncrementalZeroBoundDefersFirstWrite(t *testing.T) {
+	store, client := newSchedulerRunChangeFixture(t)
+	store.runs, store.currentChangeSeq = nil, 0
+	store.beforeList = func() {
+		if store.currentChangeSeq != 0 {
+			return
+		}
+		store.runs = []domain.SchedulerRunSummary{{ID: "first-run", SchedulerID: store.scheduler.ID, TriggerID: "trigger-1", ChangeSeq: 1}}
+		store.currentChangeSeq = 1
+	}
+	start := encodeSchedulerRunChangeCursor(schedulerRunChangeCursor{ProjectID: "project-1"})
+	first := streamSchedulerRuns(t, client, &agentcomposev2.StreamSchedulerRunsRequest{ChangedAfter: start})
+	if first.err != nil || len(first.runIDs) != 0 || first.last().GetChangeCursor() != start || !first.last().GetComplete() {
+		t.Fatalf("zero-bound scan = %v final=%+v err=%v", first.runIDs, first.last(), first.err)
+	}
+	next := streamSchedulerRuns(t, client, &agentcomposev2.StreamSchedulerRunsRequest{ChangedAfter: first.last().GetChangeCursor()})
+	if next.err != nil || !slices.Equal(next.runIDs, []string{"first-run"}) {
+		t.Fatalf("next scan = %v err=%v", next.runIDs, next.err)
 	}
 }

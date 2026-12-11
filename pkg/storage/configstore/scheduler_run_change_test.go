@@ -77,7 +77,7 @@ func TestSchedulerRunWritesAdvanceChangeSequenceInCommitOrder(t *testing.T) {
 		t.Fatalf("change seq after three writes = %d, want 3", seq)
 	}
 
-	all := schedulers.SchedulerRunChangeFilter{SchedulerIDs: []string{"scheduler-a", "scheduler-b"}, RequireTrigger: true, Limit: 10}
+	all := schedulers.SchedulerRunChangeFilter{SchedulerIDs: []string{"scheduler-a", "scheduler-b"}, RequireTrigger: true, ThroughChangeSeq: 3, Limit: 10}
 	ids, seqs := changedRunIDs(t, store, all)
 	// run-a was rewritten last, so it now sorts after run-b and appears once.
 	if len(ids) != 2 || ids[0] != "run-b" || ids[1] != "run-a" || seqs[0] != 2 || seqs[1] != 3 {
@@ -106,7 +106,7 @@ func TestSchedulerEventAdvancesRunChangeSequenceOnlyForNewSandboxLink(t *testing
 	if err := store.CreateSchedulerRun(ctx, domain.SchedulerRunSummary{ID: "run-a", SchedulerID: "scheduler-a", TriggerID: "trigger-a", Status: domain.SchedulerRunStatusRunning, StartedAt: startedAt}); err != nil {
 		t.Fatalf("create run: %v", err)
 	}
-	filter := schedulers.SchedulerRunChangeFilter{SchedulerIDs: []string{"scheduler-a"}, RequireTrigger: true, AfterChangeSeq: 1, Limit: 10}
+	filter := schedulers.SchedulerRunChangeFilter{SchedulerIDs: []string{"scheduler-a"}, RequireTrigger: true, AfterChangeSeq: 1, ThroughChangeSeq: 1, Limit: 10}
 	addEvent := func(id, sandboxID, runID string) {
 		t.Helper()
 		if err := store.AddSchedulerEvent(ctx, domain.SchedulerEvent{
@@ -123,6 +123,7 @@ func TestSchedulerEventAdvancesRunChangeSequenceOnlyForNewSandboxLink(t *testing
 	}
 
 	addEvent("event-ready", "sandbox-1", "run-a")
+	filter.ThroughChangeSeq = currentChangeSeq(t, store)
 	ids, seqs := changedRunIDs(t, store, filter)
 	if len(ids) != 1 || ids[0] != "run-a" || seqs[0] != 2 {
 		t.Fatalf("first sandbox link: changed runs = %v seqs=%v, want [run-a] [2]", ids, seqs)
@@ -135,6 +136,7 @@ func TestSchedulerEventAdvancesRunChangeSequenceOnlyForNewSandboxLink(t *testing
 
 	addEvent("event-second-sandbox", "sandbox-2", "run-a")
 	filter.AfterChangeSeq = 2
+	filter.ThroughChangeSeq = currentChangeSeq(t, store)
 	if ids, seqs := changedRunIDs(t, store, filter); len(ids) != 1 || seqs[0] != 3 {
 		t.Fatalf("second sandbox link: changed runs = %v seqs=%v, want one run at 3", ids, seqs)
 	}
@@ -149,5 +151,45 @@ func TestSchedulerEventAdvancesRunChangeSequenceOnlyForNewSandboxLink(t *testing
 	events, err := store.ListSchedulerEvents(ctx, "scheduler-a", 10)
 	if err != nil || len(events) != 5 {
 		t.Fatalf("events = %d err=%v, want 5", len(events), err)
+	}
+}
+
+func TestSchedulerRunChangeScanBoundsAndDeferredUpdates(t *testing.T) {
+	ctx := context.Background()
+	store := newSchedulerRunChangeTestStore(t, "scheduler-a")
+	assertSchedulerRunChangeBounds(t, ctx, store, "scheduler-a")
+}
+
+func assertSchedulerRunChangeBounds(t *testing.T, ctx context.Context, store *ConfigStore, schedulerID string) {
+	t.Helper()
+	before := currentChangeSeq(t, store)
+	run := domain.SchedulerRunSummary{ID: "bounded-run", SchedulerID: schedulerID, TriggerID: "trigger-a", Status: domain.SchedulerRunStatusRunning, StartedAt: time.Unix(500, 0).UTC()}
+	if err := store.CreateSchedulerRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	filter := schedulers.SchedulerRunChangeFilter{SchedulerIDs: []string{schedulerID}, RequireTrigger: true, AfterChangeSeq: before, ThroughChangeSeq: 0, Limit: 10}
+	if ids, _ := changedRunIDs(t, store, filter); len(ids) != 0 {
+		t.Fatalf("zero bound returned %v", ids)
+	}
+	filter.ThroughChangeSeq = currentChangeSeq(t, store)
+	if ids, _ := changedRunIDs(t, store, filter); len(ids) != 1 {
+		t.Fatalf("inclusive bound returned %v", ids)
+	}
+	run.Status = domain.SchedulerRunStatusSucceeded
+	if err := store.UpdateSchedulerRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if ids, _ := changedRunIDs(t, store, filter); len(ids) != 0 {
+		t.Fatalf("updated row should be deferred: %v", ids)
+	}
+	filter.AfterChangeSeq = filter.ThroughChangeSeq
+	filter.ThroughChangeSeq = currentChangeSeq(t, store)
+	rows, err := store.ListSchedulerRunsChangedAfter(ctx, filter)
+	if err != nil || len(rows) != 1 || rows[0].Status != domain.SchedulerRunStatusSucceeded {
+		t.Fatalf("next scan = %+v err=%v", rows, err)
+	}
+	filter.AfterChangeSeq = filter.ThroughChangeSeq
+	if ids, _ := changedRunIDs(t, store, filter); len(ids) != 0 {
+		t.Fatalf("exclusive lower bound returned %v", ids)
 	}
 }

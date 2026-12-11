@@ -106,8 +106,9 @@ func (s *schedulerStore) addSchedulerEventChangingRun(ctx context.Context, event
 	})
 }
 
-// ListSchedulerRunsChangedAfter returns runs whose change_seq is above the
-// filter's position, oldest change first.
+// ListSchedulerRunsChangedAfter returns current rows within the filter's
+// change sequence bounds, oldest change first. This is not a historical snapshot:
+// a row updated beyond ThroughChangeSeq is returned by a later scan instead.
 func (s *schedulerStore) ListSchedulerRunsChangedAfter(ctx context.Context, filter schedulers.SchedulerRunChangeFilter) ([]domain.SchedulerRunSummary, error) {
 	schedulerIDs := idset.Normalize(filter.SchedulerIDs)
 	if len(schedulerIDs) == 0 {
@@ -119,6 +120,7 @@ func (s *schedulerStore) ListSchedulerRunsChangedAfter(ctx context.Context, filt
 	query := s.client.SchedulerRun.Query().Where(
 		schedulerrun.SchedulerIDIn(schedulerIDs...),
 		schedulerrun.ChangeSeqGT(filter.AfterChangeSeq),
+		schedulerrun.ChangeSeqLTE(filter.ThroughChangeSeq),
 	)
 	if filter.RequireTrigger {
 		query = query.Where(schedulerrun.TriggerIDNEQ(""))
