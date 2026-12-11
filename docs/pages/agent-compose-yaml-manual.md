@@ -1363,6 +1363,8 @@ Setting `scheduler.enabled: false` pauses scheduled triggers. Changing it back t
 
 `new` creates a new sandbox for scheduler calls. `sticky` allows the scheduler to bind and reuse a sandbox. A trigger-level `sandbox_policy` controls the generated agent call for that trigger.
 
+Within one run, `scheduler.shell()` and `scheduler.exec()` steps that ask for a sandbox of their own share the most recently created one while their sandbox configuration stays the same; the run stops it when it ends. A step that declares another driver, guest image, workspace, sandbox environment, volumes, pull policy, or Jupyter setting creates and uses a new sandbox.
+
 `concurrency_policy` applies to the whole agent scheduler, including all declarative or script-registered triggers and manual scheduler invocations. With `skip`, a run that overlaps another run from the same scheduler is recorded as `skipped` and is not queued. With `parallel`, overlapping runs may execute concurrently. It is not a per-trigger policy.
 
 Every `scheduler.agent()` invocation creates an Agent Run, including calls

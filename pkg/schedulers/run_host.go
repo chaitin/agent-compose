@@ -91,10 +91,11 @@ type RuntimeHost struct {
 	execution    RuntimeExecutionContext
 	triggerEvent TriggerEventMetadata
 
-	commandSessionIDs       map[string]struct{}
-	commandSessionIDOrder   []string
-	commandReusableSession  *domain.Sandbox
-	projectAgentRunSequence atomic.Uint64
+	commandSessionIDs         map[string]struct{}
+	commandSessionIDOrder     []string
+	commandReusableSession    *domain.Sandbox
+	commandReusableSessionKey string
+	projectAgentRunSequence   atomic.Uint64
 }
 
 func NewRuntimeHost(deps RunHostDependencies, scheduler domain.Scheduler, execution RuntimeExecutionContext, triggerEvent TriggerEventMetadata) *RuntimeHost {
@@ -386,7 +387,17 @@ func (h *RuntimeHost) shutdownSessionAndRecordEvent(ctx context.Context, session
 }
 
 func (h *RuntimeHost) ensureCommandSession(ctx context.Context, request domain.SchedulerAgentRequest, cleanupSession bool) (*domain.Sandbox, string, error) {
-	if cleanupSession && h.commandReusableSession != nil {
+	if !cleanupSession {
+		return h.deps.Sessions.Ensure(ctx, h.scheduler, request, false)
+	}
+	configKey, err := commandSandboxConfigKey(request)
+	if err != nil {
+		return nil, "", fmt.Errorf("resolve command sandbox configuration: %w", err)
+	}
+	// A step that asks for another configuration must get a sandbox of its own;
+	// reusing this one would drop its driver, image, workspace, environment, or
+	// volumes without any error.
+	if h.commandReusableSession != nil && configKey == h.commandReusableSessionKey {
 		if loaded, err := h.deps.Sessions.Load(ctx, h.commandReusableSession.Summary.ID); err == nil && loaded.Summary.VMStatus == domain.VMStatusRunning {
 			return loaded, "", nil
 		}
@@ -395,9 +406,7 @@ func (h *RuntimeHost) ensureCommandSession(ctx context.Context, request domain.S
 	if err != nil {
 		return nil, "", err
 	}
-	if cleanupSession {
-		h.commandReusableSession = session
-	}
+	h.commandReusableSession, h.commandReusableSessionKey = session, configKey
 	return session, eventType, nil
 }
 

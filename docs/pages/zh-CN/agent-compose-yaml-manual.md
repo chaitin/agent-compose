@@ -1323,6 +1323,8 @@ Scheduler 可以使用声明式 `triggers`，也可以使用 JavaScript `script`
 
 `new` 为每次调用创建新 sandbox；`sticky` 允许 Scheduler 绑定并复用 sandbox。单个 Trigger 的 `sandbox_policy` 可覆盖执行 Agent 时的策略。
 
+同一次 run 内，需要独立 sandbox 的 `scheduler.shell()` / `scheduler.exec()` 步骤在 sandbox 配置不变时复用最近创建的 sandbox，该 sandbox 在 run 结束时停止。声明不同 driver、guest image、workspace、sandbox 环境变量、volumes、镜像拉取策略或 Jupyter 配置的步骤会创建并使用新的 sandbox。
+
 每次 `scheduler.agent()` 调用（包括带覆盖选项的调用）都会创建 Agent Run。
 这个 run 使用 sandbox 策略选出的 sandbox，与脚本命令完全一致：`sticky` 下
 agent 调用和命令共用绑定的 sandbox；`new` 策略或 sandbox 选项（title、driver、
