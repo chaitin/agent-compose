@@ -410,11 +410,15 @@ func (r *SchedulerSandboxRunner) loadOrResumeLocked(ctx context.Context, session
 	if err != nil {
 		return nil, "", err
 	}
+	// The lifecycle journal records the deletion intent before the metadata
+	// status does, and a running sandbox returns early below, so the journal
+	// must be checked first: otherwise a scheduled run could keep using a
+	// runtime that deletion recovery is about to remove (#918).
+	if sandboxes.DeletionPending(r.Config.SandboxRoot, sessionID) || session.Summary.VMStatus == domain.VMStatusDeleting {
+		return nil, "", fmt.Errorf("sandbox %s is being deleted", sessionID)
+	}
 	if session.Summary.VMStatus == domain.VMStatusRunning {
 		return session, "", nil
-	}
-	if session.Summary.VMStatus == domain.VMStatusDeleting {
-		return nil, "", fmt.Errorf("sandbox %s is being deleted", sessionID)
 	}
 	if validator, ok := r.Driver.(sandboxes.SandboxRuntimeValidator); ok {
 		if err := validator.ValidateSandboxRuntime(session); err != nil {

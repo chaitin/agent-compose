@@ -555,6 +555,56 @@ func TestDeletionRecoveryQueuesDeletingSandboxWithoutJournal(t *testing.T) {
 	}
 }
 
+// The crash window this recovers from leaves a journal-only intent that the
+// sandbox metadata never adopted. Recovery must revalidate the guard and roll
+// the intent back instead of removing the runtime under an active run (#918).
+func TestDeletionRecoveryRollsBackJournalOnlyIntentUnderActiveRun(t *testing.T) {
+	root := t.TempDir()
+	sandboxID := "crash-window"
+	sandboxDir := filepath.Join(root, sandboxID)
+	if err := os.MkdirAll(filepath.Join(sandboxDir, "workspace"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteOwnershipRecord(root, OwnershipRecord{
+		SandboxID: sandboxID, SandboxPath: sandboxDir, LifecycleState: "deleting",
+		PreviousVMStatus: domain.VMStatusStopped,
+		CompletedStages:  []DeletionStage{DeletionStageIntent},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	store := &archivedRecoveryStore{sandbox: &domain.Sandbox{Summary: domain.SandboxSummary{
+		ID: sandboxID, VMStatus: domain.VMStatusStopped, WorkspacePath: filepath.Join(sandboxDir, "workspace"),
+	}}}
+	recovery := NewDeletionRecovery(&RemovalCoordinator{
+		SandboxRoot: root, Store: store, Runtime: &recoveryRuntime{},
+		ActiveRuns: recoveryActiveRuns{ids: []string{"run-active"}},
+	}, discardRecoveryLogger())
+	if err := recovery.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitForDeletionRecoveryDone(t, recovery)
+
+	if store.removed {
+		t.Fatal("recovery removed a sandbox whose only deletion record was an uncommitted journal intent")
+	}
+	if store.sandbox == nil || store.sandbox.Summary.VMStatus != domain.VMStatusStopped {
+		t.Fatalf("recovered sandbox = %#v, want unchanged stopped status", store.sandbox)
+	}
+	record, err := ReadOwnershipRecord(root, sandboxID)
+	if err != nil {
+		t.Fatalf("ReadOwnershipRecord after rollback: %v", err)
+	}
+	if record.LifecycleState != "active" || record.StageCompleted(DeletionStageIntent) {
+		t.Fatalf("journal after recovery = %#v, want a rolled-back active record", record)
+	}
+}
+
+type recoveryActiveRuns struct{ ids []string }
+
+func (r recoveryActiveRuns) ActiveProjectRunsForSandbox(context.Context, string) ([]string, error) {
+	return r.ids, nil
+}
+
 // An unknown lifecycle state is not a deletion intent either; deleting on it
 // would turn a journal written by another version into data loss.
 func TestDeletionRecoverySkipsSandboxWithUnknownJournalState(t *testing.T) {
