@@ -101,13 +101,29 @@ func TestRuntimeHostCommandSandboxReuseRequiresTheSameConfig(t *testing.T) {
 			wantEnsure: 1,
 		},
 		{
-			name: "a step that repeats the scheduler workspace shares",
+			name: "an explicit workspace stays distinct from the inherited one",
 			configure: func(scheduler *domain.Scheduler) {
 				scheduler.Summary.SandboxPolicy = domain.SchedulerSandboxPolicyNew
 				scheduler.Summary.WorkspaceID = "workspace-base"
 			},
 			first: plainCommandRequest(func(request *domain.SchedulerCommandRequest) {
 				request.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+			}),
+			second: plainCommandRequest(func(request *domain.SchedulerCommandRequest) {
+				request.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+				request.WorkspaceID = "workspace-base"
+			}),
+			wantEnsure: 2,
+		},
+		{
+			name: "steps that declare the same workspace share",
+			configure: func(scheduler *domain.Scheduler) {
+				scheduler.Summary.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+				scheduler.Summary.WorkspaceID = "workspace-base"
+			},
+			first: plainCommandRequest(func(request *domain.SchedulerCommandRequest) {
+				request.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+				request.WorkspaceID = "workspace-base"
 			}),
 			second: plainCommandRequest(func(request *domain.SchedulerCommandRequest) {
 				request.SandboxPolicy = domain.SchedulerSandboxPolicyNew

@@ -53,6 +53,16 @@ func CommandRequestOverridesSandbox(request domain.SchedulerCommandRequest) bool
 		len(request.Volumes) > 0
 }
 
+type commandSandboxConfig struct {
+	Request domain.SchedulerAgentRequest
+	// WorkspaceExplicit distinguishes a workspace the step declared from one it
+	// inherited. The sandbox runner resolves an omitted workspace from the
+	// agent definition's inline workspace first, and only then falls back to the
+	// scheduler's workspace ID, so the two sources can identify different
+	// workspaces even when they name the same ID.
+	WorkspaceExplicit bool
+}
+
 // commandSandboxConfigKey identifies the effective sandbox configuration a
 // scheduler command asks for. Shell/exec steps of one run may share one command
 // sandbox, so the host reuses that sandbox only while the next step asks for the
@@ -60,7 +70,11 @@ func CommandRequestOverridesSandbox(request domain.SchedulerCommandRequest) bool
 // volumes, or Jupyter setting differ must get a sandbox of its own instead of
 // silently running in the previous step's. Omitted options are resolved against
 // the scheduler the same way the sandbox runner resolves them, so omitting an
-// option and repeating the value it inherits ask for the same sandbox.
+// option and repeating the value it inherits ask for the same sandbox. The
+// exception is the workspace: an omitted workspace can resolve to the agent
+// definition's inline workspace, which takes precedence over the scheduler's
+// workspace ID, so an inherited workspace and an explicit one are never
+// equated.
 //
 // The sandbox policy is not part of the key: this key is only consulted for
 // commands that already asked for a sandbox of their own (a new policy or a
@@ -77,6 +91,7 @@ func CommandRequestOverridesSandbox(request domain.SchedulerCommandRequest) bool
 // and never reuses a different configuration.
 func commandSandboxConfigKey(scheduler domain.Scheduler, request domain.SchedulerAgentRequest) (string, error) {
 	key := request
+	workspaceExplicit := strings.TrimSpace(request.WorkspaceID) != ""
 	key.Title, key.Timeout, key.OutputSchema = "", 0, ""
 	key.SandboxPolicy = ""
 	key.Agent = domain.NormalizeAgentKind(key.Agent)
@@ -98,7 +113,7 @@ func commandSandboxConfigKey(scheduler domain.Scheduler, request domain.Schedule
 	}
 	sort.Slice(mounts, func(i, j int) bool { return mounts[i].Target < mounts[j].Target })
 	key.Volumes = mounts
-	payload, err := json.Marshal(key)
+	payload, err := json.Marshal(commandSandboxConfig{Request: key, WorkspaceExplicit: workspaceExplicit})
 	if err != nil {
 		return "", err
 	}
