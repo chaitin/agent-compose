@@ -30,6 +30,7 @@ type EventDispatcherDependencies struct {
 	Prepare      func(ctx context.Context, req RunTriggerRequest) (PreparedRun, error)
 	Execute      func(ctx context.Context, prepared PreparedRun) (domain.SchedulerRunSummary, error)
 	Abort        func(ctx context.Context, prepared PreparedRun, reason string)
+	Rollback     func(ctx context.Context, prepared PreparedRun)
 	RunTimeout   func(time.Duration) time.Duration
 	EnterRun     func(scheduler domain.Scheduler) bool
 	LeaveRun     func(schedulerID string)
@@ -150,9 +151,7 @@ func (d *EventDispatcher) dispatchTargets(event domain.SchedulerTopicEvent, targ
 			Scheduler: target.Scheduler, Trigger: &target.Trigger, EventID: event.EventID, PayloadJSON: payloadJSON, Source: event.Topic, Options: RunOptions{AlreadyEntered: true},
 		})
 		if err != nil {
-			for _, item := range prepared {
-				d.deps.Abort(context.WithoutCancel(d.rootCtx()), item, err.Error())
-			}
+			d.rollbackPrepared(prepared)
 			for _, schedulerID := range acquiredSchedulerIDs[index+1:] {
 				d.leaveRun(schedulerID)
 			}
@@ -202,6 +201,26 @@ func (d *EventDispatcher) dispatchTargets(event domain.SchedulerTopicEvent, targ
 				slog.Warn("scheduler event run failed", "scheduler_id", item.Scheduler.Summary.ID, "trigger_id", item.Run.TriggerID, "topic", event.Topic, "error", err)
 			}
 		}(item, reservation)
+	}
+}
+
+// rollbackPrepared discards runs prepared earlier in a batch that cannot
+// settle: their event was never acknowledged, so they never executed and must
+// not keep stable ids that fence the retry. Abort is the fallback for callers
+// that do not support rollback; it records the run instead of removing it.
+func (d *EventDispatcher) rollbackPrepared(prepared []PreparedRun) {
+	if len(prepared) == 0 {
+		return
+	}
+	rollbackCtx := context.WithoutCancel(d.rootCtx())
+	for _, item := range prepared {
+		if d.deps.Rollback != nil {
+			d.deps.Rollback(rollbackCtx, item)
+			continue
+		}
+		if d.deps.Abort != nil {
+			d.deps.Abort(rollbackCtx, item, "event batch rolled back before settlement")
+		}
 	}
 }
 

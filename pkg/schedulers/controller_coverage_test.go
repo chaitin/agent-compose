@@ -281,6 +281,18 @@ func (s *controllerTestStore) UpdateSchedulerLastError(context.Context, string, 
 	return nil
 }
 
+func (s *controllerTestStore) RollbackSchedulerRun(_ context.Context, run domain.SchedulerRunSummary) (bool, error) {
+	runs := s.runs[:0]
+	for _, existing := range s.runs {
+		if existing.SchedulerID == run.SchedulerID && existing.ID == run.ID {
+			continue
+		}
+		runs = append(runs, existing)
+	}
+	s.runs = runs
+	return true, nil
+}
+
 func (s *controllerTestStore) MarkSchedulerTriggerFired(context.Context, SchedulerFireMark) (bool, error) {
 	return true, nil
 }
@@ -314,4 +326,40 @@ type controllerTestPublisher struct {
 func (p *controllerTestPublisher) Publish(event domain.SchedulerTopicEvent) bool {
 	p.events = append(p.events, event)
 	return true
+}
+
+func TestControllerRollsBackPreparedRunAndArtifacts(t *testing.T) {
+	ctx := context.Background()
+	store := newControllerTestStore()
+	schedulerID := identity.NewRandomID(identity.ResourceScheduler)
+	runID := identity.NewRandomID(identity.ResourceRun)
+	run := domain.SchedulerRunSummary{ID: runID, SchedulerID: schedulerID, Status: domain.SchedulerRunStatusRunning}
+	store.runs = append(store.runs, run)
+	controller := NewController(ControllerDependencies{
+		Store:  store,
+		Engine: controllerTestEngine{},
+		HostFactory: func(domain.Scheduler, RuntimeExecutionContext, TriggerEventMetadata) RunHost {
+			return nil
+		},
+		Artifacts:  FSArtifacts{DataRoot: t.TempDir()},
+		RunTimeout: func(time.Duration) time.Duration { return time.Second },
+	})
+	controller.Rollback(ctx, PreparedRun{
+		Scheduler: domain.Scheduler{Summary: domain.SchedulerSummary{ID: schedulerID}},
+		Run:       run,
+	})
+	if len(store.runs) != 0 {
+		t.Fatalf("runs after rollback = %+v, want the prepared run removed", store.runs)
+	}
+
+	dir := controller.RunArtifactsDir(schedulerID, runID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("create run artifacts dir: %v", err)
+	}
+	if err := controller.RemoveRunArtifacts(schedulerID, runID, dir); err != nil {
+		t.Fatalf("remove run artifacts: %v", err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("artifacts dir after removal = %v, want gone", err)
+	}
 }

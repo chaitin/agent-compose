@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -452,4 +453,267 @@ func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+func seedSchedulerRunParent(t *testing.T, store *configstore.ConfigStore, schedulerID string) {
+	t.Helper()
+	ctx := context.Background()
+	projectID := "project-" + schedulerID
+	if _, err := store.UpsertProject(ctx, domain.ProjectRecord{ID: projectID, Name: projectID}); err != nil {
+		t.Fatalf("upsert project for %s: %v", schedulerID, err)
+	}
+	agentName := "agent-" + schedulerID
+	if _, err := store.UpsertProjectAgent(ctx, domain.ProjectAgentRecord{ProjectID: projectID, AgentName: agentName, SpecJSON: "{}"}); err != nil {
+		t.Fatalf("upsert agent for %s: %v", schedulerID, err)
+	}
+	if _, err := store.UpsertProjectScheduler(ctx, domain.ProjectSchedulerRecord{
+		ID: schedulerID, ProjectID: projectID, SchedulerID: schedulerID, AgentName: agentName, Enabled: true, SpecJSON: "{}",
+	}); err != nil {
+		t.Fatalf("upsert scheduler %s: %v", schedulerID, err)
+	}
+}
+
+// flakyCreateStore fails the first scheduler run insert for one scheduler, the
+// way a transient storage error can fail the second target of an event batch.
+type flakyCreateStore struct {
+	*configstore.ConfigStore
+	mu              sync.Mutex
+	failSchedulerID string
+	failed          bool
+}
+
+func (s *flakyCreateStore) CreateSchedulerRun(ctx context.Context, run domain.SchedulerRunSummary) error {
+	s.mu.Lock()
+	fail := !s.failed && run.SchedulerID == s.failSchedulerID
+	if fail {
+		s.failed = true
+	}
+	s.mu.Unlock()
+	if fail {
+		return errors.New("temporary storage error")
+	}
+	return s.ConfigStore.CreateSchedulerRun(ctx, run)
+}
+
+// A target prepared before a sibling's transient Prepare failure must be rolled
+// back, not merely aborted: abort keeps the stable run id, so the next delivery
+// treats the target as already run. Rollback removes the run and its delivery
+// projection, and both targets execute exactly once on the retry.
+func TestEventDispatcherRollsBackPreparedTargetsWhenSiblingPrepareFails(t *testing.T) {
+	ctx := context.Background()
+	store := newBusySiblingStore(t)
+	flaky := &flakyCreateStore{ConfigStore: store, failSchedulerID: "scheduler-2"}
+	for _, schedulerID := range []string{"scheduler-1", "scheduler-2"} {
+		seedSchedulerRunParent(t, store, schedulerID)
+	}
+	eventID := "evt-partial-prepare"
+	engine := &rollbackEngine{}
+	executor := schedulers.NewRunExecutor(schedulers.RunExecutorDependencies{
+		Store:  flaky,
+		Engine: engine,
+		HostFactory: func(domain.Scheduler, schedulers.RuntimeExecutionContext, schedulers.TriggerEventMetadata) schedulers.RunHost {
+			return nil
+		},
+		ArtifactsDir: func(schedulerID, runID string) string {
+			return filepath.Join(t.TempDir(), schedulerID, runID)
+		},
+		WriteArtifact:     func(string, string, string) error { return nil },
+		EnterRun:          func(domain.Scheduler) bool { return true },
+		LeaveRun:          func(string) {},
+		AddSchedulerEvent: func(context.Context, schedulers.SchedulerEventInput) error { return nil },
+		UpdateTriggerEventDelivery: func(ctx context.Context, run domain.SchedulerRunSummary) {
+			metadata := schedulers.ParseTriggerEventMetadata(run.PayloadJSON)
+			if metadata.EventID == "" {
+				return
+			}
+			status := domain.EventDeliveryStatusRunStarted
+			switch run.Status {
+			case domain.SchedulerRunStatusSucceeded:
+				status = domain.EventDeliveryStatusRunSucceeded
+			case domain.SchedulerRunStatusFailed, domain.SchedulerRunStatusCanceled:
+				status = domain.EventDeliveryStatusRunFailed
+			case domain.SchedulerRunStatusSkipped:
+				status = domain.EventDeliveryStatusSkipped
+			}
+			_ = store.UpsertEventDelivery(ctx, domain.EventDelivery{
+				EventID: metadata.EventID, SchedulerID: run.SchedulerID, TriggerID: run.TriggerID,
+				RunID: run.ID, Status: status, Error: run.Error,
+			})
+		},
+		Notify: func(string) {},
+	})
+	var (
+		acks    int
+		retries int
+	)
+	dispatcher := schedulers.NewEventDispatcher(schedulers.EventDispatcherDependencies{
+		RootCtx: ctx,
+		Store:   flaky,
+		Targets: func(domain.SchedulerTopicEvent) []schedulers.EventTarget {
+			return []schedulers.EventTarget{
+				busySiblingTarget("scheduler-1", "trigger-1"),
+				busySiblingTarget("scheduler-2", "trigger-2"),
+			}
+		},
+		EnterRun: func(domain.Scheduler) bool { return true },
+		LeaveRun: func(string) {},
+		Prepare:  executor.Prepare,
+		Execute:  executor.Execute,
+		Abort:    executor.Abort,
+		Rollback: executor.Rollback,
+	})
+	event := func() domain.SchedulerTopicEvent {
+		return domain.SchedulerTopicEvent{
+			EventID: eventID, Topic: "runtime.demo", Source: domain.TopicEventSourceScheduler,
+			CreatedAt: time.Now().UTC(), Payload: map[string]any{},
+			Ack: func(context.Context) error {
+				acks++
+				return nil
+			},
+			Retry: func(context.Context, string) error {
+				retries++
+				return nil
+			},
+		}
+	}
+
+	dispatcher.Dispatch(event())
+
+	if acks != 0 {
+		t.Fatalf("acks = %d, want no settlement for a failed batch", acks)
+	}
+	if retries != 1 {
+		t.Fatalf("retries = %d, want one whole-event retry", retries)
+	}
+	if calls := engine.callCount(); calls != 0 {
+		t.Fatalf("engine calls = %d, want no execution before settlement", calls)
+	}
+	runs, err := store.ListSchedulerRuns(ctx, "scheduler-1", 10)
+	if err != nil {
+		t.Fatalf("list scheduler-1 runs: %v", err)
+	}
+	if len(runs) != 0 {
+		t.Fatalf("scheduler-1 runs = %+v, want the prepared run rolled back", runs)
+	}
+	if _, found, err := store.GetEventDelivery(ctx, eventID, "scheduler-1", "trigger-1"); err != nil || found {
+		t.Fatalf("scheduler-1 delivery found=%v err=%v, want the rolled-back projection removed", found, err)
+	}
+	busyDelivery, found, err := store.GetEventDelivery(ctx, eventID, "scheduler-2", "trigger-2")
+	if err != nil || !found || busyDelivery.RunID != "" {
+		t.Fatalf("scheduler-2 delivery = %+v/%v/%v, want only a matched projection", busyDelivery, found, err)
+	}
+
+	dispatcher.Dispatch(event())
+
+	deadline := time.Now().Add(5 * time.Second)
+	finished := func() bool {
+		return engine.callCount() == 2 && schedulerRunsSucceeded(ctx, store, "scheduler-1") && schedulerRunsSucceeded(ctx, store, "scheduler-2")
+	}
+	for !finished() {
+		if time.Now().After(deadline) {
+			t.Fatalf("engine calls = %d, scheduler-1 runs = %+v, scheduler-2 runs = %+v", engine.callCount(), mustListRuns(ctx, t, store, "scheduler-1"), mustListRuns(ctx, t, store, "scheduler-2"))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if acks != 1 {
+		t.Fatalf("acks = %d, want one settlement after the retry", acks)
+	}
+	if retries != 1 {
+		t.Fatalf("retries = %d, want the retry to execute instead of retrying again", retries)
+	}
+	for _, target := range [][2]string{{"scheduler-1", "trigger-1"}, {"scheduler-2", "trigger-2"}} {
+		delivery, found, err := store.GetEventDelivery(ctx, eventID, target[0], target[1])
+		if err != nil || !found {
+			t.Fatalf("delivery %v: found=%v err=%v", target, found, err)
+		}
+		if delivery.RunID == "" || delivery.Status != domain.EventDeliveryStatusRunSucceeded {
+			t.Fatalf("delivery %v = %+v, want the executed run", target, delivery)
+		}
+	}
+}
+
+type rollbackEngine struct {
+	mu    sync.Mutex
+	calls int
+}
+
+func (e *rollbackEngine) Validate(context.Context, string, string) (schedulers.SchedulerValidationResult, error) {
+	return schedulers.SchedulerValidationResult{}, nil
+}
+
+func (e *rollbackEngine) Execute(context.Context, schedulers.SchedulerExecutionRequest, schedulers.SchedulerHost) (schedulers.SchedulerExecutionResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.calls++
+	return schedulers.SchedulerExecutionResult{}, nil
+}
+
+func (e *rollbackEngine) callCount() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.calls
+}
+
+func schedulerRunsSucceeded(ctx context.Context, store *configstore.ConfigStore, schedulerID string) bool {
+	runs, err := store.ListSchedulerRuns(ctx, schedulerID, 10)
+	if err != nil || len(runs) != 1 {
+		return false
+	}
+	return runs[0].Status == domain.SchedulerRunStatusSucceeded
+}
+
+func mustListRuns(ctx context.Context, t *testing.T, store *configstore.ConfigStore, schedulerID string) []domain.SchedulerRunSummary {
+	t.Helper()
+	runs, err := store.ListSchedulerRuns(ctx, schedulerID, 10)
+	if err != nil {
+		return []domain.SchedulerRunSummary{{Error: err.Error()}}
+	}
+	return runs
+}
+
+// A dispatcher without rollback support keeps the previous behavior: prepared
+// siblings are aborted before the event is retried.
+func TestEventDispatcherPrepareFailureFallsBackToAbort(t *testing.T) {
+	ctx := context.Background()
+	targets := []schedulers.EventTarget{
+		busySiblingTarget("scheduler-1", "trigger-1"),
+		busySiblingTarget("scheduler-2", "trigger-2"),
+	}
+	var (
+		aborted     []string
+		retryReason string
+	)
+	dispatcher := schedulers.NewEventDispatcher(schedulers.EventDispatcherDependencies{
+		RootCtx:  ctx,
+		Targets:  func(domain.SchedulerTopicEvent) []schedulers.EventTarget { return targets },
+		EnterRun: func(domain.Scheduler) bool { return true },
+		LeaveRun: func(string) {},
+		Prepare: func(_ context.Context, req schedulers.RunTriggerRequest) (schedulers.PreparedRun, error) {
+			if req.Scheduler.Summary.ID == "scheduler-2" {
+				return schedulers.PreparedRun{}, errors.New("prepare failed")
+			}
+			return schedulers.PreparedRun{
+				Scheduler: req.Scheduler,
+				Trigger:   req.Trigger,
+				Run:       domain.SchedulerRunSummary{ID: "run-1", SchedulerID: req.Scheduler.Summary.ID, TriggerID: req.Trigger.ID},
+			}, nil
+		},
+		Abort: func(_ context.Context, prepared schedulers.PreparedRun, reason string) {
+			aborted = append(aborted, prepared.Scheduler.Summary.ID+":"+reason)
+		},
+	})
+	dispatcher.Dispatch(domain.SchedulerTopicEvent{
+		EventID: "evt-fallback", Topic: "runtime.demo", Source: domain.TopicEventSourceScheduler,
+		CreatedAt: time.Now().UTC(), Payload: map[string]any{},
+		Retry: func(_ context.Context, reason string) error {
+			retryReason = reason
+			return nil
+		},
+	})
+	if len(aborted) != 1 || aborted[0] != "scheduler-1:event batch rolled back before settlement" {
+		t.Fatalf("aborted = %v, want the prepared sibling aborted", aborted)
+	}
+	if retryReason != "prepare failed" {
+		t.Fatalf("retry reason = %q, want the prepare failure", retryReason)
+	}
 }

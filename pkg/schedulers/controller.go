@@ -178,6 +178,7 @@ func (c *Controller) init() {
 			HostFactory:                c.deps.HostFactory,
 			ArtifactsDir:               c.RunArtifactsDir,
 			WriteArtifact:              c.WriteRunArtifact,
+			RemoveArtifacts:            c.RemoveRunArtifacts,
 			EnterRun:                   c.EnterRun,
 			LeaveRun:                   c.LeaveRun,
 			BeginSkipRecord:            c.BeginSkipRecord,
@@ -233,6 +234,7 @@ func (c *Controller) init() {
 			Prepare:      c.Prepare,
 			Execute:      c.schedulerRuns.runPrepared,
 			Abort:        c.Abort,
+			Rollback:     c.Rollback,
 			RunTimeout:   c.runTimeout,
 			EnterRun:     c.EnterRun,
 			LeaveRun:     c.LeaveRun,
@@ -357,6 +359,10 @@ func (c *Controller) Execute(ctx context.Context, prepared PreparedRun) (domain.
 
 func (c *Controller) Abort(ctx context.Context, prepared PreparedRun, reason string) {
 	c.runExecutor.Abort(ctx, prepared, reason)
+}
+
+func (c *Controller) Rollback(ctx context.Context, prepared PreparedRun) {
+	c.runExecutor.Rollback(ctx, prepared)
 }
 
 // Publish raises a system topic attributed to the Project that ctx acts for.
@@ -634,6 +640,18 @@ func (c *Controller) WriteRunArtifact(dir, name, content string) error {
 		return nil
 	}
 	return c.deps.Artifacts.Write(dir, name, content)
+}
+
+func (c *Controller) RemoveRunArtifacts(schedulerID, runID, recordedDir string) error {
+	if c.deps.Artifacts == nil {
+		return nil
+	}
+	pruner, ok := c.deps.Artifacts.(SchedulerRunArtifactPruner)
+	if !ok {
+		return nil
+	}
+	_, err := pruner.RemoveRunArtifacts(schedulerID, runID, recordedDir)
+	return err
 }
 
 func (c *Controller) notify(reason string) {

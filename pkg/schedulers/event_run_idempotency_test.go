@@ -44,6 +44,13 @@ func (s *conflictRunStore) UpdateSchedulerLastError(context.Context, string, str
 	return nil
 }
 
+func (s *conflictRunStore) RollbackSchedulerRun(_ context.Context, run domain.SchedulerRunSummary) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.runs, run.ID)
+	return true, nil
+}
+
 func (s *conflictRunStore) createdRuns() []domain.SchedulerRunSummary {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -18,6 +18,12 @@ type RunStore interface {
 	CreateSchedulerRun(ctx context.Context, run domain.SchedulerRunSummary) error
 	UpdateSchedulerRun(ctx context.Context, run domain.SchedulerRunSummary) error
 	UpdateSchedulerLastError(ctx context.Context, schedulerID, lastError string) error
+	// RollbackSchedulerRun removes a run prepared for an event batch that was
+	// abandoned before the event settled. The run never executed, so it must
+	// not keep the stable event run id a redelivery treats as delivered. It
+	// reports false when the run is no longer a prepared running run, so the
+	// caller leaves another owner's run alone.
+	RollbackSchedulerRun(ctx context.Context, run domain.SchedulerRunSummary) (bool, error)
 }
 
 type RunHost interface {
@@ -77,8 +83,11 @@ type RunExecutorDependencies struct {
 	HostFactory   RunHostFactory
 	ArtifactsDir  func(schedulerID, runID string) string
 	WriteArtifact func(dir, name, content string) error
-	EnterRun      func(scheduler domain.Scheduler) bool
-	LeaveRun      func(schedulerID string)
+	// RemoveArtifacts removes the artifacts of a rolled-back run. A nil value
+	// leaves the directory for an operator to clean up.
+	RemoveArtifacts func(schedulerID, runID, recordedDir string) error
+	EnterRun        func(scheduler domain.Scheduler) bool
+	LeaveRun        func(schedulerID string)
 	// BeginSkipRecord registers a refused entry that records a skipped run.
 	// It reports false while history removal holds the scheduler; otherwise
 	// removal waits until release, so a removed run cannot be rewritten.
@@ -384,6 +393,33 @@ func (e *RunExecutor) Abort(ctx context.Context, prepared PreparedRun, reason st
 		e.observeRunStatus(ctx, previousStatus, run, prepared.Scheduler)
 	}
 	e.updateTriggerEventDelivery(ctx, run)
+	e.notify("scheduler_run_updated")
+}
+
+// Rollback discards a prepared run whose event batch never settled. The run
+// never executed, so its stable event run id must not survive: a redelivery
+// would treat the delivery as already run and skip it. Removing the run and its
+// projection lets the next attempt prepare it again.
+func (e *RunExecutor) Rollback(ctx context.Context, prepared PreparedRun) {
+	if prepared.Duplicate {
+		// The run belongs to an earlier dispatch that may still execute it.
+		return
+	}
+	defer e.leaveRun(prepared.Scheduler.Summary.ID)
+	run := prepared.Run
+	removed, err := e.deps.Store.RollbackSchedulerRun(ctx, run)
+	if err != nil {
+		slog.Warn("failed to roll back prepared scheduler run", "scheduler_id", prepared.Scheduler.Summary.ID, "run_id", run.ID, "error", err)
+		return
+	}
+	if !removed {
+		return
+	}
+	if e.deps.RemoveArtifacts != nil {
+		if err := e.deps.RemoveArtifacts(run.SchedulerID, run.ID, run.ArtifactsDir); err != nil {
+			slog.Warn("failed to remove rolled back scheduler run artifacts", "scheduler_id", prepared.Scheduler.Summary.ID, "run_id", run.ID, "error", err)
+		}
+	}
 	e.notify("scheduler_run_updated")
 }
 

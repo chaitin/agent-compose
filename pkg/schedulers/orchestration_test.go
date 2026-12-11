@@ -326,7 +326,7 @@ func TestEventDispatcherWebhookAndWrapperWorkflows(t *testing.T) {
 		t.Fatalf("enter retry/left = %q/%#v", retryReason, left)
 	}
 
-	aborted := make(chan string, 1)
+	rolledBack := make(chan string, 1)
 	retryReason = ""
 	dispatcher = schedulers.NewEventDispatcher(schedulers.EventDispatcherDependencies{
 		RootCtx: ctx,
@@ -350,8 +350,8 @@ func TestEventDispatcherWebhookAndWrapperWorkflows(t *testing.T) {
 				PayloadJSON: payloadJSON,
 			}, nil
 		},
-		Abort: func(_ context.Context, prepared schedulers.PreparedRun, reason string) {
-			aborted <- prepared.Scheduler.Summary.ID + ":" + reason
+		Rollback: func(_ context.Context, prepared schedulers.PreparedRun) {
+			rolledBack <- prepared.Scheduler.Summary.ID
 		},
 	})
 	dispatcher.Dispatch(domain.SchedulerTopicEvent{Topic: "topic.webhook", Source: domain.TopicEventSourceWebhook, CreatedAt: time.Now().UTC(), Retry: func(_ context.Context, reason string) error {
@@ -359,12 +359,12 @@ func TestEventDispatcherWebhookAndWrapperWorkflows(t *testing.T) {
 		return nil
 	}})
 	select {
-	case got := <-aborted:
-		if got != "scheduler-1:prepare failed" {
-			t.Fatalf("abort call = %q", got)
+	case got := <-rolledBack:
+		if got != "scheduler-1" {
+			t.Fatalf("rollback call = %q", got)
 		}
 	case <-time.After(time.Second):
-		t.Fatalf("timed out waiting for abort")
+		t.Fatalf("timed out waiting for rollback")
 	}
 	if retryReason != "prepare failed" {
 		t.Fatalf("prepare retry reason = %q", retryReason)
@@ -597,6 +597,18 @@ func (s *runStoreFake) UpdateSchedulerLastError(_ context.Context, schedulerID, 
 	}
 	s.lastError[schedulerID] = lastError
 	return nil
+}
+
+func (s *runStoreFake) RollbackSchedulerRun(_ context.Context, run domain.SchedulerRunSummary) (bool, error) {
+	created := s.created[:0]
+	for _, existing := range s.created {
+		if existing.SchedulerID == run.SchedulerID && existing.ID == run.ID {
+			continue
+		}
+		created = append(created, existing)
+	}
+	s.created = created
+	return true, nil
 }
 
 type schedulerEngineFake struct {
