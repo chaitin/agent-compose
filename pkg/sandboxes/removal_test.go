@@ -574,8 +574,10 @@ func TestRemovalCoordinatorPublishesTombstoneWhenSandboxRecordIsAlreadyGone(t *t
 }
 
 type removalTestStore struct {
-	sandboxes   map[string]*domain.Sandbox
-	removeCalls int
+	sandboxes       map[string]*domain.Sandbox
+	updatedStatuses []string
+	updateErrors    []error
+	removeCalls     int
 }
 
 func (s *removalTestStore) GetSandbox(_ context.Context, id string) (*domain.Sandbox, error) {
@@ -595,6 +597,12 @@ func (s *removalTestStore) ListSandboxes(context.Context, domain.SandboxListOpti
 }
 
 func (s *removalTestStore) UpdateSandbox(_ context.Context, sandbox *domain.Sandbox) error {
+	if len(s.updateErrors) > 0 {
+		err := s.updateErrors[0]
+		s.updateErrors = s.updateErrors[1:]
+		return err
+	}
+	s.updatedStatuses = append(s.updatedStatuses, sandbox.Summary.VMStatus)
 	s.sandboxes[sandbox.Summary.ID] = sandbox
 	return nil
 }

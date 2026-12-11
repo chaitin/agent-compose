@@ -101,6 +101,12 @@ func (d *SandboxDriver) StartSandboxVM(ctx context.Context, session *domain.Sand
 	if session == nil || session.Summary.VMStatus == domain.VMStatusDeleting {
 		return domain.ClassifyError(domain.ErrConflict, "sandbox is being deleted", nil)
 	}
+	// Every runtime start funnels through this method. The journal records a
+	// deletion intent before the DELETING status, so check it too instead of
+	// trusting a status that a crash could have left behind (#918).
+	if sandboxes.DeletionPending(d.Config.SandboxRoot, session.Summary.ID) {
+		return domain.ClassifyError(domain.ErrConflict, "sandbox is being deleted", nil)
+	}
 	ctx, cancel := context.WithTimeout(ctx, d.Config.SandboxStartTimeout)
 	defer cancel()
 

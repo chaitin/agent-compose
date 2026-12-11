@@ -157,6 +157,9 @@ func (c *RemovalCoordinator) RemoveForTerminalRun(ctx context.Context, sandboxID
 // interrupts active project runs (reporting them in the result). terminalRunID
 // names the run being finalized by a confirmed post-run cleanup; that run is
 // excluded from the guard, while any other active run still blocks removal.
+// force does not waive the guard for a journal-only intent the sandbox metadata
+// never adopted: that intent is rolled back instead of removing a runtime under
+// a run that started while the deletion was not yet committed.
 func (c *RemovalCoordinator) remove(ctx context.Context, sandboxID string, force bool, terminalRunID string) (RemovalResult, error) {
 	if c == nil || c.Store == nil || c.Runtime == nil {
 		return RemovalResult{}, fmt.Errorf("sandbox removal coordinator is not configured")
@@ -179,8 +182,17 @@ func (c *RemovalCoordinator) remove(ctx context.Context, sandboxID string, force
 		recordMissing = true
 		record = ownershipFromSandbox(c.SandboxRoot, sandbox)
 	}
+	// A deletion intent is durable only once the sandbox metadata carries it as
+	// well. The journal is written first, so a crash - or a failed metadata
+	// write - between the two writes leaves a journal-only intent. Run startup
+	// honors the journal, but removal must not depend on that alone to protect a
+	// run: the intent was never committed, so it has to re-earn the active-run
+	// guard instead of being forced through by recovery (#918).
+	deletingIntent := record.LifecycleState == "deleting"
+	committedIntent := deletingIntent && sandboxErr == nil && sandbox.Summary.VMStatus == domain.VMStatusDeleting
+	revalidateIntent := deletingIntent && !committedIntent && sandboxErr == nil
 	var interruptedRunIDs []string
-	if record.LifecycleState != "deleting" {
+	if !deletingIntent || revalidateIntent {
 		if sandboxErr != nil {
 			return RemovalResult{}, fmt.Errorf("%w: sandbox %s metadata is unavailable", ErrOwnershipUnknown, sandboxID)
 		}
@@ -203,14 +215,24 @@ func (c *RemovalCoordinator) remove(ctx context.Context, sandboxID string, force
 			}
 			// A terminal cleanup may confirm the removal of its own run only;
 			// unlike a forced operator removal it never interrupts other runs.
-			if len(activeRuns) > 0 && (terminalRunID != "" || !force) {
-				return RemovalResult{}, fmt.Errorf("%w: sandbox %s is used by active project runs %s", ErrSandboxInUse, sandboxID, strings.Join(activeRuns, ", "))
+			// A revalidated journal-only intent cannot force its way through
+			// either: it rolls back so the sandbox stays usable rather than
+			// deleting the runtime a run started on after the intent was written.
+			if len(activeRuns) > 0 && (terminalRunID != "" || !force || revalidateIntent) {
+				cause := fmt.Errorf("%w: sandbox %s is used by active project runs %s", ErrSandboxInUse, sandboxID, strings.Join(activeRuns, ", "))
+				if revalidateIntent {
+					return RemovalResult{}, c.rollbackDeletionIntent(ctx, sandbox, record, cause)
+				}
+				return RemovalResult{}, cause
 			}
 			if len(activeRuns) > 0 {
 				interruptedRunIDs = activeRuns
 			}
 		}
-		if sandbox.Summary.VMStatus == domain.VMStatusRunning && !force {
+		// A revalidated intent already recorded whether the runtime must be
+		// stopped, so force is not required to finish it; the guard above is the
+		// decision that matters.
+		if !revalidateIntent && sandbox.Summary.VMStatus == domain.VMStatusRunning && !force {
 			return RemovalResult{}, fmt.Errorf("%w: %s", ErrSandboxRunning, sandboxID)
 		}
 		if recordMissing {
@@ -233,7 +255,10 @@ func (c *RemovalCoordinator) remove(ctx context.Context, sandboxID string, force
 		}
 		sandbox.Summary.VMStatus = domain.VMStatusDeleting
 		if err := c.Store.UpdateSandbox(ctx, sandbox); err != nil {
-			return RemovalResult{}, fmt.Errorf("persist sandbox deletion intent: %w", err)
+			// The intent is not durable until the metadata carries it. Withdraw
+			// the journal write so a failed metadata write does not leave a
+			// sandbox that looks stopped but refuses to start runs (#918).
+			return RemovalResult{}, c.rollbackDeletionIntent(ctx, sandbox, record, fmt.Errorf("persist sandbox deletion intent: %w", err))
 		}
 		c.observeStatus(&sandbox.Summary)
 	}

@@ -140,6 +140,25 @@ func ReadOwnershipRecord(sandboxRoot, sandboxID string) (OwnershipRecord, error)
 	return record, nil
 }
 
+// DeletionPending reports whether the sandbox lifecycle journal records a
+// deletion that has not completed or been rolled back. The journal is written
+// before the sandbox status becomes DELETING, so during the window between the
+// two writes it is the only durable record of the intent; run startup and
+// runtime start consult it so a sandbox cannot come back to life while its
+// removal is pending. A missing journal means no deletion is recorded.
+//
+// An unreadable journal is not evidence of a pending deletion. Removal refuses
+// to act on a record it cannot read, so it cannot outrun this check, and a
+// journal-only intent is revalidated against active runs there anyway. Only a
+// readable record in the deleting state blocks a start.
+func DeletionPending(sandboxRoot, sandboxID string) bool {
+	record, err := ReadOwnershipRecord(sandboxRoot, sandboxID)
+	if err != nil {
+		return false
+	}
+	return record.LifecycleState == "deleting"
+}
+
 func ListOwnershipRecords(sandboxRoot string) ([]OwnershipRecord, []string) {
 	entries, err := os.ReadDir(LifecycleRoot(sandboxRoot))
 	if err != nil {

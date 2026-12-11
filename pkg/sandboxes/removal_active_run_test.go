@@ -271,6 +271,181 @@ func TestRemovalCoordinatorResumesRecordedDeletionWithoutActiveRunGuard(t *testi
 	}
 }
 
+// A crash between the deletion journal write and the DELETING metadata write
+// leaves a journal-only intent. Run startup honors the journal, but removal must
+// not depend on that alone: recovery must not force the uncommitted intent
+// through an active run, because the runtime would disappear under that run
+// (issue #918). The intent is rolled back instead.
+func TestRemovalCoordinatorRollsBackJournalOnlyDeletionUnderActiveRun(t *testing.T) {
+	root := t.TempDir()
+	sandbox := removalTestSandbox(t, removalTestSandboxSpec{Root: root, ID: "sandbox-crash-window", Status: domain.VMStatusStopped, Updated: time.Now().Add(-time.Hour)})
+	store := &removalTestStore{sandboxes: map[string]*domain.Sandbox{sandbox.Summary.ID: sandbox}}
+	runtime := &removalTestRuntime{}
+	activeRuns := &removalTestActiveRuns{runs: map[string][]string{sandbox.Summary.ID: {"run-active"}}}
+	coordinator := &sandboxes.RemovalCoordinator{SandboxRoot: root, Store: store, Runtime: runtime, ActiveRuns: activeRuns}
+
+	// Reproduce the crash window: the journal records the intent, the metadata
+	// still carries the pre-deletion status.
+	record, err := sandboxes.ReadOwnershipRecord(root, sandbox.Summary.ID)
+	if err != nil {
+		t.Fatalf("ReadOwnershipRecord: %v", err)
+	}
+	record.LifecycleState = "deleting"
+	record.Complete(sandboxes.DeletionStageIntent)
+	record.PreviousVMStatus = domain.VMStatusStopped
+	if err := sandboxes.WriteOwnershipRecord(root, record); err != nil {
+		t.Fatalf("WriteOwnershipRecord: %v", err)
+	}
+
+	// DeletionRecovery resumes every journal it finds with force=true.
+	result, err := coordinator.Remove(context.Background(), sandbox.Summary.ID, true)
+	if !errors.Is(err, sandboxes.ErrSandboxInUse) {
+		t.Fatalf("resumed Remove error = %v, want ErrSandboxInUse", err)
+	}
+	if result.Removed {
+		t.Fatalf("resumed Remove result = %#v, want no removal", result)
+	}
+	if got := activeRuns.calls.Load(); got != 1 {
+		t.Fatalf("resumed deletion consulted the active-run guard %d times, want 1", got)
+	}
+	if runtime.stopCalls != 0 || runtime.removeCalls != 0 || store.removeCalls != 0 {
+		t.Fatalf("resumed deletion touched the runtime/store: stop=%d remove=%d store=%d", runtime.stopCalls, runtime.removeCalls, store.removeCalls)
+	}
+	if stored := store.sandboxes[sandbox.Summary.ID]; stored.Summary.VMStatus != domain.VMStatusStopped {
+		t.Fatalf("sandbox status after rollback = %q, want unchanged %q", stored.Summary.VMStatus, domain.VMStatusStopped)
+	}
+	rolledBack, err := sandboxes.ReadOwnershipRecord(root, sandbox.Summary.ID)
+	if err != nil {
+		t.Fatalf("ReadOwnershipRecord after rollback: %v", err)
+	}
+	if rolledBack.LifecycleState != "active" || rolledBack.StageCompleted(sandboxes.DeletionStageIntent) || rolledBack.StopRequired {
+		t.Fatalf("journal after rollback = %#v, want an active record with no deletion stages", rolledBack)
+	}
+	if rolledBack.PreviousVMStatus != domain.VMStatusStopped {
+		t.Fatalf("journal predecessor after rollback = %q, want %q", rolledBack.PreviousVMStatus, domain.VMStatusStopped)
+	}
+}
+
+// Without an active run the journal-only intent is still completed by recovery
+// after revalidating the guard, and the metadata intent is repaired along the
+// way so a later crash is handled as a durable deletion.
+func TestRemovalCoordinatorResumesJournalOnlyDeletionWithoutActiveRun(t *testing.T) {
+	root := t.TempDir()
+	sandbox := removalTestSandbox(t, removalTestSandboxSpec{Root: root, ID: "sandbox-crash-window-idle", Status: domain.VMStatusStopped, Updated: time.Now().Add(-time.Hour)})
+	store := &removalTestStore{sandboxes: map[string]*domain.Sandbox{sandbox.Summary.ID: sandbox}}
+	runtime := &removalTestRuntime{}
+	activeRuns := &removalTestActiveRuns{}
+	coordinator := &sandboxes.RemovalCoordinator{SandboxRoot: root, Store: store, Runtime: runtime, ActiveRuns: activeRuns}
+
+	record, err := sandboxes.ReadOwnershipRecord(root, sandbox.Summary.ID)
+	if err != nil {
+		t.Fatalf("ReadOwnershipRecord: %v", err)
+	}
+	record.LifecycleState = "deleting"
+	record.Complete(sandboxes.DeletionStageIntent)
+	record.PreviousVMStatus = domain.VMStatusStopped
+	if err := sandboxes.WriteOwnershipRecord(root, record); err != nil {
+		t.Fatalf("WriteOwnershipRecord: %v", err)
+	}
+
+	result, err := coordinator.Remove(context.Background(), sandbox.Summary.ID, true)
+	if err != nil || !result.Removed {
+		t.Fatalf("resumed Remove result=%+v err=%v, want removed", result, err)
+	}
+	if got := activeRuns.calls.Load(); got != 1 {
+		t.Fatalf("resumed deletion consulted the active-run guard %d times, want 1", got)
+	}
+	if len(store.updatedStatuses) == 0 || store.updatedStatuses[0] != domain.VMStatusDeleting {
+		t.Fatalf("resumed deletion metadata statuses = %v, want the intent repaired to %q first", store.updatedStatuses, domain.VMStatusDeleting)
+	}
+	if _, err := store.GetSandbox(context.Background(), sandbox.Summary.ID); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("sandbox remains after resumed removal: %v", err)
+	}
+	if _, err := sandboxes.ReadOwnershipRecord(root, sandbox.Summary.ID); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("journal remains after resumed removal: %v", err)
+	}
+}
+
+// A journal-only intent on a running sandbox is still finished without force:
+// the intent already recorded that the runtime must be stopped, and no active
+// run blocks it. This preserves the pre-fix resume behavior for a deletion that
+// crashed before committing its metadata.
+func TestRemovalCoordinatorResumesJournalOnlyDeletionOnRunningSandbox(t *testing.T) {
+	root := t.TempDir()
+	sandbox := removalTestSandbox(t, removalTestSandboxSpec{Root: root, ID: "sandbox-crash-window-running", Status: domain.VMStatusRunning, Updated: time.Now().Add(-time.Hour)})
+	store := &removalTestStore{sandboxes: map[string]*domain.Sandbox{sandbox.Summary.ID: sandbox}}
+	runtime := &removalTestRuntime{}
+	activeRuns := &removalTestActiveRuns{}
+	coordinator := &sandboxes.RemovalCoordinator{SandboxRoot: root, Store: store, Runtime: runtime, ActiveRuns: activeRuns}
+
+	record, err := sandboxes.ReadOwnershipRecord(root, sandbox.Summary.ID)
+	if err != nil {
+		t.Fatalf("ReadOwnershipRecord: %v", err)
+	}
+	record.LifecycleState = "deleting"
+	record.Complete(sandboxes.DeletionStageIntent)
+	record.StopRequired = true
+	record.PreviousVMStatus = domain.VMStatusRunning
+	if err := sandboxes.WriteOwnershipRecord(root, record); err != nil {
+		t.Fatalf("WriteOwnershipRecord: %v", err)
+	}
+
+	result, err := coordinator.Remove(context.Background(), sandbox.Summary.ID, false)
+	if err != nil || !result.Removed || !result.Stopped {
+		t.Fatalf("resumed Remove result=%+v err=%v, want removed and stopped", result, err)
+	}
+	if got := activeRuns.calls.Load(); got != 1 {
+		t.Fatalf("resumed deletion consulted the active-run guard %d times, want 1", got)
+	}
+	if runtime.stopCalls != 1 || runtime.removeCalls != 1 {
+		t.Fatalf("runtime stop/remove calls = %d/%d, want 1/1", runtime.stopCalls, runtime.removeCalls)
+	}
+	if store.removeCalls != 1 {
+		t.Fatalf("store removal calls = %d, want 1", store.removeCalls)
+	}
+}
+
+// A failure to persist the DELETING status must withdraw the journal intent it
+// was supposed to commit. Otherwise the sandbox keeps a journal-only intent that
+// blocks run startup until a restart recovers it (issue #918).
+func TestRemovalCoordinatorWithdrawsIntentWhenMetadataWriteFails(t *testing.T) {
+	root := t.TempDir()
+	sandbox := removalTestSandbox(t, removalTestSandboxSpec{Root: root, ID: "sandbox-intent-write-fails", Status: domain.VMStatusStopped, Updated: time.Now().Add(-time.Hour)})
+	injected := errors.New("injected metadata write failure")
+	store := &removalTestStore{
+		sandboxes:    map[string]*domain.Sandbox{sandbox.Summary.ID: sandbox},
+		updateErrors: []error{injected},
+	}
+	runtime := &removalTestRuntime{}
+	activeRuns := &removalTestActiveRuns{}
+	coordinator := &sandboxes.RemovalCoordinator{SandboxRoot: root, Store: store, Runtime: runtime, ActiveRuns: activeRuns}
+
+	_, err := coordinator.Remove(context.Background(), sandbox.Summary.ID, false)
+	if !errors.Is(err, injected) {
+		t.Fatalf("Remove error = %v, want the wrapped metadata write failure", err)
+	}
+	if runtime.stopCalls != 0 || runtime.removeCalls != 0 || store.removeCalls != 0 {
+		t.Fatalf("failed intent write touched the runtime/store: stop=%d remove=%d store=%d", runtime.stopCalls, runtime.removeCalls, store.removeCalls)
+	}
+	rolledBack, err := sandboxes.ReadOwnershipRecord(root, sandbox.Summary.ID)
+	if err != nil {
+		t.Fatalf("ReadOwnershipRecord after failed intent: %v", err)
+	}
+	if rolledBack.LifecycleState != "active" || rolledBack.StageCompleted(sandboxes.DeletionStageIntent) {
+		t.Fatalf("journal after failed intent = %#v, want an active record", rolledBack)
+	}
+	if stored := store.sandboxes[sandbox.Summary.ID]; stored.Summary.VMStatus != domain.VMStatusStopped {
+		t.Fatalf("sandbox status after failed intent = %q, want unchanged %q", stored.Summary.VMStatus, domain.VMStatusStopped)
+	}
+
+	// The sandbox is not stranded: the operator's retry starts from a clean
+	// record and completes.
+	result, err := coordinator.Remove(context.Background(), sandbox.Summary.ID, false)
+	if err != nil || !result.Removed {
+		t.Fatalf("retry Remove result=%+v err=%v, want removed", result, err)
+	}
+}
+
 // A failing run lookup must fail closed: without proof that the sandbox is
 // unused, removal leaves it unchanged.
 func TestRemovalCoordinatorFailsClosedWhenActiveRunLookupFails(t *testing.T) {

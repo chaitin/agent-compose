@@ -179,7 +179,11 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 			} else if pending && pendingRunID != run.RunID {
 				return SandboxResult{}, domain.ClassifyError(domain.ErrFailedPrecondition, fmt.Sprintf("sandbox %s has pending completion for run %s", sandboxID, pendingRunID), nil)
 			}
-			if sandbox.Summary.VMStatus == domain.VMStatusDeleting {
+			// The journal is written before the DELETING status, so a crash in
+			// between leaves a sandbox whose metadata still looks usable while
+			// its removal is pending. Reject it before binding the run, or
+			// recovery would later remove the runtime under this run (#918).
+			if sandboxes.DeletionPending(c.config.SandboxRoot, sandboxID) || sandbox.Summary.VMStatus == domain.VMStatusDeleting {
 				return SandboxResult{Sandbox: sandbox}, fmt.Errorf("sandbox %s is being deleted", sandboxID)
 			}
 			driver, err := driverpkg.ResolveSandboxRuntimeDriver(sandbox.Summary.Driver, c.config.RuntimeDriver)
