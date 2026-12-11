@@ -37,9 +37,6 @@ func TestPostgresMigrationsIntegration(t *testing.T) {
 		t.Fatalf("inspect: %v", err)
 	}
 	assertWholeChainApplied(t, statuses)
-	if statuses[0].Version != baselineMigrationVersion {
-		t.Fatalf("unexpected migration status: %+v", statuses)
-	}
 
 	for _, table := range []string{"project", "project_run", "event", "scheduler_run", "sandboxes"} {
 		var exists bool

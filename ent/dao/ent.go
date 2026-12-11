@@ -36,6 +36,7 @@ import (
 	"github.com/chaitin/agent-compose/ent/dao/sandboxprojectionmeta"
 	"github.com/chaitin/agent-compose/ent/dao/schedulerevent"
 	"github.com/chaitin/agent-compose/ent/dao/schedulerrun"
+	"github.com/chaitin/agent-compose/ent/dao/schedulerrunchangecounter"
 	"github.com/chaitin/agent-compose/ent/dao/schedulersandboxbinding"
 	"github.com/chaitin/agent-compose/ent/dao/schedulerstate"
 	"github.com/chaitin/agent-compose/ent/dao/schedulertrigger"
@@ -102,36 +103,37 @@ var (
 func checkColumn(t, c string) error {
 	initCheck.Do(func() {
 		columnCheck = sql.NewColumnCheck(map[string]func(string) bool{
-			capabilitygateway.Table:       capabilitygateway.ValidColumn,
-			credentialhandle.Table:        credentialhandle.ValidColumn,
-			event.Table:                   event.ValidColumn,
-			eventdelivery.Table:           eventdelivery.ValidColumn,
-			eventsandboxlink.Table:        eventsandboxlink.ValidColumn,
-			globalenv.Table:               globalenv.ValidColumn,
-			llmcatalogdefault.Table:       llmcatalogdefault.ValidColumn,
-			llmfacadetoken.Table:          llmfacadetoken.ValidColumn,
-			llmmodel.Table:                llmmodel.ValidColumn,
-			llmprovider.Table:             llmprovider.ValidColumn,
-			llmprovidermodel.Table:        llmprovidermodel.ValidColumn,
-			project.Table:                 project.ValidColumn,
-			projectagent.Table:            projectagent.ValidColumn,
-			projectrevision.Table:         projectrevision.ValidColumn,
-			projectrun.Table:              projectrun.ValidColumn,
-			projectruncompletion.Table:    projectruncompletion.ValidColumn,
-			projectrunevent.Table:         projectrunevent.ValidColumn,
-			projectrunlabel.Table:         projectrunlabel.ValidColumn,
-			projectscheduler.Table:        projectscheduler.ValidColumn,
-			projectvolume.Table:           projectvolume.ValidColumn,
-			sandbox.Table:                 sandbox.ValidColumn,
-			sandboxprojectionmeta.Table:   sandboxprojectionmeta.ValidColumn,
-			schedulerevent.Table:          schedulerevent.ValidColumn,
-			schedulerrun.Table:            schedulerrun.ValidColumn,
-			schedulersandboxbinding.Table: schedulersandboxbinding.ValidColumn,
-			schedulerstate.Table:          schedulerstate.ValidColumn,
-			schedulertrigger.Table:        schedulertrigger.ValidColumn,
-			volume.Table:                  volume.ValidColumn,
-			webhooksource.Table:           webhooksource.ValidColumn,
-			workspaceconfig.Table:         workspaceconfig.ValidColumn,
+			capabilitygateway.Table:         capabilitygateway.ValidColumn,
+			credentialhandle.Table:          credentialhandle.ValidColumn,
+			event.Table:                     event.ValidColumn,
+			eventdelivery.Table:             eventdelivery.ValidColumn,
+			eventsandboxlink.Table:          eventsandboxlink.ValidColumn,
+			globalenv.Table:                 globalenv.ValidColumn,
+			llmcatalogdefault.Table:         llmcatalogdefault.ValidColumn,
+			llmfacadetoken.Table:            llmfacadetoken.ValidColumn,
+			llmmodel.Table:                  llmmodel.ValidColumn,
+			llmprovider.Table:               llmprovider.ValidColumn,
+			llmprovidermodel.Table:          llmprovidermodel.ValidColumn,
+			project.Table:                   project.ValidColumn,
+			projectagent.Table:              projectagent.ValidColumn,
+			projectrevision.Table:           projectrevision.ValidColumn,
+			projectrun.Table:                projectrun.ValidColumn,
+			projectruncompletion.Table:      projectruncompletion.ValidColumn,
+			projectrunevent.Table:           projectrunevent.ValidColumn,
+			projectrunlabel.Table:           projectrunlabel.ValidColumn,
+			projectscheduler.Table:          projectscheduler.ValidColumn,
+			projectvolume.Table:             projectvolume.ValidColumn,
+			sandbox.Table:                   sandbox.ValidColumn,
+			sandboxprojectionmeta.Table:     sandboxprojectionmeta.ValidColumn,
+			schedulerevent.Table:            schedulerevent.ValidColumn,
+			schedulerrun.Table:              schedulerrun.ValidColumn,
+			schedulerrunchangecounter.Table: schedulerrunchangecounter.ValidColumn,
+			schedulersandboxbinding.Table:   schedulersandboxbinding.ValidColumn,
+			schedulerstate.Table:            schedulerstate.ValidColumn,
+			schedulertrigger.Table:          schedulertrigger.ValidColumn,
+			volume.Table:                    volume.ValidColumn,
+			webhooksource.Table:             webhooksource.ValidColumn,
+			workspaceconfig.Table:           workspaceconfig.ValidColumn,
 		})
 	})
 	return columnCheck(t, c)

@@ -184,11 +184,19 @@ func (h *ProjectHandler) StreamSchedulerRuns(ctx context.Context, req *connect.R
 		return ConnectErrorForDomain(err)
 	}
 	schedulerIDs, bySchedulerID := schedulerRecordIndex(schedulerRecords)
-	PrepareStreamingHeaders(stream.ResponseHeader())
-	return h.sendSchedulerRunPages(ctx, stream, schedulerRunStreamSelection{
+	selection := schedulerRunStreamSelection{
 		project: project, schedulers: bySchedulerID, schedulerIDs: schedulerIDs, agentName: strings.TrimSpace(req.Msg.GetAgentName()),
 		triggerID: strings.TrimSpace(req.Msg.GetTriggerId()), status: status, store: store, limit: req.Msg.GetLimit(), batchSize: batchSize,
-	})
+	}
+	if changedAfter := strings.TrimSpace(req.Msg.GetChangedAfter()); changedAfter != "" {
+		PrepareStreamingHeaders(stream.ResponseHeader())
+		return h.sendChangedSchedulerRunPages(ctx, stream, selection, changedAfter)
+	}
+	if selection.fullScanChangeCursor, err = h.fullScanSchedulerRunChangeCursor(ctx, selection); err != nil {
+		return ConnectErrorForDomain(err)
+	}
+	PrepareStreamingHeaders(stream.ResponseHeader())
+	return h.sendSchedulerRunPages(ctx, stream, selection)
 }
 
 type schedulerRunStreamSelection struct {
@@ -201,6 +209,9 @@ type schedulerRunStreamSelection struct {
 	store        ProjectSchedulerRunStore
 	limit        uint32
 	batchSize    int
+	// fullScanChangeCursor is returned on the final message of an untruncated
+	// full scan so the caller can continue incrementally.
+	fullScanChangeCursor string
 }
 
 func (h *ProjectHandler) sendSchedulerRunPages(ctx context.Context, stream *connect.ServerStream[agentcomposev2.StreamSchedulerRunsResponse], selection schedulerRunStreamSelection) error {
@@ -253,7 +264,7 @@ func (h *ProjectHandler) sendSchedulerRunPages(ctx context.Context, stream *conn
 			return stream.Send(&agentcomposev2.StreamSchedulerRunsResponse{Complete: true, Checkpoint: checkpoint, EmittedCount: emitted, Truncated: true})
 		}
 	}
-	return stream.Send(&agentcomposev2.StreamSchedulerRunsResponse{Complete: true, Checkpoint: checkpoint, EmittedCount: emitted})
+	return stream.Send(&agentcomposev2.StreamSchedulerRunsResponse{Complete: true, Checkpoint: checkpoint, EmittedCount: emitted, ChangeCursor: selection.fullScanChangeCursor})
 }
 
 func (h *ProjectHandler) schedulerRunStreamItems(ctx context.Context, schedulerRecords map[string]domain.ProjectSchedulerRecord, runs []domain.SchedulerRunSummary) ([]*agentcomposev2.SchedulerRun, error) {

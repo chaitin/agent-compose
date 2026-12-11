@@ -21663,13 +21663,24 @@ func (x *StreamProjectSchedulerEventsResponse) GetEmittedCount() uint64 {
 // StreamSchedulerRunsRequest describes a finite scan of scheduler trigger runs.
 // limit is the final result limit; zero means all.
 type StreamSchedulerRunsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Project       *ProjectRef            `protobuf:"bytes,1,opt,name=project,proto3" json:"project,omitempty"`
-	AgentName     string                 `protobuf:"bytes,2,opt,name=agent_name,json=agentName,proto3" json:"agent_name,omitempty"`
-	TriggerId     string                 `protobuf:"bytes,3,opt,name=trigger_id,json=triggerId,proto3" json:"trigger_id,omitempty"`
-	Status        SchedulerRunStatus     `protobuf:"varint,4,opt,name=status,proto3,enum=agentcompose.v2.SchedulerRunStatus" json:"status,omitempty"`
-	BatchSize     uint32                 `protobuf:"varint,5,opt,name=batch_size,json=batchSize,proto3" json:"batch_size,omitempty"`
-	Limit         uint32                 `protobuf:"varint,6,opt,name=limit,proto3" json:"limit,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Project   *ProjectRef            `protobuf:"bytes,1,opt,name=project,proto3" json:"project,omitempty"`
+	AgentName string                 `protobuf:"bytes,2,opt,name=agent_name,json=agentName,proto3" json:"agent_name,omitempty"`
+	TriggerId string                 `protobuf:"bytes,3,opt,name=trigger_id,json=triggerId,proto3" json:"trigger_id,omitempty"`
+	Status    SchedulerRunStatus     `protobuf:"varint,4,opt,name=status,proto3,enum=agentcompose.v2.SchedulerRunStatus" json:"status,omitempty"`
+	BatchSize uint32                 `protobuf:"varint,5,opt,name=batch_size,json=batchSize,proto3" json:"batch_size,omitempty"`
+	Limit     uint32                 `protobuf:"varint,6,opt,name=limit,proto3" json:"limit,omitempty"`
+	// Opaque change_cursor from an earlier response. When set, the scan returns
+	// only runs whose returned fields changed after that cursor (including a
+	// sandbox newly linked to the run), oldest change first, each run at most
+	// once with its current state. status must be unset, and agent_name and
+	// trigger_id must match the request that produced the cursor; a malformed or
+	// mismatched cursor fails with INVALID_ARGUMENT. A cursor for another project
+	// instance (the project was removed and applied again) or beyond the daemon's
+	// change history (for example after a data restore) fails with
+	// FAILED_PRECONDITION; the caller must rescan without a cursor. Empty keeps
+	// the full scan.
+	ChangedAfter  string `protobuf:"bytes,7,opt,name=changed_after,json=changedAfter,proto3" json:"changed_after,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -21746,13 +21757,26 @@ func (x *StreamSchedulerRunsRequest) GetLimit() uint32 {
 	return 0
 }
 
+func (x *StreamSchedulerRunsRequest) GetChangedAfter() string {
+	if x != nil {
+		return x.ChangedAfter
+	}
+	return ""
+}
+
 type StreamSchedulerRunsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Runs          []*SchedulerRun        `protobuf:"bytes,1,rep,name=runs,proto3" json:"runs,omitempty"`
-	Checkpoint    string                 `protobuf:"bytes,2,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
-	Complete      bool                   `protobuf:"varint,3,opt,name=complete,proto3" json:"complete,omitempty"`
-	EmittedCount  uint64                 `protobuf:"varint,4,opt,name=emitted_count,json=emittedCount,proto3" json:"emitted_count,omitempty"`
-	Truncated     bool                   `protobuf:"varint,5,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Runs         []*SchedulerRun        `protobuf:"bytes,1,rep,name=runs,proto3" json:"runs,omitempty"`
+	Checkpoint   string                 `protobuf:"bytes,2,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
+	Complete     bool                   `protobuf:"varint,3,opt,name=complete,proto3" json:"complete,omitempty"`
+	EmittedCount uint64                 `protobuf:"varint,4,opt,name=emitted_count,json=emittedCount,proto3" json:"emitted_count,omitempty"`
+	Truncated    bool                   `protobuf:"varint,5,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	// Resumable position for changed_after. A full scan returns it only on a
+	// complete message that is not truncated; it marks the change history at the
+	// start of the scan, so changes made during the scan are returned again by
+	// the next incremental read. An incremental scan returns it on every
+	// message: resuming from any of them never skips a change.
+	ChangeCursor  string `protobuf:"bytes,6,opt,name=change_cursor,json=changeCursor,proto3" json:"change_cursor,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -21820,6 +21844,13 @@ func (x *StreamSchedulerRunsResponse) GetTruncated() bool {
 		return x.Truncated
 	}
 	return false
+}
+
+func (x *StreamSchedulerRunsResponse) GetChangeCursor() string {
+	if x != nil {
+		return x.ChangeCursor
+	}
+	return ""
 }
 
 // BatchGetLatestSchedulerRunsRequest selects scheduler runs by sandbox. A
@@ -27652,7 +27683,7 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"checkpoint\x18\x02 \x01(\tR\n" +
 	"checkpoint\x12\x1a\n" +
 	"\bcomplete\x18\x03 \x01(\bR\bcomplete\x12#\n" +
-	"\remitted_count\x18\x04 \x01(\x04R\femittedCount\"\x83\x02\n" +
+	"\remitted_count\x18\x04 \x01(\x04R\femittedCount\"\xa8\x02\n" +
 	"\x1aStreamSchedulerRunsRequest\x125\n" +
 	"\aproject\x18\x01 \x01(\v2\x1b.agentcompose.v2.ProjectRefR\aproject\x12\x1d\n" +
 	"\n" +
@@ -27662,7 +27693,8 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\x06status\x18\x04 \x01(\x0e2#.agentcompose.v2.SchedulerRunStatusR\x06status\x12\x1d\n" +
 	"\n" +
 	"batch_size\x18\x05 \x01(\rR\tbatchSize\x12\x14\n" +
-	"\x05limit\x18\x06 \x01(\rR\x05limit\"\xcf\x01\n" +
+	"\x05limit\x18\x06 \x01(\rR\x05limit\x12#\n" +
+	"\rchanged_after\x18\a \x01(\tR\fchangedAfter\"\xf4\x01\n" +
 	"\x1bStreamSchedulerRunsResponse\x121\n" +
 	"\x04runs\x18\x01 \x03(\v2\x1d.agentcompose.v2.SchedulerRunR\x04runs\x12\x1e\n" +
 	"\n" +
@@ -27670,7 +27702,8 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"checkpoint\x12\x1a\n" +
 	"\bcomplete\x18\x03 \x01(\bR\bcomplete\x12#\n" +
 	"\remitted_count\x18\x04 \x01(\x04R\femittedCount\x12\x1c\n" +
-	"\ttruncated\x18\x05 \x01(\bR\ttruncated\"|\n" +
+	"\ttruncated\x18\x05 \x01(\bR\ttruncated\x12#\n" +
+	"\rchange_cursor\x18\x06 \x01(\tR\fchangeCursor\"|\n" +
 	"\"BatchGetLatestSchedulerRunsRequest\x125\n" +
 	"\aproject\x18\x01 \x01(\v2\x1b.agentcompose.v2.ProjectRefR\aproject\x12\x1f\n" +
 	"\vsandbox_ids\x18\x02 \x03(\tR\n" +

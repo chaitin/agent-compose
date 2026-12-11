@@ -127,6 +127,11 @@ func ArtifactsDir(v string) predicate.SchedulerRun {
 	return predicate.SchedulerRun(sql.FieldEQ(FieldArtifactsDir, v))
 }
 
+// ChangeSeq applies equality check predicate on the "change_seq" field. It's identical to ChangeSeqEQ.
+func ChangeSeq(v int64) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldEQ(FieldChangeSeq, v))
+}
+
 // SchedulerIDEQ applies the EQ predicate on the "scheduler_id" field.
 func SchedulerIDEQ(v string) predicate.SchedulerRun {
 	return predicate.SchedulerRun(sql.FieldEQ(FieldSchedulerID, v))
@@ -1005,6 +1010,56 @@ func ArtifactsDirEqualFold(v string) predicate.SchedulerRun {
 // ArtifactsDirContainsFold applies the ContainsFold predicate on the "artifacts_dir" field.
 func ArtifactsDirContainsFold(v string) predicate.SchedulerRun {
 	return predicate.SchedulerRun(sql.FieldContainsFold(FieldArtifactsDir, v))
+}
+
+// ChangeSeqEQ applies the EQ predicate on the "change_seq" field.
+func ChangeSeqEQ(v int64) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldEQ(FieldChangeSeq, v))
+}
+
+// ChangeSeqNEQ applies the NEQ predicate on the "change_seq" field.
+func ChangeSeqNEQ(v int64) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldNEQ(FieldChangeSeq, v))
+}
+
+// ChangeSeqIn applies the In predicate on the "change_seq" field.
+func ChangeSeqIn(vs ...int64) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldIn(FieldChangeSeq, vs...))
+}
+
+// ChangeSeqNotIn applies the NotIn predicate on the "change_seq" field.
+func ChangeSeqNotIn(vs ...int64) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldNotIn(FieldChangeSeq, vs...))
+}
+
+// ChangeSeqGT applies the GT predicate on the "change_seq" field.
+func ChangeSeqGT(v int64) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldGT(FieldChangeSeq, v))
+}
+
+// ChangeSeqGTE applies the GTE predicate on the "change_seq" field.
+func ChangeSeqGTE(v int64) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldGTE(FieldChangeSeq, v))
+}
+
+// ChangeSeqLT applies the LT predicate on the "change_seq" field.
+func ChangeSeqLT(v int64) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldLT(FieldChangeSeq, v))
+}
+
+// ChangeSeqLTE applies the LTE predicate on the "change_seq" field.
+func ChangeSeqLTE(v int64) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldLTE(FieldChangeSeq, v))
+}
+
+// ChangeSeqIsNil applies the IsNil predicate on the "change_seq" field.
+func ChangeSeqIsNil() predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldIsNull(FieldChangeSeq))
+}
+
+// ChangeSeqNotNil applies the NotNil predicate on the "change_seq" field.
+func ChangeSeqNotNil() predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldNotNull(FieldChangeSeq))
 }
 
 // And groups predicates with the AND operator between them.

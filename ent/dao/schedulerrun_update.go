@@ -297,6 +297,33 @@ func (_u *SchedulerRunUpdate) ClearArtifactsDir() *SchedulerRunUpdate {
 	return _u
 }
 
+// SetChangeSeq sets the "change_seq" field.
+func (_u *SchedulerRunUpdate) SetChangeSeq(v int64) *SchedulerRunUpdate {
+	_u.mutation.ResetChangeSeq()
+	_u.mutation.SetChangeSeq(v)
+	return _u
+}
+
+// SetNillableChangeSeq sets the "change_seq" field if the given value is not nil.
+func (_u *SchedulerRunUpdate) SetNillableChangeSeq(v *int64) *SchedulerRunUpdate {
+	if v != nil {
+		_u.SetChangeSeq(*v)
+	}
+	return _u
+}
+
+// AddChangeSeq adds value to the "change_seq" field.
+func (_u *SchedulerRunUpdate) AddChangeSeq(v int64) *SchedulerRunUpdate {
+	_u.mutation.AddChangeSeq(v)
+	return _u
+}
+
+// ClearChangeSeq clears the value of the "change_seq" field.
+func (_u *SchedulerRunUpdate) ClearChangeSeq() *SchedulerRunUpdate {
+	_u.mutation.ClearChangeSeq()
+	return _u
+}
+
 // Mutation returns the SchedulerRunMutation object of the builder.
 func (_u *SchedulerRunUpdate) Mutation() *SchedulerRunMutation {
 	return _u.mutation
@@ -424,6 +451,15 @@ func (_u *SchedulerRunUpdate) sqlSave(ctx context.Context) (_node int, err error
 	}
 	if _u.mutation.ArtifactsDirCleared() {
 		_spec.ClearField(schedulerrun.FieldArtifactsDir, field.TypeString)
+	}
+	if value, ok := _u.mutation.ChangeSeq(); ok {
+		_spec.SetField(schedulerrun.FieldChangeSeq, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedChangeSeq(); ok {
+		_spec.AddField(schedulerrun.FieldChangeSeq, field.TypeInt64, value)
+	}
+	if _u.mutation.ChangeSeqCleared() {
+		_spec.ClearField(schedulerrun.FieldChangeSeq, field.TypeInt64)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
@@ -716,6 +752,33 @@ func (_u *SchedulerRunUpdateOne) ClearArtifactsDir() *SchedulerRunUpdateOne {
 	return _u
 }
 
+// SetChangeSeq sets the "change_seq" field.
+func (_u *SchedulerRunUpdateOne) SetChangeSeq(v int64) *SchedulerRunUpdateOne {
+	_u.mutation.ResetChangeSeq()
+	_u.mutation.SetChangeSeq(v)
+	return _u
+}
+
+// SetNillableChangeSeq sets the "change_seq" field if the given value is not nil.
+func (_u *SchedulerRunUpdateOne) SetNillableChangeSeq(v *int64) *SchedulerRunUpdateOne {
+	if v != nil {
+		_u.SetChangeSeq(*v)
+	}
+	return _u
+}
+
+// AddChangeSeq adds value to the "change_seq" field.
+func (_u *SchedulerRunUpdateOne) AddChangeSeq(v int64) *SchedulerRunUpdateOne {
+	_u.mutation.AddChangeSeq(v)
+	return _u
+}
+
+// ClearChangeSeq clears the value of the "change_seq" field.
+func (_u *SchedulerRunUpdateOne) ClearChangeSeq() *SchedulerRunUpdateOne {
+	_u.mutation.ClearChangeSeq()
+	return _u
+}
+
 // Mutation returns the SchedulerRunMutation object of the builder.
 func (_u *SchedulerRunUpdateOne) Mutation() *SchedulerRunMutation {
 	return _u.mutation
@@ -873,6 +936,15 @@ func (_u *SchedulerRunUpdateOne) sqlSave(ctx context.Context) (_node *SchedulerR
 	}
 	if _u.mutation.ArtifactsDirCleared() {
 		_spec.ClearField(schedulerrun.FieldArtifactsDir, field.TypeString)
+	}
+	if value, ok := _u.mutation.ChangeSeq(); ok {
+		_spec.SetField(schedulerrun.FieldChangeSeq, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedChangeSeq(); ok {
+		_spec.AddField(schedulerrun.FieldChangeSeq, field.TypeInt64, value)
+	}
+	if _u.mutation.ChangeSeqCleared() {
+		_spec.ClearField(schedulerrun.FieldChangeSeq, field.TypeInt64)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	_node = &SchedulerRun{config: _u.config}

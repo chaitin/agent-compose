@@ -38,6 +38,7 @@ import (
 	"github.com/chaitin/agent-compose/ent/dao/sandboxprojectionmeta"
 	"github.com/chaitin/agent-compose/ent/dao/schedulerevent"
 	"github.com/chaitin/agent-compose/ent/dao/schedulerrun"
+	"github.com/chaitin/agent-compose/ent/dao/schedulerrunchangecounter"
 	"github.com/chaitin/agent-compose/ent/dao/schedulersandboxbinding"
 	"github.com/chaitin/agent-compose/ent/dao/schedulerstate"
 	"github.com/chaitin/agent-compose/ent/dao/schedulertrigger"
@@ -101,6 +102,8 @@ type Client struct {
 	SchedulerEvent *SchedulerEventClient
 	// SchedulerRun is the client for interacting with the SchedulerRun builders.
 	SchedulerRun *SchedulerRunClient
+	// SchedulerRunChangeCounter is the client for interacting with the SchedulerRunChangeCounter builders.
+	SchedulerRunChangeCounter *SchedulerRunChangeCounterClient
 	// SchedulerSandboxBinding is the client for interacting with the SchedulerSandboxBinding builders.
 	SchedulerSandboxBinding *SchedulerSandboxBindingClient
 	// SchedulerState is the client for interacting with the SchedulerState builders.
@@ -148,6 +151,7 @@ func (c *Client) init() {
 	c.SandboxProjectionMeta = NewSandboxProjectionMetaClient(c.config)
 	c.SchedulerEvent = NewSchedulerEventClient(c.config)
 	c.SchedulerRun = NewSchedulerRunClient(c.config)
+	c.SchedulerRunChangeCounter = NewSchedulerRunChangeCounterClient(c.config)
 	c.SchedulerSandboxBinding = NewSchedulerSandboxBindingClient(c.config)
 	c.SchedulerState = NewSchedulerStateClient(c.config)
 	c.SchedulerTrigger = NewSchedulerTriggerClient(c.config)
@@ -244,38 +248,39 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 	cfg := c.config
 	cfg.driver = tx
 	return &Tx{
-		ctx:                     ctx,
-		config:                  cfg,
-		CapabilityGateway:       NewCapabilityGatewayClient(cfg),
-		CredentialHandle:        NewCredentialHandleClient(cfg),
-		Event:                   NewEventClient(cfg),
-		EventDelivery:           NewEventDeliveryClient(cfg),
-		EventSandboxLink:        NewEventSandboxLinkClient(cfg),
-		GlobalEnv:               NewGlobalEnvClient(cfg),
-		LLMCatalogDefault:       NewLLMCatalogDefaultClient(cfg),
-		LLMFacadeToken:          NewLLMFacadeTokenClient(cfg),
-		LLMModel:                NewLLMModelClient(cfg),
-		LLMProvider:             NewLLMProviderClient(cfg),
-		LLMProviderModel:        NewLLMProviderModelClient(cfg),
-		Project:                 NewProjectClient(cfg),
-		ProjectAgent:            NewProjectAgentClient(cfg),
-		ProjectRevision:         NewProjectRevisionClient(cfg),
-		ProjectRun:              NewProjectRunClient(cfg),
-		ProjectRunCompletion:    NewProjectRunCompletionClient(cfg),
-		ProjectRunEvent:         NewProjectRunEventClient(cfg),
-		ProjectRunLabel:         NewProjectRunLabelClient(cfg),
-		ProjectScheduler:        NewProjectSchedulerClient(cfg),
-		ProjectVolume:           NewProjectVolumeClient(cfg),
-		Sandbox:                 NewSandboxClient(cfg),
-		SandboxProjectionMeta:   NewSandboxProjectionMetaClient(cfg),
-		SchedulerEvent:          NewSchedulerEventClient(cfg),
-		SchedulerRun:            NewSchedulerRunClient(cfg),
-		SchedulerSandboxBinding: NewSchedulerSandboxBindingClient(cfg),
-		SchedulerState:          NewSchedulerStateClient(cfg),
-		SchedulerTrigger:        NewSchedulerTriggerClient(cfg),
-		Volume:                  NewVolumeClient(cfg),
-		WebhookSource:           NewWebhookSourceClient(cfg),
-		WorkspaceConfig:         NewWorkspaceConfigClient(cfg),
+		ctx:                       ctx,
+		config:                    cfg,
+		CapabilityGateway:         NewCapabilityGatewayClient(cfg),
+		CredentialHandle:          NewCredentialHandleClient(cfg),
+		Event:                     NewEventClient(cfg),
+		EventDelivery:             NewEventDeliveryClient(cfg),
+		EventSandboxLink:          NewEventSandboxLinkClient(cfg),
+		GlobalEnv:                 NewGlobalEnvClient(cfg),
+		LLMCatalogDefault:         NewLLMCatalogDefaultClient(cfg),
+		LLMFacadeToken:            NewLLMFacadeTokenClient(cfg),
+		LLMModel:                  NewLLMModelClient(cfg),
+		LLMProvider:               NewLLMProviderClient(cfg),
+		LLMProviderModel:          NewLLMProviderModelClient(cfg),
+		Project:                   NewProjectClient(cfg),
+		ProjectAgent:              NewProjectAgentClient(cfg),
+		ProjectRevision:           NewProjectRevisionClient(cfg),
+		ProjectRun:                NewProjectRunClient(cfg),
+		ProjectRunCompletion:      NewProjectRunCompletionClient(cfg),
+		ProjectRunEvent:           NewProjectRunEventClient(cfg),
+		ProjectRunLabel:           NewProjectRunLabelClient(cfg),
+		ProjectScheduler:          NewProjectSchedulerClient(cfg),
+		ProjectVolume:             NewProjectVolumeClient(cfg),
+		Sandbox:                   NewSandboxClient(cfg),
+		SandboxProjectionMeta:     NewSandboxProjectionMetaClient(cfg),
+		SchedulerEvent:            NewSchedulerEventClient(cfg),
+		SchedulerRun:              NewSchedulerRunClient(cfg),
+		SchedulerRunChangeCounter: NewSchedulerRunChangeCounterClient(cfg),
+		SchedulerSandboxBinding:   NewSchedulerSandboxBindingClient(cfg),
+		SchedulerState:            NewSchedulerStateClient(cfg),
+		SchedulerTrigger:          NewSchedulerTriggerClient(cfg),
+		Volume:                    NewVolumeClient(cfg),
+		WebhookSource:             NewWebhookSourceClient(cfg),
+		WorkspaceConfig:           NewWorkspaceConfigClient(cfg),
 	}, nil
 }
 
@@ -293,38 +298,39 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 	cfg := c.config
 	cfg.driver = &txDriver{tx: tx, drv: c.driver}
 	return &Tx{
-		ctx:                     ctx,
-		config:                  cfg,
-		CapabilityGateway:       NewCapabilityGatewayClient(cfg),
-		CredentialHandle:        NewCredentialHandleClient(cfg),
-		Event:                   NewEventClient(cfg),
-		EventDelivery:           NewEventDeliveryClient(cfg),
-		EventSandboxLink:        NewEventSandboxLinkClient(cfg),
-		GlobalEnv:               NewGlobalEnvClient(cfg),
-		LLMCatalogDefault:       NewLLMCatalogDefaultClient(cfg),
-		LLMFacadeToken:          NewLLMFacadeTokenClient(cfg),
-		LLMModel:                NewLLMModelClient(cfg),
-		LLMProvider:             NewLLMProviderClient(cfg),
-		LLMProviderModel:        NewLLMProviderModelClient(cfg),
-		Project:                 NewProjectClient(cfg),
-		ProjectAgent:            NewProjectAgentClient(cfg),
-		ProjectRevision:         NewProjectRevisionClient(cfg),
-		ProjectRun:              NewProjectRunClient(cfg),
-		ProjectRunCompletion:    NewProjectRunCompletionClient(cfg),
-		ProjectRunEvent:         NewProjectRunEventClient(cfg),
-		ProjectRunLabel:         NewProjectRunLabelClient(cfg),
-		ProjectScheduler:        NewProjectSchedulerClient(cfg),
-		ProjectVolume:           NewProjectVolumeClient(cfg),
-		Sandbox:                 NewSandboxClient(cfg),
-		SandboxProjectionMeta:   NewSandboxProjectionMetaClient(cfg),
-		SchedulerEvent:          NewSchedulerEventClient(cfg),
-		SchedulerRun:            NewSchedulerRunClient(cfg),
-		SchedulerSandboxBinding: NewSchedulerSandboxBindingClient(cfg),
-		SchedulerState:          NewSchedulerStateClient(cfg),
-		SchedulerTrigger:        NewSchedulerTriggerClient(cfg),
-		Volume:                  NewVolumeClient(cfg),
-		WebhookSource:           NewWebhookSourceClient(cfg),
-		WorkspaceConfig:         NewWorkspaceConfigClient(cfg),
+		ctx:                       ctx,
+		config:                    cfg,
+		CapabilityGateway:         NewCapabilityGatewayClient(cfg),
+		CredentialHandle:          NewCredentialHandleClient(cfg),
+		Event:                     NewEventClient(cfg),
+		EventDelivery:             NewEventDeliveryClient(cfg),
+		EventSandboxLink:          NewEventSandboxLinkClient(cfg),
+		GlobalEnv:                 NewGlobalEnvClient(cfg),
+		LLMCatalogDefault:         NewLLMCatalogDefaultClient(cfg),
+		LLMFacadeToken:            NewLLMFacadeTokenClient(cfg),
+		LLMModel:                  NewLLMModelClient(cfg),
+		LLMProvider:               NewLLMProviderClient(cfg),
+		LLMProviderModel:          NewLLMProviderModelClient(cfg),
+		Project:                   NewProjectClient(cfg),
+		ProjectAgent:              NewProjectAgentClient(cfg),
+		ProjectRevision:           NewProjectRevisionClient(cfg),
+		ProjectRun:                NewProjectRunClient(cfg),
+		ProjectRunCompletion:      NewProjectRunCompletionClient(cfg),
+		ProjectRunEvent:           NewProjectRunEventClient(cfg),
+		ProjectRunLabel:           NewProjectRunLabelClient(cfg),
+		ProjectScheduler:          NewProjectSchedulerClient(cfg),
+		ProjectVolume:             NewProjectVolumeClient(cfg),
+		Sandbox:                   NewSandboxClient(cfg),
+		SandboxProjectionMeta:     NewSandboxProjectionMetaClient(cfg),
+		SchedulerEvent:            NewSchedulerEventClient(cfg),
+		SchedulerRun:              NewSchedulerRunClient(cfg),
+		SchedulerRunChangeCounter: NewSchedulerRunChangeCounterClient(cfg),
+		SchedulerSandboxBinding:   NewSchedulerSandboxBindingClient(cfg),
+		SchedulerState:            NewSchedulerStateClient(cfg),
+		SchedulerTrigger:          NewSchedulerTriggerClient(cfg),
+		Volume:                    NewVolumeClient(cfg),
+		WebhookSource:             NewWebhookSourceClient(cfg),
+		WorkspaceConfig:           NewWorkspaceConfigClient(cfg),
 	}, nil
 }
 
@@ -360,8 +366,8 @@ func (c *Client) Use(hooks ...Hook) {
 		c.ProjectRevision, c.ProjectRun, c.ProjectRunCompletion, c.ProjectRunEvent,
 		c.ProjectRunLabel, c.ProjectScheduler, c.ProjectVolume, c.Sandbox,
 		c.SandboxProjectionMeta, c.SchedulerEvent, c.SchedulerRun,
-		c.SchedulerSandboxBinding, c.SchedulerState, c.SchedulerTrigger, c.Volume,
-		c.WebhookSource, c.WorkspaceConfig,
+		c.SchedulerRunChangeCounter, c.SchedulerSandboxBinding, c.SchedulerState,
+		c.SchedulerTrigger, c.Volume, c.WebhookSource, c.WorkspaceConfig,
 	} {
 		n.Use(hooks...)
 	}
@@ -377,8 +383,8 @@ func (c *Client) Intercept(interceptors ...Interceptor) {
 		c.ProjectRevision, c.ProjectRun, c.ProjectRunCompletion, c.ProjectRunEvent,
 		c.ProjectRunLabel, c.ProjectScheduler, c.ProjectVolume, c.Sandbox,
 		c.SandboxProjectionMeta, c.SchedulerEvent, c.SchedulerRun,
-		c.SchedulerSandboxBinding, c.SchedulerState, c.SchedulerTrigger, c.Volume,
-		c.WebhookSource, c.WorkspaceConfig,
+		c.SchedulerRunChangeCounter, c.SchedulerSandboxBinding, c.SchedulerState,
+		c.SchedulerTrigger, c.Volume, c.WebhookSource, c.WorkspaceConfig,
 	} {
 		n.Intercept(interceptors...)
 	}
@@ -435,6 +441,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.SchedulerEvent.mutate(ctx, m)
 	case *SchedulerRunMutation:
 		return c.SchedulerRun.mutate(ctx, m)
+	case *SchedulerRunChangeCounterMutation:
+		return c.SchedulerRunChangeCounter.mutate(ctx, m)
 	case *SchedulerSandboxBindingMutation:
 		return c.SchedulerSandboxBinding.mutate(ctx, m)
 	case *SchedulerStateMutation:
@@ -3644,6 +3652,139 @@ func (c *SchedulerRunClient) mutate(ctx context.Context, m *SchedulerRunMutation
 	}
 }
 
+// SchedulerRunChangeCounterClient is a client for the SchedulerRunChangeCounter schema.
+type SchedulerRunChangeCounterClient struct {
+	config
+}
+
+// NewSchedulerRunChangeCounterClient returns a client for the SchedulerRunChangeCounter from the given config.
+func NewSchedulerRunChangeCounterClient(c config) *SchedulerRunChangeCounterClient {
+	return &SchedulerRunChangeCounterClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `schedulerrunchangecounter.Hooks(f(g(h())))`.
+func (c *SchedulerRunChangeCounterClient) Use(hooks ...Hook) {
+	c.hooks.SchedulerRunChangeCounter = append(c.hooks.SchedulerRunChangeCounter, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `schedulerrunchangecounter.Intercept(f(g(h())))`.
+func (c *SchedulerRunChangeCounterClient) Intercept(interceptors ...Interceptor) {
+	c.inters.SchedulerRunChangeCounter = append(c.inters.SchedulerRunChangeCounter, interceptors...)
+}
+
+// Create returns a builder for creating a SchedulerRunChangeCounter entity.
+func (c *SchedulerRunChangeCounterClient) Create() *SchedulerRunChangeCounterCreate {
+	mutation := newSchedulerRunChangeCounterMutation(c.config, OpCreate)
+	return &SchedulerRunChangeCounterCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of SchedulerRunChangeCounter entities.
+func (c *SchedulerRunChangeCounterClient) CreateBulk(builders ...*SchedulerRunChangeCounterCreate) *SchedulerRunChangeCounterCreateBulk {
+	return &SchedulerRunChangeCounterCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *SchedulerRunChangeCounterClient) MapCreateBulk(slice any, setFunc func(*SchedulerRunChangeCounterCreate, int)) *SchedulerRunChangeCounterCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &SchedulerRunChangeCounterCreateBulk{err: fmt.Errorf("calling to SchedulerRunChangeCounterClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*SchedulerRunChangeCounterCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &SchedulerRunChangeCounterCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for SchedulerRunChangeCounter.
+func (c *SchedulerRunChangeCounterClient) Update() *SchedulerRunChangeCounterUpdate {
+	mutation := newSchedulerRunChangeCounterMutation(c.config, OpUpdate)
+	return &SchedulerRunChangeCounterUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *SchedulerRunChangeCounterClient) UpdateOne(_m *SchedulerRunChangeCounter) *SchedulerRunChangeCounterUpdateOne {
+	mutation := newSchedulerRunChangeCounterMutation(c.config, OpUpdateOne, withSchedulerRunChangeCounter(_m))
+	return &SchedulerRunChangeCounterUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *SchedulerRunChangeCounterClient) UpdateOneID(id int) *SchedulerRunChangeCounterUpdateOne {
+	mutation := newSchedulerRunChangeCounterMutation(c.config, OpUpdateOne, withSchedulerRunChangeCounterID(id))
+	return &SchedulerRunChangeCounterUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for SchedulerRunChangeCounter.
+func (c *SchedulerRunChangeCounterClient) Delete() *SchedulerRunChangeCounterDelete {
+	mutation := newSchedulerRunChangeCounterMutation(c.config, OpDelete)
+	return &SchedulerRunChangeCounterDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *SchedulerRunChangeCounterClient) DeleteOne(_m *SchedulerRunChangeCounter) *SchedulerRunChangeCounterDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *SchedulerRunChangeCounterClient) DeleteOneID(id int) *SchedulerRunChangeCounterDeleteOne {
+	builder := c.Delete().Where(schedulerrunchangecounter.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &SchedulerRunChangeCounterDeleteOne{builder}
+}
+
+// Query returns a query builder for SchedulerRunChangeCounter.
+func (c *SchedulerRunChangeCounterClient) Query() *SchedulerRunChangeCounterQuery {
+	return &SchedulerRunChangeCounterQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeSchedulerRunChangeCounter},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a SchedulerRunChangeCounter entity by its id.
+func (c *SchedulerRunChangeCounterClient) Get(ctx context.Context, id int) (*SchedulerRunChangeCounter, error) {
+	return c.Query().Where(schedulerrunchangecounter.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *SchedulerRunChangeCounterClient) GetX(ctx context.Context, id int) *SchedulerRunChangeCounter {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *SchedulerRunChangeCounterClient) Hooks() []Hook {
+	return c.hooks.SchedulerRunChangeCounter
+}
+
+// Interceptors returns the client interceptors.
+func (c *SchedulerRunChangeCounterClient) Interceptors() []Interceptor {
+	return c.inters.SchedulerRunChangeCounter
+}
+
+func (c *SchedulerRunChangeCounterClient) mutate(ctx context.Context, m *SchedulerRunChangeCounterMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&SchedulerRunChangeCounterCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&SchedulerRunChangeCounterUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&SchedulerRunChangeCounterUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&SchedulerRunChangeCounterDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("dao: unknown SchedulerRunChangeCounter mutation op: %q", m.Op())
+	}
+}
+
 // SchedulerSandboxBindingClient is a client for the SchedulerSandboxBinding schema.
 type SchedulerSandboxBindingClient struct {
 	config
@@ -4450,8 +4591,8 @@ type (
 		LLMProviderModel, Project, ProjectAgent, ProjectRevision, ProjectRun,
 		ProjectRunCompletion, ProjectRunEvent, ProjectRunLabel, ProjectScheduler,
 		ProjectVolume, Sandbox, SandboxProjectionMeta, SchedulerEvent, SchedulerRun,
-		SchedulerSandboxBinding, SchedulerState, SchedulerTrigger, Volume,
-		WebhookSource, WorkspaceConfig []ent.Hook
+		SchedulerRunChangeCounter, SchedulerSandboxBinding, SchedulerState,
+		SchedulerTrigger, Volume, WebhookSource, WorkspaceConfig []ent.Hook
 	}
 	inters struct {
 		CapabilityGateway, CredentialHandle, Event, EventDelivery, EventSandboxLink,
@@ -4459,8 +4600,8 @@ type (
 		LLMProviderModel, Project, ProjectAgent, ProjectRevision, ProjectRun,
 		ProjectRunCompletion, ProjectRunEvent, ProjectRunLabel, ProjectScheduler,
 		ProjectVolume, Sandbox, SandboxProjectionMeta, SchedulerEvent, SchedulerRun,
-		SchedulerSandboxBinding, SchedulerState, SchedulerTrigger, Volume,
-		WebhookSource, WorkspaceConfig []ent.Interceptor
+		SchedulerRunChangeCounter, SchedulerSandboxBinding, SchedulerState,
+		SchedulerTrigger, Volume, WebhookSource, WorkspaceConfig []ent.Interceptor
 	}
 )
 

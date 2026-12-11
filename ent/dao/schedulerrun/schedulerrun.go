@@ -37,6 +37,8 @@ const (
 	FieldSourceScriptSha256 = "source_script_sha256"
 	// FieldArtifactsDir holds the string denoting the artifacts_dir field in the database.
 	FieldArtifactsDir = "artifacts_dir"
+	// FieldChangeSeq holds the string denoting the change_seq field in the database.
+	FieldChangeSeq = "change_seq"
 	// Table holds the table name of the schedulerrun in the database.
 	Table = "scheduler_run"
 )
@@ -57,6 +59,7 @@ var Columns = []string{
 	FieldPayloadJSON,
 	FieldSourceScriptSha256,
 	FieldArtifactsDir,
+	FieldChangeSeq,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -140,4 +143,9 @@ func BySourceScriptSha256(opts ...sql.OrderTermOption) OrderOption {
 // ByArtifactsDir orders the results by the artifacts_dir field.
 func ByArtifactsDir(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldArtifactsDir, opts...).ToFunc()
+}
+
+// ByChangeSeq orders the results by the change_seq field.
+func ByChangeSeq(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldChangeSeq, opts...).ToFunc()
 }
