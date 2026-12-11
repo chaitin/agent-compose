@@ -55,6 +55,28 @@ func (SchedulerRun) Fields() []ent.Field {
 		field.String("payload_json").Optional(),
 		field.String("source_script_sha256").Optional(),
 		field.String("artifacts_dir").Optional(),
+		// change_seq is the scheduler_run_change_counter value assigned by the
+		// last write that changed anything StreamSchedulerRuns returns for this
+		// run (its row or a newly linked sandbox). Zero marks rows last written
+		// before the counter existed.
+		field.Int64("change_seq").Optional(),
+	}
+}
+
+// SchedulerRunChangeCounter mirrors scheduler_run_change_counter, a single-row
+// table whose primary key column is `singleton`. Its value is the last
+// change_seq handed out; incrementing it inside the writing transaction holds
+// the row lock until commit, so change_seq order matches commit order.
+type SchedulerRunChangeCounter struct{ ent.Schema }
+
+func (SchedulerRunChangeCounter) Annotations() []schema.Annotation {
+	return []schema.Annotation{entsql.Annotation{Table: "scheduler_run_change_counter"}}
+}
+
+func (SchedulerRunChangeCounter) Fields() []ent.Field {
+	return []ent.Field{
+		field.Int("id").StorageKey("singleton"),
+		field.Int64("value").Optional(),
 	}
 }
 

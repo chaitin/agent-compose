@@ -405,11 +405,17 @@ func (s *schedulerStore) CreateSchedulerRun(ctx context.Context, run domain.Sche
 	if err := validateHistoryArtifactPaths(&schedulerRunOwner{SchedulerID: run.SchedulerID, RunID: run.ID}, run.ArtifactsDir); err != nil {
 		return err
 	}
+	return s.withSchedulerRunChange(ctx, func(tx *dao.Tx, changeSeq int64) error {
+		return createSchedulerRun(ctx, tx, run, changeSeq)
+	})
+}
+
+func createSchedulerRun(ctx context.Context, tx *dao.Tx, run domain.SchedulerRunSummary, changeSeq int64) error {
 	// Event-triggered runs use a stable id derived from (event, scheduler,
 	// trigger), so a redelivered event inserts the run that already exists.
 	// DO NOTHING keeps that run intact and reports the conflict as
 	// sql.ErrNoRows, exactly like RowsAffected() == 0.
-	err := s.client.SchedulerRun.Create().
+	err := tx.SchedulerRun.Create().
 		SetID(strings.TrimSpace(run.ID)).
 		SetSchedulerID(strings.TrimSpace(run.SchedulerID)).
 		SetTriggerID(strings.TrimSpace(run.TriggerID)).
@@ -424,6 +430,7 @@ func (s *schedulerStore) CreateSchedulerRun(ctx context.Context, run domain.Sche
 		SetPayloadJSON(run.PayloadJSON).
 		SetSourceScriptSha256(run.SourceScriptHash).
 		SetArtifactsDir(strings.TrimSpace(run.ArtifactsDir)).
+		SetChangeSeq(changeSeq).
 		OnConflict(entsql.ConflictColumns(schedulerrun.FieldID), entsql.DoNothing()).
 		Exec(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -439,7 +446,13 @@ func (s *schedulerStore) UpdateSchedulerRun(ctx context.Context, run domain.Sche
 	if err := validateHistoryArtifactPaths(&schedulerRunOwner{SchedulerID: run.SchedulerID, RunID: run.ID}, run.ArtifactsDir); err != nil {
 		return err
 	}
-	affected, err := s.client.SchedulerRun.Update().
+	return s.withSchedulerRunChange(ctx, func(tx *dao.Tx, changeSeq int64) error {
+		return updateSchedulerRun(ctx, tx, run, changeSeq)
+	})
+}
+
+func updateSchedulerRun(ctx context.Context, tx *dao.Tx, run domain.SchedulerRunSummary, changeSeq int64) error {
+	affected, err := tx.SchedulerRun.Update().
 		Where(
 			schedulerrun.SchedulerIDEQ(strings.TrimSpace(run.SchedulerID)),
 			schedulerrun.IDEQ(strings.TrimSpace(run.ID)),
@@ -456,6 +469,7 @@ func (s *schedulerStore) UpdateSchedulerRun(ctx context.Context, run domain.Sche
 		SetPayloadJSON(run.PayloadJSON).
 		SetSourceScriptSha256(run.SourceScriptHash).
 		SetArtifactsDir(strings.TrimSpace(run.ArtifactsDir)).
+		SetChangeSeq(changeSeq).
 		Save(ctx)
 	if err != nil {
 		return fmt.Errorf("update scheduler run %s/%s: %w", run.SchedulerID, run.ID, err)
@@ -538,7 +552,14 @@ func (s *schedulerStore) ListRecentSchedulerRuns(ctx context.Context, limit int)
 }
 
 func (s *schedulerStore) AddSchedulerEvent(ctx context.Context, event domain.SchedulerEvent) error {
-	if _, err := s.client.SchedulerEvent.Create().
+	if strings.TrimSpace(event.LinkedSandboxID) != "" && strings.TrimSpace(event.RunID) != "" {
+		return s.addSchedulerEventChangingRun(ctx, event)
+	}
+	return createSchedulerEvent(ctx, s.client, event)
+}
+
+func createSchedulerEvent(ctx context.Context, client *dao.Client, event domain.SchedulerEvent) error {
+	if _, err := client.SchedulerEvent.Create().
 		SetID(strings.TrimSpace(event.SchedulerID)).
 		SetEventID(strings.TrimSpace(event.ID)).
 		SetSchedulerRunID(strings.TrimSpace(event.RunID)).
@@ -805,6 +826,7 @@ func schedulerRunFromEntity(entity *dao.SchedulerRun) domain.SchedulerRunSummary
 		PayloadJSON:      entity.PayloadJSON,
 		SourceScriptHash: entity.SourceScriptSha256,
 		ArtifactsDir:     entity.ArtifactsDir,
+		ChangeSeq:        entity.ChangeSeq,
 	}
 }
 

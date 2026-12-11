@@ -78,6 +78,9 @@ type SchedulerEvent func(*sql.Selector)
 // SchedulerRun is the predicate function for schedulerrun builders.
 type SchedulerRun func(*sql.Selector)
 
+// SchedulerRunChangeCounter is the predicate function for schedulerrunchangecounter builders.
+type SchedulerRunChangeCounter func(*sql.Selector)
+
 // SchedulerSandboxBinding is the predicate function for schedulersandboxbinding builders.
 type SchedulerSandboxBinding func(*sql.Selector)
 

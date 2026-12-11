@@ -264,6 +264,19 @@ tasks:
       - task: test:sdk
       - GOCACHE={{.GO_BUILD_CACHE_DIR}} {{.GO_TOOLCHAIN_ENV}} ./scripts/test-coverage.sh
 
+  format:go:
+    desc: Format Go project code
+    dir: '{{.TASKFILE_DIR}}'
+    cmds:
+      - '{{.GO_TOOLCHAIN_ENV}} golangci-lint fmt {{.GO_LINT_PACKAGES}}'
+
+  test:go:
+    desc: Run focused Go tests (pass package paths and test flags after --)
+    dir: '{{.TASKFILE_DIR}}'
+    deps: ['generate:proto']
+    cmds:
+      - GOCACHE={{.GO_BUILD_CACHE_DIR}} {{.GO_TOOLCHAIN_ENV}} go test {{default "./..." .CLI_ARGS}}
+
   test:scripts:
     desc: Run deterministic build helper, verifier, and CI topology checks
     dir: '{{.TASKFILE_DIR}}'

@@ -37,7 +37,7 @@ func TestMigrationBaseline(t *testing.T) {
 		"schema_migrations", "global_env", "workspace_config",
 		"llm_provider", "llm_model", "llm_provider_model", "llm_facade_token", "llm_catalog_default",
 		"capability_gateway", "volumes", "project_volumes", "scheduler_trigger",
-		"scheduler_run", "scheduler_event", "scheduler_state", "scheduler_sandbox_binding", "project",
+		"scheduler_run", "scheduler_run_change_counter", "scheduler_event", "scheduler_state", "scheduler_sandbox_binding", "project",
 		"project_revision", "project_agent", "project_scheduler", "project_run",
 		"project_run_event", "project_run_completion", "project_run_label", "event", "webhook_source", "event_delivery", "event_sandbox_link",
 		"sandbox_projection_meta", "sandboxes", "credential_handle",

@@ -95,6 +95,9 @@ type SchedulerRunSummary struct {
 	PayloadJSON      string    `json:"payload_json,omitempty"`
 	SourceScriptHash string    `json:"source_script_sha256,omitempty"`
 	ArtifactsDir     string    `json:"artifacts_dir,omitempty"`
+	// ChangeSeq orders runs by their last change for incremental reads. It is
+	// assigned by the store and never serialized.
+	ChangeSeq int64 `json:"-"`
 }
 
 type SchedulerEvent struct {
