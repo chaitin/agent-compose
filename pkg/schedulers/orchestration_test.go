@@ -164,13 +164,23 @@ func TestEventDispatcherWorkflows(t *testing.T) {
 			return webhooks.NoopReservations(1), true
 		},
 		RunTimeout: func(time.Duration) time.Duration { return time.Second },
-		Run: func(_ context.Context, req schedulers.RunTriggerRequest, ack ...func(context.Context) error) (domain.SchedulerRunSummary, error) {
-			if len(ack) > 0 && ack[0] != nil {
-				_ = ack[0](ctx)
+		Prepare: func(_ context.Context, req schedulers.RunTriggerRequest) (schedulers.PreparedRun, error) {
+			if !req.Options.AlreadyEntered || req.Source != "topic.one" {
+				t.Fatalf("prepare source/options = %q/%#v", req.Source, req.Options)
 			}
-			runCalled <- req.Source + ":" + req.PayloadJSON
+			return schedulers.PreparedRun{
+				Scheduler:   req.Scheduler,
+				Trigger:     req.Trigger,
+				PayloadJSON: req.PayloadJSON,
+				Run:         domain.SchedulerRunSummary{SchedulerID: req.Scheduler.Summary.ID, TriggerID: req.Trigger.ID},
+			}, nil
+		},
+		Execute: func(_ context.Context, prepared schedulers.PreparedRun) (domain.SchedulerRunSummary, error) {
+			runCalled <- "topic.one:" + prepared.PayloadJSON
 			return domain.SchedulerRunSummary{}, nil
 		},
+		EnterRun: func(domain.Scheduler) bool { return true },
+		LeaveRun: func(string) {},
 	})
 	dispatcher.Dispatch(domain.SchedulerTopicEvent{
 		EventID:   "evt-1",

@@ -64,15 +64,17 @@ func TestEventDispatcherRedeliversBusyEventAndRunsItOnceIdle(t *testing.T) {
 		},
 	}
 	executor := newIdempotentExecutorEntering(t, store, engine, deliveries, "evt-busy",
-		func(domain.Scheduler) bool { return !busy.Load() })
+		func(domain.Scheduler) bool { return true })
 	dispatcher := NewEventDispatcher(EventDispatcherDependencies{
 		RootCtx: ctx,
 		Store:   deliveries,
 		Targets: func(domain.SchedulerTopicEvent) []EventTarget {
 			return []EventTarget{{Scheduler: scheduler, Trigger: trigger}}
 		},
-		Run:      executor.Run,
-		EnterRun: func(domain.Scheduler) bool { return true },
+		Prepare:  executor.Prepare,
+		Execute:  executor.Execute,
+		Abort:    executor.Abort,
+		EnterRun: func(domain.Scheduler) bool { return !busy.Load() },
 		LeaveRun: func(string) {},
 	})
 

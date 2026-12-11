@@ -230,7 +230,6 @@ func (c *Controller) init() {
 			},
 			IsBusy:       c.AnyTargetBusy,
 			ReserveSlots: c.deps.ReserveSlots,
-			Run:          c.schedulerRuns.runTrigger,
 			Prepare:      c.Prepare,
 			Execute:      c.schedulerRuns.runPrepared,
 			Abort:        c.Abort,

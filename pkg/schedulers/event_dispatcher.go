@@ -27,7 +27,6 @@ type EventDispatcherDependencies struct {
 	Targets      func(event domain.SchedulerTopicEvent) []EventTarget
 	IsBusy       func(targets []EventTarget) bool
 	ReserveSlots func(event domain.SchedulerTopicEvent, count int) ([]*webhooks.Reservation, bool)
-	Run          func(ctx context.Context, req RunTriggerRequest, triggerEventAck ...func(context.Context) error) (domain.SchedulerRunSummary, error)
 	Prepare      func(ctx context.Context, req RunTriggerRequest) (PreparedRun, error)
 	Execute      func(ctx context.Context, prepared PreparedRun) (domain.SchedulerRunSummary, error)
 	Abort        func(ctx context.Context, prepared PreparedRun, reason string)
@@ -76,7 +75,7 @@ func (d *EventDispatcher) Dispatch(event domain.SchedulerTopicEvent) {
 		return
 	}
 	targets := d.collectTargets(event)
-	targets = DedupeWebhookEventTargets(event, targets)
+	targets = DedupeEventTargets(event, targets)
 	if len(targets) == 0 {
 		d.ackNoSubscriber(event)
 		return
@@ -89,17 +88,13 @@ func (d *EventDispatcher) Dispatch(event domain.SchedulerTopicEvent) {
 		d.ack(event)
 		return
 	}
-	if d.shouldRetryForBusy(event, targets) {
+	if d.shouldRetryForBusy(targets) {
 		d.retryCapacity(event, "scheduler is already running")
 		return
 	}
 	reservations, ok := d.reserveQueueSlots(event, len(targets))
 	if !ok {
 		d.retryCapacity(event, "webhook queue is full")
-		return
-	}
-	if event.Source == domain.TopicEventSourceWebhook {
-		d.dispatchWebhookTargets(event, targets, payloadJSON, reservations)
 		return
 	}
 	d.dispatchTargets(event, targets, payloadJSON, reservations)
@@ -125,39 +120,16 @@ func (d *EventDispatcher) ackNoSubscriber(event domain.SchedulerTopicEvent) {
 	}
 }
 
+// dispatchTargets admits every target before preparing any run, then settles
+// the event once and executes the prepared runs. Admission is all-or-nothing:
+// when one target cannot enter, no sibling may stay prepared, because the
+// settlement that would release a prepared run also releases the claim the
+// other targets depend on. A prepared run that loses that claim is aborted and
+// keeps a stable run id, which a redelivery treats as already delivered.
 func (d *EventDispatcher) dispatchTargets(event domain.SchedulerTopicEvent, targets []EventTarget, payloadJSON string, reservations []*webhooks.Reservation) {
 	for _, target := range targets {
 		d.recordMatched(event, target)
-		reservation := reservations[0]
-		reservations = reservations[1:]
-		runCtx, cancel := context.WithTimeout(d.rootCtx(), d.runTimeoutFor(target.Scheduler, 0))
-		go func(target EventTarget, payloadJSON string, topic string, ack func(context.Context) error, reservation *webhooks.Reservation) {
-			defer cancel()
-			defer reservation.Release()
-			if _, err := d.deps.Run(runCtx, RunTriggerRequest{
-				Scheduler: target.Scheduler, Trigger: &target.Trigger, EventID: event.EventID, PayloadJSON: payloadJSON, Source: topic,
-				Options: RunOptions{RetryWhenBusy: event.Source == domain.TopicEventSourceWebhook},
-			}, ack); err != nil {
-				if errors.Is(err, ErrRunBusyForRetry) {
-					d.retryCapacity(event, "scheduler is already running")
-					return
-				}
-				slog.Warn("scheduler event run failed", "scheduler_id", target.Scheduler.Summary.ID, "trigger_id", target.Trigger.ID, "topic", topic, "error", err)
-				if permanentEventDeliveryFailure(err) {
-					d.deadLetter(event, err.Error())
-					return
-				}
-				// Retry through the store like the webhook path: the claim
-				// release it replaces also waited for the lease to expire
-				// before the event was offered again, so this only adds
-				// backoff and the failure reason.
-				d.retry(event, err.Error())
-			}
-		}(target, payloadJSON, event.Topic, event.Ack, reservation)
 	}
-}
-
-func (d *EventDispatcher) dispatchWebhookTargets(event domain.SchedulerTopicEvent, targets []EventTarget, payloadJSON string, reservations []*webhooks.Reservation) {
 	acquiredSchedulerIDs := make([]string, 0, len(targets))
 	for _, target := range targets {
 		if !d.enterRun(target.Scheduler) {
@@ -374,8 +346,8 @@ func (d *EventDispatcher) collectTargets(event domain.SchedulerTopicEvent) []Eve
 	return d.deps.Targets(event)
 }
 
-func (d *EventDispatcher) shouldRetryForBusy(event domain.SchedulerTopicEvent, targets []EventTarget) bool {
-	if event.Source != domain.TopicEventSourceWebhook || len(targets) == 0 || d.deps.IsBusy == nil {
+func (d *EventDispatcher) shouldRetryForBusy(targets []EventTarget) bool {
+	if len(targets) == 0 || d.deps.IsBusy == nil {
 		return false
 	}
 	return d.deps.IsBusy(targets)

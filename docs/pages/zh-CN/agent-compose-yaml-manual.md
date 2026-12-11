@@ -1335,6 +1335,8 @@ provider 单独定义 agent，分别配置 model 和环境变量。
 
 `concurrency_policy` 作用于整个 Agent Scheduler，包括全部声明式或脚本注册的 Trigger，以及手动 Scheduler 调用。`skip` 会把与同一 Scheduler 既有运行重叠的新 run 记录为 `skipped`，且不会排队补跑；`parallel` 允许重叠 run 并行执行。它不是 Trigger 级策略。
 
+同一事件匹配多个 Trigger 时也遵循该策略。webhook 事件对每个 Scheduler 最多只会启动一个 run。来自事件总线的事件在 Scheduler 允许 `parallel` 重叠时会启动所有匹配的 Trigger；在 `skip` 下，一次投递只启动第一个匹配的 Trigger，因为第二个 run 会与它重叠，而 `skip` 不排队补跑。
+
 `scheduler.agent()` 的结果包含 `projectRunId`，标识这次调用创建的 Agent Run；
 `scheduler.agent.started`、completed、failed 事件也在 payload 中携带它。
 事件自身的 `run_id` 仍是父 scheduler run ID。完整日志通过
@@ -1444,6 +1446,8 @@ Webhook 的例外成立的前提是只有运维方能配置 webhook source。只
 调小 `EVENT_DISPATCH_MAX_ATTEMPTS` 会立即生效，没有宽限期：`attempt_count` 已达到新上限的事件会在下一次被 claim 时转入 `dead_letter`；仍处于 `publishing` 的事件最多再等一个 claim 租期（约 30 秒）。调大只影响之后的 claim。
 
 预算只计算真正尝试过投递的次数。因容量不足而回收 claim 的情况——dispatcher 的 bus 已满，或匹配的 scheduler 仍在运行——不会消耗尝试次数，因此满载的 daemon 或一个长时间运行的 run 不会把从未投递过的事件打入 `dead_letter`。这类释放仍按同样的退避等待，释放原因会写入事件的 `last_error`，直到下一次 claim。真正的投递失败才会消耗预算。
+
+匹配多个目标的事件会整体准入、整体结算：dispatcher 先准入全部目标再准备 run，并且只 ack 一次。任一匹配的 Scheduler 正忙都会通过容量路径释放整个事件，因此同事件的其他目标不会启动 run，已准备的 run 也不会因共享 claim 失效而被围栏。
 
 重试无法解决的失败会跳过预算，在第一次发现时直接进入 `dead_letter`：载荷不是 JSON object，或匹配到的 scheduler/trigger 已不存在。被删除的 scheduler/trigger 通常在投递前就不再匹配，此时事件以 `no_subscriber` 结束。
 

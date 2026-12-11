@@ -98,9 +98,18 @@ func TestCommandAndEventHelperWorkflows(t *testing.T) {
 		t.Fatalf("targets = %#v", targets)
 	}
 	duplicated := append(targets, targets...)
-	deduped := DedupeWebhookEventTargets(domain.SchedulerTopicEvent{Source: domain.TopicEventSourceWebhook}, duplicated)
+	deduped := DedupeEventTargets(domain.SchedulerTopicEvent{Source: domain.TopicEventSourceWebhook}, duplicated)
 	if len(deduped) != 1 {
 		t.Fatalf("deduped targets = %#v", deduped)
+	}
+	schedulerTarget := duplicated[0]
+	schedulerTarget.Scheduler.Summary.ConcurrencyPolicy = domain.SchedulerConcurrencyPolicySkip
+	if deduped := DedupeEventTargets(domain.SchedulerTopicEvent{Source: domain.TopicEventSourceScheduler}, []EventTarget{schedulerTarget, schedulerTarget}); len(deduped) != 1 {
+		t.Fatalf("skip policy deduped targets = %#v", deduped)
+	}
+	schedulerTarget.Scheduler.Summary.ConcurrencyPolicy = domain.SchedulerConcurrencyPolicyParallel
+	if deduped := DedupeEventTargets(domain.SchedulerTopicEvent{Source: domain.TopicEventSourceScheduler}, []EventTarget{schedulerTarget, schedulerTarget}); len(deduped) != 2 {
+		t.Fatalf("parallel policy targets = %#v", deduped)
 	}
 	if !AnyTargetBusy(targets, map[string]int{"scheduler-1": 1}) {
 		t.Fatalf("expected busy target")
