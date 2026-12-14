@@ -33,8 +33,17 @@ func CollectEventTargets(items []domain.Scheduler, event domain.SchedulerTopicEv
 	return targets
 }
 
-func DedupeWebhookEventTargets(event domain.SchedulerTopicEvent, targets []EventTarget) []EventTarget {
-	if event.Source != domain.TopicEventSourceWebhook || len(targets) <= 1 {
+// DedupeEventTargets keeps at most one target per scheduler when a single
+// delivery cannot start several runs of that scheduler.
+//
+// A webhook event is one HTTP delivery, so it always starts at most one run per
+// scheduler. A bus event fans out to every matching trigger, but a scheduler
+// whose concurrency policy forbids overlapping runs cannot admit two of its own
+// triggers from one delivery: the second run would be a skipped overlap, which
+// the policy does not queue. Under the parallel policy every matching trigger
+// still becomes a target.
+func DedupeEventTargets(event domain.SchedulerTopicEvent, targets []EventTarget) []EventTarget {
+	if len(targets) <= 1 {
 		return targets
 	}
 	seen := map[string]struct{}{}
@@ -45,13 +54,22 @@ func DedupeWebhookEventTargets(event domain.SchedulerTopicEvent, targets []Event
 			deduped = append(deduped, target)
 			continue
 		}
-		if _, ok := seen[schedulerID]; ok {
+		if _, duplicate := seen[schedulerID]; duplicate && shouldDedupeEventTarget(event, target) {
 			continue
 		}
 		seen[schedulerID] = struct{}{}
 		deduped = append(deduped, target)
 	}
 	return deduped
+}
+
+// shouldDedupeEventTarget reports whether a repeated scheduler target must be dropped
+// for this delivery.
+func shouldDedupeEventTarget(event domain.SchedulerTopicEvent, target EventTarget) bool {
+	if event.Source == domain.TopicEventSourceWebhook {
+		return true
+	}
+	return NormalizeConcurrencyPolicy(target.Scheduler.Summary.ConcurrencyPolicy) != domain.SchedulerConcurrencyPolicyParallel
 }
 
 func AnyTargetBusy(targets []EventTarget, running map[string]int) bool {

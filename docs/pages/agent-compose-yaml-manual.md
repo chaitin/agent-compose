@@ -1367,6 +1367,8 @@ Within one run, `scheduler.shell()` and `scheduler.exec()` steps that ask for a 
 
 `concurrency_policy` applies to the whole agent scheduler, including all declarative or script-registered triggers and manual scheduler invocations. With `skip`, a run that overlaps another run from the same scheduler is recorded as `skipped` and is not queued. With `parallel`, overlapping runs may execute concurrently. It is not a per-trigger policy.
 
+An event that matches several triggers follows the same policy. A webhook event always starts at most one run per scheduler. A bus event starts every matching trigger when the scheduler allows `parallel` overlap; with `skip`, one delivery starts only the first matching trigger, because a second run would overlap it and is not queued.
+
 Every `scheduler.agent()` invocation creates an Agent Run, including calls
 with overrides. The run uses the sandbox the sandbox policy selects, exactly
 as script commands do: under `sticky`, agent calls and commands share the bound
@@ -1492,6 +1494,8 @@ An attempt below that budget leaves the event in `retrying` with its next attemp
 Lowering `EVENT_DISPATCH_MAX_ATTEMPTS` takes effect immediately and without a grace period: an event whose stored `attempt_count` already reaches the new budget moves to `dead_letter` the next time a dispatcher tries to claim it. An event still in `publishing` waits at most one claim lease (about 30 seconds) for the same transition. Raising the value only affects future claims.
 
 The budget counts only attempts that could have delivered the event. A release caused by exhausted capacity — a full dispatcher bus, or a matched scheduler that is still running — gives the claim back without spending an attempt, so a saturated daemon or one long run cannot dead-letter an event it never delivered. Those releases still wait out the same backoff, and the event keeps the release reason in `last_error` until the next claim. A real delivery failure does spend the budget.
+
+An event that matches several targets is admitted and settled as a whole: the dispatcher admits every target before preparing a run and acknowledges the event once. A busy matched scheduler releases the whole event through the capacity path, so no sibling target starts a run and a partially prepared run cannot be fenced off by the shared claim.
 
 A failure that another attempt cannot fix skips the budget and dead-letters the event on its first observation: a payload that is not a JSON object, and a matched scheduler or trigger that no longer exists. A deleted scheduler or trigger usually stops matching before delivery, in which case the event ends as `no_subscriber` instead.
 

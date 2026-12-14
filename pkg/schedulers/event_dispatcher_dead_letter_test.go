@@ -45,9 +45,7 @@ func TestEventDispatcherBusyReleasesWithoutSpendingAttemptBudget(t *testing.T) {
 			return webhooks.NoopReservations(1), true
 		},
 		RunTimeout: func(time.Duration) time.Duration { return time.Second },
-		Run: func(context.Context, schedulers.RunTriggerRequest, ...func(context.Context) error) (domain.SchedulerRunSummary, error) {
-			return domain.SchedulerRunSummary{}, schedulers.ErrRunBusyForRetry
-		},
+		EnterRun:   func(domain.Scheduler) bool { return false },
 	})
 	dispatcher.Dispatch(event)
 
@@ -82,8 +80,8 @@ func TestEventDispatcherDeadLettersPermanentFailures(t *testing.T) {
 		name       string
 		source     string
 		payload    map[string]any
-		runErr     error
 		prepareErr error
+		busy       bool
 		want       string
 		wantReason string
 	}{
@@ -94,11 +92,11 @@ func TestEventDispatcherDeadLettersPermanentFailures(t *testing.T) {
 		},
 		{
 			name: "trigger no longer exists", source: domain.TopicEventSourceScheduler,
-			runErr: missingTrigger, want: "dead-letter", wantReason: "scheduler trigger not found",
+			prepareErr: missingTrigger, want: "dead-letter", wantReason: "scheduler trigger not found",
 		},
 		{
 			name: "scheduler no longer exists", source: domain.TopicEventSourceScheduler,
-			runErr: missingScheduler, want: "dead-letter", wantReason: "scheduler not found",
+			prepareErr: missingScheduler, want: "dead-letter", wantReason: "scheduler not found",
 		},
 		{
 			name: "webhook prepare finds no trigger", source: domain.TopicEventSourceWebhook,
@@ -106,12 +104,11 @@ func TestEventDispatcherDeadLettersPermanentFailures(t *testing.T) {
 		},
 		{
 			name: "busy scheduler retries", source: domain.TopicEventSourceScheduler,
-			runErr: schedulers.ErrRunBusyForRetry,
-			want:   "retry", wantReason: "scheduler is already running",
+			busy: true, want: "retry", wantReason: "scheduler is already running",
 		},
 		{
 			name: "transient failure retries", source: domain.TopicEventSourceScheduler,
-			runErr: errors.New("engine exploded"), want: "retry", wantReason: "engine exploded",
+			prepareErr: errors.New("engine exploded"), want: "retry", wantReason: "engine exploded",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -137,11 +134,12 @@ func TestEventDispatcherDeadLettersPermanentFailures(t *testing.T) {
 					return webhooks.NoopReservations(1), true
 				},
 				RunTimeout: func(time.Duration) time.Duration { return time.Second },
-				Run: func(context.Context, schedulers.RunTriggerRequest, ...func(context.Context) error) (domain.SchedulerRunSummary, error) {
-					return domain.SchedulerRunSummary{}, test.runErr
-				},
+				EnterRun:   func(domain.Scheduler) bool { return !test.busy },
 				Prepare: func(context.Context, schedulers.RunTriggerRequest) (schedulers.PreparedRun, error) {
 					return schedulers.PreparedRun{}, test.prepareErr
+				},
+				Execute: func(context.Context, schedulers.PreparedRun) (domain.SchedulerRunSummary, error) {
+					return domain.SchedulerRunSummary{}, nil
 				},
 			})
 			dispatcher.Dispatch(event)
@@ -200,9 +198,9 @@ func TestEventDispatcherDispatchCapacityReleasesWithoutSpendingAttemptBudget(t *
 					outcome <- "prepare"
 					return schedulers.PreparedRun{}, errors.New("prepared past a capacity gate")
 				},
-				Run: func(context.Context, schedulers.RunTriggerRequest, ...func(context.Context) error) (domain.SchedulerRunSummary, error) {
-					outcome <- "run"
-					return domain.SchedulerRunSummary{}, errors.New("ran past a capacity gate")
+				Execute: func(context.Context, schedulers.PreparedRun) (domain.SchedulerRunSummary, error) {
+					outcome <- "execute"
+					return domain.SchedulerRunSummary{}, errors.New("executed past a capacity gate")
 				},
 			})
 			dispatcher.Dispatch(domain.SchedulerTopicEvent{

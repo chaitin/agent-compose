@@ -44,6 +44,13 @@ func (s *conflictRunStore) UpdateSchedulerLastError(context.Context, string, str
 	return nil
 }
 
+func (s *conflictRunStore) RollbackSchedulerRun(_ context.Context, run domain.SchedulerRunSummary) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.runs, run.ID)
+	return true, nil
+}
+
 func (s *conflictRunStore) createdRuns() []domain.SchedulerRunSummary {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -274,16 +281,16 @@ func TestEventDispatcherAcksEventWhoseRunAlreadyExists(t *testing.T) {
 	})
 	upsertsBefore := deliveries.upsertCount()
 
-	var runCalls, acks, retries int
+	var prepareCalls, acks, retries int
 	dispatcher := NewEventDispatcher(EventDispatcherDependencies{
 		RootCtx: ctx,
 		Store:   deliveries,
 		Targets: func(domain.SchedulerTopicEvent) []EventTarget {
 			return []EventTarget{{Scheduler: scheduler, Trigger: trigger}}
 		},
-		Run: func(context.Context, RunTriggerRequest, ...func(context.Context) error) (domain.SchedulerRunSummary, error) {
-			runCalls++
-			return domain.SchedulerRunSummary{}, nil
+		Prepare: func(context.Context, RunTriggerRequest) (PreparedRun, error) {
+			prepareCalls++
+			return PreparedRun{}, nil
 		},
 		EnterRun: func(domain.Scheduler) bool { return true },
 	})
@@ -300,8 +307,8 @@ func TestEventDispatcherAcksEventWhoseRunAlreadyExists(t *testing.T) {
 		},
 	})
 
-	if runCalls != 0 {
-		t.Fatalf("run calls = %d, want the delivered event to skip the run", runCalls)
+	if prepareCalls != 0 {
+		t.Fatalf("prepare calls = %d, want the delivered event to skip the run", prepareCalls)
 	}
 	if acks != 1 {
 		t.Fatalf("acks = %d, want the redelivered event acknowledged", acks)
@@ -338,7 +345,9 @@ func TestConcurrentDispatchersCreateOneRun(t *testing.T) {
 			Targets: func(domain.SchedulerTopicEvent) []EventTarget {
 				return []EventTarget{{Scheduler: scheduler, Trigger: trigger}}
 			},
-			Run:      executor.Run,
+			Prepare:  executor.Prepare,
+			Execute:  executor.Execute,
+			Abort:    executor.Abort,
 			EnterRun: func(domain.Scheduler) bool { return true },
 			LeaveRun: func(string) {},
 		})
@@ -406,7 +415,9 @@ func TestEventDispatcherLostAckFencesExecutionAndRedeliveryOnlyAcks(t *testing.T
 		Targets: func(domain.SchedulerTopicEvent) []EventTarget {
 			return []EventTarget{{Scheduler: scheduler, Trigger: trigger}}
 		},
-		Run:      executor.Run,
+		Prepare:  executor.Prepare,
+		Execute:  executor.Execute,
+		Abort:    executor.Abort,
 		EnterRun: func(domain.Scheduler) bool { return true },
 		LeaveRun: func(string) {},
 	})
