@@ -377,10 +377,6 @@ agents:
 	}
 }
 
-func TestDaemonAppRegistersCoreRoutes(t *testing.T) {
-	testDaemonAppRegistersCoreRoutes(t)
-}
-
 func testDaemonAppRegistersCoreRoutes(t *testing.T) {
 	t.Helper()
 	app, cancel := newTestDaemonApp(t, "127.0.0.1:0", nil)
@@ -455,10 +451,6 @@ func testDaemonAppRegistersCoreRoutes(t *testing.T) {
 	}
 }
 
-func TestDaemonAppDoesNotRegisterStaticWebRoutes(t *testing.T) {
-	testDaemonAppDoesNotRegisterStaticWebRoutes(t)
-}
-
 func testDaemonAppDoesNotRegisterStaticWebRoutes(t *testing.T) {
 	t.Helper()
 	app, cancel := newTestDaemonApp(t, "127.0.0.1:0", nil)
@@ -492,10 +484,6 @@ func testDaemonAppDoesNotRegisterStaticWebRoutes(t *testing.T) {
 			t.Fatalf("%s status = %d, want %d", path, rec.Code, http.StatusNotFound)
 		}
 	}
-}
-
-func TestDaemonAppStartsBackgroundOnce(t *testing.T) {
-	testDaemonAppStartsBackgroundOnce(t)
 }
 
 func TestDaemonAppWaitsForBackgroundShutdown(t *testing.T) {
@@ -616,10 +604,6 @@ func testDaemonAppStartsBackgroundOnce(t *testing.T) {
 	if starts != 1 {
 		t.Fatalf("background start count = %d, want 1", starts)
 	}
-}
-
-func TestDaemonAppReportsTCPPortConflict(t *testing.T) {
-	testDaemonAppReportsTCPPortConflict(t)
 }
 
 func testDaemonAppReportsTCPPortConflict(t *testing.T) {

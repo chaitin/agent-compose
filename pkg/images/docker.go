@@ -118,21 +118,6 @@ func ConsumeDockerImagePullProgress(reader io.Reader) ([]*agentcomposev2.ImagePu
 	}
 }
 
-func PaginateProtoImages(images []*agentcomposev2.Image, offset, limit uint32) ([]*agentcomposev2.Image, bool, uint32) {
-	total := uint32(len(images))
-	if offset > total {
-		offset = total
-	}
-	if limit == 0 {
-		limit = total - offset
-	}
-	end := offset + limit
-	if end > total {
-		end = total
-	}
-	return images[offset:end], end < total, end
-}
-
 func CleanDockerRefs(refs []string) []string {
 	result := make([]string, 0, len(refs))
 	for _, ref := range refs {

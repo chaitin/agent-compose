@@ -157,13 +157,11 @@ static enum BoxliteErrorCode agentcompose_boxlite_execution_kill(
 import "C"
 
 import (
-	"archive/tar"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -886,69 +884,6 @@ func (r *cgoSandboxRuntime) materializeLocalImageRootfs(ctx context.Context, ima
 		return localDockerImageLayout{}, ok, err
 	}
 	return localDockerImageLayout{ImageID: layout.ImageID, ResolvedRef: layout.ResolvedRef, RootfsPath: layout.RootfsPath, Env: layout.Env}, true, nil
-}
-
-func untarInto(dst string, src io.Reader) error {
-	tr := tar.NewReader(src)
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		name := filepath.Clean(hdr.Name)
-		if name == "." || name == "/" {
-			continue
-		}
-		if strings.HasPrefix(name, "../") || name == ".." {
-			return fmt.Errorf("tar entry escapes rootfs: %s", hdr.Name)
-		}
-		target := filepath.Join(dst, name)
-		rel, err := filepath.Rel(dst, target)
-		if err != nil {
-			return err
-		}
-		if strings.HasPrefix(rel, "..") {
-			return fmt.Errorf("tar entry escapes rootfs: %s", hdr.Name)
-		}
-
-		switch hdr.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(target, os.FileMode(hdr.Mode)); err != nil {
-				return err
-			}
-		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
-			}
-			file, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, os.FileMode(hdr.Mode))
-			if err != nil {
-				return err
-			}
-			if _, err := io.Copy(file, tr); err != nil {
-				_ = file.Close()
-				return err
-			}
-			if err := file.Close(); err != nil {
-				return err
-			}
-		case tar.TypeSymlink:
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
-			}
-			if err := os.Symlink(hdr.Linkname, target); err != nil && !errors.Is(err, os.ErrExist) {
-				return err
-			}
-		case tar.TypeLink:
-			if err := os.Link(filepath.Join(dst, filepath.Clean(hdr.Linkname)), target); err != nil {
-				return err
-			}
-		default:
-			continue
-		}
-	}
 }
 
 func (r *cgoSandboxRuntime) getOrCreateBox(ctx context.Context, sandbox *Sandbox, vmState VMState, proxyState ProxyState) (*cgoBoxHandle, bool, error) {

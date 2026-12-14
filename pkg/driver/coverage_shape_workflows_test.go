@@ -9,17 +9,7 @@ import (
 )
 
 func TestRuntimeDriverWorkflow(t *testing.T) {
-	TestDockerRuntimeSandboxProxyStateUsesContainerNameAndGuestPort(t)
-	TestPrepareRuntimeMountManifestForDockerIncludesRequiredMountsOnly(t)
-	TestPrepareRuntimeMountManifestCreatesSourcesAndWritesFile(t)
-	TestPrepareRuntimeMountManifestForDirectoryOnlyDriversMountsSingleSandboxDirectory(t)
 	testRuntimeMountManifestDriverSpecificStartPreparationWorkflow(t)
-	testDockerImageRefMatchingInternals(t)
-	testConsumeDockerPullStream(t)
-	TestExecOutputFilterReportsKnownSeccompWarning(t)
-	TestExecOutputFilterHandlesSplitWarning(t)
-	TestExecOutputFilterPreservesRealStderr(t)
-	TestExecOutputFilterKeepsStderrAfterWarning(t)
 	testJupyterGuestCoverageWorkflow(t)
 	testCredentialSurfaceWorkflow(t)
 }
@@ -105,18 +95,6 @@ func TestIntegrationRuntimeDriverWorkflow(t *testing.T) {
 	TestRuntimeDriverSupportsStoppedRuntimeRetention(t)
 	TestDriverDefaultsForK8s(t)
 	TestPrepareRuntimeMountManifestForK8sHasNoMounts(t)
-	TestNewSandboxNetworkPolicyNormalizesAndValidates(t)
-	TestSandboxNetworkPolicyFromDeclarationIsTheComposeSeam(t)
-	TestSandboxNetworkPolicyDenyByDefault(t)
-	TestSandboxNetworkPolicyEndpointOrdering(t)
-	TestSandboxNetworkPolicyRejectsMalformedHost(t)
-	TestSandboxNetworkEnforcementFor(t)
-	TestRequireSandboxNetworkEnforcementRefuseModeAborts(t)
-	TestRequireSandboxNetworkEnforcementRejectsMalformedPolicy(t)
-	TestDecideSandboxNetworkEgressUsesTheEgressModel(t)
-	TestSandboxNetworkEgressPolicyPermissiveIsAllowAll(t)
-	TestPlanMicrosandboxNetwork(t)
-	TestPlanMicrosandboxDenyPermitsEngineEndpointsAndBlocksOthers(t)
 }
 
 func TestE2ERuntimeDriverWorkflow(t *testing.T) {
@@ -137,18 +115,6 @@ func TestE2ERuntimeDriverWorkflow(t *testing.T) {
 	TestRuntimeDriverSupportsStoppedRuntimeRetention(t)
 	TestDriverDefaultsForK8s(t)
 	TestPrepareRuntimeMountManifestForK8sHasNoMounts(t)
-	TestNewSandboxNetworkPolicyNormalizesAndValidates(t)
-	TestSandboxNetworkPolicyFromDeclarationIsTheComposeSeam(t)
-	TestSandboxNetworkPolicyDenyByDefault(t)
-	TestSandboxNetworkPolicyEndpointOrdering(t)
-	TestSandboxNetworkPolicyRejectsMalformedHost(t)
-	TestSandboxNetworkEnforcementFor(t)
-	TestRequireSandboxNetworkEnforcementRefuseModeAborts(t)
-	TestRequireSandboxNetworkEnforcementRejectsMalformedPolicy(t)
-	TestDecideSandboxNetworkEgressUsesTheEgressModel(t)
-	TestSandboxNetworkEgressPolicyPermissiveIsAllowAll(t)
-	TestPlanMicrosandboxNetwork(t)
-	TestPlanMicrosandboxDenyPermitsEngineEndpointsAndBlocksOthers(t)
 }
 
 // The network policy and capability seam decides whether a declared policy is

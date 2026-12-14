@@ -2490,20 +2490,6 @@ func TestRunsControllerHelperEdgeWorkflows(t *testing.T) {
 		t.Fatalf("expected append error under file parent")
 	}
 
-	terminalStore := &fakeRunStore{runs: map[string]domain.ProjectRunRecord{
-		"cancel-run": {RunID: "cancel-run", Status: domain.ProjectRunStatusPending},
-		"fail-run":   {RunID: "fail-run", Status: domain.ProjectRunStatusPending},
-	}}
-	coordinator := NewCoordinator(terminalStore, nil)
-	canceled, err := markProjectRunTerminalError(context.Background(), coordinator, TransitionRequest{RunID: "cancel-run", Error: "canceled"}, context.Canceled)
-	if err != nil || canceled.Status != domain.ProjectRunStatusCanceled {
-		t.Fatalf("canceled terminal run=%#v err=%v", canceled, err)
-	}
-	failedRun, err := markProjectRunTerminalError(context.Background(), coordinator, TransitionRequest{RunID: "fail-run", Error: "failed"}, errors.New("failed"))
-	if err != nil || failedRun.Status != domain.ProjectRunStatusFailed {
-		t.Fatalf("failed terminal run=%#v err=%v", failedRun, err)
-	}
-
 	session.Summary.Tags = []domain.SandboxTag{
 		{Name: capabilities.CapsetTagName, Value: "dev"},
 		{Name: capabilities.CapsetTagName, Value: "missing"},

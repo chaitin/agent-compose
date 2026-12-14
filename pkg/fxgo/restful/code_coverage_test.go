@@ -20,10 +20,27 @@ func TestExtractCodeHelpersCoverage(t *testing.T) {
 	if got := ExtractCodeString(struct{}{}); got == nil || *got != "Unknown" {
 		t.Fatalf("unknown code string = %#v", got)
 	}
-	for _, code := range []any{uint32(7), uint8(7), int8(7), uint16(7), int16(7), uint64(7), int64(7), int32(7), codes.PermissionDenied} {
-		if ExtractCodeUint32(code) == 0 {
-			t.Fatalf("ExtractCodeUint32(%T) returned zero", code)
-		}
+	for _, tc := range []struct {
+		name string
+		code any
+		want uint32
+	}{
+		{name: "uint32 zero", code: uint32(0), want: 0},
+		{name: "uint32", code: uint32(321), want: 321},
+		{name: "uint8", code: uint8(255), want: 255},
+		{name: "int8 negative", code: int8(-1), want: 0xffffffff},
+		{name: "uint16", code: uint16(65535), want: 65535},
+		{name: "int16 negative", code: int16(-7), want: 0xfffffff9},
+		{name: "uint64 truncation", code: uint64(1<<32 + 9), want: 9},
+		{name: "int64 negative", code: int64(-2), want: 0xfffffffe},
+		{name: "int32", code: int32(42), want: 42},
+		{name: "grpc code", code: codes.PermissionDenied, want: 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ExtractCodeUint32(tc.code); got != tc.want {
+				t.Fatalf("ExtractCodeUint32(%v) = %d, want %d", tc.code, got, tc.want)
+			}
+		})
 	}
 	if ExtractCodeUint32(nil) != 0 || ExtractCodeUint32(struct{}{}) != uint32(codes.Unknown) {
 		t.Fatalf("ExtractCodeUint32 nil/default failed")

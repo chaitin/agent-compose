@@ -12,6 +12,7 @@ import (
 	"github.com/chaitin/agent-compose/pkg/compose"
 	"github.com/chaitin/agent-compose/pkg/llms"
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/pkg/sources"
 	"github.com/chaitin/agent-compose/pkg/storage/sandboxstore"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -308,16 +309,5 @@ func ResolveLocalProjectWorkspacePath(project domain.ProjectRecord, rawPath stri
 }
 
 func CleanLocalWorkspacePath(raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return "", fmt.Errorf("local workspace path is required")
-	}
-	if filepath.IsAbs(trimmed) {
-		return "", fmt.Errorf("local workspace path %q must be relative", trimmed)
-	}
-	clean := filepath.Clean(trimmed)
-	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("local workspace path %q escapes project source root", trimmed)
-	}
-	return clean, nil
+	return sources.CleanLocalWorkspaceSourcePath(raw)
 }

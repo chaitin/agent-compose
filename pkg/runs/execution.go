@@ -89,14 +89,7 @@ func CleanupPolicyFromProto(policy agentcomposev2.RunSandboxCleanupPolicy) strin
 }
 
 func NormalizeCleanupPolicy(policy string) string {
-	switch strings.ToLower(strings.TrimSpace(policy)) {
-	case domain.ProjectRunCleanupKeepRunning:
-		return domain.ProjectRunCleanupKeepRunning
-	case domain.ProjectRunCleanupRemoveOnCompletion:
-		return domain.ProjectRunCleanupRemoveOnCompletion
-	default:
-		return domain.ProjectRunCleanupStopOnCompletion
-	}
+	return domain.NormalizeProjectRunCleanupPolicy(policy)
 }
 
 func CompletionCleanupAction(policy string, hasSandbox, sandboxCreated bool) string {

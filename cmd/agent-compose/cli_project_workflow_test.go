@@ -281,10 +281,6 @@ func TestCLIDownFirstRepeatedPartialAndJSON(t *testing.T) {
 	testCLIDownFirstRepeatedPartialAndJSON(t)
 }
 
-func TestE2ECLIDownFirstRepeatedPartialAndJSON(t *testing.T) {
-	testCLIDownFirstRepeatedPartialAndJSON(t)
-}
-
 func testCLIDownFirstRepeatedPartialAndJSON(t *testing.T) {
 	t.Helper()
 	composePath := writeComposeFile(t, filepath.Join(t.TempDir(), "cli-down-project"), `

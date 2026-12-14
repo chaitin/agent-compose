@@ -89,7 +89,7 @@ func (n *NormalizedSandboxNetworkSpec) EgressDeclaration() (egress.NetworkDeclar
 			AllowedIPs:    append([]string(nil), entry.AllowedIPs...),
 			Binaries:      append([]string(nil), entry.Binaries...),
 			L7:            l7,
-			InjectHeaders: cloneInjectHeaders(entry.InjectHeaders),
+			InjectHeaders: cloneStringMap(entry.InjectHeaders),
 			Enforcement:   declaredEnforcement,
 		})
 	}
@@ -268,7 +268,7 @@ func normalizeSandboxNetworkAllow(path string, values []SandboxNetworkAllowSpec)
 				Binaries:      append([]string(nil), binaries...),
 				Methods:       append([]string(nil), l7.Methods...),
 				Paths:         append([]string(nil), l7.Paths...),
-				InjectHeaders: cloneInjectHeaders(injectHeaders),
+				InjectHeaders: cloneStringMap(injectHeaders),
 				Enforcement:   normalizedEnforcement,
 			})
 		}
@@ -322,15 +322,4 @@ func normalizeSandboxNetworkPorts(path string, port int, ports []int, max int) (
 		normalized = append(normalized, candidate)
 	}
 	return normalized, nil
-}
-
-func cloneInjectHeaders(values map[string]string) map[string]string {
-	if len(values) == 0 {
-		return nil
-	}
-	cloned := make(map[string]string, len(values))
-	for name, value := range values {
-		cloned[name] = value
-	}
-	return cloned
 }

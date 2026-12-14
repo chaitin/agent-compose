@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"hash"
 	"hash/fnv"
+	"maps"
 )
 
 // Action is the outcome of an egress decision.
@@ -343,9 +344,5 @@ func cloneInjectHeaders(values map[string]string) map[string]string {
 	if len(values) == 0 {
 		return nil
 	}
-	cloned := make(map[string]string, len(values))
-	for name, value := range values {
-		cloned[name] = value
-	}
-	return cloned
+	return maps.Clone(values)
 }

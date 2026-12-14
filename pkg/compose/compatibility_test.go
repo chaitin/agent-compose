@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -274,7 +275,7 @@ func walkYAMLContract(valueType reflect.Type, path string, fields *[]stableYAMLC
 		contractField := stableYAMLContractField{
 			Path:     fieldPath,
 			GoType:   contractType(field.Type),
-			Optional: containsString(parts[1:], "omitempty"),
+			Optional: slices.Contains(parts[1:], "omitempty"),
 		}
 		*fields = append(*fields, contractField)
 		walkYAMLContract(field.Type, fieldPath, fields)
@@ -304,13 +305,4 @@ func contractType(valueType reflect.Type) string {
 		}
 		return valueType.Kind().String()
 	}
-}
-
-func containsString(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }

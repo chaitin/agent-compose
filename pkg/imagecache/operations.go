@@ -3,6 +3,7 @@ package imagecache
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -190,16 +191,17 @@ func indexesWithIdentity(images []ImageMetadata, identity string) []int {
 }
 
 func hasIdentity(images []ImageMetadata, identity string) bool {
-	return len(indexesWithIdentity(images, identity)) > 0
+	identity = normalizeLookupValue(identity)
+	return slices.ContainsFunc(images, func(image ImageMetadata) bool {
+		return imageIdentity(image) == identity
+	})
 }
 
 func indexOfImage(images []ImageMetadata, target ImageMetadata) int {
-	for idx, image := range images {
-		if imageIdentity(image) == imageIdentity(target) && image.RequestedRef == target.RequestedRef && image.NormalizedRef == target.NormalizedRef {
-			return idx
-		}
-	}
-	return -1
+	identity := imageIdentity(target)
+	return slices.IndexFunc(images, func(image ImageMetadata) bool {
+		return imageIdentity(image) == identity && image.RequestedRef == target.RequestedRef && image.NormalizedRef == target.NormalizedRef
+	})
 }
 
 func removedRefName(image ImageMetadata) string {

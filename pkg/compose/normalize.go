@@ -656,7 +656,7 @@ func normalizeInlineWorkspaceSpec(path string, spec *WorkspaceSpec, defaultName 
 		if normalizedSource.HasAuthentication() {
 			return nil, &ValidationError{Path: path, Message: "file workspace does not support authentication"}
 		}
-		cleanPath, err := cleanComposeLocalWorkspacePath(workspace.Path)
+		cleanPath, err := sources.CleanLocalWorkspacePath(workspace.Path)
 		if err != nil {
 			return nil, &ValidationError{Path: path + ".path", Message: err.Error()}
 		}
@@ -705,21 +705,6 @@ func cleanWorkspaceTarget(raw string) (string, error) {
 	clean := filepath.Clean(trimmed)
 	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("workspace target %q must stay within workspace root", trimmed)
-	}
-	return clean, nil
-}
-
-func cleanComposeLocalWorkspacePath(raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return "", fmt.Errorf("local workspace path is required")
-	}
-	if filepath.IsAbs(trimmed) {
-		return "", fmt.Errorf("local workspace path %q must be relative", trimmed)
-	}
-	clean := filepath.Clean(trimmed)
-	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("local workspace path %q escapes project root", trimmed)
 	}
 	return clean, nil
 }

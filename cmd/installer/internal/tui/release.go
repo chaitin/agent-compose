@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/chaitin/agent-compose/cmd/installer/internal/core"
@@ -124,14 +125,14 @@ func (m *model) syncReleaseImageFields() {
 		selected = preview.FrontendVersion
 	}
 	frontend.choices = append(frontend.choices[:0], m.release.FrontendVersions...)
-	frontend.choice = choiceIndex(frontend.choices, selected)
+	frontend.choice = slices.Index(frontend.choices, selected)
 	if frontend.choice < 0 {
 		frontend.choice = 0
 	}
 	frontend.followsRelease = true
 
 	if previousExplicit {
-		if index := choiceIndex(frontend.choices, previousSelection); index >= 0 {
+		if index := slices.Index(frontend.choices, previousSelection); index >= 0 {
 			frontend.choice = index
 			frontend.followsRelease = false
 			m.options.FrontendVersion = previousSelection
@@ -141,13 +142,13 @@ func (m *model) syncReleaseImageFields() {
 		m.fallbackToDefaultFrontendVersion(frontend)
 		return
 	}
-	if previewErr != nil && m.options.FrontendVersionSet && choiceIndex(frontend.choices, m.options.FrontendVersion) < 0 {
+	if previewErr != nil && m.options.FrontendVersionSet && slices.Index(frontend.choices, m.options.FrontendVersion) < 0 {
 		m.fallbackToDefaultFrontendVersion(frontend)
 	}
 }
 
 func (m *model) fallbackToDefaultFrontendVersion(frontend *formField) {
-	frontend.choice = choiceIndex(frontend.choices, m.release.DefaultFrontendVersion)
+	frontend.choice = slices.Index(frontend.choices, m.release.DefaultFrontendVersion)
 	if frontend.choice < 0 {
 		frontend.choice = 0
 	}
@@ -161,15 +162,6 @@ func selectedChoice(field *formField) string {
 		return ""
 	}
 	return field.choices[field.choice]
-}
-
-func choiceIndex(choices []string, selected string) int {
-	for index, choice := range choices {
-		if choice == selected {
-			return index
-		}
-	}
-	return -1
 }
 
 func (m *model) showConfirmation() {

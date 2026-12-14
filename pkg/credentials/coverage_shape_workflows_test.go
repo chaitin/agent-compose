@@ -2,23 +2,6 @@ package credentials_test
 
 import "testing"
 
-// The credential model is a pure decision layer: minting, authorization,
-// injection planning, and the persisted row shape have no shape-specific
-// boundary of their own, because the broker that calls them from a real sandbox
-// lifecycle lands separately from this package. The coverage shapes therefore
-// share one workflow rather than duplicating it, which is the same arrangement
-// pkg/driver/coverage_shape_workflows_test.go uses for its driver workflows.
-//
-// TestCredentialModelWorkflow covers the unit shape; the Integration and E2E
-// aliases run the identical assertions so the model counts toward each shape's
-// coverage floor instead of being visible only to unit coverage. Once the
-// broker wires these decisions to a sandbox, that wiring gets its own
-// boundary-specific coverage and these aliases can shrink to what remains
-// genuinely shape-independent.
-func TestCredentialModelWorkflow(t *testing.T) {
-	testCredentialModelWorkflow(t)
-}
-
 func TestIntegrationCredentialModelWorkflow(t *testing.T) {
 	testCredentialModelWorkflow(t)
 }
