@@ -14,8 +14,9 @@ const schedulerRunChangeCursorVersion = 1
 
 // schedulerRunChangeCursor is the opaque changed_after/change_cursor value of
 // StreamSchedulerRuns. It binds the change position to the project instance
-// and the run selection it was produced for, so it cannot be replayed against
-// a different selection.
+// (not the project revision, so routine applies do not invalidate it) and the
+// run selection it was produced for, so it cannot be replayed against a
+// different selection.
 type schedulerRunChangeCursor struct {
 	Version   int    `json:"v"`
 	ProjectID string `json:"project_id"`
@@ -49,11 +50,18 @@ func decodeSchedulerRunChangeCursor(raw string) (schedulerRunChangeCursor, error
 	return cursor, nil
 }
 
+func validateSchedulerRunChangeCursorSelection(cursor schedulerRunChangeCursor, agentName, triggerID string) error {
+	if cursor.AgentName != agentName || cursor.TriggerID != triggerID {
+		return domain.ClassifyError(domain.ErrInvalidArgument, "changed_after was produced for a different agent_name or trigger_id", nil)
+	}
+	return nil
+}
+
 // validateSchedulerRunChangeCursor checks that cursor was produced for the
 // same run selection and is still within the daemon's change history.
 func validateSchedulerRunChangeCursor(cursor, selection schedulerRunChangeCursor, currentChangeSeq int64) error {
-	if cursor.AgentName != selection.AgentName || cursor.TriggerID != selection.TriggerID {
-		return domain.ClassifyError(domain.ErrInvalidArgument, "changed_after was produced for a different agent_name or trigger_id", nil)
+	if err := validateSchedulerRunChangeCursorSelection(cursor, selection.AgentName, selection.TriggerID); err != nil {
+		return err
 	}
 	if cursor.ProjectID != selection.ProjectID {
 		return domain.ClassifyError(domain.ErrFailedPrecondition, "changed_after belongs to another project instance; rescan without changed_after", nil)

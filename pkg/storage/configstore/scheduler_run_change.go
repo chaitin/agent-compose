@@ -77,9 +77,10 @@ func (s *schedulerStore) addSchedulerEventChangingRun(ctx context.Context, event
 	sandboxID := strings.TrimSpace(event.LinkedSandboxID)
 	return helper.WithTx(ctx, s.client, func(tx *dao.Tx) error {
 		linked, err := tx.SchedulerEvent.Query().Where(
+			schedulerevent.LinkedSandboxIDNEQ(""),
+			schedulerevent.LinkedSandboxIDEQ(sandboxID),
 			schedulerevent.IDEQ(schedulerID),
 			schedulerevent.SchedulerRunIDEQ(runID),
-			schedulerevent.LinkedSandboxIDEQ(sandboxID),
 		).Exist(ctx)
 		if err != nil {
 			return fmt.Errorf("check scheduler run sandbox link %s/%s: %w", schedulerID, runID, err)

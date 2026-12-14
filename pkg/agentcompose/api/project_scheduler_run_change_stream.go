@@ -26,53 +26,108 @@ func (h *ProjectHandler) schedulerRunChangeStore() (ProjectSchedulerRunChangeSto
 	return store, nil
 }
 
-// fullScanSchedulerRunChangeCursor marks the change history before a full scan
-// starts. Changes committed during the scan are numbered above it and are
+// captureFullScanSchedulerRunChangeSeq marks the change history before a full
+// scan resolves project schedulers or reads runs. Changes committed afterward
+// (including from a concurrently added scheduler) are numbered above it and are
 // therefore returned again by the next incremental read. A store without
 // change tracking keeps the full scan working and simply returns no cursor.
-func (h *ProjectHandler) fullScanSchedulerRunChangeCursor(ctx context.Context, selection schedulerRunStreamSelection) (string, error) {
+func (h *ProjectHandler) captureFullScanSchedulerRunChangeSeq(ctx context.Context, status string) (int64, bool, error) {
 	// A status-filtered scan has not covered the selection accepted by
 	// changed_after, which requires status to be unset.
-	if selection.status != "" {
-		return "", nil
+	if status != "" {
+		return 0, false, nil
 	}
 	store, ok := h.store.(ProjectSchedulerRunChangeStore)
 	if !ok {
-		return "", nil
+		return 0, false, nil
 	}
 	changeSeq, err := store.CurrentSchedulerRunChangeSeq(ctx)
 	if err != nil {
-		return "", err
+		return 0, false, err
 	}
-	return encodeSchedulerRunChangeCursor(selection.changeCursor(changeSeq)), nil
+	return changeSeq, true, nil
 }
 
 func (s schedulerRunStreamSelection) changeCursor(changeSeq int64) schedulerRunChangeCursor {
 	return schedulerRunChangeCursor{ProjectID: s.project.ID, AgentName: s.agentName, TriggerID: s.triggerID, ChangeSeq: changeSeq}
 }
 
-// sendChangedSchedulerRunPages streams the runs changed after changedAfter,
-// oldest change first, carrying a resumable change_cursor on every message.
-func (h *ProjectHandler) sendChangedSchedulerRunPages(ctx context.Context, stream *connect.ServerStream[agentcomposev2.StreamSchedulerRunsResponse], selection schedulerRunStreamSelection, changedAfter string) error {
-	if selection.status != "" {
+type changedSchedulerRunStreamRequest struct {
+	agentName    string
+	triggerID    string
+	status       string
+	store        ProjectSchedulerRunStore
+	limit        uint32
+	batchSize    int
+	changedAfter string
+}
+
+// streamChangedSchedulerRuns validates the incremental request, captures the
+// starting change-sequence bound before resolving project schedulers, and
+// streams matching runs oldest change first.
+func (h *ProjectHandler) streamChangedSchedulerRuns(
+	ctx context.Context,
+	projectRef *agentcomposev2.ProjectRef,
+	stream *connect.ServerStream[agentcomposev2.StreamSchedulerRunsResponse],
+	req changedSchedulerRunStreamRequest,
+) error {
+	if req.status != "" {
 		return ConnectErrorForDomain(domain.ClassifyError(domain.ErrInvalidArgument, "status cannot be combined with changed_after", nil))
 	}
-	store, err := h.schedulerRunChangeStore()
+	changeStore, err := h.schedulerRunChangeStore()
 	if err != nil {
 		return ConnectErrorForDomain(err)
 	}
-	cursor, err := decodeSchedulerRunChangeCursor(changedAfter)
+	cursor, err := decodeSchedulerRunChangeCursor(req.changedAfter)
 	if err != nil {
 		return ConnectErrorForDomain(err)
 	}
-	current, err := store.CurrentSchedulerRunChangeSeq(ctx)
+	if err := validateSchedulerRunChangeCursorSelection(cursor, req.agentName, req.triggerID); err != nil {
+		return ConnectErrorForDomain(err)
+	}
+	// Capture the upper bound before resolving current project schedulers so a
+	// concurrently added scheduler cannot commit a run at or below `current`
+	// while absent from `selection.schedulerIDs`.
+	current, err := changeStore.CurrentSchedulerRunChangeSeq(ctx)
 	if err != nil {
 		return ConnectErrorForDomain(err)
+	}
+	project, schedulerRecords, err := h.resolveProjectSchedulerRunTargets(ctx, projectRef, req.agentName)
+	if err != nil {
+		return ConnectErrorForDomain(err)
+	}
+	schedulerIDs, bySchedulerID := schedulerRecordIndex(schedulerRecords)
+	selection := schedulerRunStreamSelection{
+		project: project, schedulers: bySchedulerID, schedulerIDs: schedulerIDs, agentName: req.agentName,
+		triggerID: req.triggerID, status: req.status, store: req.store, limit: req.limit, batchSize: req.batchSize,
 	}
 	if err := validateSchedulerRunChangeCursor(cursor, selection.changeCursor(cursor.ChangeSeq), current); err != nil {
 		return ConnectErrorForDomain(err)
 	}
-	after := cursor.ChangeSeq
+	PrepareStreamingHeaders(stream.ResponseHeader())
+	return h.sendChangedSchedulerRunPages(ctx, stream, changedSchedulerRunPageStream{
+		store:     changeStore,
+		selection: selection,
+		after:     cursor.ChangeSeq,
+		current:   current,
+	})
+}
+
+type changedSchedulerRunPageStream struct {
+	store     ProjectSchedulerRunChangeStore
+	selection schedulerRunStreamSelection
+	after     int64
+	current   int64
+}
+
+// sendChangedSchedulerRunPages streams the runs changed in (after, current],
+// oldest change first, carrying a resumable change_cursor on every message.
+func (h *ProjectHandler) sendChangedSchedulerRunPages(
+	ctx context.Context,
+	stream *connect.ServerStream[agentcomposev2.StreamSchedulerRunsResponse],
+	pageStream changedSchedulerRunPageStream,
+) error {
+	store, selection, after, current := pageStream.store, pageStream.selection, pageStream.after, pageStream.current
 	var emitted uint64
 	for {
 		pageSize := selection.batchSize

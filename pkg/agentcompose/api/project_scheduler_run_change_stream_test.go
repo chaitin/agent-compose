@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"slices"
 	"sort"
@@ -22,6 +23,54 @@ type schedulerRunChangeStoreFake struct {
 	*schedulerRunProjectStoreFake
 	currentChangeSeq int64
 	beforeList       func()
+	onListSchedulers func()
+}
+
+func (s *schedulerRunChangeStoreFake) GetProject(ctx context.Context, projectID string) (domain.ProjectRecord, error) {
+	if projectID != s.project.ID {
+		return domain.ProjectRecord{}, domain.ResourceError(domain.ErrNotFound, "project", projectID, "project not found", nil)
+	}
+	return s.schedulerRunProjectStoreFake.GetProject(ctx, projectID)
+}
+
+func (s *schedulerRunChangeStoreFake) ListProjectSchedulers(ctx context.Context, projectID string) ([]domain.ProjectSchedulerRecord, error) {
+	items, err := s.schedulerRunProjectStoreFake.ListProjectSchedulers(ctx, projectID)
+	if s.onListSchedulers != nil {
+		s.onListSchedulers()
+	}
+	return items, err
+}
+
+func (s *schedulerRunChangeStoreFake) ListSchedulerRunsPage(_ context.Context, filter schedulers.SchedulerRunPageFilter) ([]domain.SchedulerRunSummary, error) {
+	s.lastRunFilter = filter
+	var matched []domain.SchedulerRunSummary
+	for _, run := range s.runs {
+		if len(filter.SchedulerIDs) > 0 && !slices.Contains(filter.SchedulerIDs, run.SchedulerID) {
+			continue
+		}
+		if filter.RequireTrigger && run.TriggerID == "" {
+			continue
+		}
+		if filter.TriggerID != "" && run.TriggerID != filter.TriggerID {
+			continue
+		}
+		if filter.Status != "" && run.Status != filter.Status {
+			continue
+		}
+		matched = append(matched, run)
+	}
+	start := min(max(filter.Offset, 0), len(matched))
+	if filter.BeforeRunID != "" {
+		start = len(matched)
+		for index, run := range matched {
+			if run.ID == filter.BeforeRunID {
+				start = index + 1
+				break
+			}
+		}
+	}
+	end := min(start+filter.Limit, len(matched))
+	return append([]domain.SchedulerRunSummary(nil), matched[start:end]...), nil
 }
 
 func (s *schedulerRunChangeStoreFake) CurrentSchedulerRunChangeSeq(context.Context) (int64, error) {
@@ -34,6 +83,12 @@ func (s *schedulerRunChangeStoreFake) ListSchedulerRunsChangedAfter(_ context.Co
 	}
 	var out []domain.SchedulerRunSummary
 	for _, run := range s.runs {
+		if len(filter.SchedulerIDs) > 0 && !slices.Contains(filter.SchedulerIDs, run.SchedulerID) {
+			continue
+		}
+		if filter.RequireTrigger && run.TriggerID == "" {
+			continue
+		}
 		if run.ChangeSeq > filter.AfterChangeSeq && run.ChangeSeq <= filter.ThroughChangeSeq && (filter.TriggerID == "" || run.TriggerID == filter.TriggerID) {
 			out = append(out, run)
 		}
@@ -68,7 +123,9 @@ type schedulerRunStreamResult struct {
 
 func streamSchedulerRuns(t *testing.T, client agentcomposev2connect.ProjectServiceClient, req *agentcomposev2.StreamSchedulerRunsRequest) schedulerRunStreamResult {
 	t.Helper()
-	req.Project = &agentcomposev2.ProjectRef{Selector: &agentcomposev2.ProjectRef_ProjectId{ProjectId: "project-1"}}
+	if req.Project == nil {
+		req.Project = &agentcomposev2.ProjectRef{Selector: &agentcomposev2.ProjectRef_ProjectId{ProjectId: "project-1"}}
+	}
 	stream, err := client.StreamSchedulerRuns(context.Background(), connect.NewRequest(req))
 	if err != nil {
 		return schedulerRunStreamResult{err: err}
@@ -172,16 +229,31 @@ func TestStreamSchedulerRunsIncrementalKeepsTriggerSelection(t *testing.T) {
 func TestStreamSchedulerRunsRejectsUnusableChangeCursor(t *testing.T) {
 	_, client := newSchedulerRunChangeFixture(t)
 	valid := encodeSchedulerRunChangeCursor(schedulerRunChangeCursor{ProjectID: "project-1", ChangeSeq: 1})
+	rawCursor := func(payload string) string {
+		return base64.RawURLEncoding.EncodeToString([]byte(payload))
+	}
 	for _, tc := range []struct {
 		name string
 		req  *agentcomposev2.StreamSchedulerRunsRequest
 		code connect.Code
 	}{
 		{name: "malformed", req: &agentcomposev2.StreamSchedulerRunsRequest{ChangedAfter: "not-a-cursor"}, code: connect.CodeInvalidArgument},
+		{name: "unknown version", req: &agentcomposev2.StreamSchedulerRunsRequest{ChangedAfter: rawCursor(`{"v":2,"project_id":"project-1","change_seq":1}`)}, code: connect.CodeInvalidArgument},
+		{name: "negative change sequence", req: &agentcomposev2.StreamSchedulerRunsRequest{ChangedAfter: rawCursor(`{"v":1,"project_id":"project-1","change_seq":-1}`)}, code: connect.CodeInvalidArgument},
+		{name: "missing project id", req: &agentcomposev2.StreamSchedulerRunsRequest{ChangedAfter: rawCursor(`{"v":1,"project_id":"","change_seq":1}`)}, code: connect.CodeInvalidArgument},
 		{name: "combined with status", req: &agentcomposev2.StreamSchedulerRunsRequest{ChangedAfter: valid, Status: agentcomposev2.SchedulerRunStatus_SCHEDULER_RUN_STATUS_RUNNING}, code: connect.CodeInvalidArgument},
+		{name: "different agent selection", req: &agentcomposev2.StreamSchedulerRunsRequest{ChangedAfter: valid, AgentName: "worker"}, code: connect.CodeInvalidArgument},
 		{name: "different trigger selection", req: &agentcomposev2.StreamSchedulerRunsRequest{ChangedAfter: valid, TriggerId: "trigger-1"}, code: connect.CodeInvalidArgument},
 		{name: "another project instance", req: &agentcomposev2.StreamSchedulerRunsRequest{ChangedAfter: encodeSchedulerRunChangeCursor(schedulerRunChangeCursor{ProjectID: "project-recreated", ChangeSeq: 1})}, code: connect.CodeFailedPrecondition},
 		{name: "beyond change history", req: &agentcomposev2.StreamSchedulerRunsRequest{ChangedAfter: encodeSchedulerRunChangeCursor(schedulerRunChangeCursor{ProjectID: "project-1", ChangeSeq: 99})}, code: connect.CodeFailedPrecondition},
+		{
+			name: "missing project returns not found before cursor precondition",
+			req: &agentcomposev2.StreamSchedulerRunsRequest{
+				Project:      &agentcomposev2.ProjectRef{Selector: &agentcomposev2.ProjectRef_ProjectId{ProjectId: "missing-project"}},
+				ChangedAfter: encodeSchedulerRunChangeCursor(schedulerRunChangeCursor{ProjectID: "project-1", ChangeSeq: 99}),
+			},
+			code: connect.CodeNotFound,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := streamSchedulerRuns(t, client, tc.req)
@@ -291,5 +363,67 @@ func TestStreamSchedulerRunsIncrementalZeroBoundDefersFirstWrite(t *testing.T) {
 	next := streamSchedulerRuns(t, client, &agentcomposev2.StreamSchedulerRunsRequest{ChangedAfter: first.last().GetChangeCursor()})
 	if next.err != nil || !slices.Equal(next.runIDs, []string{"first-run"}) {
 		t.Fatalf("next scan = %v err=%v", next.runIDs, next.err)
+	}
+}
+
+func TestStreamSchedulerRunsCapturesChangeBoundBeforeResolvingSchedulers(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		request     func() *agentcomposev2.StreamSchedulerRunsRequest
+		wantFirst   []string
+		wantNextIDs []string
+	}{
+		{
+			name:        "full scan",
+			request:     func() *agentcomposev2.StreamSchedulerRunsRequest { return &agentcomposev2.StreamSchedulerRunsRequest{} },
+			wantFirst:   []string{"run-3", "run-2", "run-1"},
+			wantNextIDs: []string{"run-added-scheduler"},
+		},
+		{
+			name: "incremental scan",
+			request: func() *agentcomposev2.StreamSchedulerRunsRequest {
+				start := encodeSchedulerRunChangeCursor(schedulerRunChangeCursor{ProjectID: "project-1", ChangeSeq: 4})
+				return &agentcomposev2.StreamSchedulerRunsRequest{ChangedAfter: start}
+			},
+			wantFirst:   nil,
+			wantNextIDs: []string{"run-added-scheduler"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, client := newSchedulerRunChangeFixture(t)
+			added := false
+			// Simulate a concurrent project apply adding a new scheduler and
+			// committing its first run right after the scan resolved the old
+			// scheduler list. Capturing currentChangeSeq before scheduler
+			// resolution keeps the bound at 4 so the next scan sees the run.
+			store.onListSchedulers = func() {
+				if added {
+					return
+				}
+				added = true
+				newScheduler := domain.ProjectSchedulerRecord{
+					ID: "scheduler-2", ProjectID: store.project.ID, SchedulerID: "scheduler-2",
+					AgentName: "reviewer", Revision: store.project.CurrentRevision, Enabled: true, SpecJSON: `{}`,
+				}
+				store.schedulers = []domain.ProjectSchedulerRecord{store.scheduler, newScheduler}
+				store.runs = append(store.runs, domain.SchedulerRunSummary{
+					ID: "run-added-scheduler", SchedulerID: newScheduler.ID, TriggerID: "trigger-new",
+					Status: domain.SchedulerRunStatusRunning, StartedAt: time.Unix(600, 0).UTC(), ChangeSeq: 5,
+				})
+				store.currentChangeSeq = 5
+			}
+			first := streamSchedulerRuns(t, client, tc.request())
+			if first.err != nil || !slices.Equal(first.runIDs, tc.wantFirst) || !first.last().GetComplete() || first.last().GetTruncated() {
+				t.Fatalf("first scan = %v final=%+v err=%v", first.runIDs, first.last(), first.err)
+			}
+			cursor, err := decodeSchedulerRunChangeCursor(first.last().GetChangeCursor())
+			if err != nil || cursor.ChangeSeq != 4 {
+				t.Fatalf("first cursor = %+v err=%v, want bound 4 captured before scheduler lookup", cursor, err)
+			}
+			next := streamSchedulerRuns(t, client, &agentcomposev2.StreamSchedulerRunsRequest{ChangedAfter: first.last().GetChangeCursor()})
+			if next.err != nil || !slices.Equal(next.runIDs, tc.wantNextIDs) {
+				t.Fatalf("next scan = %v err=%v, want %v", next.runIDs, next.err, tc.wantNextIDs)
+			}
+		})
 	}
 }

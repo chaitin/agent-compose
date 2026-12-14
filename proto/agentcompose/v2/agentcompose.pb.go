@@ -21777,11 +21777,12 @@ type StreamSchedulerRunsResponse struct {
 	// Resumable position for changed_after. A full scan returns it only on a
 	// complete message that is not truncated and only when status is unset;
 	// it marks the change history at the start of the scan, so changes made
-	// during the scan are returned again by the next incremental read. An incremental scan returns it on every
-	// message: a data batch or truncated completion marks the last returned
-	// change, while an untruncated completion marks the scan's starting bound,
-	// even when no runs matched. Resuming never skips a retained run's latest
-	// state; intermediate states are not preserved.
+	// during the scan are returned again by the next incremental read. An
+	// incremental scan returns it on every message (leaving checkpoint empty): a
+	// data batch or truncated completion marks the last returned change, while an
+	// untruncated completion marks the scan's starting bound, even when no runs
+	// matched. Resuming never skips a retained run's latest state; intermediate
+	// states are not preserved.
 	ChangeCursor  string `protobuf:"bytes,6,opt,name=change_cursor,json=changeCursor,proto3" json:"change_cursor,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

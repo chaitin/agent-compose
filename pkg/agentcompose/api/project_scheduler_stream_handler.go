@@ -167,10 +167,6 @@ func (h *ProjectHandler) schedulerEventStreamSelection(ctx context.Context, req 
 // StreamSchedulerRuns sends bounded run batches until the finite scan or the
 // caller's final result limit is reached.
 func (h *ProjectHandler) StreamSchedulerRuns(ctx context.Context, req *connect.Request[agentcomposev2.StreamSchedulerRunsRequest], stream *connect.ServerStream[agentcomposev2.StreamSchedulerRunsResponse]) error {
-	project, schedulerRecords, err := h.resolveProjectSchedulerRunTargets(ctx, req.Msg.GetProject(), req.Msg.GetAgentName())
-	if err != nil {
-		return ConnectErrorForDomain(err)
-	}
 	status, err := schedulerRunStatusFilter(req.Msg.GetStatus())
 	if err != nil {
 		return ConnectErrorForDomain(err)
@@ -183,17 +179,32 @@ func (h *ProjectHandler) StreamSchedulerRuns(ctx context.Context, req *connect.R
 	if err != nil {
 		return ConnectErrorForDomain(err)
 	}
+	agentName := strings.TrimSpace(req.Msg.GetAgentName())
+	triggerID := strings.TrimSpace(req.Msg.GetTriggerId())
+	if changedAfter := strings.TrimSpace(req.Msg.GetChangedAfter()); changedAfter != "" {
+		return h.streamChangedSchedulerRuns(ctx, req.Msg.GetProject(), stream, changedSchedulerRunStreamRequest{
+			agentName: agentName, triggerID: triggerID, status: status, store: store,
+			limit: req.Msg.GetLimit(), batchSize: batchSize, changedAfter: changedAfter,
+		})
+	}
+	// Capture the change sequence before resolving current project schedulers so
+	// runs committed by a concurrently added scheduler always land above the
+	// full-scan cursor and are not skipped by the next incremental read.
+	fullScanChangeSeq, hasFullScanChangeSeq, err := h.captureFullScanSchedulerRunChangeSeq(ctx, status)
+	if err != nil {
+		return ConnectErrorForDomain(err)
+	}
+	project, schedulerRecords, err := h.resolveProjectSchedulerRunTargets(ctx, req.Msg.GetProject(), agentName)
+	if err != nil {
+		return ConnectErrorForDomain(err)
+	}
 	schedulerIDs, bySchedulerID := schedulerRecordIndex(schedulerRecords)
 	selection := schedulerRunStreamSelection{
-		project: project, schedulers: bySchedulerID, schedulerIDs: schedulerIDs, agentName: strings.TrimSpace(req.Msg.GetAgentName()),
-		triggerID: strings.TrimSpace(req.Msg.GetTriggerId()), status: status, store: store, limit: req.Msg.GetLimit(), batchSize: batchSize,
+		project: project, schedulers: bySchedulerID, schedulerIDs: schedulerIDs, agentName: agentName,
+		triggerID: triggerID, status: status, store: store, limit: req.Msg.GetLimit(), batchSize: batchSize,
 	}
-	if changedAfter := strings.TrimSpace(req.Msg.GetChangedAfter()); changedAfter != "" {
-		PrepareStreamingHeaders(stream.ResponseHeader())
-		return h.sendChangedSchedulerRunPages(ctx, stream, selection, changedAfter)
-	}
-	if selection.fullScanChangeCursor, err = h.fullScanSchedulerRunChangeCursor(ctx, selection); err != nil {
-		return ConnectErrorForDomain(err)
+	if hasFullScanChangeSeq {
+		selection.fullScanChangeCursor = encodeSchedulerRunChangeCursor(selection.changeCursor(fullScanChangeSeq))
 	}
 	PrepareStreamingHeaders(stream.ResponseHeader())
 	return h.sendSchedulerRunPages(ctx, stream, selection)
