@@ -147,7 +147,7 @@ func TestE2ECLIDatabasePostgresWorkflow(t *testing.T) {
 	if textCode != 0 || textErr != "" {
 		t.Fatalf("db copy text code/stderr = %d / %q", textCode, textErr)
 	}
-	if !strings.Contains(textOut, "copied 30 tables, 3 rows; event sequence=1") {
+	if !strings.Contains(textOut, "copied 31 tables, 3 rows; event sequence=1") {
 		t.Fatalf("db copy text = %q", textOut)
 	}
 }

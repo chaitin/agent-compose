@@ -167,10 +167,6 @@ func (h *ProjectHandler) schedulerEventStreamSelection(ctx context.Context, req 
 // StreamSchedulerRuns sends bounded run batches until the finite scan or the
 // caller's final result limit is reached.
 func (h *ProjectHandler) StreamSchedulerRuns(ctx context.Context, req *connect.Request[agentcomposev2.StreamSchedulerRunsRequest], stream *connect.ServerStream[agentcomposev2.StreamSchedulerRunsResponse]) error {
-	project, schedulerRecords, err := h.resolveProjectSchedulerRunTargets(ctx, req.Msg.GetProject(), req.Msg.GetAgentName())
-	if err != nil {
-		return ConnectErrorForDomain(err)
-	}
 	status, err := schedulerRunStatusFilter(req.Msg.GetStatus())
 	if err != nil {
 		return ConnectErrorForDomain(err)
@@ -179,28 +175,56 @@ func (h *ProjectHandler) StreamSchedulerRuns(ctx context.Context, req *connect.R
 	if err != nil {
 		return ConnectErrorForDomain(err)
 	}
+	agentName := strings.TrimSpace(req.Msg.GetAgentName())
+	triggerID := strings.TrimSpace(req.Msg.GetTriggerId())
+	if changedAfter := strings.TrimSpace(req.Msg.GetChangedAfter()); changedAfter != "" {
+		return h.streamChangedSchedulerRuns(ctx, req.Msg.GetProject(), stream, changedSchedulerRunStreamRequest{
+			agentName: agentName, triggerID: triggerID, status: status,
+			limit: req.Msg.GetLimit(), batchSize: batchSize, changedAfter: changedAfter,
+		})
+	}
 	store, err := h.schedulerRunStore()
 	if err != nil {
 		return ConnectErrorForDomain(err)
 	}
+	// Capture the change sequence before resolving current project schedulers so
+	// runs committed by a concurrently added scheduler always land above the
+	// full-scan cursor and are not skipped by the next incremental read.
+	fullScanChangeSeq, hasFullScanChangeSeq, err := h.captureFullScanSchedulerRunChangeSeq(ctx, status)
+	if err != nil {
+		return ConnectErrorForDomain(err)
+	}
+	project, schedulerRecords, err := h.resolveProjectSchedulerRunTargets(ctx, req.Msg.GetProject(), agentName)
+	if err != nil {
+		return ConnectErrorForDomain(err)
+	}
 	schedulerIDs, bySchedulerID := schedulerRecordIndex(schedulerRecords)
+	selection := schedulerRunStreamSelection{
+		project: project, schedulers: bySchedulerID, schedulerIDs: schedulerIDs,
+		scopeHash: schedulerRunChangeScopeHash(schedulerRecords),
+		agentName: agentName, triggerID: triggerID, status: status, store: store, limit: req.Msg.GetLimit(), batchSize: batchSize,
+	}
+	if hasFullScanChangeSeq {
+		selection.fullScanChangeCursor = encodeSchedulerRunChangeCursor(selection.changeCursor(fullScanChangeSeq))
+	}
 	PrepareStreamingHeaders(stream.ResponseHeader())
-	return h.sendSchedulerRunPages(ctx, stream, schedulerRunStreamSelection{
-		project: project, schedulers: bySchedulerID, schedulerIDs: schedulerIDs, agentName: strings.TrimSpace(req.Msg.GetAgentName()),
-		triggerID: strings.TrimSpace(req.Msg.GetTriggerId()), status: status, store: store, limit: req.Msg.GetLimit(), batchSize: batchSize,
-	})
+	return h.sendSchedulerRunPages(ctx, stream, selection)
 }
 
 type schedulerRunStreamSelection struct {
 	project      domain.ProjectRecord
 	schedulers   map[string]domain.ProjectSchedulerRecord
 	schedulerIDs []string
+	scopeHash    string
 	agentName    string
 	triggerID    string
 	status       string
 	store        ProjectSchedulerRunStore
 	limit        uint32
 	batchSize    int
+	// fullScanChangeCursor is returned on the final message of an untruncated
+	// full scan so the caller can continue incrementally.
+	fullScanChangeCursor string
 }
 
 func (h *ProjectHandler) sendSchedulerRunPages(ctx context.Context, stream *connect.ServerStream[agentcomposev2.StreamSchedulerRunsResponse], selection schedulerRunStreamSelection) error {
@@ -253,7 +277,7 @@ func (h *ProjectHandler) sendSchedulerRunPages(ctx context.Context, stream *conn
 			return stream.Send(&agentcomposev2.StreamSchedulerRunsResponse{Complete: true, Checkpoint: checkpoint, EmittedCount: emitted, Truncated: true})
 		}
 	}
-	return stream.Send(&agentcomposev2.StreamSchedulerRunsResponse{Complete: true, Checkpoint: checkpoint, EmittedCount: emitted})
+	return stream.Send(&agentcomposev2.StreamSchedulerRunsResponse{Complete: true, Checkpoint: checkpoint, EmittedCount: emitted, ChangeCursor: selection.fullScanChangeCursor})
 }
 
 func (h *ProjectHandler) schedulerRunStreamItems(ctx context.Context, schedulerRecords map[string]domain.ProjectSchedulerRecord, runs []domain.SchedulerRunSummary) ([]*agentcomposev2.SchedulerRun, error) {

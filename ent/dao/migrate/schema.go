@@ -492,12 +492,24 @@ var (
 		{Name: "payload_json", Type: field.TypeString, Nullable: true},
 		{Name: "source_script_sha256", Type: field.TypeString, Nullable: true},
 		{Name: "artifacts_dir", Type: field.TypeString, Nullable: true},
+		{Name: "change_seq", Type: field.TypeInt64, Nullable: true},
 	}
 	// SchedulerRunTable holds the schema information for the "scheduler_run" table.
 	SchedulerRunTable = &schema.Table{
 		Name:       "scheduler_run",
 		Columns:    SchedulerRunColumns,
 		PrimaryKey: []*schema.Column{SchedulerRunColumns[0]},
+	}
+	// SchedulerRunChangeCounterColumns holds the columns for the "scheduler_run_change_counter" table.
+	SchedulerRunChangeCounterColumns = []*schema.Column{
+		{Name: "singleton", Type: field.TypeInt, Increment: true},
+		{Name: "value", Type: field.TypeInt64, Nullable: true},
+	}
+	// SchedulerRunChangeCounterTable holds the schema information for the "scheduler_run_change_counter" table.
+	SchedulerRunChangeCounterTable = &schema.Table{
+		Name:       "scheduler_run_change_counter",
+		Columns:    SchedulerRunChangeCounterColumns,
+		PrimaryKey: []*schema.Column{SchedulerRunChangeCounterColumns[0]},
 	}
 	// SchedulerSandboxBindingColumns holds the columns for the "scheduler_sandbox_binding" table.
 	SchedulerSandboxBindingColumns = []*schema.Column{
@@ -628,6 +640,7 @@ var (
 		SandboxProjectionMetaTable,
 		SchedulerEventTable,
 		SchedulerRunTable,
+		SchedulerRunChangeCounterTable,
 		SchedulerSandboxBindingTable,
 		SchedulerStateTable,
 		SchedulerTriggerTable,
@@ -709,6 +722,9 @@ func init() {
 	}
 	SchedulerRunTable.Annotation = &entsql.Annotation{
 		Table: "scheduler_run",
+	}
+	SchedulerRunChangeCounterTable.Annotation = &entsql.Annotation{
+		Table: "scheduler_run_change_counter",
 	}
 	SchedulerSandboxBindingTable.Annotation = &entsql.Annotation{
 		Table: "scheduler_sandbox_binding",

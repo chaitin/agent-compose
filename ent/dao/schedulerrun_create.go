@@ -188,6 +188,20 @@ func (_c *SchedulerRunCreate) SetNillableArtifactsDir(v *string) *SchedulerRunCr
 	return _c
 }
 
+// SetChangeSeq sets the "change_seq" field.
+func (_c *SchedulerRunCreate) SetChangeSeq(v int64) *SchedulerRunCreate {
+	_c.mutation.SetChangeSeq(v)
+	return _c
+}
+
+// SetNillableChangeSeq sets the "change_seq" field if the given value is not nil.
+func (_c *SchedulerRunCreate) SetNillableChangeSeq(v *int64) *SchedulerRunCreate {
+	if v != nil {
+		_c.SetChangeSeq(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *SchedulerRunCreate) SetID(v string) *SchedulerRunCreate {
 	_c.mutation.SetID(v)
@@ -321,6 +335,10 @@ func (_c *SchedulerRunCreate) createSpec() (*SchedulerRun, *sqlgraph.CreateSpec)
 	if value, ok := _c.mutation.ArtifactsDir(); ok {
 		_spec.SetField(schedulerrun.FieldArtifactsDir, field.TypeString, value)
 		_node.ArtifactsDir = value
+	}
+	if value, ok := _c.mutation.ChangeSeq(); ok {
+		_spec.SetField(schedulerrun.FieldChangeSeq, field.TypeInt64, value)
+		_node.ChangeSeq = value
 	}
 	return _node, _spec
 }
@@ -611,6 +629,30 @@ func (u *SchedulerRunUpsert) UpdateArtifactsDir() *SchedulerRunUpsert {
 // ClearArtifactsDir clears the value of the "artifacts_dir" field.
 func (u *SchedulerRunUpsert) ClearArtifactsDir() *SchedulerRunUpsert {
 	u.SetNull(schedulerrun.FieldArtifactsDir)
+	return u
+}
+
+// SetChangeSeq sets the "change_seq" field.
+func (u *SchedulerRunUpsert) SetChangeSeq(v int64) *SchedulerRunUpsert {
+	u.Set(schedulerrun.FieldChangeSeq, v)
+	return u
+}
+
+// UpdateChangeSeq sets the "change_seq" field to the value that was provided on create.
+func (u *SchedulerRunUpsert) UpdateChangeSeq() *SchedulerRunUpsert {
+	u.SetExcluded(schedulerrun.FieldChangeSeq)
+	return u
+}
+
+// AddChangeSeq adds v to the "change_seq" field.
+func (u *SchedulerRunUpsert) AddChangeSeq(v int64) *SchedulerRunUpsert {
+	u.Add(schedulerrun.FieldChangeSeq, v)
+	return u
+}
+
+// ClearChangeSeq clears the value of the "change_seq" field.
+func (u *SchedulerRunUpsert) ClearChangeSeq() *SchedulerRunUpsert {
+	u.SetNull(schedulerrun.FieldChangeSeq)
 	return u
 }
 
@@ -939,6 +981,34 @@ func (u *SchedulerRunUpsertOne) UpdateArtifactsDir() *SchedulerRunUpsertOne {
 func (u *SchedulerRunUpsertOne) ClearArtifactsDir() *SchedulerRunUpsertOne {
 	return u.Update(func(s *SchedulerRunUpsert) {
 		s.ClearArtifactsDir()
+	})
+}
+
+// SetChangeSeq sets the "change_seq" field.
+func (u *SchedulerRunUpsertOne) SetChangeSeq(v int64) *SchedulerRunUpsertOne {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.SetChangeSeq(v)
+	})
+}
+
+// AddChangeSeq adds v to the "change_seq" field.
+func (u *SchedulerRunUpsertOne) AddChangeSeq(v int64) *SchedulerRunUpsertOne {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.AddChangeSeq(v)
+	})
+}
+
+// UpdateChangeSeq sets the "change_seq" field to the value that was provided on create.
+func (u *SchedulerRunUpsertOne) UpdateChangeSeq() *SchedulerRunUpsertOne {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.UpdateChangeSeq()
+	})
+}
+
+// ClearChangeSeq clears the value of the "change_seq" field.
+func (u *SchedulerRunUpsertOne) ClearChangeSeq() *SchedulerRunUpsertOne {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.ClearChangeSeq()
 	})
 }
 
@@ -1433,6 +1503,34 @@ func (u *SchedulerRunUpsertBulk) UpdateArtifactsDir() *SchedulerRunUpsertBulk {
 func (u *SchedulerRunUpsertBulk) ClearArtifactsDir() *SchedulerRunUpsertBulk {
 	return u.Update(func(s *SchedulerRunUpsert) {
 		s.ClearArtifactsDir()
+	})
+}
+
+// SetChangeSeq sets the "change_seq" field.
+func (u *SchedulerRunUpsertBulk) SetChangeSeq(v int64) *SchedulerRunUpsertBulk {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.SetChangeSeq(v)
+	})
+}
+
+// AddChangeSeq adds v to the "change_seq" field.
+func (u *SchedulerRunUpsertBulk) AddChangeSeq(v int64) *SchedulerRunUpsertBulk {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.AddChangeSeq(v)
+	})
+}
+
+// UpdateChangeSeq sets the "change_seq" field to the value that was provided on create.
+func (u *SchedulerRunUpsertBulk) UpdateChangeSeq() *SchedulerRunUpsertBulk {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.UpdateChangeSeq()
+	})
+}
+
+// ClearChangeSeq clears the value of the "change_seq" field.
+func (u *SchedulerRunUpsertBulk) ClearChangeSeq() *SchedulerRunUpsertBulk {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.ClearChangeSeq()
 	})
 }
 

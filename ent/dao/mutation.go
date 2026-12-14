@@ -35,6 +35,7 @@ import (
 	"github.com/chaitin/agent-compose/ent/dao/sandboxprojectionmeta"
 	"github.com/chaitin/agent-compose/ent/dao/schedulerevent"
 	"github.com/chaitin/agent-compose/ent/dao/schedulerrun"
+	"github.com/chaitin/agent-compose/ent/dao/schedulerrunchangecounter"
 	"github.com/chaitin/agent-compose/ent/dao/schedulersandboxbinding"
 	"github.com/chaitin/agent-compose/ent/dao/schedulerstate"
 	"github.com/chaitin/agent-compose/ent/dao/schedulertrigger"
@@ -52,36 +53,37 @@ const (
 	OpUpdateOne = ent.OpUpdateOne
 
 	// Node types.
-	TypeCapabilityGateway       = "CapabilityGateway"
-	TypeCredentialHandle        = "CredentialHandle"
-	TypeEvent                   = "Event"
-	TypeEventDelivery           = "EventDelivery"
-	TypeEventSandboxLink        = "EventSandboxLink"
-	TypeGlobalEnv               = "GlobalEnv"
-	TypeLLMCatalogDefault       = "LLMCatalogDefault"
-	TypeLLMFacadeToken          = "LLMFacadeToken"
-	TypeLLMModel                = "LLMModel"
-	TypeLLMProvider             = "LLMProvider"
-	TypeLLMProviderModel        = "LLMProviderModel"
-	TypeProject                 = "Project"
-	TypeProjectAgent            = "ProjectAgent"
-	TypeProjectRevision         = "ProjectRevision"
-	TypeProjectRun              = "ProjectRun"
-	TypeProjectRunCompletion    = "ProjectRunCompletion"
-	TypeProjectRunEvent         = "ProjectRunEvent"
-	TypeProjectRunLabel         = "ProjectRunLabel"
-	TypeProjectScheduler        = "ProjectScheduler"
-	TypeProjectVolume           = "ProjectVolume"
-	TypeSandbox                 = "Sandbox"
-	TypeSandboxProjectionMeta   = "SandboxProjectionMeta"
-	TypeSchedulerEvent          = "SchedulerEvent"
-	TypeSchedulerRun            = "SchedulerRun"
-	TypeSchedulerSandboxBinding = "SchedulerSandboxBinding"
-	TypeSchedulerState          = "SchedulerState"
-	TypeSchedulerTrigger        = "SchedulerTrigger"
-	TypeVolume                  = "Volume"
-	TypeWebhookSource           = "WebhookSource"
-	TypeWorkspaceConfig         = "WorkspaceConfig"
+	TypeCapabilityGateway         = "CapabilityGateway"
+	TypeCredentialHandle          = "CredentialHandle"
+	TypeEvent                     = "Event"
+	TypeEventDelivery             = "EventDelivery"
+	TypeEventSandboxLink          = "EventSandboxLink"
+	TypeGlobalEnv                 = "GlobalEnv"
+	TypeLLMCatalogDefault         = "LLMCatalogDefault"
+	TypeLLMFacadeToken            = "LLMFacadeToken"
+	TypeLLMModel                  = "LLMModel"
+	TypeLLMProvider               = "LLMProvider"
+	TypeLLMProviderModel          = "LLMProviderModel"
+	TypeProject                   = "Project"
+	TypeProjectAgent              = "ProjectAgent"
+	TypeProjectRevision           = "ProjectRevision"
+	TypeProjectRun                = "ProjectRun"
+	TypeProjectRunCompletion      = "ProjectRunCompletion"
+	TypeProjectRunEvent           = "ProjectRunEvent"
+	TypeProjectRunLabel           = "ProjectRunLabel"
+	TypeProjectScheduler          = "ProjectScheduler"
+	TypeProjectVolume             = "ProjectVolume"
+	TypeSandbox                   = "Sandbox"
+	TypeSandboxProjectionMeta     = "SandboxProjectionMeta"
+	TypeSchedulerEvent            = "SchedulerEvent"
+	TypeSchedulerRun              = "SchedulerRun"
+	TypeSchedulerRunChangeCounter = "SchedulerRunChangeCounter"
+	TypeSchedulerSandboxBinding   = "SchedulerSandboxBinding"
+	TypeSchedulerState            = "SchedulerState"
+	TypeSchedulerTrigger          = "SchedulerTrigger"
+	TypeVolume                    = "Volume"
+	TypeWebhookSource             = "WebhookSource"
+	TypeWorkspaceConfig           = "WorkspaceConfig"
 )
 
 // CapabilityGatewayMutation represents an operation that mutates the CapabilityGateway nodes in the graph.
@@ -25034,6 +25036,8 @@ type SchedulerRunMutation struct {
 	payload_json         *string
 	source_script_sha256 *string
 	artifacts_dir        *string
+	change_seq           *int64
+	addchange_seq        *int64
 	clearedFields        map[string]struct{}
 	done                 bool
 	oldValue             func(context.Context) (*SchedulerRun, error)
@@ -25817,6 +25821,76 @@ func (m *SchedulerRunMutation) ResetArtifactsDir() {
 	delete(m.clearedFields, schedulerrun.FieldArtifactsDir)
 }
 
+// SetChangeSeq sets the "change_seq" field.
+func (m *SchedulerRunMutation) SetChangeSeq(i int64) {
+	m.change_seq = &i
+	m.addchange_seq = nil
+}
+
+// ChangeSeq returns the value of the "change_seq" field in the mutation.
+func (m *SchedulerRunMutation) ChangeSeq() (r int64, exists bool) {
+	v := m.change_seq
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldChangeSeq returns the old "change_seq" field's value of the SchedulerRun entity.
+// If the SchedulerRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *SchedulerRunMutation) OldChangeSeq(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldChangeSeq is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldChangeSeq requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldChangeSeq: %w", err)
+	}
+	return oldValue.ChangeSeq, nil
+}
+
+// AddChangeSeq adds i to the "change_seq" field.
+func (m *SchedulerRunMutation) AddChangeSeq(i int64) {
+	if m.addchange_seq != nil {
+		*m.addchange_seq += i
+	} else {
+		m.addchange_seq = &i
+	}
+}
+
+// AddedChangeSeq returns the value that was added to the "change_seq" field in this mutation.
+func (m *SchedulerRunMutation) AddedChangeSeq() (r int64, exists bool) {
+	v := m.addchange_seq
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearChangeSeq clears the value of the "change_seq" field.
+func (m *SchedulerRunMutation) ClearChangeSeq() {
+	m.change_seq = nil
+	m.addchange_seq = nil
+	m.clearedFields[schedulerrun.FieldChangeSeq] = struct{}{}
+}
+
+// ChangeSeqCleared returns if the "change_seq" field was cleared in this mutation.
+func (m *SchedulerRunMutation) ChangeSeqCleared() bool {
+	_, ok := m.clearedFields[schedulerrun.FieldChangeSeq]
+	return ok
+}
+
+// ResetChangeSeq resets all changes to the "change_seq" field.
+func (m *SchedulerRunMutation) ResetChangeSeq() {
+	m.change_seq = nil
+	m.addchange_seq = nil
+	delete(m.clearedFields, schedulerrun.FieldChangeSeq)
+}
+
 // Where appends a list predicates to the SchedulerRunMutation builder.
 func (m *SchedulerRunMutation) Where(ps ...predicate.SchedulerRun) {
 	m.predicates = append(m.predicates, ps...)
@@ -25851,7 +25925,7 @@ func (m *SchedulerRunMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *SchedulerRunMutation) Fields() []string {
-	fields := make([]string, 0, 13)
+	fields := make([]string, 0, 14)
 	if m.scheduler_id != nil {
 		fields = append(fields, schedulerrun.FieldSchedulerID)
 	}
@@ -25891,6 +25965,9 @@ func (m *SchedulerRunMutation) Fields() []string {
 	if m.artifacts_dir != nil {
 		fields = append(fields, schedulerrun.FieldArtifactsDir)
 	}
+	if m.change_seq != nil {
+		fields = append(fields, schedulerrun.FieldChangeSeq)
+	}
 	return fields
 }
 
@@ -25925,6 +26002,8 @@ func (m *SchedulerRunMutation) Field(name string) (ent.Value, bool) {
 		return m.SourceScriptSha256()
 	case schedulerrun.FieldArtifactsDir:
 		return m.ArtifactsDir()
+	case schedulerrun.FieldChangeSeq:
+		return m.ChangeSeq()
 	}
 	return nil, false
 }
@@ -25960,6 +26039,8 @@ func (m *SchedulerRunMutation) OldField(ctx context.Context, name string) (ent.V
 		return m.OldSourceScriptSha256(ctx)
 	case schedulerrun.FieldArtifactsDir:
 		return m.OldArtifactsDir(ctx)
+	case schedulerrun.FieldChangeSeq:
+		return m.OldChangeSeq(ctx)
 	}
 	return nil, fmt.Errorf("unknown SchedulerRun field %s", name)
 }
@@ -26060,6 +26141,13 @@ func (m *SchedulerRunMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetArtifactsDir(v)
 		return nil
+	case schedulerrun.FieldChangeSeq:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetChangeSeq(v)
+		return nil
 	}
 	return fmt.Errorf("unknown SchedulerRun field %s", name)
 }
@@ -26077,6 +26165,9 @@ func (m *SchedulerRunMutation) AddedFields() []string {
 	if m.addduration_ms != nil {
 		fields = append(fields, schedulerrun.FieldDurationMs)
 	}
+	if m.addchange_seq != nil {
+		fields = append(fields, schedulerrun.FieldChangeSeq)
+	}
 	return fields
 }
 
@@ -26091,6 +26182,8 @@ func (m *SchedulerRunMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedCompletedAt()
 	case schedulerrun.FieldDurationMs:
 		return m.AddedDurationMs()
+	case schedulerrun.FieldChangeSeq:
+		return m.AddedChangeSeq()
 	}
 	return nil, false
 }
@@ -26120,6 +26213,13 @@ func (m *SchedulerRunMutation) AddField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddDurationMs(v)
+		return nil
+	case schedulerrun.FieldChangeSeq:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddChangeSeq(v)
 		return nil
 	}
 	return fmt.Errorf("unknown SchedulerRun numeric field %s", name)
@@ -26161,6 +26261,9 @@ func (m *SchedulerRunMutation) ClearedFields() []string {
 	}
 	if m.FieldCleared(schedulerrun.FieldArtifactsDir) {
 		fields = append(fields, schedulerrun.FieldArtifactsDir)
+	}
+	if m.FieldCleared(schedulerrun.FieldChangeSeq) {
+		fields = append(fields, schedulerrun.FieldChangeSeq)
 	}
 	return fields
 }
@@ -26209,6 +26312,9 @@ func (m *SchedulerRunMutation) ClearField(name string) error {
 	case schedulerrun.FieldArtifactsDir:
 		m.ClearArtifactsDir()
 		return nil
+	case schedulerrun.FieldChangeSeq:
+		m.ClearChangeSeq()
+		return nil
 	}
 	return fmt.Errorf("unknown SchedulerRun nullable field %s", name)
 }
@@ -26255,6 +26361,9 @@ func (m *SchedulerRunMutation) ResetField(name string) error {
 		return nil
 	case schedulerrun.FieldArtifactsDir:
 		m.ResetArtifactsDir()
+		return nil
+	case schedulerrun.FieldChangeSeq:
+		m.ResetChangeSeq()
 		return nil
 	}
 	return fmt.Errorf("unknown SchedulerRun field %s", name)
@@ -26306,6 +26415,397 @@ func (m *SchedulerRunMutation) ClearEdge(name string) error {
 // It returns an error if the edge is not defined in the schema.
 func (m *SchedulerRunMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown SchedulerRun edge %s", name)
+}
+
+// SchedulerRunChangeCounterMutation represents an operation that mutates the SchedulerRunChangeCounter nodes in the graph.
+type SchedulerRunChangeCounterMutation struct {
+	config
+	op            Op
+	typ           string
+	id            *int
+	value         *int64
+	addvalue      *int64
+	clearedFields map[string]struct{}
+	done          bool
+	oldValue      func(context.Context) (*SchedulerRunChangeCounter, error)
+	predicates    []predicate.SchedulerRunChangeCounter
+}
+
+var _ ent.Mutation = (*SchedulerRunChangeCounterMutation)(nil)
+
+// schedulerrunchangecounterOption allows management of the mutation configuration using functional options.
+type schedulerrunchangecounterOption func(*SchedulerRunChangeCounterMutation)
+
+// newSchedulerRunChangeCounterMutation creates new mutation for the SchedulerRunChangeCounter entity.
+func newSchedulerRunChangeCounterMutation(c config, op Op, opts ...schedulerrunchangecounterOption) *SchedulerRunChangeCounterMutation {
+	m := &SchedulerRunChangeCounterMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeSchedulerRunChangeCounter,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withSchedulerRunChangeCounterID sets the ID field of the mutation.
+func withSchedulerRunChangeCounterID(id int) schedulerrunchangecounterOption {
+	return func(m *SchedulerRunChangeCounterMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *SchedulerRunChangeCounter
+		)
+		m.oldValue = func(ctx context.Context) (*SchedulerRunChangeCounter, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().SchedulerRunChangeCounter.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withSchedulerRunChangeCounter sets the old SchedulerRunChangeCounter of the mutation.
+func withSchedulerRunChangeCounter(node *SchedulerRunChangeCounter) schedulerrunchangecounterOption {
+	return func(m *SchedulerRunChangeCounterMutation) {
+		m.oldValue = func(context.Context) (*SchedulerRunChangeCounter, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m SchedulerRunChangeCounterMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m SchedulerRunChangeCounterMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("dao: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of SchedulerRunChangeCounter entities.
+func (m *SchedulerRunChangeCounterMutation) SetID(id int) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *SchedulerRunChangeCounterMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *SchedulerRunChangeCounterMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().SchedulerRunChangeCounter.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetValue sets the "value" field.
+func (m *SchedulerRunChangeCounterMutation) SetValue(i int64) {
+	m.value = &i
+	m.addvalue = nil
+}
+
+// Value returns the value of the "value" field in the mutation.
+func (m *SchedulerRunChangeCounterMutation) Value() (r int64, exists bool) {
+	v := m.value
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldValue returns the old "value" field's value of the SchedulerRunChangeCounter entity.
+// If the SchedulerRunChangeCounter object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *SchedulerRunChangeCounterMutation) OldValue(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldValue is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldValue requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldValue: %w", err)
+	}
+	return oldValue.Value, nil
+}
+
+// AddValue adds i to the "value" field.
+func (m *SchedulerRunChangeCounterMutation) AddValue(i int64) {
+	if m.addvalue != nil {
+		*m.addvalue += i
+	} else {
+		m.addvalue = &i
+	}
+}
+
+// AddedValue returns the value that was added to the "value" field in this mutation.
+func (m *SchedulerRunChangeCounterMutation) AddedValue() (r int64, exists bool) {
+	v := m.addvalue
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearValue clears the value of the "value" field.
+func (m *SchedulerRunChangeCounterMutation) ClearValue() {
+	m.value = nil
+	m.addvalue = nil
+	m.clearedFields[schedulerrunchangecounter.FieldValue] = struct{}{}
+}
+
+// ValueCleared returns if the "value" field was cleared in this mutation.
+func (m *SchedulerRunChangeCounterMutation) ValueCleared() bool {
+	_, ok := m.clearedFields[schedulerrunchangecounter.FieldValue]
+	return ok
+}
+
+// ResetValue resets all changes to the "value" field.
+func (m *SchedulerRunChangeCounterMutation) ResetValue() {
+	m.value = nil
+	m.addvalue = nil
+	delete(m.clearedFields, schedulerrunchangecounter.FieldValue)
+}
+
+// Where appends a list predicates to the SchedulerRunChangeCounterMutation builder.
+func (m *SchedulerRunChangeCounterMutation) Where(ps ...predicate.SchedulerRunChangeCounter) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the SchedulerRunChangeCounterMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *SchedulerRunChangeCounterMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.SchedulerRunChangeCounter, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *SchedulerRunChangeCounterMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *SchedulerRunChangeCounterMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (SchedulerRunChangeCounter).
+func (m *SchedulerRunChangeCounterMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *SchedulerRunChangeCounterMutation) Fields() []string {
+	fields := make([]string, 0, 1)
+	if m.value != nil {
+		fields = append(fields, schedulerrunchangecounter.FieldValue)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *SchedulerRunChangeCounterMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case schedulerrunchangecounter.FieldValue:
+		return m.Value()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *SchedulerRunChangeCounterMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case schedulerrunchangecounter.FieldValue:
+		return m.OldValue(ctx)
+	}
+	return nil, fmt.Errorf("unknown SchedulerRunChangeCounter field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *SchedulerRunChangeCounterMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case schedulerrunchangecounter.FieldValue:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetValue(v)
+		return nil
+	}
+	return fmt.Errorf("unknown SchedulerRunChangeCounter field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *SchedulerRunChangeCounterMutation) AddedFields() []string {
+	var fields []string
+	if m.addvalue != nil {
+		fields = append(fields, schedulerrunchangecounter.FieldValue)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *SchedulerRunChangeCounterMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case schedulerrunchangecounter.FieldValue:
+		return m.AddedValue()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *SchedulerRunChangeCounterMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case schedulerrunchangecounter.FieldValue:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddValue(v)
+		return nil
+	}
+	return fmt.Errorf("unknown SchedulerRunChangeCounter numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *SchedulerRunChangeCounterMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(schedulerrunchangecounter.FieldValue) {
+		fields = append(fields, schedulerrunchangecounter.FieldValue)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *SchedulerRunChangeCounterMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *SchedulerRunChangeCounterMutation) ClearField(name string) error {
+	switch name {
+	case schedulerrunchangecounter.FieldValue:
+		m.ClearValue()
+		return nil
+	}
+	return fmt.Errorf("unknown SchedulerRunChangeCounter nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *SchedulerRunChangeCounterMutation) ResetField(name string) error {
+	switch name {
+	case schedulerrunchangecounter.FieldValue:
+		m.ResetValue()
+		return nil
+	}
+	return fmt.Errorf("unknown SchedulerRunChangeCounter field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *SchedulerRunChangeCounterMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *SchedulerRunChangeCounterMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *SchedulerRunChangeCounterMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *SchedulerRunChangeCounterMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *SchedulerRunChangeCounterMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *SchedulerRunChangeCounterMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *SchedulerRunChangeCounterMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown SchedulerRunChangeCounter unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *SchedulerRunChangeCounterMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown SchedulerRunChangeCounter edge %s", name)
 }
 
 // SchedulerSandboxBindingMutation represents an operation that mutates the SchedulerSandboxBinding nodes in the graph.

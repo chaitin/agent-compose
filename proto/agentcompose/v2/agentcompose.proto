@@ -2848,6 +2848,28 @@ message StreamSchedulerRunsRequest {
   SchedulerRunStatus status = 4;
   uint32 batch_size = 5;
   uint32 limit = 6;
+  // Opaque change_cursor from an earlier response. When set, the scan returns
+  // only retained runs created, updated, or newly linked to a sandbox after
+  // that cursor, oldest change first, each run at most once per scan with its
+  // current state. Deletions (for example PruneSchedulerRuns or
+  // RemoveRunHistory) are not reported by incremental scans; consumers that
+  // require deletion convergence must periodically run a full scan. Each
+  // incremental scan is bounded by the change sequence at its start. Runs
+  // updated beyond that bound before being read are deferred to the next scan;
+  // this is not a historical snapshot or an event log. Because sandbox_ids is
+  // hydrated after selecting matching runs, a sandbox linked after the starting
+  // bound may appear in the current scan and again in the next scan
+  // (at-least-once). status must be unset, and agent_name and trigger_id must
+  // match the request that produced the cursor; a malformed or mismatched
+  // cursor fails with INVALID_ARGUMENT. A cursor for another project, a changed
+  // active scheduler/trigger definition set (for example after apply adds or
+  // removes a scheduler or changes trigger definitions), or a position beyond
+  // the daemon's change history (for example after a data restore) fails with
+  // FAILED_PRECONDITION; the caller must rescan without changed_after. Older
+  // daemons ignore changed_after, perform a full scan, and leave change_cursor
+  // empty; callers should treat an empty change_cursor on completion as a
+  // fallback to full-scan behavior. Empty keeps the full scan.
+  string changed_after = 7;
 }
 
 message StreamSchedulerRunsResponse {
@@ -2856,6 +2878,16 @@ message StreamSchedulerRunsResponse {
   bool complete = 3;
   uint64 emitted_count = 4;
   bool truncated = 5;
+  // Resumable position for changed_after. A full scan returns it only on a
+  // complete message that is not truncated and only when status is unset;
+  // it marks the change history at the start of the scan, so changes made
+  // during the scan are returned again by the next incremental read. An
+  // incremental scan returns it on every message (leaving checkpoint empty): a
+  // data batch or truncated completion marks the last returned change, while an
+  // untruncated completion marks the scan's starting bound, even when no runs
+  // matched. Resuming never skips a retained run's latest state; intermediate
+  // states and deletions are not preserved.
+  string change_cursor = 6;
 }
 
 // BatchGetLatestSchedulerRunsRequest selects scheduler runs by sandbox. A

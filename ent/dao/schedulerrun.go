@@ -42,6 +42,8 @@ type SchedulerRun struct {
 	SourceScriptSha256 string `json:"source_script_sha256,omitempty"`
 	// ArtifactsDir holds the value of the "artifacts_dir" field.
 	ArtifactsDir string `json:"artifacts_dir,omitempty"`
+	// ChangeSeq holds the value of the "change_seq" field.
+	ChangeSeq    int64 `json:"change_seq,omitempty"`
 	selectValues sql.SelectValues
 }
 
@@ -50,7 +52,7 @@ func (*SchedulerRun) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case schedulerrun.FieldStartedAt, schedulerrun.FieldCompletedAt, schedulerrun.FieldDurationMs:
+		case schedulerrun.FieldStartedAt, schedulerrun.FieldCompletedAt, schedulerrun.FieldDurationMs, schedulerrun.FieldChangeSeq:
 			values[i] = new(sql.NullInt64)
 		case schedulerrun.FieldID, schedulerrun.FieldSchedulerID, schedulerrun.FieldTriggerID, schedulerrun.FieldTriggerKind, schedulerrun.FieldTriggerSource, schedulerrun.FieldStatus, schedulerrun.FieldError, schedulerrun.FieldResultJSON, schedulerrun.FieldPayloadJSON, schedulerrun.FieldSourceScriptSha256, schedulerrun.FieldArtifactsDir:
 			values[i] = new(sql.NullString)
@@ -153,6 +155,12 @@ func (_m *SchedulerRun) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.ArtifactsDir = value.String
 			}
+		case schedulerrun.FieldChangeSeq:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field change_seq", values[i])
+			} else if value.Valid {
+				_m.ChangeSeq = value.Int64
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -227,6 +235,9 @@ func (_m *SchedulerRun) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("artifacts_dir=")
 	builder.WriteString(_m.ArtifactsDir)
+	builder.WriteString(", ")
+	builder.WriteString("change_seq=")
+	builder.WriteString(fmt.Sprintf("%v", _m.ChangeSeq))
 	builder.WriteByte(')')
 	return builder.String()
 }

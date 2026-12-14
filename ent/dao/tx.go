@@ -62,6 +62,8 @@ type Tx struct {
 	SchedulerEvent *SchedulerEventClient
 	// SchedulerRun is the client for interacting with the SchedulerRun builders.
 	SchedulerRun *SchedulerRunClient
+	// SchedulerRunChangeCounter is the client for interacting with the SchedulerRunChangeCounter builders.
+	SchedulerRunChangeCounter *SchedulerRunChangeCounterClient
 	// SchedulerSandboxBinding is the client for interacting with the SchedulerSandboxBinding builders.
 	SchedulerSandboxBinding *SchedulerSandboxBindingClient
 	// SchedulerState is the client for interacting with the SchedulerState builders.
@@ -229,6 +231,7 @@ func (tx *Tx) init() {
 	tx.SandboxProjectionMeta = NewSandboxProjectionMetaClient(tx.config)
 	tx.SchedulerEvent = NewSchedulerEventClient(tx.config)
 	tx.SchedulerRun = NewSchedulerRunClient(tx.config)
+	tx.SchedulerRunChangeCounter = NewSchedulerRunChangeCounterClient(tx.config)
 	tx.SchedulerSandboxBinding = NewSchedulerSandboxBindingClient(tx.config)
 	tx.SchedulerState = NewSchedulerStateClient(tx.config)
 	tx.SchedulerTrigger = NewSchedulerTriggerClient(tx.config)

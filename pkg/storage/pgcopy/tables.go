@@ -32,6 +32,7 @@ var copyTables = []string{
 	"project_run_label",
 	"scheduler_event",
 	"scheduler_run",
+	"scheduler_run_change_counter",
 	"scheduler_sandbox_binding",
 	"scheduler_state",
 	"scheduler_trigger",

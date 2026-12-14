@@ -297,6 +297,18 @@ func (f SchedulerRunFunc) Mutate(ctx context.Context, m dao.Mutation) (dao.Value
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *dao.SchedulerRunMutation", m)
 }
 
+// The SchedulerRunChangeCounterFunc type is an adapter to allow the use of ordinary
+// function as SchedulerRunChangeCounter mutator.
+type SchedulerRunChangeCounterFunc func(context.Context, *dao.SchedulerRunChangeCounterMutation) (dao.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f SchedulerRunChangeCounterFunc) Mutate(ctx context.Context, m dao.Mutation) (dao.Value, error) {
+	if mv, ok := m.(*dao.SchedulerRunChangeCounterMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *dao.SchedulerRunChangeCounterMutation", m)
+}
+
 // The SchedulerSandboxBindingFunc type is an adapter to allow the use of ordinary
 // function as SchedulerSandboxBinding mutator.
 type SchedulerSandboxBindingFunc func(context.Context, *dao.SchedulerSandboxBindingMutation) (dao.Value, error)
