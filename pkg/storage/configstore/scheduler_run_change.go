@@ -5,12 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	entsql "entgo.io/ent/dialect/sql"
-
 	"github.com/chaitin/agent-compose/ent/dao"
 	"github.com/chaitin/agent-compose/ent/dao/schedulerevent"
 	"github.com/chaitin/agent-compose/ent/dao/schedulerrun"
-	"github.com/chaitin/agent-compose/ent/dao/schedulerrunchangecounter"
 	"github.com/chaitin/agent-compose/ent/helper"
 	"github.com/chaitin/agent-compose/pkg/idset"
 	domain "github.com/chaitin/agent-compose/pkg/model"
@@ -38,20 +35,33 @@ func (s *schedulerStore) withSchedulerRunChange(ctx context.Context, write func(
 // nextSchedulerRunChangeSeq increments the counter row, creating it on the
 // first write. The migration does not seed the row so that an empty database
 // stays empty (pgcopy requires an empty target).
+//
+// Kept as SQL: ent's OnConflict builder cannot return the incremented non-ID
+// value in one statement; RETURNING avoids a second round trip while holding
+// the single-row counter lock on PostgreSQL.
 func nextSchedulerRunChangeSeq(ctx context.Context, tx *dao.Tx) (int64, error) {
-	if err := tx.SchedulerRunChangeCounter.Create().
-		SetID(schedulerRunChangeCounterID).
-		SetValue(1).
-		OnConflict(entsql.ConflictColumns(schedulerrunchangecounter.FieldID)).
-		AddValue(1).
-		Exec(ctx); err != nil {
+	rows, err := tx.Client().QueryContext(ctx, `INSERT INTO scheduler_run_change_counter(singleton, value)
+VALUES (1, 1)
+ON CONFLICT(singleton) DO UPDATE SET value = scheduler_run_change_counter.value + 1
+RETURNING value`)
+	if err != nil {
 		return 0, fmt.Errorf("advance scheduler run change sequence: %w", err)
 	}
-	counter, err := tx.SchedulerRunChangeCounter.Get(ctx, schedulerRunChangeCounterID)
-	if err != nil {
+	defer func() { _ = rows.Close() }()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return 0, fmt.Errorf("read advanced scheduler run change sequence: %w", err)
+		}
+		return 0, fmt.Errorf("read advanced scheduler run change sequence: no row returned")
+	}
+	var value int64
+	if err := rows.Scan(&value); err != nil {
+		return 0, fmt.Errorf("scan advanced scheduler run change sequence: %w", err)
+	}
+	if err := rows.Err(); err != nil {
 		return 0, fmt.Errorf("read advanced scheduler run change sequence: %w", err)
 	}
-	return counter.Value, nil
+	return value, nil
 }
 
 // CurrentSchedulerRunChangeSeq returns the last committed change sequence, or
@@ -67,21 +77,34 @@ func (s *schedulerStore) CurrentSchedulerRunChangeSeq(ctx context.Context) (int6
 	return counter.Value, nil
 }
 
+func schedulerRunSandboxLinked(ctx context.Context, client *dao.Client, schedulerID, runID, sandboxID string) (bool, error) {
+	return client.SchedulerEvent.Query().Where(
+		schedulerevent.LinkedSandboxIDNEQ(""),
+		schedulerevent.LinkedSandboxIDEQ(sandboxID),
+		schedulerevent.IDEQ(schedulerID),
+		schedulerevent.SchedulerRunIDEQ(runID),
+	).Exist(ctx)
+}
+
 // addSchedulerEventChangingRun inserts an event that links a sandbox to a run.
 // sandbox_ids is derived from these events, so the first link of a sandbox to
 // a run changes what StreamSchedulerRuns returns and advances the run's
-// change_seq in the same transaction. Repeating an existing link does not.
+// change_seq in the same transaction. Repeating an existing link skips the
+// transaction and counter update because sandbox links are append-only while a
+// run is retained.
 func (s *schedulerStore) addSchedulerEventChangingRun(ctx context.Context, event domain.SchedulerEvent) error {
 	schedulerID := strings.TrimSpace(event.SchedulerID)
 	runID := strings.TrimSpace(event.RunID)
 	sandboxID := strings.TrimSpace(event.LinkedSandboxID)
+	linked, err := schedulerRunSandboxLinked(ctx, s.client, schedulerID, runID, sandboxID)
+	if err != nil {
+		return fmt.Errorf("check scheduler run sandbox link %s/%s: %w", schedulerID, runID, err)
+	}
+	if linked {
+		return createSchedulerEvent(ctx, s.client, event)
+	}
 	return helper.WithTx(ctx, s.client, func(tx *dao.Tx) error {
-		linked, err := tx.SchedulerEvent.Query().Where(
-			schedulerevent.LinkedSandboxIDNEQ(""),
-			schedulerevent.LinkedSandboxIDEQ(sandboxID),
-			schedulerevent.IDEQ(schedulerID),
-			schedulerevent.SchedulerRunIDEQ(runID),
-		).Exist(ctx)
+		linked, err := schedulerRunSandboxLinked(ctx, tx.Client(), schedulerID, runID, sandboxID)
 		if err != nil {
 			return fmt.Errorf("check scheduler run sandbox link %s/%s: %w", schedulerID, runID, err)
 		}

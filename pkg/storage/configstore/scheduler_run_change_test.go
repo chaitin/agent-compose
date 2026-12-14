@@ -2,11 +2,14 @@ package configstore
 
 import (
 	"context"
+	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
+	storagesqlite "github.com/chaitin/agent-compose/pkg/storage/sqlite"
 )
 
 func newSchedulerRunChangeTestStore(t *testing.T, schedulerIDs ...string) *ConfigStore {
@@ -192,4 +195,98 @@ func assertSchedulerRunChangeBounds(t *testing.T, ctx context.Context, store *Co
 	if ids, _ := changedRunIDs(t, store, filter); len(ids) != 0 {
 		t.Fatalf("exclusive lower bound returned %v", ids)
 	}
+}
+
+func BenchmarkSchedulerRunChangeWrites(b *testing.B) {
+	ctx := context.Background()
+	startedAt := time.UnixMilli(1_720_000_000_000).UTC()
+	newBenchStore := func(b *testing.B) *ConfigStore {
+		b.Helper()
+		db, err := storagesqlite.Open(filepath.Join(b.TempDir(), "bench.db"), 5*time.Second)
+		if err != nil {
+			b.Fatalf("open bench db: %v", err)
+		}
+		b.Cleanup(func() { _ = db.Close() })
+		store := FromDB(db.DB())
+		if _, err := upsertNativeTestScheduler(ctx, store, domain.Scheduler{
+			Summary: domain.SchedulerSummary{
+				ID: "scheduler-bench", Name: "scheduler-bench", Runtime: domain.SchedulerRuntimeScheduler,
+				ProjectID: "project-bench", AgentName: "worker", ProjectSchedulerID: "scheduler-bench",
+			},
+			Script: "function main() {}",
+		}); err != nil {
+			b.Fatalf("upsert scheduler: %v", err)
+		}
+		return store
+	}
+
+	b.Run("CreateSchedulerRun", func(b *testing.B) {
+		store := newBenchStore(b)
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if err := store.CreateSchedulerRun(ctx, domain.SchedulerRunSummary{
+				ID: fmt.Sprintf("run-%d", i), SchedulerID: "scheduler-bench", TriggerID: "trigger-a",
+				Status: domain.SchedulerRunStatusRunning, StartedAt: startedAt,
+			}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	b.Run("UpdateSchedulerRun", func(b *testing.B) {
+		store := newBenchStore(b)
+		run := domain.SchedulerRunSummary{
+			ID: "run-hot", SchedulerID: "scheduler-bench", TriggerID: "trigger-a",
+			Status: domain.SchedulerRunStatusRunning, StartedAt: startedAt,
+		}
+		if err := store.CreateSchedulerRun(ctx, run); err != nil {
+			b.Fatal(err)
+		}
+		run.Status = domain.SchedulerRunStatusSucceeded
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			run.DurationMs = int64(i)
+			if err := store.UpdateSchedulerRun(ctx, run); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	b.Run("AddSchedulerEvent_RepeatedSandboxLink", func(b *testing.B) {
+		store := newBenchStore(b)
+		if err := store.CreateSchedulerRun(ctx, domain.SchedulerRunSummary{
+			ID: "run-linked", SchedulerID: "scheduler-bench", TriggerID: "trigger-a",
+			Status: domain.SchedulerRunStatusRunning, StartedAt: startedAt,
+		}); err != nil {
+			b.Fatal(err)
+		}
+		if err := store.AddSchedulerEvent(ctx, domain.SchedulerEvent{
+			ID: "event-seed", SchedulerID: "scheduler-bench", RunID: "run-linked", TriggerID: "trigger-a",
+			Type: "scheduler.agent.started", LinkedSandboxID: "sandbox-1", CreatedAt: startedAt,
+		}); err != nil {
+			b.Fatal(err)
+		}
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if err := store.AddSchedulerEvent(ctx, domain.SchedulerEvent{
+				ID: fmt.Sprintf("event-repeat-%d", i), SchedulerID: "scheduler-bench", RunID: "run-linked", TriggerID: "trigger-a",
+				Type: "scheduler.rpc.completed", LinkedSandboxID: "sandbox-1", CreatedAt: startedAt,
+			}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	b.Run("AddSchedulerEvent_NoSandboxLink", func(b *testing.B) {
+		store := newBenchStore(b)
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if err := store.AddSchedulerEvent(ctx, domain.SchedulerEvent{
+				ID: fmt.Sprintf("event-plain-%d", i), SchedulerID: "scheduler-bench", RunID: "run-linked", TriggerID: "trigger-a",
+				Type: "scheduler.log", CreatedAt: startedAt,
+			}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }

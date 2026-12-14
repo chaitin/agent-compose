@@ -21671,18 +21671,26 @@ type StreamSchedulerRunsRequest struct {
 	BatchSize uint32                 `protobuf:"varint,5,opt,name=batch_size,json=batchSize,proto3" json:"batch_size,omitempty"`
 	Limit     uint32                 `protobuf:"varint,6,opt,name=limit,proto3" json:"limit,omitempty"`
 	// Opaque change_cursor from an earlier response. When set, the scan returns
-	// only runs whose returned fields changed after that cursor (including a
-	// sandbox newly linked to the run), oldest change first, each run at most
-	// once with its current state. Each incremental scan is bounded by the change
-	// sequence at its start. Runs updated beyond that bound before being read
-	// are deferred to the next scan; this is not a historical snapshot or an
-	// event log. status must be unset, and agent_name and trigger_id must match
-	// the request that produced the cursor; a malformed or mismatched cursor
-	// fails with INVALID_ARGUMENT. A cursor for another project
-	// instance (the project was removed and applied again) or beyond the daemon's
-	// change history (for example after a data restore) fails with
-	// FAILED_PRECONDITION; the caller must rescan without a cursor. Empty keeps
-	// the full scan.
+	// only retained runs created, updated, or newly linked to a sandbox after
+	// that cursor, oldest change first, each run at most once per scan with its
+	// current state. Deletions (for example PruneSchedulerRuns or
+	// RemoveRunHistory) are not reported by incremental scans; consumers that
+	// require deletion convergence must periodically run a full scan. Each
+	// incremental scan is bounded by the change sequence at its start. Runs
+	// updated beyond that bound before being read are deferred to the next scan;
+	// this is not a historical snapshot or an event log. Because sandbox_ids is
+	// hydrated after selecting matching runs, a sandbox linked after the starting
+	// bound may appear in the current scan and again in the next scan
+	// (at-least-once). status must be unset, and agent_name and trigger_id must
+	// match the request that produced the cursor; a malformed or mismatched
+	// cursor fails with INVALID_ARGUMENT. A cursor for another project, a changed
+	// active scheduler/trigger definition set (for example after apply adds or
+	// removes a scheduler or changes trigger definitions), or a position beyond
+	// the daemon's change history (for example after a data restore) fails with
+	// FAILED_PRECONDITION; the caller must rescan without changed_after. Older
+	// daemons ignore changed_after, perform a full scan, and leave change_cursor
+	// empty; callers should treat an empty change_cursor on completion as a
+	// fallback to full-scan behavior. Empty keeps the full scan.
 	ChangedAfter  string `protobuf:"bytes,7,opt,name=changed_after,json=changedAfter,proto3" json:"changed_after,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -21782,7 +21790,7 @@ type StreamSchedulerRunsResponse struct {
 	// data batch or truncated completion marks the last returned change, while an
 	// untruncated completion marks the scan's starting bound, even when no runs
 	// matched. Resuming never skips a retained run's latest state; intermediate
-	// states are not preserved.
+	// states and deletions are not preserved.
 	ChangeCursor  string `protobuf:"bytes,6,opt,name=change_cursor,json=changeCursor,proto3" json:"change_cursor,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -49,14 +49,19 @@ func (h *ProjectHandler) captureFullScanSchedulerRunChangeSeq(ctx context.Contex
 }
 
 func (s schedulerRunStreamSelection) changeCursor(changeSeq int64) schedulerRunChangeCursor {
-	return schedulerRunChangeCursor{ProjectID: s.project.ID, AgentName: s.agentName, TriggerID: s.triggerID, ChangeSeq: changeSeq}
+	return schedulerRunChangeCursor{
+		ProjectID: s.project.ID,
+		AgentName: s.agentName,
+		TriggerID: s.triggerID,
+		ScopeHash: s.scopeHash,
+		ChangeSeq: changeSeq,
+	}
 }
 
 type changedSchedulerRunStreamRequest struct {
 	agentName    string
 	triggerID    string
 	status       string
-	store        ProjectSchedulerRunStore
 	limit        uint32
 	batchSize    int
 	changedAfter string
@@ -98,10 +103,11 @@ func (h *ProjectHandler) streamChangedSchedulerRuns(
 	}
 	schedulerIDs, bySchedulerID := schedulerRecordIndex(schedulerRecords)
 	selection := schedulerRunStreamSelection{
-		project: project, schedulers: bySchedulerID, schedulerIDs: schedulerIDs, agentName: req.agentName,
-		triggerID: req.triggerID, status: req.status, store: req.store, limit: req.limit, batchSize: req.batchSize,
+		project: project, schedulers: bySchedulerID, schedulerIDs: schedulerIDs,
+		scopeHash: schedulerRunChangeScopeHash(schedulerRecords),
+		agentName: req.agentName, triggerID: req.triggerID, status: req.status, limit: req.limit, batchSize: req.batchSize,
 	}
-	if err := validateSchedulerRunChangeCursor(cursor, selection.changeCursor(cursor.ChangeSeq), current); err != nil {
+	if err := validateSchedulerRunChangeCursorState(cursor, selection.changeCursor(cursor.ChangeSeq), current); err != nil {
 		return ConnectErrorForDomain(err)
 	}
 	PrepareStreamingHeaders(stream.ResponseHeader())

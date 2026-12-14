@@ -175,17 +175,17 @@ func (h *ProjectHandler) StreamSchedulerRuns(ctx context.Context, req *connect.R
 	if err != nil {
 		return ConnectErrorForDomain(err)
 	}
-	store, err := h.schedulerRunStore()
-	if err != nil {
-		return ConnectErrorForDomain(err)
-	}
 	agentName := strings.TrimSpace(req.Msg.GetAgentName())
 	triggerID := strings.TrimSpace(req.Msg.GetTriggerId())
 	if changedAfter := strings.TrimSpace(req.Msg.GetChangedAfter()); changedAfter != "" {
 		return h.streamChangedSchedulerRuns(ctx, req.Msg.GetProject(), stream, changedSchedulerRunStreamRequest{
-			agentName: agentName, triggerID: triggerID, status: status, store: store,
+			agentName: agentName, triggerID: triggerID, status: status,
 			limit: req.Msg.GetLimit(), batchSize: batchSize, changedAfter: changedAfter,
 		})
+	}
+	store, err := h.schedulerRunStore()
+	if err != nil {
+		return ConnectErrorForDomain(err)
 	}
 	// Capture the change sequence before resolving current project schedulers so
 	// runs committed by a concurrently added scheduler always land above the
@@ -200,8 +200,9 @@ func (h *ProjectHandler) StreamSchedulerRuns(ctx context.Context, req *connect.R
 	}
 	schedulerIDs, bySchedulerID := schedulerRecordIndex(schedulerRecords)
 	selection := schedulerRunStreamSelection{
-		project: project, schedulers: bySchedulerID, schedulerIDs: schedulerIDs, agentName: agentName,
-		triggerID: triggerID, status: status, store: store, limit: req.Msg.GetLimit(), batchSize: batchSize,
+		project: project, schedulers: bySchedulerID, schedulerIDs: schedulerIDs,
+		scopeHash: schedulerRunChangeScopeHash(schedulerRecords),
+		agentName: agentName, triggerID: triggerID, status: status, store: store, limit: req.Msg.GetLimit(), batchSize: batchSize,
 	}
 	if hasFullScanChangeSeq {
 		selection.fullScanChangeCursor = encodeSchedulerRunChangeCursor(selection.changeCursor(fullScanChangeSeq))
@@ -214,6 +215,7 @@ type schedulerRunStreamSelection struct {
 	project      domain.ProjectRecord
 	schedulers   map[string]domain.ProjectSchedulerRecord
 	schedulerIDs []string
+	scopeHash    string
 	agentName    string
 	triggerID    string
 	status       string
