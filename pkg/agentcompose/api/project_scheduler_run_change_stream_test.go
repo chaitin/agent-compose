@@ -462,3 +462,64 @@ func TestStreamSchedulerRunsCapturesChangeBoundBeforeResolvingSchedulers(t *test
 		})
 	}
 }
+
+func TestSchedulerRunChangeScopeHashTracksOnlyReturnedMetadata(t *testing.T) {
+	base := domain.ProjectSchedulerRecord{
+		ID:          "scheduler-1",
+		ProjectID:   "project-1",
+		SchedulerID: "scheduler-1",
+		AgentName:   "worker",
+		SpecJSON: `{
+			"enabled": true,
+			"sandbox_policy": "sticky",
+			"concurrency_policy": "skip",
+			"run_timeout": "30m",
+			"script": "run('v1')",
+			"triggers": [
+				{"name": "daily", "kind": "event", "event": {"topic": "v1.tick"}},
+				{"name": "weekly", "kind": "event", "event": {"topic": "v1.weekly"}}
+			]
+		}`,
+	}
+	baseHash := schedulerRunChangeScopeHash([]domain.ProjectSchedulerRecord{base})
+
+	// Changing script, policies, timeout, enabled, trigger topic, or trigger
+	// declaration order does not alter any field StreamSchedulerRuns returns.
+	nonBreaking := base
+	nonBreaking.SpecJSON = `{
+		"enabled": false,
+		"sandbox_policy": "new",
+		"concurrency_policy": "queue",
+		"run_timeout": "2h",
+		"script": "run('v2')",
+		"triggers": [
+			{"name": "weekly", "kind": "event", "event": {"topic": "v2.weekly"}},
+			{"name": "daily", "kind": "event", "event": {"topic": "v2.tick"}}
+		]
+	}`
+	if got := schedulerRunChangeScopeHash([]domain.ProjectSchedulerRecord{nonBreaking}); got != baseHash {
+		t.Fatalf("non-breaking scheduler spec edit changed scope_hash: got %q, want %q", got, baseHash)
+	}
+
+	// Renaming a trigger changes declared trigger_name and must invalidate the cursor.
+	renamedTrigger := base
+	renamedTrigger.SpecJSON = `{
+		"enabled": true,
+		"script": "run('v1')",
+		"triggers": [
+			{"name": "morning", "kind": "event", "event": {"topic": "v1.tick"}},
+			{"name": "weekly", "kind": "event", "event": {"topic": "v1.weekly"}}
+		]
+	}`
+	if got := schedulerRunChangeScopeHash([]domain.ProjectSchedulerRecord{renamedTrigger}); got == baseHash {
+		t.Fatalf("trigger rename kept scope_hash %q unchanged", got)
+	}
+
+	// Adding a scheduler changes the selection set and must invalidate the cursor.
+	second := domain.ProjectSchedulerRecord{
+		ID: "scheduler-2", ProjectID: "project-1", SchedulerID: "scheduler-2", AgentName: "reviewer", SpecJSON: `{}`,
+	}
+	if got := schedulerRunChangeScopeHash([]domain.ProjectSchedulerRecord{base, second}); got == baseHash {
+		t.Fatalf("adding scheduler kept scope_hash %q unchanged", got)
+	}
+}

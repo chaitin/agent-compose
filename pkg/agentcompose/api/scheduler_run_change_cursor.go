@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/chaitin/agent-compose/internal/projects"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
@@ -18,8 +19,9 @@ const schedulerRunChangeCursorVersion = 1
 
 // schedulerRunChangeCursor is the opaque changed_after/change_cursor value of
 // StreamSchedulerRuns. It binds the change position to the project, the run
-// selection, and a fingerprint of the active scheduler/trigger definitions so
-// that definition changes force a full rescan instead of silently diverging.
+// selection, and a fingerprint of the active scheduler/trigger metadata so
+// that changes affecting returned run identity or derived names force a full
+// rescan instead of silently diverging.
 type schedulerRunChangeCursor struct {
 	Version   int    `json:"v"`
 	ProjectID string `json:"project_id"`
@@ -29,11 +31,12 @@ type schedulerRunChangeCursor struct {
 	ChangeSeq int64  `json:"change_seq"`
 }
 
-// schedulerRunChangeScopeHash fingerprints the resolved scheduler records that
-// determine both which scheduler_run rows belong to the scan and the derived
-// proto fields (agent_name, scheduler_id, trigger_name) populated from them.
-// Runtime-only toggles such as enabled are excluded so pausing or resuming a
-// scheduler does not invalidate incremental cursors.
+// schedulerRunChangeScopeHash fingerprints only the scheduler metadata that
+// affects StreamSchedulerRuns output: which scheduler IDs are selected and the
+// derived (agent_name, scheduler_id, trigger_id -> trigger_name) fields.
+// Edits to script, run_timeout, sandbox_policy, concurrency_policy, enabled, or
+// trigger schedules/topics do not change this fingerprint and keep incremental
+// cursors valid.
 func schedulerRunChangeScopeHash(records []domain.ProjectSchedulerRecord) string {
 	sorted := append([]domain.ProjectSchedulerRecord(nil), records...)
 	sort.Slice(sorted, func(i, j int) bool {
@@ -54,11 +57,48 @@ func schedulerRunChangeScopeHash(records []domain.ProjectSchedulerRecord) string
 		writeField(strings.TrimSpace(record.ProjectID))
 		writeField(strings.TrimSpace(record.AgentName))
 		writeField(strings.TrimSpace(record.SchedulerID))
-		writeField(strings.TrimSpace(record.SpecJSON))
+		writeSchedulerTriggerNameScope(writeField, record)
 		_, _ = hasher.Write([]byte{'\n'})
 	}
 	sum := hasher.Sum(nil)
 	return hex.EncodeToString(sum[:16])
+}
+
+func writeSchedulerTriggerNameScope(writeField func(string), record domain.ProjectSchedulerRecord) {
+	spec, err := decodeProjectSchedulerSpec(record.SpecJSON)
+	if err != nil {
+		// Fallback for empty or unparseable legacy snapshots.
+		writeField("raw")
+		writeField(strings.TrimSpace(record.SpecJSON))
+		return
+	}
+	type triggerNameEntry struct {
+		id   string
+		name string
+	}
+	entries := make([]triggerNameEntry, 0, len(spec.GetTriggers()))
+	for index, trigger := range spec.GetTriggers() {
+		name := strings.TrimSpace(trigger.GetName())
+		if name == "" {
+			continue
+		}
+		id, idErr := projects.StableSchedulerTriggerID(record.ProjectID, record.AgentName, "", name, index)
+		if idErr != nil {
+			continue
+		}
+		entries = append(entries, triggerNameEntry{id: id, name: name})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].id != entries[j].id {
+			return entries[i].id < entries[j].id
+		}
+		return entries[i].name < entries[j].name
+	})
+	writeField("triggers")
+	for _, entry := range entries {
+		writeField(entry.id)
+		writeField(entry.name)
+	}
 }
 
 func encodeSchedulerRunChangeCursor(cursor schedulerRunChangeCursor) string {

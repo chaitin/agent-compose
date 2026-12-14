@@ -453,7 +453,32 @@ func TestIntegrationStreamSchedulerRunsChangeCursorLifecycle(t *testing.T) {
 		t.Fatalf("incremental after same-id reactivate = %+v err=%v, want [run-after-reactivate]", reactivatedRuns, err)
 	}
 
-	// 5. Trigger rename in a new revision changes derived trigger_name -> old
+	// 5. Updating script, timeout, policies, and trigger topic in a new revision
+	// does not change returned run metadata -> existing cursor stays valid.
+	revScript, _, err := store.SaveProjectRevision(ctx, domain.ProjectRevisionRecord{
+		ProjectID: project.ID, SpecHash: "rev-script", SpecJSON: `{"name":"lifecycle-proj","v":"script"}`,
+	})
+	if err != nil {
+		t.Fatalf("save revScript: %v", err)
+	}
+	specDailyUpdatedScript := `{"enabled":false,"sandbox_policy":"new","run_timeout":"2h","script":"run('v2')","triggers":[{"name":"daily","kind":"event","event":{"topic":"daily.tick.v2"}}]}`
+	if _, err := store.UpsertProjectScheduler(ctx, domain.ProjectSchedulerRecord{
+		ID: schedA, ProjectID: project.ID, SchedulerID: schedA, AgentName: "agent-a",
+		Revision: revScript.Revision, Enabled: true, TriggerCount: 1, SpecJSON: specDailyUpdatedScript,
+	}); err != nil {
+		t.Fatalf("update schedA script: %v", err)
+	}
+	if _, err := store.UpsertProjectScheduler(ctx, domain.ProjectSchedulerRecord{
+		ID: schedB, ProjectID: project.ID, SchedulerID: schedB, AgentName: "agent-b",
+		Revision: revScript.Revision, Enabled: true, TriggerCount: 1, SpecJSON: `{"enabled":true,"script":"run('v2')"}`,
+	}); err != nil {
+		t.Fatalf("update schedB script: %v", err)
+	}
+	if runs, nextCursor, err := runScan(cursor); err != nil || len(runs) != 0 || nextCursor != cursor {
+		t.Fatalf("incremental after script-only revision runs=%v cursor=%q err=%v, want empty and valid cursor", runs, nextCursor, err)
+	}
+
+	// 6. Trigger rename in a new revision changes derived trigger_name -> old
 	// cursor fails with FAILED_PRECONDITION; full rescan updates trigger_name.
 	rev2, _, err := store.SaveProjectRevision(ctx, domain.ProjectRevisionRecord{
 		ProjectID: project.ID, SpecHash: "rev-2", SpecJSON: `{"name":"lifecycle-proj","v":2}`,
