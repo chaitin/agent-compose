@@ -6,9 +6,19 @@ import (
 	"strings"
 )
 
-// CleanLocalWorkspacePath validates a project-relative workspace source path.
-// rootLabel names the owning boundary in errors; this only checks path syntax, not symlinks.
-func CleanLocalWorkspacePath(raw, rootLabel string) (string, error) {
+// CleanLocalWorkspacePath validates a workspace path relative to the project root.
+// It only checks path syntax, not symlinks.
+func CleanLocalWorkspacePath(raw string) (string, error) {
+	return cleanLocalWorkspacePath(raw, "project root")
+}
+
+// CleanLocalWorkspaceSourcePath validates a workspace path relative to the project source root.
+// It only checks path syntax, not symlinks.
+func CleanLocalWorkspaceSourcePath(raw string) (string, error) {
+	return cleanLocalWorkspacePath(raw, "project source root")
+}
+
+func cleanLocalWorkspacePath(raw, rootLabel string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", fmt.Errorf("local workspace path is required")

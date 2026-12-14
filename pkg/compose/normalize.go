@@ -656,7 +656,7 @@ func normalizeInlineWorkspaceSpec(path string, spec *WorkspaceSpec, defaultName 
 		if normalizedSource.HasAuthentication() {
 			return nil, &ValidationError{Path: path, Message: "file workspace does not support authentication"}
 		}
-		cleanPath, err := sources.CleanLocalWorkspacePath(workspace.Path, "project root")
+		cleanPath, err := sources.CleanLocalWorkspacePath(workspace.Path)
 		if err != nil {
 			return nil, &ValidationError{Path: path + ".path", Message: err.Error()}
 		}

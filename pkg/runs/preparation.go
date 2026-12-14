@@ -309,5 +309,5 @@ func ResolveLocalProjectWorkspacePath(project domain.ProjectRecord, rawPath stri
 }
 
 func CleanLocalWorkspacePath(raw string) (string, error) {
-	return sources.CleanLocalWorkspacePath(raw, "project source root")
+	return sources.CleanLocalWorkspaceSourcePath(raw)
 }
