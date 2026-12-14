@@ -630,3 +630,43 @@ func TestToolErrorIsKeptFromBothEnds(t *testing.T) {
 		t.Fatalf("tool error: %d bytes", len(got))
 	}
 }
+
+// A client compares the entries it holds with the summary's last seq to know
+// it has the whole log, so the log must not skip a seq even where the size
+// limit dropped content or the guest journal lost records.
+func TestSummaryLastSeqEndsADenseLog(t *testing.T) {
+	w, path := openTest(t, Options{MaxBytes: 2 << 10})
+	if _, err := w.AppendUser("go"); err != nil {
+		t.Fatal(err)
+	}
+	for range 40 {
+		if err := w.AppendOutput("stdout", strings.Repeat("x", 100)+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		mustEvent(t, w, `{"kind":"tool_call","id":"c","name":"Bash","input":{"command":"true"}}`)
+	}
+	if err := w.AppendJournalGap(10, 20); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := ReadEntries(path, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	truncated := false
+	for i, entry := range entries {
+		if entry.Seq != uint64(i+1) {
+			t.Fatalf("entry %d has seq %d: %s", i, entry.Seq, types(entries))
+		}
+		truncated = truncated || entry.Type == EntryTruncated && !entry.SourceGap
+	}
+	summary, err := SummarizeLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !truncated || !summary.Truncated || summary.LastSeq != uint64(len(entries)) || summary.LastSeq != w.Seq() {
+		t.Fatalf("summary = %+v, %d entries, writer seq %d, truncated %v", summary, len(entries), w.Seq(), truncated)
+	}
+}

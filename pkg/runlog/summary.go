@@ -24,6 +24,10 @@ type Summary struct {
 	CostUSD         float64 `json:"cost_usd,omitempty"`
 	LastError       string  `json:"last_error,omitempty"`
 	Truncated       bool    `json:"truncated,omitempty"`
+	// LastSeq is the sequence of the log's last entry. A writer numbers
+	// entries densely from 1, so a reader holding every entry up to LastSeq
+	// holds the whole log.
+	LastSeq uint64 `json:"last_seq,omitempty"`
 }
 
 // Summarize folds entries into a Summary. Providers report usage at
@@ -75,6 +79,7 @@ func newSummarizer() *summarizer {
 }
 
 func (s *summarizer) add(entry Entry) {
+	s.summary.LastSeq = max(s.summary.LastSeq, entry.Seq)
 	if entry.Turn > 0 && entry.Type != EntryTruncated {
 		s.turns[turnIdentity{entry.InvocationID, entry.Turn}] = struct{}{}
 	}
