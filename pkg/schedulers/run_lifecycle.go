@@ -405,6 +405,11 @@ func (e *RunExecutor) Rollback(ctx context.Context, prepared PreparedRun) {
 		// The run belongs to an earlier dispatch that may still execute it.
 		return
 	}
+	if prepared.Run.Status == domain.SchedulerRunStatusSkipped {
+		// A skipped run never took a concurrency slot; releasing one here
+		// would decrement the count of a run that is still executing.
+		return
+	}
 	defer e.leaveRun(prepared.Scheduler.Summary.ID)
 	run := prepared.Run
 	removed, err := e.deps.Store.RollbackSchedulerRun(ctx, run)

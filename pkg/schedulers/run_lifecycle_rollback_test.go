@@ -26,6 +26,7 @@ func TestRunExecutorRollbackDiscardsPreparedRun(t *testing.T) {
 	for _, test := range []struct {
 		name           string
 		duplicate      bool
+		skipped        bool
 		remove         bool
 		storeErr       error
 		artifactErr    error
@@ -36,6 +37,7 @@ func TestRunExecutorRollbackDiscardsPreparedRun(t *testing.T) {
 	}{
 		{name: "removes the prepared run", remove: true, wantStoreCalls: 1, wantLeaves: 1, wantArtifacts: 1, wantNotify: 1},
 		{name: "keeps a duplicate owned elsewhere", duplicate: true, wantStoreCalls: 0, wantLeaves: 0, wantArtifacts: 0, wantNotify: 0},
+		{name: "keeps a skipped run that never took a slot", skipped: true, wantStoreCalls: 0, wantLeaves: 0, wantArtifacts: 0, wantNotify: 0},
 		{name: "leaves another owner's terminal run", remove: false, wantStoreCalls: 1, wantLeaves: 1, wantArtifacts: 0, wantNotify: 0},
 		{name: "keeps the run when storage fails", remove: true, storeErr: errors.New("database is locked"), wantStoreCalls: 1, wantLeaves: 1, wantArtifacts: 0, wantNotify: 0},
 		{name: "still notifies when artifact removal fails", remove: true, artifactErr: errors.New("permission denied"), wantStoreCalls: 1, wantLeaves: 1, wantArtifacts: 1, wantNotify: 1},
@@ -52,9 +54,13 @@ func TestRunExecutorRollbackDiscardsPreparedRun(t *testing.T) {
 				},
 				Notify: func(string) { notifications++ },
 			})
+			status := domain.SchedulerRunStatusRunning
+			if test.skipped {
+				status = domain.SchedulerRunStatusSkipped
+			}
 			prepared := PreparedRun{
 				Scheduler: domain.Scheduler{Summary: domain.SchedulerSummary{ID: "scheduler-1"}},
-				Run:       domain.SchedulerRunSummary{ID: "run-1", SchedulerID: "scheduler-1", Status: domain.SchedulerRunStatusRunning},
+				Run:       domain.SchedulerRunSummary{ID: "run-1", SchedulerID: "scheduler-1", Status: status},
 				Duplicate: test.duplicate,
 			}
 			executor.Rollback(context.Background(), prepared)
