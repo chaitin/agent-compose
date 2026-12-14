@@ -757,10 +757,6 @@ func TestLoadDirectoryRuntimeMountManifestRejectsFileSource(t *testing.T) {
 	}
 }
 
-func TestRuntimeMountManifestDriverSpecificStartPreparationWorkflow(t *testing.T) {
-	testRuntimeMountManifestDriverSpecificStartPreparationWorkflow(t)
-}
-
 func testRuntimeMountManifestDriverSpecificStartPreparationWorkflow(t *testing.T) {
 	t.Helper()
 	root := t.TempDir()

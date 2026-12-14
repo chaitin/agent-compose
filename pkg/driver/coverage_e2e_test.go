@@ -2,23 +2,6 @@ package driver
 
 import "testing"
 
-// TestDriverWorkflowE2E runs the driver workflow and network-policy fixtures as
-// one end-to-end suite so the E2E coverage shape exercises the full driver
-// boundary, not only the driver-specific sub-tests selected by name.
-func TestDriverWorkflowE2E(t *testing.T) {
-	suite := []struct {
-		name string
-		fn   func(*testing.T)
-	}{
-		{"runtime-workflow", TestIntegrationRuntimeDriverWorkflow},
-		{"network-workflow", TestIntegrationRuntimeNetworkPolicyWorkflows},
-		{"sandbox-host", TestIntegrationSandboxHostWorkflow},
-	}
-	for _, tc := range suite {
-		t.Run(tc.name, tc.fn)
-	}
-}
-
 func TestDriverDockerUnitCoverageE2E(t *testing.T) {
 	suite := []struct {
 		name string
@@ -36,8 +19,6 @@ func TestDriverDockerUnitCoverageE2E(t *testing.T) {
 		{"interaction", TestDockerRuntimeInteractionCapabilities},
 		{"require-image", TestRequireLocalDockerImage},
 		{"match-image", TestMatchLocalDockerImageRefUsesExactLocalTag},
-		{"image-internals", TestDockerImageRefMatchingInternals},
-		{"pull-stream", TestConsumeDockerPullStream},
 		{"bind-policies", TestDockerBindSourceMappingPolicies},
 		{"bind-precedence", TestDockerBindSourceExplicitMappingPrecedenceAndScope},
 		{"bind-failure", TestDockerBindSourceResolutionFailureContracts},

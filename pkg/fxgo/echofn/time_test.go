@@ -1,6 +1,7 @@
 package echofn
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -26,27 +27,15 @@ func testEpochTimeAPIEncodesNestedBsonDDateTimeAsFloat(t *testing.T) {
 		t.Fatalf("marshal: %v", err)
 	}
 
-	got := string(b)
-	want := "\"create_time\":1.234"
-	if !contains(got, want) {
-		t.Fatalf("expected nested datetime encoded as float, got %s", got)
+	var got struct {
+		Outer struct {
+			CreateTime float64 `json:"create_time"`
+		} `json:"outer"`
 	}
-}
-
-func contains(s, substr string) bool {
-	return len(substr) == 0 || (len(s) >= len(substr) && indexOf(s, substr) >= 0)
-}
-
-func indexOf(s, substr string) int {
-	// small, allocation-free helper to avoid importing strings in this package
-	n := len(substr)
-	if n == 0 {
-		return 0
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatalf("decode marshaled datetime: %v", err)
 	}
-	for i := 0; i+n <= len(s); i++ {
-		if s[i:i+n] == substr {
-			return i
-		}
+	if got.Outer.CreateTime != 1.234 {
+		t.Fatalf("nested datetime = %v, want 1.234; JSON: %s", got.Outer.CreateTime, b)
 	}
-	return -1
 }

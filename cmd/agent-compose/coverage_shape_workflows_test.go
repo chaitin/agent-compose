@@ -27,7 +27,6 @@ func TestE2ECLIConfigAndOutputWorkflow(t *testing.T) {
 }
 
 func TestE2ECLISchedulerPublicContractWorkflow(t *testing.T) {
-	TestIntegrationCLIUpAppliesInlineSchedulerScriptAndPSJSON(t)
 	TestIntegrationCLISchedulerList(t)
 	TestIntegrationCLISchedulerRunsLogsAndInspectResources(t)
 	TestIntegrationCLISchedulerTriggerUsesSchedulerRunAPI(t)
@@ -39,7 +38,6 @@ func TestE2ECLISchedulerPublicContractWorkflow(t *testing.T) {
 	TestIntegrationCLISchedulerPruneSupportsHistoricalTriggerID(t)
 	TestIntegrationCLISchedulerPruneForcePartialResultIsNonZero(t)
 	TestIntegrationCLISchedulerPruneUnimplementedDaemon(t)
-	TestIntegrationCLIInspectProjectAgentRunSandboxSessionJSON(t)
 }
 
 func TestE2ECLINetworkPolicyReportPublicContractWorkflow(t *testing.T) {
@@ -62,51 +60,19 @@ func TestE2ECLICacheAndVolumePublicContractWorkflow(t *testing.T) {
 }
 
 func TestE2ECLIImagePublicContractWorkflow(t *testing.T) {
-	TestIntegrationCLIImagesAliasesAndJSON(t)
-	TestIntegrationCLIImagePullAliasesAndJSON(t)
-	TestIntegrationCLIPullProjectImages(t)
-	TestIntegrationCLIPullProjectImagesJSON(t)
 	TestIntegrationCLIImageBuildLegacyProject(t)
 	TestIntegrationCLIProjectBuildImages(t)
-	TestIntegrationCLIImageRemoveAliasesAndJSON(t)
-	TestIntegrationCLIImageInspectJSON(t)
-	TestIntegrationCLIImagePullSkippedWarnings(t)
 	TestIntegrationCLIImageRemoveMissingImageMessage(t)
 	TestIntegrationCLIImageInspectMissingImageMessage(t)
-	TestIntegrationCLIImagesJSONAcceptsOCIStoreStatus(t)
-	TestIntegrationCLIImageDockerErrorIsClear(t)
 }
 
 func TestE2ECLISandboxOperationsPublicContractWorkflow(t *testing.T) {
-	TestIntegrationCLIStopSandbox(t)
-	TestIntegrationCLIResumeSandboxesJSON(t)
-	TestIntegrationCLIStatsTableAndJSON(t)
 	TestIntegrationCLIStatsWithoutSandboxUsesProjectRunningSandboxes(t)
 	TestIntegrationCLIStatsWithoutSandboxAllowsNoRunningSandboxes(t)
-	TestIntegrationCLIRemoveSandboxes(t)
-	TestIntegrationCLIStreamExecsAndSupportsJSON(t)
 }
 
 func TestE2ECLIProjectAndRunPublicContractWorkflow(t *testing.T) {
-	TestIntegrationCLIUpAppliesProjectFirstRepeatedModifiedAndJSON(t)
-	TestIntegrationCLIDownFirstRepeatedPartialAndJSON(t)
-	TestIntegrationCLIListProjectsTextVerboseAndJSON(t)
-	TestIntegrationCLIListProjectsPaginationFlags(t)
-	TestIntegrationCLIRunStreamsOutputAndSupportsSandboxReuse(t)
-	TestIntegrationCLIRunDetachJSON(t)
-	TestIntegrationCLILogsTailTextJSONAndRunID(t)
-	TestIntegrationCLILogsFollowUsesServerStream(t)
 	TestIntegrationCLIProjectCommandsMissingProjectAreFriendly(t)
-	TestIntegrationCLIRunCommandSendsCommandAndStreamsOutput(t)
-	TestIntegrationCLIRunDetachStartsBackgroundRun(t)
-	TestIntegrationCLIRunDetachCommandCanBeFollowedByLogs(t)
-	TestIntegrationCLIRunFailureReturnsStableExitCode(t)
-	TestIntegrationCLIRunRemoveSandboxOnSuccess(t)
-	TestIntegrationCLIRunRemoveSandboxJSONDoesNotPrintCleanupText(t)
-	TestIntegrationCLIRunRemoveSandboxSkipsFailedRun(t)
-	TestIntegrationCLIRunRemoveSandboxError(t)
-	TestIntegrationCLILogsFiltersRunAgentSessionAndJSON(t)
-	TestIntegrationCLILogsTimestampAndMultiRunPrefixes(t)
 	TestIntegrationCLILogsFollowPrintsDelayedPromptWithoutOutput(t)
 	TestIntegrationCLIAbandonCompletionEndsAStuckCleanup(t)
 	TestIntegrationCLIAbandonCompletionReportsWhatStillNeedsCleaning(t)
@@ -138,19 +104,11 @@ func TestE2ECLISandboxPrunePublicContractWorkflow(t *testing.T) {
 
 func TestE2ECLIInteractiveAndJupyterPublicContractWorkflow(t *testing.T) {
 	TestIntegrationCLIRunDetachJupyterExposePrintsURL(t)
-	TestIntegrationCLIRunSendsJupyterExpose(t)
 	TestIntegrationCLIRunJupyterExposeDefaultCleanupDoesNotPrintURL(t)
 	TestIntegrationCLIRunJupyterExposeJSONIncludesURL(t)
 	TestIntegrationCLIRunJupyterExposeJSONDefaultCleanupOmitsURL(t)
-	TestIntegrationCLIRunInteractivePromptReusesSession(t)
 	TestIntegrationCLIRunPromptTTYUsesAttachAgentRun(t)
 	TestIntegrationCLIRunInteractiveDriverOnlySentForInitialSandbox(t)
-	TestIntegrationCLIRunInteractiveCommandReusesSession(t)
-	TestIntegrationCLIRunInteractiveRemoveCreatedSandboxOnExit(t)
-	TestIntegrationCLIRunInteractiveRemoveSkipsExistingSandbox(t)
-	TestIntegrationCLIRunInteractivePromptDefaultProviderAllowed(t)
-	TestIntegrationCLIRunTriggerPositionalRejected(t)
-	TestIntegrationCLIRunTriggerPositionalJSONRejected(t)
 }
 
 func testCLIConfigAndOutputWorkflow(t *testing.T) {
@@ -166,14 +124,8 @@ func testCLIConfigAndOutputWorkflow(t *testing.T) {
 	TestConfigCommandQuietRejectsDuplicateSchedulerTriggerNames(t)
 	TestConfigCommandMissingComposeFileWritesStderrAndExitCode(t)
 	TestConfigCommandProjectNameDoesNotOverrideComposeName(t)
-	TestCLIClientConfigPriority(t)
 	TestCLIClientConfigRejectsInvalidHost(t)
-	TestStatusCommandUsesHostFlagBeforeEnvironment(t)
-	TestStatusCommandUsesEnvironmentHost(t)
-	TestStatusCommandUsesDefaultUnixSocket(t)
 	TestStatusCommandUnavailableWritesStderrAndExitCode(t)
-	TestStatusCommandReportsUnreadableDaemon(t)
-	TestCLIDownFirstRepeatedPartialAndJSON(t)
 	TestUpResolvesSchedulerScriptURLBeforeApply(t)
 	TestUpScriptURLFetchFailureDoesNotApply(t)
 	TestDownDoesNotFetchSchedulerScriptURL(t)

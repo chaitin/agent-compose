@@ -445,3 +445,17 @@ When adding a feature or fixing a bug, choose the narrowest test shape that
 proves the behavior, then add broader integration or E2E coverage when the
 change crosses service boundaries, persistence boundaries, runtime-driver
 behavior, or user-facing workflows.
+
+Within each shape, run each scenario once. Before adding a workflow suite,
+check whether its callbacks already run as standalone tests or through another
+suite in that shape. Reusing the same fixture and assertions under a different
+top-level name does not add integration or E2E validation. New broader tests
+must exercise the additional boundary they claim to cover.
+
+When removing duplicate tests, compare covered statement blocks before and
+after the change for each shape and for the combined run, using the same
+production sources, coverage scope, build tags, and environment. Preserve unique
+assertions and failure cases; equal coverage percentages alone do not prove
+equivalent tests. Do not lower baselines or expand coverage exclusions to make
+a cleanup pass. Existing cross-shape aliases need boundary-specific
+replacements before removal if they still contribute to a required baseline.

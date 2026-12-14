@@ -89,10 +89,6 @@ func TestDaemonTCPServerAttachAgentRunBidiUsesH2C(t *testing.T) {
 	}
 }
 
-func TestNewDaemonAppBuildsHandlerWithoutListening(t *testing.T) {
-	testNewDaemonAppBuildsHandlerWithoutListening(t)
-}
-
 func testNewDaemonAppBuildsHandlerWithoutListening(t *testing.T) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -131,10 +127,6 @@ func testNewDaemonAppBuildsHandlerWithoutListening(t *testing.T) {
 	}
 }
 
-func TestNewDaemonAppDefaultsToSocketOnlyConfig(t *testing.T) {
-	testNewDaemonAppDefaultsToSocketOnlyConfig(t)
-}
-
 func testNewDaemonAppDefaultsToSocketOnlyConfig(t *testing.T) {
 	t.Helper()
 	root := t.TempDir()
@@ -161,10 +153,6 @@ func testNewDaemonAppDefaultsToSocketOnlyConfig(t *testing.T) {
 	if app.Config.AgentComposeSocket != wantSocket {
 		t.Fatalf("AgentComposeSocket = %q, want %q", app.Config.AgentComposeSocket, wantSocket)
 	}
-}
-
-func TestDaemonAppServesUnixSocketAndOptionalTCP(t *testing.T) {
-	testDaemonAppServesUnixSocketAndOptionalTCP(t)
 }
 
 func testDaemonAppServesUnixSocketAndOptionalTCP(t *testing.T) {
@@ -203,10 +191,6 @@ func testDaemonAppServesUnixSocketAndOptionalTCP(t *testing.T) {
 	}
 }
 
-func TestDaemonAppCleansStaleUnixSocket(t *testing.T) {
-	testDaemonAppCleansStaleUnixSocket(t)
-}
-
 func testDaemonAppCleansStaleUnixSocket(t *testing.T) {
 	t.Helper()
 	socketPath := shortUnixSocketPath(t)
@@ -223,10 +207,6 @@ func testDaemonAppCleansStaleUnixSocket(t *testing.T) {
 	waitForHTTPStatus(t, newUnixHTTPClient(socketPath), "http://agent-compose/api/version", http.StatusOK)
 	stop()
 	waitForDaemonExit(t, errCh)
-}
-
-func TestDaemonAppReportsUncreatableUnixSocketPath(t *testing.T) {
-	testDaemonAppReportsUncreatableUnixSocketPath(t)
 }
 
 func testDaemonAppReportsUncreatableUnixSocketPath(t *testing.T) {
