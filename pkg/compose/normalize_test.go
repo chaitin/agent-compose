@@ -1598,3 +1598,18 @@ func TestNormalizeRejectsRedactedValuePlaceholder(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeLocalWorkspacePathPreservesValidationContext(t *testing.T) {
+	spec := &ProjectSpec{
+		Name: "demo",
+		Agents: map[string]AgentSpec{
+			"worker": {Provider: "codex", Workspace: &WorkspaceSpec{Provider: "file", Path: " ../outside "}},
+		},
+	}
+	_, err := Normalize(spec, NormalizeOptions{})
+	var validationErr *ValidationError
+	if !errors.As(err, &validationErr) || validationErr.Path != "agents.worker.workspace.path" ||
+		validationErr.Message != `local workspace path "../outside" escapes project root` {
+		t.Fatalf("Normalize workspace error = %#v; want path validation with project root context", err)
+	}
+}

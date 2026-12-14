@@ -83,6 +83,18 @@ const (
 	ProjectRunCompletionActionRemove = "remove"
 )
 
+// NormalizeProjectRunCleanupPolicy defaults empty or unknown policies to stopping the sandbox.
+func NormalizeProjectRunCleanupPolicy(policy string) string {
+	switch strings.ToLower(strings.TrimSpace(policy)) {
+	case ProjectRunCleanupKeepRunning:
+		return ProjectRunCleanupKeepRunning
+	case ProjectRunCleanupRemoveOnCompletion:
+		return ProjectRunCleanupRemoveOnCompletion
+	default:
+		return ProjectRunCleanupStopOnCompletion
+	}
+}
+
 type ProjectRecord struct {
 	ID              string    `json:"id"`
 	Name            string    `json:"name"`

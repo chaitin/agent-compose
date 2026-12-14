@@ -15,13 +15,6 @@ func withRunWarnings(run domain.ProjectRunRecord, warnings []string) domain.Proj
 	return run
 }
 
-func markProjectRunTerminalError(ctx context.Context, coordinator *Coordinator, transition TransitionRequest, err error) (domain.ProjectRunRecord, error) {
-	if errors.Is(err, context.Canceled) {
-		return coordinator.MarkCanceled(ctx, transition)
-	}
-	return coordinator.MarkFailed(ctx, transition)
-}
-
 func (c *Controller) completeProjectRunError(ctx, executionCtx context.Context, transition TransitionRequest, err error) (domain.ProjectRunRecord, error) {
 	transition.Status = domain.ProjectRunStatusFailed
 	// An explicitly cancelled execution context is authoritative even when the

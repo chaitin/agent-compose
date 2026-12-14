@@ -910,8 +910,8 @@ func loadDriverHomesConfig(logger *slog.Logger, dataRoot string) (driverHomesCon
 	if runtimeDriver == "" {
 		runtimeDriver = RuntimeDriverDocker
 	}
-	runtimeDriver = resolveRuntimeDriver(runtimeDriver)
-	if err := validateRuntimeDriver(runtimeDriver); err != nil {
+	runtimeDriver = ResolveRuntimeDriver(runtimeDriver)
+	if err := ValidateRuntimeDriver(runtimeDriver); err != nil {
 		return driverHomesConfig{}, err
 	}
 
@@ -1791,32 +1791,6 @@ func ApplyDefaultGuestPaths(config *Config) {
 	}
 	if config.GuestLogRoot == "" {
 		config.GuestLogRoot = "/data/logs"
-	}
-}
-
-func resolveRuntimeDriver(value string) string {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "":
-		return RuntimeDriverDocker
-	case RuntimeDriverBoxlite:
-		return RuntimeDriverBoxlite
-	case RuntimeDriverDocker, "docker-engine":
-		return RuntimeDriverDocker
-	case "msb", RuntimeDriverMicrosandbox:
-		return RuntimeDriverMicrosandbox
-	case RuntimeDriverK8s, "kubernetes", "pod":
-		return RuntimeDriverK8s
-	default:
-		return strings.ToLower(strings.TrimSpace(value))
-	}
-}
-
-func validateRuntimeDriver(value string) error {
-	switch resolveRuntimeDriver(value) {
-	case RuntimeDriverBoxlite, RuntimeDriverDocker, RuntimeDriverMicrosandbox, RuntimeDriverK8s:
-		return nil
-	default:
-		return fmt.Errorf("unsupported agent-compose runtime driver %q", strings.TrimSpace(value))
 	}
 }
 

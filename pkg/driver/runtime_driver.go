@@ -1,33 +1,19 @@
 package driver
 
 import (
-	"fmt"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	"strings"
 )
 
 const (
-	RuntimeDriverBoxlite      = "boxlite"
-	RuntimeDriverDocker       = "docker"
-	RuntimeDriverMicrosandbox = "microsandbox"
-	RuntimeDriverK8s          = "k8s"
+	RuntimeDriverBoxlite      = appconfig.RuntimeDriverBoxlite
+	RuntimeDriverDocker       = appconfig.RuntimeDriverDocker
+	RuntimeDriverMicrosandbox = appconfig.RuntimeDriverMicrosandbox
+	RuntimeDriverK8s          = appconfig.RuntimeDriverK8s
 )
 
 func resolveRuntimeDriver(value string) string {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "":
-		return RuntimeDriverDocker
-	case RuntimeDriverBoxlite:
-		return RuntimeDriverBoxlite
-	case RuntimeDriverDocker, "docker-engine":
-		return RuntimeDriverDocker
-	case "msb", RuntimeDriverMicrosandbox:
-		return RuntimeDriverMicrosandbox
-	case RuntimeDriverK8s, "kubernetes", "pod":
-		return RuntimeDriverK8s
-	default:
-		return strings.ToLower(strings.TrimSpace(value))
-	}
+	return appconfig.ResolveRuntimeDriver(value)
 }
 
 func ResolveRuntimeDriver(value string) string {
@@ -35,12 +21,7 @@ func ResolveRuntimeDriver(value string) string {
 }
 
 func validateRuntimeDriver(value string) error {
-	switch resolveRuntimeDriver(value) {
-	case RuntimeDriverBoxlite, RuntimeDriverDocker, RuntimeDriverMicrosandbox, RuntimeDriverK8s:
-		return nil
-	default:
-		return fmt.Errorf("unsupported agent-compose runtime driver %q", strings.TrimSpace(value))
-	}
+	return appconfig.ValidateRuntimeDriver(value)
 }
 
 func ValidateRuntimeDriver(value string) error {

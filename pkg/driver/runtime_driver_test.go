@@ -18,10 +18,18 @@ func TestResolveRuntimeDriverDocker(t *testing.T) {
 		{name: "kubernetes alias", input: "kubernetes", want: RuntimeDriverK8s},
 		{name: "pod alias", input: "pod", want: RuntimeDriverK8s},
 		{name: "default", input: "", want: RuntimeDriverDocker},
+		{name: "boxlite", input: "boxlite", want: RuntimeDriverBoxlite},
+		{name: "microsandbox", input: "microsandbox", want: RuntimeDriverMicrosandbox},
+		{name: "whitespace default", input: " ", want: RuntimeDriverDocker},
+		{name: "mixed case alias", input: " Kubernetes ", want: RuntimeDriverK8s},
+		{name: "unknown", input: " Unknown ", want: "unknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := ResolveRuntimeDriver(tc.input); got != tc.want {
 				t.Fatalf("ResolveRuntimeDriver(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+			if err := ValidateRuntimeDriver(tc.input); (err != nil) != (tc.want == "unknown") {
+				t.Fatalf("ValidateRuntimeDriver(%q) = %v", tc.input, err)
 			}
 		})
 	}
