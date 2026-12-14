@@ -6,6 +6,7 @@ import (
 	"github.com/chaitin/agent-compose/pkg/identity"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -181,7 +182,7 @@ func cacheRemoveFailureReason(cacheID string, output composeCacheOperationOutput
 		if skipped.ID != cacheID {
 			continue
 		}
-		if cacheStringListContains(skipped.BlockedReasons, "remove failed") {
+		if slices.Contains(skipped.BlockedReasons, "remove failed") {
 			if warning := firstCacheRemoveWarning(cacheID, output.Warnings); warning != "" {
 				return warning
 			}
@@ -210,15 +211,6 @@ func firstCacheRemoveWarning(cacheID string, warnings []string) string {
 		}
 	}
 	return ""
-}
-
-func cacheStringListContains(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }
 
 type composeCacheListOutput struct {

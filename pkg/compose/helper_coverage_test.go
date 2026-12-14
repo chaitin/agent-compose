@@ -46,9 +46,6 @@ func TestComposePrivateHelperCoverage(t *testing.T) {
 		t.Fatalf("cloneNormalizedBuildSpec nil returned non-nil")
 	}
 
-	if compareString("a", "b") >= 0 || compareString("b", "a") <= 0 || compareString("a", "a") != 0 {
-		t.Fatalf("compareString returned unexpected ordering")
-	}
 	for _, tc := range []struct {
 		kind yaml.Kind
 		want string

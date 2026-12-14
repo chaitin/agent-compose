@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"slices"
+	"strings"
 
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/sources"
@@ -176,7 +178,7 @@ func (s *NormalizedProjectSpec) ordered(redactSecrets bool) orderedProjectSpec {
 		})
 	}
 	slices.SortFunc(agents, func(a, b orderedAgentSpec) int {
-		return compareString(a.Name, b.Name)
+		return strings.Compare(a.Name, b.Name)
 	})
 	return orderedProjectSpec{
 		Name:           s.Name,
@@ -397,11 +399,7 @@ func cloneStringMap(value map[string]string) map[string]string {
 	if len(value) == 0 {
 		return nil
 	}
-	cloned := make(map[string]string, len(value))
-	for key, item := range value {
-		cloned[key] = item
-	}
-	return cloned
+	return maps.Clone(value)
 }
 
 func orderedEnvVars(values map[string]EnvVarSpec, redactSecrets bool) []orderedEnvVarSpec {
@@ -579,7 +577,7 @@ func cloneNormalizedNetworkAllow(values []NormalizedSandboxNetworkAllowSpec) []N
 		value.Binaries = append([]string(nil), value.Binaries...)
 		value.Methods = append([]string(nil), value.Methods...)
 		value.Paths = append([]string(nil), value.Paths...)
-		value.InjectHeaders = cloneInjectHeaders(value.InjectHeaders)
+		value.InjectHeaders = cloneStringMap(value.InjectHeaders)
 		cloned[i] = value
 	}
 	return cloned
@@ -597,15 +595,4 @@ func cloneNormalizedNetworkDeny(values []NormalizedSandboxNetworkDenySpec) []Nor
 		cloned[i] = value
 	}
 	return cloned
-}
-
-func compareString(a string, b string) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	default:
-		return 0
-	}
 }

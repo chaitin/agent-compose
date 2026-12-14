@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -334,7 +335,7 @@ func effectiveImageOptions(env, state, manifest *envFile, options Options) (Opti
 	if options.FrontendImageSet {
 		return options, nil
 	}
-	if !containsString(versions, options.FrontendVersion) {
+	if !slices.Contains(versions, options.FrontendVersion) {
 		return options, fmt.Errorf("frontend version %q is not supported by release %q; choose one of %s", options.FrontendVersion, options.Version, strings.Join(versions, ", "))
 	}
 	return options, nil
@@ -389,15 +390,6 @@ func replaceImageTag(reference, version string) string {
 		reference = reference[:colon]
 	}
 	return reference + ":" + version
-}
-
-func containsString(values []string, wanted string) bool {
-	for _, value := range values {
-		if value == wanted {
-			return true
-		}
-	}
-	return false
 }
 
 func inferLegacyImagePrefix(state *envFile) string {

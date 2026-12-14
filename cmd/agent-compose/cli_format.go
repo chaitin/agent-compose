@@ -7,6 +7,7 @@ import (
 	"github.com/chaitin/agent-compose/pkg/compose"
 	"github.com/chaitin/agent-compose/pkg/identity"
 	"io"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -265,11 +266,7 @@ func cloneStringMapForCLI(values map[string]string) map[string]string {
 	if len(values) == 0 {
 		return nil
 	}
-	cloned := make(map[string]string, len(values))
-	for key, value := range values {
-		cloned[key] = value
-	}
-	return cloned
+	return maps.Clone(values)
 }
 
 func firstNonEmptyString(values ...string) string {
