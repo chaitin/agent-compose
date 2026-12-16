@@ -4,17 +4,17 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	"github.com/chaitin/agent-compose/pkg/llms"
+	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/pkg/schedulers"
 	"github.com/chaitin/agent-compose/pkg/storage/configstore"
 )
 
-// LLMClient is the daemon's own LLM caller, used by the scheduler when a host
-// model call is requested. It is not an agent runtime: it resolves against the
-// configured connection catalog exactly as the daemon would, and carries no
-// per-sandbox or per-scope environment.
+// LLMClient makes daemon-side model calls for LLMService and Scheduler.
 type LLMClient struct {
 	config *appconfig.Config
 	store  *configstore.ConfigStore
@@ -33,28 +33,45 @@ func NewLLMClient(config *appconfig.Config, store *configstore.ConfigStore) *LLM
 	}
 }
 
-// Generate makes one daemon-owned LLM call. The model is opaque: an empty model
-// selects the catalog default, and connection selection follows the catalog's
-// fixed precedence with the default protocol preference, because a daemon-owned
-// call belongs to no agent CLI. It has no sandbox and therefore no per-scope
-// environment to layer on top of the catalog.
+// Generate is the daemon-wide LLMService call. It has no Agent configuration.
 func (c *LLMClient) Generate(ctx context.Context, prompt, model, outputSchemaJSON string) (llms.GenerateResult, error) {
 	if c == nil || c.store == nil {
 		return llms.GenerateResult{}, fmt.Errorf("llm client is unavailable")
 	}
-	catalog, err := llms.LoadCatalog(ctx, c.store)
+	target, err := llms.ResolveAgentLLMTarget(ctx, c.store, llms.Dialect{}, "", model, nil)
 	if err != nil {
 		return llms.GenerateResult{}, err
 	}
-	selected, err := catalog.SelectModel(model)
+	return c.generate(ctx, target, prompt, outputSchemaJSON)
+}
+
+func (c *LLMClient) generateForAgent(ctx context.Context, request schedulers.HostLLMGenerateRequest) (llms.GenerateResult, error) {
+	if c == nil || c.store == nil {
+		return llms.GenerateResult{}, fmt.Errorf("llm client is unavailable")
+	}
+	agentKind := firstNonEmpty(strings.TrimSpace(request.AgentKind), domain.DefaultAgentProvider)
+	// A scheduler attached to an unmanaged Agent can still call the catalog.
+	// The zero dialect leaves catalog protocol preference at the daemon default.
+	dialect, _ := llms.DialectFor(agentKind)
+	if credential, ok := llms.ClassifyDeclaredLLMCredential(request.EnvItems); ok && !credential.Absorbed {
+		return llms.GenerateResult{}, fmt.Errorf("scheduler.llm cannot use the Agent's declared %s connection", credential.EnvName)
+	}
+	target, err := llms.ResolveAgentLLMTarget(ctx, c.store, dialect, "", request.Model, request.EnvItems)
 	if err != nil {
 		return llms.GenerateResult{}, err
 	}
-	target, err := catalog.Resolve("", selected, llms.DefaultProtocolPreference())
-	if err != nil {
-		return llms.GenerateResult{}, err
+	return c.generate(ctx, target, request.Prompt, request.OutputSchema)
+}
+
+func (c *LLMClient) generate(ctx context.Context, target llms.ResolvedTarget, prompt, outputSchemaJSON string) (llms.GenerateResult, error) {
+	client := c.client
+	if llms.IsDeclaredConnectionID(target.Provider.ID) {
+		// Never follow a redirect with project-provided credentials such as x-api-key.
+		scoped := *client
+		scoped.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &scoped
 	}
-	return llms.Generate(ctx, c.client, llms.GenerateRequest{
+	return llms.Generate(ctx, client, llms.GenerateRequest{
 		Endpoint:         target.Endpoint,
 		Protocol:         target.WireAPI,
 		Prompt:           prompt,

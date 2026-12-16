@@ -45,6 +45,7 @@ type HostLLMGenerateRequest struct {
 	Model        string
 	OutputSchema string
 	SchedulerID  string
+	AgentKind    string
 	EnvItems     []domain.SandboxEnvVar
 }
 
@@ -324,7 +325,7 @@ func (h *RuntimeHost) LLM(ctx context.Context, prompt string, request domain.Sch
 	)
 	result, err := h.deps.LLM.Generate(ctx, HostLLMGenerateRequest{
 		Prompt: prompt, Model: model, OutputSchema: request.OutputSchema,
-		SchedulerID: h.scheduler.Summary.ID, EnvItems: h.scheduler.EnvItems,
+		SchedulerID: h.scheduler.Summary.ID, AgentKind: h.scheduler.Summary.DefaultAgent, EnvItems: h.scheduler.EnvItems,
 	})
 	if err != nil {
 		_ = h.addSchedulerEvent(ctx, SchedulerEventInput{

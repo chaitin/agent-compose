@@ -171,7 +171,7 @@ func TestIntegrationRunLogEventsCarryStructuredEntry(t *testing.T) {
 	}
 	usage := events[2].Entry
 	if usage == nil || usage.Type != runlog.EntryUsage || usage.Usage == nil ||
-		usage.Usage.InputTokens != 10 || usage.Usage.OutputTokens != 5 {
+		usage.Usage.InputTokens == nil || *usage.Usage.InputTokens != 10 || usage.Usage.OutputTokens == nil || *usage.Usage.OutputTokens != 5 {
 		t.Fatalf("usage entry = %+v", usage)
 	}
 	end := events[3].Entry

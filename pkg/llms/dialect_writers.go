@@ -44,8 +44,9 @@ const guestFacadeTokenEnvName = "AGENT_COMPOSE_SANDBOX_TOKEN"
 // daemon's connection configuration, so no path puts a real key in a guest.
 func guestCredentialEnv(prepared *AgentLLM) map[string]string {
 	return map[string]string{
-		"LLM_API_ENDPOINT": prepared.Endpoint,
-		"LLM_API_KEY":      prepared.Credential,
+		"LLM_API_ENDPOINT":            prepared.Endpoint,
+		"AGENT_COMPOSE_MODEL_ADDRESS": prepared.Model,
+		"LLM_API_KEY":                 prepared.Credential,
 		// The protocol in use, for operators and for restart inspection. No guest
 		// runner reads it: the agent's own protocol is pinned by the route it is
 		// configured with.

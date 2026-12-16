@@ -124,6 +124,9 @@ func finalizeRunLog(ctx context.Context, run *domain.ProjectRunRecord) error {
 	if err != nil {
 		return errors.Join(closeErr, err)
 	}
+	if summary.Usage != nil && (run.Status != domain.ProjectRunStatusSucceeded || run.LogIncomplete || closeErr != nil) {
+		summary.Usage.Partial = true
+	}
 	encoded, err := json.Marshal(summary)
 	if err != nil {
 		return errors.Join(closeErr, fmt.Errorf("encode run summary: %w", err))

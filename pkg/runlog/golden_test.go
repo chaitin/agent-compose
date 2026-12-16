@@ -43,7 +43,7 @@ func TestRenderGolden(t *testing.T) {
 		{"tool_result_error_only", Entry{Type: EntryToolResult, Tool: &Tool{ID: "t1", OK: &failed, Error: "boom"}}},
 		{"error", Entry{Type: EntryError, Text: " rate limited ", Severity: "error", Code: "429"}},
 		{"error_blank", Entry{Type: EntryError, Text: " "}},
-		{"usage", Entry{Type: EntryUsage, Usage: &Usage{Scope: "turn", InputTokens: 10}}},
+		{"usage", Entry{Type: EntryUsage, Usage: &Usage{Scope: "turn", TokenUsage: TokenUsage{InputTokens: tokenCount(10)}}}},
 		{"turn_end", Entry{Type: EntryTurnEnd, StopReason: "stop", FinalText: "done"}},
 		{"truncated", Entry{Type: EntryTruncated, DroppedBytes: 1024}},
 		{"truncated_journal_gap", Entry{Type: EntryTruncated, SourceGap: true, DroppedBytes: 10}},

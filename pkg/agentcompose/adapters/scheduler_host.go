@@ -47,7 +47,7 @@ func (r SchedulerHostLLMRunner) Generate(ctx context.Context, request schedulers
 	if r.Client == nil {
 		return domain.SchedulerLLMResult{}, fmt.Errorf("llm client is unavailable")
 	}
-	result, err := r.Client.Generate(ctx, request.Prompt, request.Model, request.OutputSchema)
+	result, err := r.Client.generateForAgent(ctx, request)
 	if err != nil {
 		return domain.SchedulerLLMResult{}, err
 	}

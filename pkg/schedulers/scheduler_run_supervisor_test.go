@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -509,4 +510,36 @@ func (s *supervisorRunStore) ListSchedulerRuns(_ context.Context, schedulerID st
 		runs = runs[:limit]
 	}
 	return runs, nil
+}
+
+func TestStartSchedulerRunUsesAllocatedIdentity(t *testing.T) {
+	ctx := context.Background()
+	runID := strings.Repeat("a", 64)
+	executor := NewRunExecutor(RunExecutorDependencies{
+		ArtifactsDir: func(_, _ string) string { return t.TempDir() },
+		Store:        &cancelRunStore{},
+	})
+	supervisor := newSchedulerRunSupervisor(schedulerRunSupervisorDependencies{
+		RootCtx: ctx,
+		LoadSchedulerForRun: func(context.Context, string, string) (domain.Scheduler, *domain.SchedulerTrigger, error) {
+			return domain.Scheduler{Summary: domain.SchedulerSummary{ID: "scheduler"}}, &domain.SchedulerTrigger{ID: "trigger"}, nil
+		},
+		Prepare: func(ctx context.Context, req RunTriggerRequest) (PreparedRun, error) {
+			prepared, err := executor.Prepare(ctx, req)
+			if err != nil {
+				return prepared, err
+			}
+			prepared.Run.Status = domain.SchedulerRunStatusSucceeded
+			return prepared, nil
+		},
+	})
+	req := SchedulerRunRequest{SchedulerID: "scheduler", TriggerID: "trigger", RunID: "../invalid"}
+	if _, err := supervisor.StartSchedulerRun(ctx, req); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("invalid run ID: %v", err)
+	}
+	req.RunID = runID
+	run, err := supervisor.StartSchedulerRun(ctx, req)
+	if err != nil || run.ID != runID {
+		t.Fatalf("run id = %q, err = %v", run.ID, err)
+	}
 }

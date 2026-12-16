@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
-import type { AgentEvent } from "../src/agent-event.js";
+import { describe, expect, it, vi } from "vitest";
+import { withUsageModelAddress, type AgentEvent } from "../src/agent-event.js";
 import { ClaudeRunner } from "../src/runners/claude.js";
 import { CodexRunner } from "../src/runners/codex.js";
 import { DshRunner } from "../src/runners/dsh.js";
@@ -135,7 +135,7 @@ describe("provider event mapping", () => {
       const usage = replay(provider).filter((event) => event.kind === "usage");
       expect(usage.length, provider).toBe(expected[provider]);
       for (const record of usage) {
-        expect(record.inputTokens + record.outputTokens, provider).toBeGreaterThan(0);
+        expect((record.inputTokens ?? 0) + (record.outputTokens ?? 0), provider).toBeGreaterThan(0);
       }
     }
   });
@@ -145,7 +145,7 @@ describe("provider event mapping", () => {
     // sidecar (931/15), so indexing the breakdown by position charges the wrong
     // model.
     const claudeUsage = replay("claude").filter((event) => event.kind === "usage");
-    expect(claudeUsage.at(-1)).toMatchObject({ scope: "run", model: "claude-opus-5", inputTokens: 4, outputTokens: 104 });
+    expect(claudeUsage.at(-1)).toMatchObject({ scope: "run", model: "claude-opus-5", inputTokens: 6765, outputTokens: 104 });
   });
 
   it("marks a turn terminator so it is not counted as a step boundary", () => {
@@ -175,11 +175,73 @@ describe("provider event mapping", () => {
     }
   });
 
-  it("keeps inputTokens exclusive of cached tokens", () => {
-    // codex reports an inclusive prompt count upstream; the mapper subtracts so
-    // the field means the same thing everywhere.
-    const codexUsage = replay("codex").find((event) => event.kind === "usage");
-    expect(codexUsage).toMatchObject({ scope: "turn", inputTokens: 25788, cachedTokens: 2816 });
+  it("reports the daemon's execution model address separately from the SDK model name", () => {
+    vi.stubEnv("AGENT_COMPOSE_MODEL_ADDRESS", "company/openai/gpt-5.4");
+    try {
+      const events: AgentEvent[] = [];
+      const emit = withUsageModelAddress((event) => events.push(event), "agent-compose/company/openai/gpt-5.4");
+      emit?.({ kind: "usage", scope: "turn", model: "sdk-label", inputTokens: 10 });
+      emit?.({ kind: "text_delta", text: "hello" });
+      expect(events).toEqual([
+        { kind: "usage", scope: "turn", model: "sdk-label", modelAddress: "company/openai/gpt-5.4", inputTokens: 10 },
+        { kind: "text_delta", text: "hello" },
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("normalizes all prompt counters into hits and non-hits", () => {
+    const expected: Record<Provider, [number, number, number]> = {
+      codex: [25788, 2816, 28604],
+      claude: [6765, 22686, 29451],
+      opencode: [6978, 665, 7643],
+      pi: [1467, 179, 1646],
+      dsh: [7504, 0, 7504],
+    };
+    for (const provider of providers) {
+      const events = replay(provider).filter((event) => event.kind === "usage");
+      const record = provider === "claude" ? events.at(-1) : events[0];
+      const [input, cached, total] = expected[provider];
+      expect(record, provider).toMatchObject({ inputTokens: input, cachedTokens: cached });
+      expect((record?.inputTokens ?? 0) + (record?.cachedTokens ?? 0), provider).toBe(total);
+    }
+  });
+
+  it("counts writes as non-hits exactly once and keeps them as a breakdown", () => {
+    const events: AgentEvent[] = [];
+    const push = (event: AgentEvent) => events.push(event);
+    new CodexRunner(options("codex", push), silentWriter).handleEvent({
+      type: "turn.completed", usage: { input_tokens: 100, cached_input_tokens: 40, cache_write_input_tokens: 20, output_tokens: 5 },
+    }, blankResult("codex"));
+    new ClaudeRunner(options("claude", push), silentWriter).handleStreamEvent({
+      event: { type: "message_delta", usage: { input_tokens: 40, cache_read_input_tokens: 40, cache_creation_input_tokens: 20, output_tokens: 5 } },
+    });
+    new OpenCodeRunner(options("opencode", push), silentWriter).handleEvent({
+      type: "step_finish", part: { tokens: { input: 40, output: 3, reasoning: 2, cache: { read: 40, write: 20 } } },
+    }, blankResult("opencode"));
+    new PiRunner(options("pi", push), silentWriter).handleEvent({
+      type: "message_end", message: { role: "assistant", usage: { input: 40, output: 5, cacheRead: 40, cacheWrite: 20 } },
+    }, blankResult("pi"));
+    new DshRunner(options("dsh", push), silentWriter).handleEvent({
+      type: "assistant/message", data: { usage: { inputTokens: 40, cacheReadTokens: 40, cacheWriteTokens: 20, outputTokens: 5 } },
+    }, blankResult("dsh"));
+    const reports = events.filter((event) => event.kind === "usage");
+    expect(reports).toHaveLength(5);
+    for (const report of reports) {
+      expect(report).toMatchObject({ inputTokens: 60, cachedTokens: 40, cacheWriteTokens: 20, outputTokens: 5 });
+    }
+  });
+
+  it("does not assume zero hits when Codex omits the cache counter", () => {
+    const events: AgentEvent[] = [];
+    new CodexRunner(options("codex", (event) => events.push(event)), silentWriter).handleEvent({
+      type: "turn.completed", usage: { input_tokens: 100, output_tokens: 5 },
+    }, blankResult("codex"));
+    const record = events.find((event) => event.kind === "usage");
+    expect(record?.outputTokens).toBe(5);
+    expect(record?.inputTokens).toBeUndefined();
+    expect(record?.cachedTokens).toBeUndefined();
   });
 
   it("omits kinds the provider cannot produce rather than emitting empty ones", () => {

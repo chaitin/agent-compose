@@ -127,9 +127,9 @@ func TestInvocationSummaryScopesToolsAndUsageToEachCall(t *testing.T) {
 	summary := Summarize([]Entry{
 		{InvocationID: "a1", Turn: 1, Type: EntryToolCall, Tool: &Tool{ID: "same"}},
 		{InvocationID: "a2", Turn: 1, Type: EntryToolCall, Tool: &Tool{ID: "same"}},
-		{InvocationID: "a1", Turn: 1, Type: EntryUsage, Usage: &Usage{Scope: "run", InputTokens: 100}},
-		{InvocationID: "a1", Turn: 1, Type: EntryUsage, Usage: &Usage{Scope: "step", InputTokens: 100}},
-		{InvocationID: "a2", Turn: 1, Type: EntryUsage, Usage: &Usage{Scope: "turn", InputTokens: 5}},
+		{InvocationID: "a1", Turn: 1, Type: EntryUsage, Usage: &Usage{Scope: "run", TokenUsage: TokenUsage{InputTokens: tokenCount(100)}}},
+		{InvocationID: "a1", Turn: 1, Type: EntryUsage, Usage: &Usage{Scope: "step", TokenUsage: TokenUsage{InputTokens: tokenCount(100)}}},
+		{InvocationID: "a2", Turn: 1, Type: EntryUsage, Usage: &Usage{Scope: "turn", TokenUsage: TokenUsage{InputTokens: tokenCount(5)}}},
 	})
 	if summary.ToolCalls != 2 || summary.Turns != 2 || summary.InputTokens != 105 {
 		t.Fatalf("summary mixes invocation identities or scopes: %#v", summary)

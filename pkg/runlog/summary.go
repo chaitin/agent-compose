@@ -27,7 +27,8 @@ type Summary struct {
 	// LastSeq is the sequence of the log's last entry. A writer numbers
 	// entries densely from 1, so a reader holding every entry up to LastSeq
 	// holds the whole log.
-	LastSeq uint64 `json:"last_seq,omitempty"`
+	LastSeq uint64      `json:"last_seq,omitempty"`
+	Usage   *TokenUsage `json:"usage,omitempty"`
 }
 
 // Summarize folds entries into a Summary. Providers report usage at
@@ -67,14 +68,14 @@ type summarizer struct {
 	turns   map[turnIdentity]struct{}
 	tools   map[toolIdentity]struct{}
 	// usage holds each turn's usage totals by scope.
-	usage map[turnIdentity]map[string]*Usage
+	usage map[turnIdentity]map[string]*TokenUsage
 }
 
 func newSummarizer() *summarizer {
 	return &summarizer{
 		turns: map[turnIdentity]struct{}{},
 		tools: map[toolIdentity]struct{}{},
-		usage: map[turnIdentity]map[string]*Usage{},
+		usage: map[turnIdentity]map[string]*TokenUsage{},
 	}
 }
 
@@ -93,25 +94,23 @@ func (s *summarizer) add(entry Entry) {
 			s.summary.ToolFailures++
 		}
 	case EntryUsage:
-		if entry.Usage == nil {
+		if entry.Usage == nil || !entry.Usage.Reported() {
 			return
 		}
 		byScope := s.usage[turnIdentity{entry.InvocationID, entry.Turn}]
 		if byScope == nil {
-			byScope = map[string]*Usage{}
+			byScope = map[string]*TokenUsage{}
 			s.usage[turnIdentity{entry.InvocationID, entry.Turn}] = byScope
 		}
 		scope := entry.Usage.Scope
 		total := byScope[scope]
 		if total == nil {
-			total = &Usage{}
+			total = &TokenUsage{}
 			byScope[scope] = total
 		}
-		total.InputTokens += entry.Usage.InputTokens
-		total.OutputTokens += entry.Usage.OutputTokens
-		total.ReasoningTokens += entry.Usage.ReasoningTokens
-		total.CachedTokens += entry.Usage.CachedTokens
-		total.CostUSD += entry.Usage.CostUSD
+		usage := entry.Usage.TokenUsage
+		usage.Partial = usage.Partial || usage.InputTokens == nil || usage.OutputTokens == nil || usage.CachedTokens == nil
+		total.add(usage)
 	case EntryError:
 		if entry.Severity != "warning" {
 			s.summary.LastError = entry.Text
@@ -140,17 +139,30 @@ func (s *summarizer) result() Summary {
 		}
 		return cmp.Compare(a.turn, b.turn)
 	})
+	var usage TokenUsage
 	for _, turn := range turns {
 		for _, scope := range []string{"run", "turn", "step", ""} {
 			if total := s.usage[turn][scope]; total != nil {
-				summary.InputTokens += total.InputTokens
-				summary.OutputTokens += total.OutputTokens
-				summary.ReasoningTokens += total.ReasoningTokens
-				summary.CachedTokens += total.CachedTokens
-				summary.CostUSD += total.CostUSD
+				usage.add(*total)
 				break
 			}
 		}
+	}
+	if usage.Reported() {
+		usage.Partial = usage.Partial || summary.Truncated
+		for turn := range s.turns {
+			if s.usage[turn] == nil {
+				usage.Partial = true
+				break
+			}
+		}
+		summary.Usage = &usage
+		// Keep the legacy fields for older API clients.
+		summary.InputTokens = countOrZero(usage.InputTokens)
+		summary.OutputTokens = countOrZero(usage.OutputTokens)
+		summary.ReasoningTokens = countOrZero(usage.ReasoningTokens)
+		summary.CachedTokens = countOrZero(usage.CachedTokens)
+		summary.CostUSD = countOrZero(usage.CostUSD)
 	}
 	return summary
 }

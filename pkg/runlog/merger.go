@@ -229,14 +229,15 @@ type agentEvent struct {
 	Output          string          `json:"output"`
 	Error           string          `json:"error"`
 
-	Scope            string  `json:"scope"`
-	Model            string  `json:"model"`
-	InputTokens      int64   `json:"inputTokens"`
-	OutputTokens     int64   `json:"outputTokens"`
-	ReasoningTokens  int64   `json:"reasoningTokens"`
-	CachedTokens     int64   `json:"cachedTokens"`
-	CacheWriteTokens int64   `json:"cacheWriteTokens"`
-	CostUSD          float64 `json:"costUsd"`
+	ModelAddress     string   `json:"modelAddress"`
+	Scope            string   `json:"scope"`
+	Model            string   `json:"model"`
+	InputTokens      *int64   `json:"inputTokens"`
+	OutputTokens     *int64   `json:"outputTokens"`
+	ReasoningTokens  *int64   `json:"reasoningTokens"`
+	CachedTokens     *int64   `json:"cachedTokens"`
+	CacheWriteTokens *int64   `json:"cacheWriteTokens"`
+	CostUSD          *float64 `json:"costUsd"`
 
 	Severity string `json:"severity"`
 	Code     string `json:"code"`
@@ -261,8 +262,8 @@ func (m *Merger) Event(raw []byte) ([]Pending, error) {
 	case "usage":
 		return append(m.FlushText(), Pending{Entry: Entry{Type: EntryUsage, Usage: &Usage{
 			Scope: event.Scope, Model: event.Model,
-			InputTokens: event.InputTokens, OutputTokens: event.OutputTokens, ReasoningTokens: event.ReasoningTokens,
-			CachedTokens: event.CachedTokens, CacheWriteTokens: event.CacheWriteTokens, CostUSD: event.CostUSD,
+			TokenUsage: TokenUsage{ModelAddress: event.ModelAddress, InputTokens: event.InputTokens, OutputTokens: event.OutputTokens, ReasoningTokens: event.ReasoningTokens,
+				CachedTokens: event.CachedTokens, CacheWriteTokens: event.CacheWriteTokens, CostUSD: event.CostUSD},
 		}}, Essential: true}), nil
 	case "error":
 		return append(m.FlushText(), Pending{Entry: Entry{Type: EntryError, Text: event.Message, Severity: event.Severity, Code: event.Code}, Essential: true}), nil

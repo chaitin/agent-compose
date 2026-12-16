@@ -916,6 +916,9 @@ message StartSchedulerRunRequest {
   string agent_name = 2;
   string trigger_id = 3;
   string payload_json = 4;
+  // Optional caller-allocated run identity (64 lowercase hex digits). Lets a
+  // control plane correlate an observed run even if it lost the start reply.
+  string run_id = 5;
 }
 
 message StartSchedulerRunResponse {
@@ -1637,12 +1640,12 @@ message RunLogUsage {
   // cell, turn or run. Records of different scopes must not be summed.
   string scope = 1;
   string model = 2;
-  // Excludes cached tokens.
+  // Input not read from cache, including cache writes.
   int64 input_tokens = 3;
   int64 output_tokens = 4;
   int64 reasoning_tokens = 5;
-  int64 cached_tokens = 6;
-  int64 cache_write_tokens = 7;
+  int64 cached_tokens = 6; // Input read from cache.
+  int64 cache_write_tokens = 7; // Subset of input_tokens.
   double cost_usd = 8;
 }
 
@@ -1701,6 +1704,22 @@ message RunLogSummary {
   // reached the log is RunSummary.log_incomplete. Zero when the log has no
   // entries or the summary predates this field.
   uint64 last_seq = 11;
+  // SDK-reported usage; absent when no counters were observed.
+  RunTokenUsage usage = 12;
+}
+
+// An absent counter was not reported. Partial indicates known gaps, not billing completeness.
+message RunTokenUsage {
+  // Input not read from cache, including cache writes.
+  optional int64 input_tokens = 1;
+  optional int64 output_tokens = 2;
+  optional int64 reasoning_tokens = 3;
+  optional int64 cached_tokens = 4; // Input read from cache.
+  optional int64 cache_write_tokens = 5; // Subset of input_tokens.
+  optional double cost_usd = 6;
+  bool partial = 7;
+  // Model address resolved for the run, before the CLI-specific namespace is applied.
+  string model_address = 9;
 }
 
 message StopRunRequest {

@@ -317,13 +317,13 @@ export class CodexRunner {
       if (!usage) {
         return;
       }
-      const input = usage.input_tokens ?? 0;
-      const cached = usage.cached_input_tokens ?? 0;
+      const input = usage.input_tokens;
+      const cached = usage.cached_input_tokens;
       this.emit({
         kind: "usage",
         scope: "turn",
-        inputTokens: Math.max(input - cached, 0),
-        outputTokens: usage.output_tokens ?? 0,
+        inputTokens: input !== undefined && cached !== undefined && cached <= input ? input - cached : undefined,
+        outputTokens: usage.output_tokens,
         reasoningTokens: usage.reasoning_output_tokens,
         cachedTokens: cached,
         cacheWriteTokens: usage.cache_write_input_tokens,

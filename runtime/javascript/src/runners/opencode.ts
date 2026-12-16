@@ -10,7 +10,7 @@ import { readStoredThread, writeStoredThread } from "../session-state.js";
 import { extractText, jsonString } from "../text.js";
 import { lineDiagnostic, TranscriptWriter, writeDiagnostic, type TranscriptTextWriter } from "../transcript.js";
 import type { AgentEvent } from "../agent-event.js";
-import { toolKindForName, toolOutputText } from "../agent-event.js";
+import { addTokenBreakdown, toolKindForName, toolOutputText } from "../agent-event.js";
 import type { AgentResult, RunnerOptions, StoredThread } from "../types.js";
 import { flattenEnvMap } from "../mcp-config.js";
 import { cancellationRequested } from "../shutdown.js";
@@ -158,8 +158,8 @@ export class OpenCodeRunner {
             kind: "usage",
             step: this.step,
             scope: "step",
-            inputTokens: Number(tokens.input ?? 0),
-            outputTokens: Number(tokens.output ?? 0),
+            inputTokens: addTokenBreakdown(tokens.input, cache.write),
+            outputTokens: addTokenBreakdown(tokens.output, tokens.reasoning),
             reasoningTokens: numberOrUndefined(tokens.reasoning),
             cachedTokens: numberOrUndefined(cache.read),
             cacheWriteTokens: numberOrUndefined(cache.write),

@@ -9,8 +9,9 @@
  * - A provider that structurally cannot produce a kind emits no event of that
  *   kind at all. Never emit a placeholder with empty fields: consumers cannot
  *   distinguish "did not happen" from "this provider never reports it".
- * - `inputTokens` always EXCLUDES cached tokens. Providers that report an
- *   inclusive count (codex) subtract before emitting.
+ * - `inputTokens` counts input not read from cache, including cache writes.
+ *   Together with `cachedTokens` (cache reads) it makes up the full input.
+ *   `cacheWriteTokens` is a breakdown of `inputTokens`, not additive.
  * - A tool call may be announced more than once. claude and codex report a
  *   call twice (`in_progress` then `completed`), the others once, so anything
  *   counting or listing tool calls must de-duplicate by `id` — the number of
@@ -90,12 +91,16 @@ export type AgentEvent =
     step?: number;
     scope: UsageScope;
     model?: string;
-    /** Always excludes cached tokens; see the module comment. */
-    inputTokens: number;
+    /** Model address selected by the daemon for this execution (not the SDK label). */
+    modelAddress?: string;
+    /** Input not read from cache, including writes. */
+    inputTokens?: number;
     /** Includes reasoning tokens, matching every provider's own convention. */
-    outputTokens: number;
+    outputTokens?: number;
     reasoningTokens?: number;
+    /** Input read from cache. */
     cachedTokens?: number;
+    /** Subset of inputTokens written to cache. */
     cacheWriteTokens?: number;
     costUsd?: number;
   }
@@ -194,4 +199,18 @@ export function dominantUsageModel(
     }
   }
   return name;
+}
+
+/** Preserve the configured model address, independent of the CLI namespace. */
+export function withUsageModelAddress(sink: AgentEventSink | undefined, requestedModel: string | undefined): AgentEventSink | undefined {
+  const modelAddress = process.env.AGENT_COMPOSE_MODEL_ADDRESS?.trim() || requestedModel?.trim();
+  if (!sink || !modelAddress) return sink;
+  return (event) => sink(event.kind === "usage" ? { ...event, modelAddress } : event);
+}
+
+// Add a provider's separately reported breakdown to its base counter without
+// turning an unreported base counter into zero.
+export function addTokenBreakdown(base: unknown, breakdown: unknown): number | undefined {
+  if (typeof base !== "number") return undefined;
+  return base + (typeof breakdown === "number" ? breakdown : 0);
 }

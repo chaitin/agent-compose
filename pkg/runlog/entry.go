@@ -137,14 +137,55 @@ type FileChange struct {
 }
 
 type Usage struct {
-	Scope            string  `json:"scope,omitempty"`
-	Model            string  `json:"model,omitempty"`
-	InputTokens      int64   `json:"input_tokens,omitempty"`
-	OutputTokens     int64   `json:"output_tokens,omitempty"`
-	ReasoningTokens  int64   `json:"reasoning_tokens,omitempty"`
-	CachedTokens     int64   `json:"cached_tokens,omitempty"`
-	CacheWriteTokens int64   `json:"cache_write_tokens,omitempty"`
-	CostUSD          float64 `json:"cost_usd,omitempty"`
+	Scope string `json:"scope,omitempty"`
+	Model string `json:"model,omitempty"`
+	TokenUsage
+}
+
+// TokenUsage preserves omitted counters independently from explicitly reported zeroes.
+type TokenUsage struct {
+	ModelAddress     string   `json:"model_address,omitempty"`
+	InputTokens      *int64   `json:"input_tokens,omitempty"`
+	OutputTokens     *int64   `json:"output_tokens,omitempty"`
+	ReasoningTokens  *int64   `json:"reasoning_tokens,omitempty"`
+	CachedTokens     *int64   `json:"cached_tokens,omitempty"`
+	CacheWriteTokens *int64   `json:"cache_write_tokens,omitempty"`
+	CostUSD          *float64 `json:"cost_usd,omitempty"`
+	Partial          bool     `json:"partial,omitempty"`
+}
+
+func (u TokenUsage) Reported() bool {
+	return u.InputTokens != nil || u.OutputTokens != nil || u.ReasoningTokens != nil || u.CachedTokens != nil || u.CacheWriteTokens != nil || u.CostUSD != nil
+}
+
+func (u *TokenUsage) add(v TokenUsage) {
+	if u.ModelAddress == "" {
+		u.ModelAddress = v.ModelAddress
+	}
+	addCounter(&u.InputTokens, v.InputTokens)
+	addCounter(&u.OutputTokens, v.OutputTokens)
+	addCounter(&u.ReasoningTokens, v.ReasoningTokens)
+	addCounter(&u.CachedTokens, v.CachedTokens)
+	addCounter(&u.CacheWriteTokens, v.CacheWriteTokens)
+	addCounter(&u.CostUSD, v.CostUSD)
+	u.Partial = u.Partial || v.Partial
+}
+
+func addCounter[T int64 | float64](sum **T, value *T) {
+	if value != nil {
+		n := *value
+		if *sum != nil {
+			n += **sum
+		}
+		*sum = &n
+	}
+}
+
+func countOrZero[T int64 | float64](value *T) T {
+	if value != nil {
+		return *value
+	}
+	return 0
 }
 
 // IsLogPath reports whether path names a run log (a run's run.log.jsonl or a

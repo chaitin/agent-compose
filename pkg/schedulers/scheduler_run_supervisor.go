@@ -10,12 +10,14 @@ import (
 	"time"
 
 	"github.com/chaitin/agent-compose/pkg/events"
+	"github.com/chaitin/agent-compose/pkg/identity"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
 var errSchedulerRunTimedOut = errors.New("scheduler run timed out")
 
 type SchedulerRunRequest struct {
+	RunID       string
 	SchedulerID string
 	TriggerID   string
 	PayloadJSON string
@@ -141,9 +143,15 @@ func (s *SchedulerRunSupervisor) start(ctx context.Context, request SchedulerRun
 	if err != nil {
 		return domain.SchedulerRunSummary{}, nil, err
 	}
-	prepared, err := s.deps.Prepare(ctx, RunTriggerRequest{Scheduler: scheduler, Trigger: trigger, PayloadJSON: request.PayloadJSON, Source: "manual"})
+	if request.RunID != "" && (len(request.RunID) != 64 || !identity.IsID(request.RunID) || strings.TrimSpace(request.RunID) != request.RunID) {
+		return domain.SchedulerRunSummary{}, nil, domain.ClassifyError(domain.ErrInvalidArgument, "invalid scheduler run id", nil)
+	}
+	prepared, err := s.deps.Prepare(ctx, RunTriggerRequest{Scheduler: scheduler, Trigger: trigger, PayloadJSON: request.PayloadJSON, Source: "manual", RunID: request.RunID})
 	if err != nil {
 		return domain.SchedulerRunSummary{}, nil, err
+	}
+	if prepared.Duplicate {
+		return domain.SchedulerRunSummary{}, nil, domain.ClassifyError(domain.ErrAlreadyExists, "scheduler run id already exists", ErrSchedulerRunExists)
 	}
 	if SchedulerRunStatusIsTerminal(prepared.Run.Status) {
 		return prepared.Run, nil, nil

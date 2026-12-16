@@ -8,7 +8,7 @@ import { extractText, jsonString } from "../text.js";
 import { readStoredThread, writeStoredThread } from "../session-state.js";
 import { TranscriptWriter, writeDiagnostic, type TranscriptTextWriter } from "../transcript.js";
 import type { AgentEvent } from "../agent-event.js";
-import { toolKindForName, toolOutputText } from "../agent-event.js";
+import { addTokenBreakdown, toolKindForName, toolOutputText } from "../agent-event.js";
 import type { AgentResult, RunnerOptions } from "../types.js";
 import { preparePiAgentDir } from "./pi-mcp.js";
 import { cancellationRequested } from "../shutdown.js";
@@ -213,8 +213,8 @@ export class PiRunner {
           step: this.step,
           scope: "step",
           model: firstString(message, "model") || undefined,
-          inputTokens: Number(usage.input ?? 0),
-          outputTokens: Number(usage.output ?? 0),
+          inputTokens: addTokenBreakdown(usage.input, usage.cacheWrite),
+          outputTokens: typeof usage.output === "number" ? usage.output : undefined,
           reasoningTokens: typeof usage.reasoning === "number" ? usage.reasoning : undefined,
           cachedTokens: typeof usage.cacheRead === "number" ? usage.cacheRead : undefined,
           cacheWriteTokens: typeof usage.cacheWrite === "number" ? usage.cacheWrite : undefined,

@@ -7,7 +7,7 @@ import { readStoredThread, writeStoredThread } from "../session-state.js";
 import { jsonString } from "../text.js";
 import { lineDiagnostic, TranscriptWriter, type TranscriptTextWriter } from "../transcript.js";
 import type { AgentEvent } from "../agent-event.js";
-import { dominantUsageModel, toolKindForName, toolOutputText } from "../agent-event.js";
+import { addTokenBreakdown, dominantUsageModel, toolKindForName, toolOutputText } from "../agent-event.js";
 import type { AgentResult, RunnerOptions, StoredThread } from "../types.js";
 import { cancellationRequested } from "../shutdown.js";
 
@@ -177,10 +177,9 @@ export class ClaudeRunner {
           kind: "usage",
           step: this.step,
           scope: "step",
-          // Claude reports input_tokens exclusive of cache already, so no
-          // subtraction here (unlike codex).
-          inputTokens: Number(usage.input_tokens ?? 0),
-          outputTokens: Number(usage.output_tokens ?? 0),
+          // Claude reports uncached input and cache creation separately.
+          inputTokens: addTokenBreakdown(usage.input_tokens, usage.cache_creation_input_tokens),
+          outputTokens: typeof usage.output_tokens === "number" ? usage.output_tokens : undefined,
           reasoningTokens: typeof details?.thinking_tokens === "number" ? details.thinking_tokens : undefined,
           cachedTokens: typeof usage.cache_read_input_tokens === "number" ? usage.cache_read_input_tokens : undefined,
           cacheWriteTokens: typeof usage.cache_creation_input_tokens === "number" ? usage.cache_creation_input_tokens : undefined,
@@ -255,8 +254,8 @@ export class ClaudeRunner {
           model: dominantUsageModel(modelUsage, (entry) =>
             Number(entry.inputTokens ?? 0) + Number(entry.outputTokens ?? 0)
             + Number(entry.cacheReadInputTokens ?? 0) + Number(entry.cacheCreationInputTokens ?? 0)),
-          inputTokens: Number(usage.input_tokens ?? 0),
-          outputTokens: Number(usage.output_tokens ?? 0),
+          inputTokens: addTokenBreakdown(usage.input_tokens, usage.cache_creation_input_tokens),
+          outputTokens: typeof usage.output_tokens === "number" ? usage.output_tokens : undefined,
           reasoningTokens: typeof details?.thinking_tokens === "number" ? details.thinking_tokens : undefined,
           cachedTokens: typeof usage.cache_read_input_tokens === "number" ? usage.cache_read_input_tokens : undefined,
           cacheWriteTokens: typeof usage.cache_creation_input_tokens === "number" ? usage.cache_creation_input_tokens : undefined,

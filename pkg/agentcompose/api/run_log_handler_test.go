@@ -333,3 +333,15 @@ func TestFollowRunLogsStructuredSendsALongLogInBoundedChunks(t *testing.T) {
 		t.Fatalf("entries = %d, chunks = %d", count, len(chunks))
 	}
 }
+
+func TestRunLogSummaryPreservesReportedUsage(t *testing.T) {
+	old := runLogSummaryToProto(`{"input_tokens":20,"last_seq":10}`)
+	if old == nil || old.InputTokens != 20 || old.Usage != nil {
+		t.Fatalf("legacy summary: %v", old)
+	}
+	summary := runLogSummaryToProto(`{"input_tokens":20,"last_seq":10,"usage":{"input_tokens":20,"cache_write_tokens":0,"partial":true,"model_address":"company/gpt-5.4"}}`)
+	u := summary.GetUsage()
+	if u == nil || u.GetModelAddress() != "company/gpt-5.4" || u.GetInputTokens() != 20 || u.CacheWriteTokens == nil || *u.CacheWriteTokens != 0 || u.CachedTokens != nil || !u.Partial {
+		t.Fatalf("summary usage: %v", u)
+	}
+}
