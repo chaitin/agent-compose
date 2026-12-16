@@ -339,9 +339,9 @@ func TestRunLogSummaryPreservesReportedUsage(t *testing.T) {
 	if old == nil || old.InputTokens != 20 || old.Usage != nil {
 		t.Fatalf("legacy summary: %v", old)
 	}
-	summary := runLogSummaryToProto(`{"input_tokens":20,"last_seq":10,"usage":{"input_tokens":20,"cache_write_tokens":0,"partial":true,"model_address":"company/gpt-5.4"}}`)
+	summary := runLogSummaryToProto(`{"input_tokens":20,"last_seq":10,"usage":{"input_tokens":20,"cache_write_tokens":0,"model_address":"company/gpt-5.4"}}`)
 	u := summary.GetUsage()
-	if u == nil || u.GetModelAddress() != "company/gpt-5.4" || u.GetInputTokens() != 20 || u.CacheWriteTokens == nil || *u.CacheWriteTokens != 0 || u.CachedTokens != nil || !u.Partial {
+	if u == nil || u.GetModelAddress() != "company/gpt-5.4" || u.GetInputTokens() != 20 || u.CacheWriteTokens == nil || *u.CacheWriteTokens != 0 || u.CachedTokens != nil {
 		t.Fatalf("summary usage: %v", u)
 	}
 }

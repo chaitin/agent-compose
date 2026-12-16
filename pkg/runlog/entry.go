@@ -151,7 +151,6 @@ type TokenUsage struct {
 	CachedTokens     *int64   `json:"cached_tokens,omitempty"`
 	CacheWriteTokens *int64   `json:"cache_write_tokens,omitempty"`
 	CostUSD          *float64 `json:"cost_usd,omitempty"`
-	Partial          bool     `json:"partial,omitempty"`
 }
 
 func (u TokenUsage) Reported() bool {
@@ -168,7 +167,6 @@ func (u *TokenUsage) add(v TokenUsage) {
 	addCounter(&u.CachedTokens, v.CachedTokens)
 	addCounter(&u.CacheWriteTokens, v.CacheWriteTokens)
 	addCounter(&u.CostUSD, v.CostUSD)
-	u.Partial = u.Partial || v.Partial
 }
 
 func addCounter[T int64 | float64](sum **T, value *T) {

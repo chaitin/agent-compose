@@ -11254,7 +11254,7 @@ func (x *RunLogSummary) GetUsage() *RunTokenUsage {
 	return nil
 }
 
-// An absent counter was not reported. Partial indicates known gaps, not billing completeness.
+// An absent counter was not reported.
 type RunTokenUsage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Input not read from cache, including cache writes.
@@ -11264,7 +11264,6 @@ type RunTokenUsage struct {
 	CachedTokens     *int64   `protobuf:"varint,4,opt,name=cached_tokens,json=cachedTokens,proto3,oneof" json:"cached_tokens,omitempty"`               // Input read from cache.
 	CacheWriteTokens *int64   `protobuf:"varint,5,opt,name=cache_write_tokens,json=cacheWriteTokens,proto3,oneof" json:"cache_write_tokens,omitempty"` // Subset of input_tokens.
 	CostUsd          *float64 `protobuf:"fixed64,6,opt,name=cost_usd,json=costUsd,proto3,oneof" json:"cost_usd,omitempty"`
-	Partial          bool     `protobuf:"varint,7,opt,name=partial,proto3" json:"partial,omitempty"`
 	// Model address resolved for the run, before the CLI-specific namespace is applied.
 	ModelAddress  string `protobuf:"bytes,9,opt,name=model_address,json=modelAddress,proto3" json:"model_address,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -11341,13 +11340,6 @@ func (x *RunTokenUsage) GetCostUsd() float64 {
 		return *x.CostUsd
 	}
 	return 0
-}
-
-func (x *RunTokenUsage) GetPartial() bool {
-	if x != nil {
-		return x.Partial
-	}
-	return false
 }
 
 func (x *RunTokenUsage) GetModelAddress() string {
@@ -26923,22 +26915,21 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\ttruncated\x18\n" +
 	" \x01(\bR\ttruncated\x12\x19\n" +
 	"\blast_seq\x18\v \x01(\x04R\alastSeq\x124\n" +
-	"\x05usage\x18\f \x01(\v2\x1e.agentcompose.v2.RunTokenUsageR\x05usage\"\xbb\x03\n" +
+	"\x05usage\x18\f \x01(\v2\x1e.agentcompose.v2.RunTokenUsageR\x05usage\"\xb0\x03\n" +
 	"\rRunTokenUsage\x12&\n" +
 	"\finput_tokens\x18\x01 \x01(\x03H\x00R\vinputTokens\x88\x01\x01\x12(\n" +
 	"\routput_tokens\x18\x02 \x01(\x03H\x01R\foutputTokens\x88\x01\x01\x12.\n" +
 	"\x10reasoning_tokens\x18\x03 \x01(\x03H\x02R\x0freasoningTokens\x88\x01\x01\x12(\n" +
 	"\rcached_tokens\x18\x04 \x01(\x03H\x03R\fcachedTokens\x88\x01\x01\x121\n" +
 	"\x12cache_write_tokens\x18\x05 \x01(\x03H\x04R\x10cacheWriteTokens\x88\x01\x01\x12\x1e\n" +
-	"\bcost_usd\x18\x06 \x01(\x01H\x05R\acostUsd\x88\x01\x01\x12\x18\n" +
-	"\apartial\x18\a \x01(\bR\apartial\x12#\n" +
+	"\bcost_usd\x18\x06 \x01(\x01H\x05R\acostUsd\x88\x01\x01\x12#\n" +
 	"\rmodel_address\x18\t \x01(\tR\fmodelAddressB\x0f\n" +
 	"\r_input_tokensB\x10\n" +
 	"\x0e_output_tokensB\x13\n" +
 	"\x11_reasoning_tokensB\x10\n" +
 	"\x0e_cached_tokensB\x15\n" +
 	"\x13_cache_write_tokensB\v\n" +
-	"\t_cost_usd\"?\n" +
+	"\t_cost_usdJ\x04\b\a\x10\bR\apartial\"?\n" +
 	"\x0eStopRunRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\"f\n" +

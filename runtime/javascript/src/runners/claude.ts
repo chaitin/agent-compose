@@ -11,6 +11,18 @@ import { addTokenBreakdown, dominantUsageModel, toolKindForName, toolOutputText 
 import type { AgentResult, RunnerOptions, StoredThread } from "../types.js";
 import { cancellationRequested } from "../shutdown.js";
 
+function claudeTokenUsage(usage: Record<string, unknown>) {
+  const details = usage.output_tokens_details as Record<string, unknown> | undefined;
+  return {
+    // Claude reports uncached input and cache creation separately.
+    inputTokens: addTokenBreakdown(usage.input_tokens, usage.cache_creation_input_tokens),
+    outputTokens: typeof usage.output_tokens === "number" ? usage.output_tokens : undefined,
+    reasoningTokens: typeof details?.thinking_tokens === "number" ? details.thinking_tokens : undefined,
+    cachedTokens: typeof usage.cache_read_input_tokens === "number" ? usage.cache_read_input_tokens : undefined,
+    cacheWriteTokens: typeof usage.cache_creation_input_tokens === "number" ? usage.cache_creation_input_tokens : undefined,
+  };
+}
+
 type PendingToolUse = {
   id: string;
   name: string;
@@ -172,17 +184,11 @@ export class ClaudeRunner {
     if (event.type === "message_delta") {
       const usage = event.usage as Record<string, unknown> | undefined;
       if (usage) {
-        const details = usage.output_tokens_details as Record<string, unknown> | undefined;
         this.emit({
           kind: "usage",
           step: this.step,
           scope: "step",
-          // Claude reports uncached input and cache creation separately.
-          inputTokens: addTokenBreakdown(usage.input_tokens, usage.cache_creation_input_tokens),
-          outputTokens: typeof usage.output_tokens === "number" ? usage.output_tokens : undefined,
-          reasoningTokens: typeof details?.thinking_tokens === "number" ? details.thinking_tokens : undefined,
-          cachedTokens: typeof usage.cache_read_input_tokens === "number" ? usage.cache_read_input_tokens : undefined,
-          cacheWriteTokens: typeof usage.cache_creation_input_tokens === "number" ? usage.cache_creation_input_tokens : undefined,
+          ...claudeTokenUsage(usage),
         });
       }
       return;
@@ -244,7 +250,6 @@ export class ClaudeRunner {
       // Emit usage only when the result actually reported it: a record of all
       // zeros is indistinguishable from a genuinely free turn.
       if (usage) {
-        const details = usage.output_tokens_details as Record<string, unknown> | undefined;
         const modelUsage = (message.modelUsage || {}) as Record<string, unknown>;
         this.emit({
           kind: "usage",
@@ -254,11 +259,7 @@ export class ClaudeRunner {
           model: dominantUsageModel(modelUsage, (entry) =>
             Number(entry.inputTokens ?? 0) + Number(entry.outputTokens ?? 0)
             + Number(entry.cacheReadInputTokens ?? 0) + Number(entry.cacheCreationInputTokens ?? 0)),
-          inputTokens: addTokenBreakdown(usage.input_tokens, usage.cache_creation_input_tokens),
-          outputTokens: typeof usage.output_tokens === "number" ? usage.output_tokens : undefined,
-          reasoningTokens: typeof details?.thinking_tokens === "number" ? details.thinking_tokens : undefined,
-          cachedTokens: typeof usage.cache_read_input_tokens === "number" ? usage.cache_read_input_tokens : undefined,
-          cacheWriteTokens: typeof usage.cache_creation_input_tokens === "number" ? usage.cache_creation_input_tokens : undefined,
+          ...claudeTokenUsage(usage),
           costUsd: typeof message.total_cost_usd === "number" ? message.total_cost_usd : undefined,
         });
       }

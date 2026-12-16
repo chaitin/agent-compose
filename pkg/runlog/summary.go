@@ -108,9 +108,7 @@ func (s *summarizer) add(entry Entry) {
 			total = &TokenUsage{}
 			byScope[scope] = total
 		}
-		usage := entry.Usage.TokenUsage
-		usage.Partial = usage.Partial || usage.InputTokens == nil || usage.OutputTokens == nil || usage.CachedTokens == nil
-		total.add(usage)
+		total.add(entry.Usage.TokenUsage)
 	case EntryError:
 		if entry.Severity != "warning" {
 			s.summary.LastError = entry.Text
@@ -149,13 +147,6 @@ func (s *summarizer) result() Summary {
 		}
 	}
 	if usage.Reported() {
-		usage.Partial = usage.Partial || summary.Truncated
-		for turn := range s.turns {
-			if s.usage[turn] == nil {
-				usage.Partial = true
-				break
-			}
-		}
 		summary.Usage = &usage
 		// Keep the legacy fields for older API clients.
 		summary.InputTokens = countOrZero(usage.InputTokens)

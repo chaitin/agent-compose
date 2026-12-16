@@ -48,7 +48,7 @@ func runLogSummaryToProto(summaryJSON string) *agentcomposev2.RunLogSummary {
 		LastSeq: summary.LastSeq,
 	}
 	if u := summary.Usage; u != nil {
-		out.Usage = &agentcomposev2.RunTokenUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, ReasoningTokens: u.ReasoningTokens, CachedTokens: u.CachedTokens, CacheWriteTokens: u.CacheWriteTokens, CostUsd: u.CostUSD, Partial: u.Partial, ModelAddress: u.ModelAddress}
+		out.Usage = &agentcomposev2.RunTokenUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, ReasoningTokens: u.ReasoningTokens, CachedTokens: u.CachedTokens, CacheWriteTokens: u.CacheWriteTokens, CostUsd: u.CostUSD, ModelAddress: u.ModelAddress}
 	}
 	return out
 }
