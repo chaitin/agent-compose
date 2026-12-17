@@ -585,6 +585,7 @@ agents:
 | `sandbox` | object | — | `policy` 的弃用拼写。仍然可用；同时声明两者会报错。 |
 | `scheduler` | object | 无 | 自动触发 Agent 的 Scheduler。 |
 | `jupyter` | object | disabled | Agent run 的 Jupyter 默认配置。 |
+| `entrypoint` | object | 无 | 在 sandbox 内按轮次执行的确定性命令入口，接管对话与运行，不再直接把消息交给 LLM provider。 |
 
 ### `enabled`、`provider`、`model` 和 `system_prompt`
 
@@ -1512,6 +1513,30 @@ jupyter:
 | `guest_port` | int | daemon `JUPYTER_GUEST_PORT` | Guest 内监听端口。`0` 使用 daemon 默认；显式值必须在 1–65535。 |
 
 设置 `guest_port` 但保持 `enabled: false` 会保留端口配置，但默认不启动 Jupyter。CLI `run --jupyter` 可以为单次运行启用。
+
+### `entrypoint`
+
+```yaml
+agents:
+  triage:
+    provider: codex
+    entrypoint:
+      command: ["node", "/opt/agent/router.mjs"]
+      cwd: /workspace
+```
+
+| 字段 | 类型 | 默认值 | 作用 |
+| --- | --- | --- | --- |
+| `command` | string[] | 必填 | 每轮在 sandbox 内执行的 argv 数组。不做 Shell 解析，也不做 `${VAR}` 插值；请勿在 `command` 中写入密钥。 |
+| `cwd` | string | `/workspace` | sandbox 内的规范化 POSIX 绝对工作目录。必须以 `/` 开头、不含 `..` 路径段或 NUL 字节，且不做 `${VAR}` 插值。 |
+
+当 Agent 声明了 `entrypoint` 时：
+
+- 通过 `agent-compose run`、`StartAgentRun`、`StreamAgentRun`、`AttachAgentRun` 或 `scheduler.triggers` 提交的对话每轮执行一次 `command`。显式运维命令仍直接执行。
+- Guest runtime 会把当前轮次的上下文（`prompt`、`files`、`effectiveConfig`、`runId`、`turnIndex`、`source` 等）写入 `AGENT_COMPOSE_TURN_INPUT` 指向的 JSON 文件，并提供控制通道（`AGENT_COMPOSE_ENTRYPOINT_CONTROL_FD`），配合 `@chaitin/agent-compose-runtime-sdk` 的 `runtime.input()`、`runtime.progress()`、`runtime.reply()` 与 `runtime.state` 使用。
+- 在 entrypoint 脚本内调用 `runtime.agent()` 和 `runtime.workflowFile()` 时，会默认继承当前 Agent 的有效 `provider`、`model` 与已发布 `skills`，并将子会话状态隔离在 sandbox 状态目录下。
+- **Fail-closed 保证**：如果 guest 镜像不支持 `entrypoint` 能力，运行会直接失败，绝不回退到自主 LLM provider。切换入口模式、修改入口配置或升级脚本 Agent 的项目 revision 后，需新建会话或 sandbox。旧 sandbox 可能保留上个版本的镜像和工作区。
+- `runtime.reply(text, { json })` 的正文与 JSON 分别保存在 `finalText` 和 `result`。指定输出 Schema 时必须传入符合 Schema 的 JSON。脚本成功退出且未回复时使用 stdout；每条控制消息和作为回复的 stdout 上限均为 1 MiB，超限则本轮失败。
 
 ## 常见错误与迁移提示
 

@@ -111,10 +111,27 @@ func runComposeUpCommand(cmd *cobra.Command, cli cliOptions) error {
 	if err != nil {
 		return err
 	}
-	client := agentcomposev2connect.NewProjectServiceClient(newDaemonHTTPClient(clientConfig), clientConfig.BaseURL)
+	httpClient := newDaemonHTTPClient(clientConfig)
+	client := agentcomposev2connect.NewProjectServiceClient(httpClient, clientConfig.BaseURL)
 	protoSpec, err := api.ProjectSpecToProtoChecked(normalized)
 	if err != nil {
 		return fmt.Errorf("%s: serialize normalized compose spec: %w", composePath, err)
+	}
+	// Older servers can silently discard unknown proto fields. Do not apply a
+	// scripted agent until the server has explicitly advertised the feature.
+	for _, agent := range protoSpec.GetAgents() {
+		if agent.GetEntrypoint() == nil {
+			continue
+		}
+		engine := agentcomposev2connect.NewEngineServiceClient(httpClient, clientConfig.BaseURL)
+		caps, err := engine.GetCapabilities(cmd.Context(), connect.NewRequest(&agentcomposev2.GetEngineCapabilitiesRequest{}))
+		if err != nil {
+			return commandExitErrorForConnect(fmt.Errorf("check agent entrypoint support: %w", err))
+		}
+		if !caps.Msg.GetAgentEntrypoint() {
+			return fmt.Errorf("daemon does not support agent entrypoint; upgrade it before applying this project")
+		}
+		break
 	}
 	resp, err := client.ApplyProject(cmd.Context(), connect.NewRequest(&agentcomposev2.ApplyProjectRequest{
 		Spec: protoSpec,

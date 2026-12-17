@@ -74,7 +74,7 @@ func (c *Controller) executeStartedProjectRunAttach(ctx context.Context, attach 
 	}
 	run = withRunWarnings(run, warnings)
 	var transition TransitionRequest
-	runCtx := interactionRunContext{Coordinator: coordinator, Run: run, Sandbox: sandboxResult.Sandbox, Request: req}
+	runCtx := interactionRunContext{Definition: prepared.AgentDefinition, Coordinator: coordinator, Run: run, Sandbox: sandboxResult.Sandbox, Request: req}
 	runCtx.Detach = c.interactiveRunDetach(runContext, runCtx, start, mode)
 	switch mode {
 	case RunAttachModePrompt:
@@ -111,6 +111,7 @@ func (c *Controller) executeStartedProjectRunAttach(ctx context.Context, attach 
 // interactionRunContext bundles the coordinator, run, target sandbox, and
 // originating request shared by the prompt/command attach interaction paths.
 type interactionRunContext struct {
+	Definition  *domain.AgentDefinition
 	Coordinator *Coordinator
 	Run         domain.ProjectRunRecord
 	Sandbox     *domain.Sandbox

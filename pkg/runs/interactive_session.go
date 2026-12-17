@@ -29,9 +29,11 @@ const (
 type InteractiveSession struct {
 	RunID string
 
-	mu                 sync.Mutex
-	state              InteractiveSessionState
-	input              chan RunAttachInput
+	mu    sync.Mutex
+	state InteractiveSessionState
+	input chan RunAttachInput
+	// Prompt cancellation must wake a sender waiting for the current turn.
+	interrupt          chan RunAttachInput
 	done               chan struct{}
 	attached           bool
 	closeOnce          sync.Once
@@ -139,6 +141,14 @@ func (s *InteractiveSession) State() InteractiveSessionState {
 
 func (s *InteractiveSession) Start() error { return s.transition(InteractiveSessionRunning) }
 
+// Prompt cancellation bypasses the message queue, including while the input
+// pump waits for the current turn. Command sessions keep their FIFO input.
+func (s *InteractiveSession) enablePromptInterrupt() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.interrupt = make(chan RunAttachInput, 1)
+}
+
 // enablePromptTurns marks this session as a prompt-session-level multi-turn
 // interaction. Command sessions never enter this state, so StopRun keeps their
 // existing cancellation behavior.
@@ -234,6 +244,10 @@ func (s *InteractiveSession) send(ctx context.Context, input RunAttachInput, att
 		s.mu.Unlock()
 		return ErrInteractiveSessionClosed
 	}
+	target := s.input
+	if input.Kind == RunAttachInputCancel && s.interrupt != nil {
+		target = s.interrupt
+	}
 	if s.promptTurns && startsPromptTurn(input) {
 		s.promptTurnsPending++
 		reservedTurn = true
@@ -255,7 +269,7 @@ func (s *InteractiveSession) send(ctx context.Context, input RunAttachInput, att
 	default:
 	}
 	select {
-	case s.input <- input:
+	case target <- input:
 		return nil
 	case <-ctx.Done():
 		return fail(ctx.Err())
@@ -267,6 +281,9 @@ func (s *InteractiveSession) send(ctx context.Context, input RunAttachInput, att
 }
 
 func (s *InteractiveSession) Receive() RunAttachReceiver {
+	s.mu.Lock()
+	interrupt := s.interrupt
+	s.mu.Unlock()
 	return func() (RunAttachInput, error) {
 		select {
 		case <-s.done:
@@ -274,6 +291,8 @@ func (s *InteractiveSession) Receive() RunAttachReceiver {
 		default:
 		}
 		select {
+		case input := <-interrupt:
+			return input, nil
 		case input := <-s.input:
 			return input, nil
 		case <-s.done:

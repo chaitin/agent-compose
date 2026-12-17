@@ -68,6 +68,12 @@ export type AttachRecord =
 
 export interface Capabilities {
   detach: boolean;
+  /**
+   * The runtime has the `entrypoint` subcommand and the stream entrypoint
+   * mode. A daemon must refuse to run an entrypoint agent on a guest that does
+   * not report it, rather than run the provider in its place.
+   */
+  entrypoint: boolean;
 }
 
 /** Maximum journal bytes before the supervisor drops the oldest records. */

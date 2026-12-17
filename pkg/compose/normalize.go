@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	posixpath "path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -74,9 +75,10 @@ type NormalizedAgentSpec struct {
 	Policy *NormalizedSandboxSpec `yaml:"policy,omitempty" json:"policy,omitempty"`
 	// Sandbox is the deprecated spelling, read only so specs persisted before
 	// the rename keep their declared policy. Normalization never sets it.
-	Sandbox   *NormalizedSandboxSpec   `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
-	Scheduler *NormalizedSchedulerSpec `yaml:"scheduler,omitempty" json:"scheduler,omitempty"`
-	Jupyter   *JupyterSpec             `yaml:"jupyter,omitempty" json:"jupyter,omitempty"`
+	Sandbox    *NormalizedSandboxSpec   `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
+	Scheduler  *NormalizedSchedulerSpec `yaml:"scheduler,omitempty" json:"scheduler,omitempty"`
+	Jupyter    *JupyterSpec             `yaml:"jupyter,omitempty" json:"jupyter,omitempty"`
+	Entrypoint *EntrypointSpec          `yaml:"entrypoint,omitempty" json:"entrypoint,omitempty"`
 }
 
 type NormalizedSandboxSpec struct {
@@ -355,6 +357,10 @@ func normalizeAgent(name string, agent AgentSpec, options NormalizeOptions, proj
 	if err != nil {
 		return NormalizedAgentSpec{}, err
 	}
+	entrypoint, err := normalizeEntrypointSpec(joinPath("agents", name)+".entrypoint", agent.Entrypoint)
+	if err != nil {
+		return NormalizedAgentSpec{}, err
+	}
 	env, err := normalizeEnvVarMap(joinPath("agents", name)+".env", agent.Env, options)
 	if err != nil {
 		return NormalizedAgentSpec{}, err
@@ -443,6 +449,56 @@ func normalizeAgent(name string, agent AgentSpec, options NormalizeOptions, proj
 		Policy:       policy,
 		Scheduler:    scheduler,
 		Jupyter:      jupyter,
+		Entrypoint:   entrypoint,
+	}, nil
+}
+
+func normalizeEntrypointSpec(path string, spec *EntrypointSpec) (*EntrypointSpec, error) {
+	if spec == nil {
+		return nil, nil
+	}
+	if len(spec.Command) == 0 {
+		return nil, &ValidationError{
+			Path:    path + ".command",
+			Message: "entrypoint command must contain at least one argument",
+		}
+	}
+	command := make([]string, len(spec.Command))
+	for i, arg := range spec.Command {
+		if strings.ContainsRune(arg, '\x00') {
+			return nil, &ValidationError{
+				Path:    fmt.Sprintf("%s.command[%d]", path, i),
+				Message: "entrypoint command argument must not contain NUL bytes",
+			}
+		}
+		// Only the executable is trimmed. Later arguments are passed to the
+		// process verbatim, so intentional surrounding whitespace survives.
+		if i == 0 {
+			arg = strings.TrimSpace(arg)
+			if arg == "" {
+				return nil, &ValidationError{
+					Path:    path + ".command[0]",
+					Message: "entrypoint executable must not be empty",
+				}
+			}
+		}
+		command[i] = arg
+	}
+	cwd := strings.TrimSpace(spec.Cwd)
+	if cwd != "" {
+		// The command runs in the guest, which always uses POSIX paths. A
+		// relative or unclean directory would make the working directory depend
+		// on whoever starts the process, so only a clean absolute path is valid.
+		if strings.ContainsRune(cwd, '\x00') || !strings.HasPrefix(cwd, "/") || posixpath.Clean(cwd) != cwd {
+			return nil, &ValidationError{
+				Path:    path + ".cwd",
+				Message: "entrypoint cwd must be a clean absolute guest path",
+			}
+		}
+	}
+	return &EntrypointSpec{
+		Command: command,
+		Cwd:     cwd,
 	}, nil
 }
 

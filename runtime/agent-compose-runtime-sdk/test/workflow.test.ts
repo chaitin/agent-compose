@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   RuntimeWorkflowError,
   RuntimeWorkflowProtocolError,
@@ -162,15 +162,21 @@ describe("runtime.workflow", () => {
         "  process.stdout.write('__WORKFLOW_RESULT__' + JSON.stringify({ runId: 'run_aborted', status: 'aborted', error: { message: 'workflow aborted' }, phases: [], logs: [], agents: [], durationMs: 10 }) + '\\n');",
         "  process.exit(0);",
         "});",
+        "process.stderr.write('__WORKFLOW_EVENT__' + JSON.stringify({type:'phase',runId:'run_aborted',title:'ready'}) + '\\n');",
         "setInterval(() => {}, 1000);",
       ]);
+      // Only advance the deadline after the child has installed its handler.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {
-        await expect(runtime.workflow("export const meta = { name: 'x', description: 'y' }", { workspace: root, timeoutMs: 100 }))
+        await expect(runtime.workflow("export const meta = { name: 'x', description: 'y' }", {
+          workspace: root, timeoutMs: 100, onUpdate: () => vi.advanceTimersByTime(100),
+        }))
           .rejects.toMatchObject({
             name: "RuntimeWorkflowError",
             outcome: { runId: "run_aborted", status: "aborted" },
           });
       } finally {
+        vi.useRealTimers();
         restorePath();
       }
     });

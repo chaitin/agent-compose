@@ -27,12 +27,14 @@ func createNativeTestAgent(t testing.TB, ctx context.Context, store *configstore
 	}
 	if configJSON := strings.TrimSpace(definition.ConfigJSON); configJSON != "" {
 		var config struct {
-			Policy *compose.NormalizedSandboxSpec `json:"policy"`
+			Entrypoint *compose.EntrypointSpec        `json:"entrypoint"`
+			Policy     *compose.NormalizedSandboxSpec `json:"policy"`
 		}
 		if err := json.Unmarshal([]byte(configJSON), &config); err != nil {
 			t.Fatalf("unmarshal native agent fixture config: %v", err)
 		}
 		agent.Policy = config.Policy
+		agent.Entrypoint = config.Entrypoint
 	}
 	if driver := strings.TrimSpace(definition.Driver); driver != "" {
 		agent.Driver = &compose.NormalizedDriverSpec{Name: driver}

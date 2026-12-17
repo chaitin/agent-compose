@@ -17,6 +17,12 @@ import (
 // AgentResultFromProjectRun can recover it later without access to the
 // project run's event stream.
 func TransitionFromAgentCell(run domain.ProjectRunRecord, sandbox *domain.Sandbox, cell domain.NotebookCell, assistantMessage string, execErr error) TransitionRequest {
+	transition := agentCellTransition(run, sandbox, cell, execErr)
+	transition.ResultJSON = agentCellResultJSON(transition.SandboxID, cell, assistantMessage, nil)
+	return transition
+}
+
+func agentCellTransition(run domain.ProjectRunRecord, sandbox *domain.Sandbox, cell domain.NotebookCell, execErr error) TransitionRequest {
 	req := TransitionRequest{
 		RunID:    run.RunID,
 		ExitCode: cell.ExitCode,
@@ -30,7 +36,6 @@ func TransitionFromAgentCell(run domain.ProjectRunRecord, sandbox *domain.Sandbo
 		req.ArtifactsDir = artifactsDir
 		req.LogsPath = filepath.Join(artifactsDir, "output.txt")
 	}
-	req.ResultJSON = agentCellResultJSON(req.SandboxID, cell, assistantMessage)
 	if execErr != nil {
 		req.ExitCode = execution.FirstNonZeroInt(req.ExitCode, 1)
 		req.Error = "agent execution failed"
@@ -52,8 +57,8 @@ func TransitionFromAgentCell(run domain.ProjectRunRecord, sandbox *domain.Sandbo
 
 // agentCellResultJSON is a finished Agent Run's result metadata, which
 // AgentResultFromProjectRun reads back. It is empty only if encoding fails.
-func agentCellResultJSON(sandboxID string, cell domain.NotebookCell, assistantMessage string) string {
-	resultJSON, err := json.Marshal(map[string]any{
+func agentCellResultJSON(sandboxID string, cell domain.NotebookCell, assistantMessage string, result json.RawMessage) string {
+	metadata := map[string]any{
 		"sandboxId":     sandboxID,
 		"cellId":        cell.ID,
 		"agent":         cell.Agent,
@@ -62,7 +67,11 @@ func agentCellResultJSON(sandboxID string, cell domain.NotebookCell, assistantMe
 		"success":       cell.Success,
 		"exitCode":      cell.ExitCode,
 		"finalText":     assistantMessage,
-	})
+	}
+	if cell.Success && len(result) > 0 {
+		metadata["result"] = result
+	}
+	resultJSON, err := json.Marshal(metadata)
 	if err != nil {
 		return ""
 	}

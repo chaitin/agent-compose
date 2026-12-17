@@ -161,6 +161,9 @@ func AgentYAMLMap(agents []*agentcomposev2.AgentSpec) (map[string]any, []*agentc
 		if jupyter := JupyterYAMLShape(agent.GetJupyter()); len(jupyter) > 0 {
 			raw["jupyter"] = jupyter
 		}
+		if entrypoint := EntrypointYAMLShape(agent.GetEntrypoint()); entrypoint != nil {
+			raw["entrypoint"] = entrypoint
+		}
 		if volumes := VolumeMountYAMLList(agent.GetVolumes()); len(volumes) > 0 {
 			raw["volumes"] = volumes
 		}
@@ -172,6 +175,20 @@ func AgentYAMLMap(agents []*agentcomposev2.AgentSpec) (map[string]any, []*agentc
 		values[name] = raw
 	}
 	return values, nil
+}
+
+func EntrypointYAMLShape(entrypoint *agentcomposev2.EntrypointSpec) map[string]any {
+	if entrypoint == nil {
+		return nil
+	}
+	shape := map[string]any{}
+	if len(entrypoint.GetCommand()) > 0 {
+		shape["command"] = append([]string(nil), entrypoint.GetCommand()...)
+	}
+	if strings.TrimSpace(entrypoint.GetCwd()) != "" {
+		shape["cwd"] = entrypoint.GetCwd()
+	}
+	return shape
 }
 
 // policyYAMLShape renders the agent policy declaration. The network and

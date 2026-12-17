@@ -25,6 +25,7 @@ type AgentFrame struct {
 	SessionID       string                      `json:"sessionId,omitempty"`
 	SandboxID       string                      `json:"sandboxId,omitempty"`
 	StopReason      string                      `json:"stopReason,omitempty"`
+	Result          json.RawMessage             `json:"result,omitempty"`
 	FinalText       string                      `json:"finalText,omitempty"`
 	FinalTextSource domain.AgentFinalTextSource `json:"finalTextSource,omitempty"`
 	Transcript      string                      `json:"transcript,omitempty"`

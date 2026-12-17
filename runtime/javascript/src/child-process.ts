@@ -20,3 +20,19 @@ export function waitForChildExit(child: ChildProcess, signal?: AbortSignal, even
     }));
   });
 }
+
+/** Bounded byte capture shared by command output and the entrypoint fallback. */
+export function createStreamCapture(limit: number) {
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  return {
+    push(chunk: Buffer) {
+      const remaining = limit - totalBytes;
+      totalBytes += chunk.length;
+      if (remaining > 0) chunks.push(Buffer.from(chunk.subarray(0, remaining)));
+    },
+    finish() {
+      return { text: Buffer.concat(chunks).toString("utf8"), truncated: totalBytes > limit, totalBytes };
+    },
+  };
+}

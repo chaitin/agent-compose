@@ -30,10 +30,10 @@ type AgentInputFileRequest struct {
 // ResolvedFile is one file after the daemon placed it inside the workspace (or
 // resolved an existing workspace path). The prompt references GuestPath.
 type ResolvedFile struct {
-	GuestPath string
-	Name      string
-	MediaType string
-	SizeBytes int64
+	GuestPath string `json:"path"`
+	Name      string `json:"name"`
+	MediaType string `json:"mediaType,omitempty"`
+	SizeBytes int64  `json:"sizeBytes,omitempty"`
 }
 
 // WriteAgentInputFiles writes inline files under the sandbox workspace and

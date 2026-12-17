@@ -267,11 +267,11 @@ func TestPromptAttachHumanMessageMaterializesFiles(t *testing.T) {
 	interaction := newObservedRuntimeInteraction()
 	pump := promptInputPump{
 		Input: &promptWrapperInput{interaction: interaction},
-		Materialize: func(text string, parts []agentinput.Part) (string, error) {
+		Materialize: func(text string, parts []agentinput.Part) (string, []execution.ResolvedFile, error) {
 			if text != "look" || len(parts) != 1 || parts[0].File == nil {
 				t.Fatalf("materialize(%q, %+v)", text, parts)
 			}
-			return "look\n\nAttached files:\n- /workspace/a.csv", nil
+			return "look\n\nAttached files:\n- /workspace/a.csv", nil, nil
 		},
 	}
 	parts := []agentinput.Part{
@@ -288,8 +288,8 @@ func TestPromptAttachHumanMessageMaterializeFailureCancels(t *testing.T) {
 	interaction := newObservedRuntimeInteraction()
 	pump := promptInputPump{
 		Input: &promptWrapperInput{interaction: interaction},
-		Materialize: func(string, []agentinput.Part) (string, error) {
-			return "", errors.New("too large")
+		Materialize: func(string, []agentinput.Part) (string, []execution.ResolvedFile, error) {
+			return "", nil, errors.New("too large")
 		},
 	}
 	parts := []agentinput.Part{
@@ -315,14 +315,14 @@ func TestAttachInitialMessageDoesNotDuplicateStoredText(t *testing.T) {
 		agentinput.TextPart("already merged"),
 		agentinput.FilePart(agentinput.File{Name: "a.csv", Source: agentinput.SourceInline, Data: []byte("a")}),
 	}
-	got, err := attachInitialMessage("prompt", parts, func(text string, got []agentinput.Part) (string, error) {
+	got, _, err := attachInitialMessage("prompt", parts, func(text string, got []agentinput.Part) (string, []execution.ResolvedFile, error) {
 		if text != "" {
 			t.Fatalf("materialize prefix = %q, want empty", text)
 		}
 		if len(got) != 2 {
 			t.Fatalf("parts = %d, want 2", len(got))
 		}
-		return "merged", nil
+		return "merged", nil, nil
 	})
 	if err != nil || got != "merged" {
 		t.Fatalf("got = %q, err = %v", got, err)
@@ -333,11 +333,11 @@ func TestAttachInitialMessagePrefixesPromptWithoutTextParts(t *testing.T) {
 	parts := []agentinput.Part{
 		agentinput.FilePart(agentinput.File{Name: "a.csv", Source: agentinput.SourceInline, Data: []byte("a")}),
 	}
-	got, err := attachInitialMessage("look", parts, func(text string, got []agentinput.Part) (string, error) {
+	got, _, err := attachInitialMessage("look", parts, func(text string, got []agentinput.Part) (string, []execution.ResolvedFile, error) {
 		if text != "look" {
 			t.Fatalf("materialize prefix = %q, want look", text)
 		}
-		return "look\n\nAttached files", nil
+		return "look\n\nAttached files", nil, nil
 	})
 	if err != nil || got != "look\n\nAttached files" {
 		t.Fatalf("got = %q, err = %v", got, err)
@@ -345,9 +345,9 @@ func TestAttachInitialMessagePrefixesPromptWithoutTextParts(t *testing.T) {
 }
 
 func TestAttachInitialMessageWithoutPartsIsPrompt(t *testing.T) {
-	got, err := attachInitialMessage("plain", nil, func(string, []agentinput.Part) (string, error) {
+	got, _, err := attachInitialMessage("plain", nil, func(string, []agentinput.Part) (string, []execution.ResolvedFile, error) {
 		t.Fatal("materialize called without parts")
-		return "", nil
+		return "", nil, nil
 	})
 	if err != nil || got != "plain" {
 		t.Fatalf("got = %q, err = %v", got, err)
@@ -409,4 +409,33 @@ func TestPromptAttachStartFrameMergesPromptWithInput(t *testing.T) {
 			t.Fatalf("human message %q does not contain %q", frame.Message, want)
 		}
 	}
+}
+
+func TestPromptAttachCancelBypassesQueuedTurn(t *testing.T) {
+	session := NewInteractiveSession("r")
+	session.enablePromptInterrupt()
+	session.beginInitialPromptTurn()
+	interaction := newObservedRuntimeInteraction()
+	done := make(chan struct{})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	defer session.Close(InteractiveSessionCanceled)
+	go func() {
+		defer close(done)
+		pumpRunPromptAttachInput(ctx, session.Receive(), promptInputPump{
+			Input: &promptWrapperInput{interaction: interaction}, TurnReady: make(chan struct{}), Interrupt: session.interrupt,
+		})
+	}()
+	// One turn is held by the gate, the rest fill the input channel.
+	for range cap(session.input) + 1 {
+		if err := session.Send(ctx, humanMessageAttachRequest("queued")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := session.Send(ctx, RunAttachInput{Kind: RunAttachInputCancel, Reason: "stop"}); err != nil {
+		t.Fatal(err)
+	}
+	assertPromptRuntimeFrame(t, receiveRuntimeInputFrame(t, interaction.sent), "cancel", "stop")
+	<-done
+	assertNoRuntimeInputFrame(t, interaction.sent)
 }

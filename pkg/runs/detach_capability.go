@@ -19,43 +19,43 @@ import (
 // stall the run start.
 const detachProbeTimeout = 10 * time.Second
 
-// detachCapabilityCache records, per sandbox, whether the guest runtime
-// supports detached execution. The answer is a property of the guest image, so
-// it is stable for a sandbox's lifetime.
+// detachCapabilityCache records, per sandbox, the guest runtime's reported
+// capabilities. The answer is a property of the guest image, so it is stable
+// for a sandbox's lifetime.
 type detachCapabilityCache struct {
 	mu    sync.Mutex
-	cache map[string]bool
+	cache map[string]execution.DetachCapabilities
 }
 
-func (c *detachCapabilityCache) get(sandboxID string) (bool, bool) {
+func (c *detachCapabilityCache) get(sandboxID string) (execution.DetachCapabilities, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	value, ok := c.cache[sandboxID]
 	return value, ok
 }
 
-func (c *detachCapabilityCache) set(sandboxID string, value bool) {
+func (c *detachCapabilityCache) set(sandboxID string, value execution.DetachCapabilities) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.cache == nil {
-		c.cache = map[string]bool{}
+		c.cache = map[string]execution.DetachCapabilities{}
 	}
 	c.cache[sandboxID] = value
 }
 
-// detachSupported probes the guest runtime's `capabilities --json` and caches
-// the answer per sandbox. Only an answer from the guest is cached: a runtime
-// that ran the probe and does not report detach (including one without the
-// subcommand, which exits non-zero) stays on the legacy path for the sandbox's
-// lifetime, while a probe that never got an answer (timeout, transport error)
-// falls back for this run only and is retried next time.
-func (c *Controller) detachSupported(ctx context.Context, runtime Runtime, sandbox *domain.Sandbox, vmState domain.VMState) bool {
-	if c == nil || c.detachCache == nil || sandbox == nil {
-		return false
+// guestCapabilities probes the guest runtime's `capabilities --json` and
+// caches the parsed capabilities per sandbox. Only a response from the guest
+// is cached; transport errors or timeouts are not cached so they can be
+// retried.
+func (c *Controller) guestCapabilities(ctx context.Context, runtime Runtime, sandbox *domain.Sandbox, vmState domain.VMState) (execution.DetachCapabilities, bool) {
+	if c == nil || runtime == nil || sandbox == nil {
+		return execution.DetachCapabilities{}, false
 	}
 	sandboxID := sandbox.Summary.ID
-	if value, ok := c.detachCache.get(sandboxID); ok {
-		return value
+	if c.detachCache != nil {
+		if value, ok := c.detachCache.get(sandboxID); ok {
+			return value, true
+		}
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, detachProbeTimeout)
 	defer cancel()
@@ -68,12 +68,30 @@ func (c *Controller) detachSupported(ctx context.Context, runtime Runtime, sandb
 		}
 	})
 	if err != nil {
-		return false
+		return execution.DetachCapabilities{}, false
 	}
 	caps, ok, _ := execution.ParseDetachCapabilities(stdout.String())
-	supported := ok && caps.Detach
-	c.detachCache.set(sandboxID, supported)
-	return supported
+	if !ok {
+		caps = execution.DetachCapabilities{}
+	}
+	if c.detachCache != nil {
+		c.detachCache.set(sandboxID, caps)
+	}
+	return caps, true
+}
+
+// detachSupported probes the guest runtime's `capabilities --json` and caches
+// the answer per sandbox. Only an answer from the guest is cached: a runtime
+// that ran the probe and does not report detach (including one without the
+// subcommand, which exits non-zero) stays on the legacy path for the sandbox's
+// lifetime, while a probe that never got an answer (timeout, transport error)
+// falls back for this run only and is retried next time.
+func (c *Controller) detachSupported(ctx context.Context, runtime Runtime, sandbox *domain.Sandbox, vmState domain.VMState) bool {
+	if c == nil || c.detachCache == nil || sandbox == nil {
+		return false
+	}
+	caps, ok := c.guestCapabilities(ctx, runtime, sandbox, vmState)
+	return ok && caps.Detach
 }
 
 // persistDetachedRunFields records the detach decision on the run before the

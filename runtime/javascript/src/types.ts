@@ -10,6 +10,7 @@ export interface AgentResult {
   threadId: string;
   stopReason: string;
   finalText: string;
+  result?: unknown;
   finalTextSource: FinalTextSource;
   transcript: string;
   stderr: string;

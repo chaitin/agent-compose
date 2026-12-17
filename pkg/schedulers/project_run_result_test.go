@@ -81,3 +81,10 @@ func TestAgentResultFromProjectRunFallsBackToErrorWhenEmpty(t *testing.T) {
 		t.Fatalf("FinalText = %q, want empty when there is no output or finalText metadata", result.FinalText)
 	}
 }
+
+func TestSchedulerEntrypointStructuredReply(t *testing.T) {
+	result, err := AgentResultFromProjectRun(domain.ProjectRunRecord{Status: domain.ProjectRunStatusSucceeded, ResultJSON: `{"finalText":"report ready","result":{"ok":true}}`}, `{"type":"object"}`)
+	if err != nil || result.Text != "report ready" || result.JSON.(map[string]any)["ok"] != true {
+		t.Fatalf("reply: %+v, err: %v", result, err)
+	}
+}

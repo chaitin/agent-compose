@@ -56,6 +56,7 @@ export async function runWorkflowCommand(options: WorkflowCommandOptions): Promi
       home,
       provider: normalizeProvider(options.provider ?? "codex"),
       model: options.model,
+      skills: options.skills,
       concurrency: options.concurrency,
       tokenBudget: options.tokenBudget,
       abortController,

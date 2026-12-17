@@ -2,6 +2,8 @@ export { agent } from "./agent.js";
 export { capabilities } from "./capabilities.js";
 export type { RuntimeCapability, CapabilityCallOptions } from "./capabilities.js";
 export type { RuntimeAgentOptions, RuntimeAgentOutputSchema, RuntimeAgentResult } from "./agent.js";
+export { input, isEntrypoint, progress, reply, state } from "./entrypoint.js";
+export type { RuntimeEntrypointEffectiveConfig, RuntimeEntrypointFile, RuntimeEntrypointInput } from "./entrypoint.js";
 export { env, paths } from "./env.js";
 export type { RuntimePaths } from "./env.js";
 export { CommandError, exec, shell } from "./exec.js";
@@ -35,6 +37,7 @@ export type {
 
 import { agent } from "./agent.js";
 import { capabilities } from "./capabilities.js";
+import { input, isEntrypoint, progress, reply, state } from "./entrypoint.js";
 import { env, paths } from "./env.js";
 import { exec, shell } from "./exec.js";
 import { llm } from "./llm.js";
@@ -48,6 +51,11 @@ export const runtime = {
   exec,
   shell,
   agent,
+  input,
+  isEntrypoint,
+  progress,
+  reply,
+  state,
   llm,
   env,
   paths,

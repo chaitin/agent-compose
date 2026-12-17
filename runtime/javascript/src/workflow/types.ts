@@ -143,6 +143,7 @@ export interface WorkflowCommandOptions {
   home?: string;
   provider?: string;
   model?: string;
+  skills?: string[];
   concurrency?: number;
   tokenBudget?: number;
   runId?: string;

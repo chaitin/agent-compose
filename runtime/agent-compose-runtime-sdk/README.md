@@ -106,6 +106,25 @@ const result = await runtime.shell("echo shell:$AGENT_COMPOSE_TEST_VALUE", {
 
 Options and return values are the same as `runtime.exec()`. Use `runtime.shell()` when you need variable expansion, pipes, redirects, or compound commands.
 
+### Agent entrypoints
+
+An agent with an `entrypoint.command` runs one process per turn. Use `runtime.isEntrypoint()` to detect this context and `await runtime.input()` to read the turn. The input includes the prompt, materialized files (`name` and guest `path`), a zero-based `turnIndex` within the run, and the resolved agent configuration.
+
+```js
+import { runtime } from "@chaitin-ai/agent-compose-runtime-sdk";
+
+const turn = await runtime.input();
+runtime.progress("review", "Reading attachments");
+await runtime.state.set("lastPrompt", turn.prompt);
+runtime.reply("Review complete", { json: { files: turn.files.length } });
+```
+
+Progress is activity, not part of the answer. The last reply is published after a successful exit. Its text and optional JSON are returned as `finalText` and `result`. If a schema was requested, the reply must include matching JSON. With no reply or schema, stdout becomes the answer. Each control record and the stdout fallback have a 1 MiB limit.
+
+Use `await runtime.state.get(key)`, `set(key, value)` and `delete(key)` for JSON values shared by turns in one sandbox. A missing key returns `undefined`. Writes replace individual keys atomically. The last write to a key wins; a read followed by a write is not a transaction.
+
+Inside an entrypoint, `runtime.agent()` and `runtime.workflowFile()` inherit the provider, model and published skills unless you select a provider explicitly. Each `runtime.agent()` call gets a fresh session by default. Pass `{ sessionKey: "reviewer" }` to continue a named session. Outside an entrypoint, omitting the key keeps the existing default session.
+
 ### `runtime.agent(prompt, options?)`
 
 Calls the agent bridge in the agent-compose runtime.

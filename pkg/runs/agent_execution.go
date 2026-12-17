@@ -18,11 +18,37 @@ func (c *Controller) projectRunAgentConfig(ctx context.Context, run domain.Proje
 	if err != nil {
 		return execution.AgentConfig{}, err
 	}
-	config := execution.AgentConfigFromDefinition(agent, domain.DefaultAgentProvider)
-	if config.Provider == "" {
-		config.Provider = domain.DefaultAgentProvider
+	return effectiveAgentConfig(agent, run.AgentProvider), nil
+}
+
+func effectiveAgentConfig(agent domain.AgentDefinition, provider string) execution.AgentConfig {
+	return withRunAgentProvider(execution.AgentConfigFromDefinition(agent, domain.DefaultAgentProvider), provider)
+}
+
+type agentLaunch struct {
+	config     execution.AgentConfig
+	entrypoint *execution.AgentEntrypointRun
+}
+
+// Resolve the same revision and guest capability for one-shot and attached runs.
+func (c *Controller) prepareAgentLaunch(ctx context.Context, run domain.ProjectRunRecord, sandbox *domain.Sandbox, def *domain.AgentDefinition, schema string) (agentLaunch, error) {
+	if def == nil {
+		return agentLaunch{}, fmt.Errorf("missing prepared agent definition for run %s", run.RunID)
 	}
-	return withRunAgentProvider(config, run.AgentProvider), nil
+	launch := agentLaunch{config: effectiveAgentConfig(*def, run.AgentProvider)}
+	spec, err := execution.AgentEntrypointFromDefinition(def)
+	if err != nil || spec == nil {
+		return launch, err
+	}
+	if err := c.requireEntrypointSupported(ctx, sandbox); err != nil {
+		return agentLaunch{}, err
+	}
+	input, err := buildEntrypointContext(run, launch.config, schema)
+	if err != nil {
+		return agentLaunch{}, err
+	}
+	launch.entrypoint = &execution.AgentEntrypointRun{AgentEntrypointSpec: *spec, Context: input}
+	return launch, nil
 }
 
 // withRunAgentProvider applies a run's provider override to its agent
@@ -34,17 +60,6 @@ func withRunAgentProvider(config execution.AgentConfig, provider string) executi
 		return config
 	}
 	return execution.AgentConfig{Provider: provider, AgentDefinitionID: config.AgentDefinitionID}
-}
-
-func (c *Controller) projectRunAgentSystemPrompt(ctx context.Context, run domain.ProjectRunRecord) (string, error) {
-	if c == nil || c.configDB == nil || strings.TrimSpace(run.AgentID) == "" {
-		return "", nil
-	}
-	agent, err := c.projectRunAgentDefinition(ctx, run)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(agent.SystemPrompt), nil
 }
 
 func (c *Controller) projectRunAgentDefinition(ctx context.Context, run domain.ProjectRunRecord) (domain.AgentDefinition, error) {

@@ -5,7 +5,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runtimeRootForStateRoot } from "./paths.js";
-import { waitForChildExit } from "./child-process.js";
+import { createStreamCapture, waitForChildExit } from "./child-process.js";
 
 export const DEFAULT_COMMAND_MAX_OUTPUT_BYTES = 1024 * 1024;
 
@@ -254,8 +254,8 @@ async function runProcess(
     outputFile.write(chunk);
     options.onStdout?.(chunk);
     options.onOutput?.(chunk, "stdout");
-    appendCapture(stdoutCapture, chunk);
-    appendCapture(outputCapture, chunk);
+    stdoutCapture.push(chunk);
+    outputCapture.push(chunk);
   });
   const captureStderr = (chunk: Buffer) => {
     options.stderr?.write(chunk);
@@ -263,8 +263,8 @@ async function runProcess(
     outputFile.write(chunk);
     options.onStderr?.(chunk);
     options.onOutput?.(chunk, "stderr");
-    appendCapture(stderrCapture, chunk);
-    appendCapture(outputCapture, chunk);
+    stderrCapture.push(chunk);
+    outputCapture.push(chunk);
   };
   let protocolError: Error | undefined;
   const agentDecoder = request.agentEvents ? new CommandAgentDecoder(captureStderr, (frame) => {
@@ -294,8 +294,8 @@ async function runProcess(
     options.stderr?.write(chunk);
     stderrFile.write(chunk);
     outputFile.write(chunk);
-    appendCapture(stderrCapture, chunk);
-    appendCapture(outputCapture, chunk);
+    stderrCapture.push(chunk);
+    outputCapture.push(chunk);
   };
 
   try {
@@ -314,9 +314,9 @@ async function runProcess(
       options.stderr?.write(`command exited with code ${exitCode}\n`);
     }
     return {
-      stdout: finalizeCapture(stdoutCapture),
-      stderr: finalizeCapture(stderrCapture),
-      output: finalizeCapture(outputCapture),
+      stdout: stdoutCapture.finish(),
+      stderr: stderrCapture.finish(),
+      output: outputCapture.finish(),
       // A child that catches SIGTERM and exits 0 (or that finishes right as
       // the timer fires) would otherwise report exitCode 0 alongside a
       // "command timed out" stderr message - force a non-zero exit code so
@@ -356,39 +356,6 @@ function signalCommand(child: ReturnType<typeof spawn>, signal: NodeJS.Signals):
       // race with process-group exit, so there is no actionable error here.
     }
   }
-}
-
-function createStreamCapture(limit: number) {
-  return {
-    limit,
-    chunks: [] as Buffer[],
-    totalBytes: 0,
-    capturedBytes: 0,
-    truncated: false,
-  };
-}
-
-function appendCapture(capture: ReturnType<typeof createStreamCapture>, chunk: Buffer) {
-  capture.totalBytes += chunk.length;
-  if (capture.capturedBytes >= capture.limit) {
-    capture.truncated = true;
-    return;
-  }
-  const remaining = capture.limit - capture.capturedBytes;
-  const selected = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
-  capture.chunks.push(Buffer.from(selected));
-  capture.capturedBytes += selected.length;
-  if (chunk.length > remaining) {
-    capture.truncated = true;
-  }
-}
-
-function finalizeCapture(capture: ReturnType<typeof createStreamCapture>): StreamCapture {
-  return {
-    text: Buffer.concat(capture.chunks).toString("utf8"),
-    truncated: capture.truncated,
-    totalBytes: capture.totalBytes,
-  };
 }
 
 function closeWritable(stream: fs.WriteStream): Promise<void> {

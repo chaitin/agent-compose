@@ -84,6 +84,10 @@ func (p *agentRunProjector) RestoreJournal() (*execution.AgentJournalResume, err
 			return nil, fmt.Errorf("decode agent terminal record: %w", err)
 		}
 		p.terminal = &terminal
+		var frame execution.AgentFrame
+		if terminal.Error == "" && json.Unmarshal([]byte(terminal.ResultJSON), &frame) == nil {
+			p.structuredResult = frame.Result
+		}
 	}
 	p.decoder.Restore(state.Decoder)
 	p.journal, p.sourceOffset = true, resume.Offset
@@ -382,7 +386,7 @@ func recoveredAgentResultJSON(run domain.ProjectRunRecord, transition Transition
 	if frame.FinalTextSource != domain.AgentFinalTextSourceTranscriptFallback {
 		assistantMessage = frame.FinalText
 	}
-	return agentCellResultJSON(transition.SandboxID, cell, assistantMessage)
+	return agentCellResultJSON(transition.SandboxID, cell, assistantMessage, frame.Result)
 }
 
 func (p *agentRunProjector) FlushRuntimeOutput() error {

@@ -76,3 +76,21 @@ agents: {}
 		t.Fatalf("ApplyProject called %d times, want 0", applyCalls)
 	}
 }
+
+func TestCLIUpEntrypointRejectsLegacyDaemonBeforeApply(t *testing.T) {
+	composePath := writeComposeFile(t, t.TempDir(), `name: router-test
+agents:
+  router:
+    entrypoint:
+      command: ["node", "router.mjs"]
+`)
+	server := newComposeServiceStubServer(t, composeServiceStubs{project: projectServiceStub{applyProject: func(context.Context, *connect.Request[agentcomposev2.ApplyProjectRequest]) (*connect.Response[agentcomposev2.ApplyProjectResponse], error) {
+		t.Error("applied script to a daemon without capability support")
+		return connect.NewResponse(&agentcomposev2.ApplyProjectResponse{}), nil
+	}}})
+	t.Cleanup(server.Close)
+	_, stderr, _, code := executeCLICommand("up", "--file", composePath, "--host", server.URL)
+	if code == 0 || !strings.Contains(stderr, "entrypoint") {
+		t.Fatalf("exit=%d stderr=%s", code, stderr)
+	}
+}

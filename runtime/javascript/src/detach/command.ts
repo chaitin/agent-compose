@@ -19,7 +19,7 @@ import {
 import { readJournalFrom } from "./journal.js";
 
 export function capabilities(): Capabilities {
-  return { detach: true };
+  return { detach: true, entrypoint: true };
 }
 
 export function resolveCliPath(argv1: string = process.argv[1]): string {

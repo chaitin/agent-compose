@@ -11,6 +11,7 @@ import { attachExecution, capabilities, cleanupDetached, resolveCliPath, startDe
 import { runSupervisor } from "./detach/supervisor.js";
 import { GUEST_ABI_MANIFEST_PATH, readGuestAbiReport, type GuestAbiReport } from "./guest-abi.js";
 import { runPromptWithOutput } from "./prompt-output.js";
+import { runEntrypointCommand } from "./entrypoint.js";
 import { runStreamCommand } from "./stream.js";
 import { RuntimeShutdownController } from "./shutdown.js";
 import { runWorkflowCommand } from "./workflow/command.js";
@@ -37,11 +38,13 @@ export function createProgram(options: { exitOverride?: boolean } = {}): Command
     .option("--home <path>", "agent HOME directory")
     .option("--model <model>", "agent model")
     .option("--output-schema-file <path>", "JSON schema file for structured output")
+    .option("--session-root <path>", "provider session state root; defaults to --state-root")
     .option("--skill <name>", "enabled agent skill name", collectRepeated, [])
     .action(async (options: {
       provider: string;
       messageFile: string;
       stateRoot?: string;
+      sessionRoot?: string;
       workspace?: string;
       home?: string;
       model?: string;
@@ -70,6 +73,7 @@ export function createProgram(options: { exitOverride?: boolean } = {}): Command
     .option("--home <path>", "workflow HOME directory")
     .option("--provider <provider>", "default agent provider", "codex")
     .option("--model <model>", "default agent model")
+    .option("--skill <name>", "enabled agent skill name", collectRepeated, [])
     .option("--concurrency <n>", "maximum concurrent agents", parseNumberOption)
     .option("--token-budget <n>", "estimated workflow result token budget", parseNumberOption)
     .option("--run-id <id>", "new workflow run ID")
@@ -82,6 +86,7 @@ export function createProgram(options: { exitOverride?: boolean } = {}): Command
       home?: string;
       provider?: string;
       model?: string;
+      skill?: string[];
       concurrency?: number;
       tokenBudget?: number;
       runId?: string;
@@ -89,7 +94,8 @@ export function createProgram(options: { exitOverride?: boolean } = {}): Command
     }) => {
       const shutdown = new RuntimeShutdownController();
       try {
-        const result = await runWorkflowCommand({ ...commandOptions, abortController: shutdown.abortController });
+        const { skill, ...workflowOptions } = commandOptions;
+        const result = await runWorkflowCommand({ ...workflowOptions, skills: skill?.length ? skill : undefined, abortController: shutdown.abortController });
         process.stdout.write(`${WORKFLOW_RESULT_PREFIX}${JSON.stringify(result)}\n`);
       } finally {
         shutdown.dispose();
@@ -144,6 +150,33 @@ export function createProgram(options: { exitOverride?: boolean } = {}): Command
     });
 
   program
+    .command("entrypoint")
+    .description("run an agent's deterministic entrypoint command for one turn")
+    .requiredOption("--request-file <path>", "turn request JSON file path")
+    .option("--state-root <path>", "agent-compose runtime state root")
+    .option("--workspace <path>", "agent working directory")
+    .option("--home <path>", "agent HOME directory")
+    .option("--cwd <path>", "entrypoint working directory; defaults to the workspace")
+    .allowExcessArguments(true)
+    .action(async function entrypoint(this: Command, options: { requestFile: string; stateRoot?: string; workspace?: string; home?: string; cwd?: string }) {
+      const command = this.args ?? [];
+      if (command.length === 0) {
+        throw new Error("entrypoint needs a command after --");
+      }
+      const shutdown = new RuntimeShutdownController();
+      try {
+        await runEntrypointCommand({ ...options, command, abortController: shutdown.abortController });
+      } catch (error) {
+        // main exits with process.exit, which does not wait for pending
+        // stdout writes; the error frame must reach the daemon first.
+        await new Promise<void>((resolve) => { process.stdout.write("", () => resolve()); });
+        throw error;
+      } finally {
+        shutdown.dispose();
+      }
+    });
+
+  program
     .command("capabilities")
     .description("describe the detached-execution capabilities of this runtime")
     .option("--json", "print the capabilities as a single line of JSON")
@@ -153,7 +186,7 @@ export function createProgram(options: { exitOverride?: boolean } = {}): Command
         process.stdout.write(`${JSON.stringify(report)}\n`);
         return;
       }
-      process.stdout.write(`detach: ${report.detach}\n`);
+      process.stdout.write(`detach: ${report.detach}\nentrypoint: ${report.entrypoint}\n`);
     });
 
   program

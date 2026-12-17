@@ -587,6 +587,7 @@ agents:
 | `sandbox` | object | — | Deprecated spelling of `policy`. Still accepted; declaring both is an error. |
 | `scheduler` | object | None | Automatic trigger configuration. |
 | `jupyter` | object | Disabled | Default Jupyter behavior for agent runs. |
+| `entrypoint` | object | None | Deterministic per-turn command entrypoint executed inside the sandbox instead of invoking the LLM provider directly. |
 
 ### `enabled`, `provider`, `model`, and `system_prompt`
 
@@ -1558,6 +1559,30 @@ jupyter:
 | `guest_port` | int | Daemon `JUPYTER_GUEST_PORT` | Guest listening port. `0` uses the daemon default; an explicit value must be 1–65535. |
 
 Setting `guest_port` while leaving `enabled: false` retains the port configuration without enabling Jupyter by default. `agent-compose run --jupyter` can enable it for one run.
+
+### `entrypoint`
+
+```yaml
+agents:
+  triage:
+    provider: codex
+    entrypoint:
+      command: ["node", "/opt/agent/router.mjs"]
+      cwd: /workspace
+```
+
+| Field | Type | Default | Purpose |
+| --- | --- | --- | --- |
+| `command` | string[] | Required | Argv array executed inside the sandbox for every turn. No shell parsing or `${VAR}` interpolation is performed; do not place secrets in `command`. |
+| `cwd` | string | `/workspace` | Clean POSIX absolute working directory inside the sandbox. Must start with `/`, contain no `..` segments or NUL bytes, and does not perform `${VAR}` interpolation. |
+
+When `entrypoint` is declared on an agent:
+
+- Each prompt submitted through `agent-compose run`, `StartAgentRun`, `StreamAgentRun`, `AttachAgentRun`, or `scheduler.triggers` executes `command` once per turn. Explicit maintenance commands still run directly.
+- The guest runtime writes the turn context (`prompt`, `files`, `effectiveConfig`, `runId`, `turnIndex`, `source`, etc.) to a JSON file referenced by `AGENT_COMPOSE_TURN_INPUT` and exposes a control channel (`AGENT_COMPOSE_ENTRYPOINT_CONTROL_FD`) used by `@chaitin/agent-compose-runtime-sdk` (`runtime.input()`, `runtime.progress()`, `runtime.reply()`, `runtime.state`).
+- Inside an entrypoint script, `runtime.agent()` and `runtime.workflowFile()` inherit the agent's effective `provider`, `model`, and published `skills` by default and isolate their session state under the sandbox state root.
+- **Fail-closed guarantees**: If the guest image does not advertise `entrypoint` support, the run fails immediately and never falls back to the autonomous LLM provider. Start a new conversation or sandbox after switching modes, changing the entrypoint, or upgrading the project revision of a scripted agent. A reused sandbox may retain both its original image and its workspace.
+- `runtime.reply(text, { json })` preserves the answer in `finalText` and the JSON value in `result`. When an output schema is requested, the JSON must match it. A successful command without a reply uses stdout. Each control record and the stdout fallback are limited to 1 MiB; exceeding either limit fails the turn.
 
 ## Common errors and migration notes
 

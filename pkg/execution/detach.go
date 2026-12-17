@@ -26,7 +26,8 @@ const (
 // output. Unknown fields are ignored so newer guests can add capabilities
 // without breaking an older daemon.
 type DetachCapabilities struct {
-	Detach bool `json:"detach"`
+	Detach     bool `json:"detach"`
+	Entrypoint bool `json:"entrypoint"`
 }
 
 // DetachExitReason is the end reason the guest supervisor records for a task.

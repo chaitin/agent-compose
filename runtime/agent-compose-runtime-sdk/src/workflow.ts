@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { paths } from "./env.js";
+import { agentDefaults } from "./entrypoint.js";
 
 const WORKFLOW_RESULT_PREFIX = "__WORKFLOW_RESULT__";
 const WORKFLOW_EVENT_PREFIX = "__WORKFLOW_EVENT__";
@@ -142,20 +143,22 @@ async function runWorkflowFile<T>(
   options: RuntimeWorkflowOptions,
   tempDir: string,
 ): Promise<RuntimeWorkflowResult<T>> {
+  const { provider, model, skills } = await agentDefaults(options);
   const args = [
     "workflow",
     "--script-file", scriptFile,
     "--state-root", options.stateRoot ?? paths.stateRoot,
     "--workspace", options.workspace ?? paths.workspace,
     "--home", options.home ?? paths.home,
-    "--provider", options.provider ?? "codex",
+    "--provider", provider,
   ];
   if (options.args !== undefined) {
     const argsFile = path.join(tempDir, `args-${crypto.randomUUID()}.json`);
     await fsp.writeFile(argsFile, JSON.stringify(options.args), "utf8");
     args.push("--args-file", argsFile);
   }
-  appendOption(args, "--model", options.model);
+  appendOption(args, "--model", model);
+  for (const skill of skills) args.push("--skill", skill);
   appendOption(args, "--concurrency", options.concurrency);
   appendOption(args, "--token-budget", options.tokenBudget);
   appendOption(args, "--run-id", options.runId);

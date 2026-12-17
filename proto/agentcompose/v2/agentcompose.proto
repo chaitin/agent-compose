@@ -1104,6 +1104,17 @@ message AgentSpec {
   string display_name = 17;
   string description = 18;
   SandboxSpec sandbox = 19;
+  // Deterministic guest command that handles every business turn for this agent
+  // instead of invoking the coding-agent provider directly. Absent keeps the
+  // default autonomous provider execution.
+  EntrypointSpec entrypoint = 20;
+}
+
+// EntrypointSpec declares the guest command invoked per turn for a
+// script-driven agent.
+message EntrypointSpec {
+  repeated string command = 1;
+  string cwd = 2;
 }
 
 message SandboxSpec {
@@ -3191,6 +3202,10 @@ message GetEngineCapabilitiesResponse {
   // Daemon-wide input limits. Absent means this daemon predates multimodal
   // input and a client must not send AgentInputPart media.
   EngineInputLimits input_limits = 7;
+  // True when this daemon supports agent.entrypoint deterministic execution.
+  // Clients must fail closed when submitting or running an agent with
+  // entrypoint against a daemon that reports false.
+  bool agent_entrypoint = 8;
 }
 
 // AgentInputPart is one ordered piece of one human turn.

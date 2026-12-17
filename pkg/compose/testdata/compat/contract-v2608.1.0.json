@@ -143,6 +143,21 @@
       "optional": true
     },
     {
+      "path": "agents.*.entrypoint",
+      "go_type": "optional\u003cmapping\u003ccompose.EntrypointSpec\u003e\u003e",
+      "optional": true
+    },
+    {
+      "path": "agents.*.entrypoint.command",
+      "go_type": "sequence\u003cstring\u003e",
+      "optional": true
+    },
+    {
+      "path": "agents.*.entrypoint.cwd",
+      "go_type": "string",
+      "optional": true
+    },
+    {
       "path": "agents.*.env",
       "go_type": "mapping\u003cstring,mapping\u003ccompose.EnvVarSpec\u003e\u003e",
       "optional": true

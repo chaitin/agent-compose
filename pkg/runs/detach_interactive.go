@@ -164,6 +164,9 @@ func (c *Controller) reattachInteractiveRun(transitionCtx, runCtx context.Contex
 	if err != nil {
 		return fail(err)
 	}
+	if run.DetachKind == domain.DetachKindInteractivePrompt {
+		session.enablePromptInterrupt()
+	}
 	sessionState := InteractiveSessionCompleted
 	defer func() { _ = c.interactiveSessions.Remove(run.RunID, sessionState) }()
 	if err := session.transition(InteractiveSessionDetached); err != nil {
@@ -206,7 +209,11 @@ func (c *Controller) reattachInteractiveRun(transitionCtx, runCtx context.Contex
 	var transition TransitionRequest
 	var execErr error
 	if run.DetachKind == domain.DetachKindInteractivePrompt {
-		transition, execErr = c.resumePromptInteraction(runCtx, commandResume{Run: run, Sandbox: sandbox, LogsPath: logsPath, Interaction: interaction, PromptProjector: promptProjector}, session.Receive(), publish)
+		transition, execErr = c.resumePromptInteraction(runCtx, commandResume{
+			Run: run, Sandbox: sandbox, LogsPath: logsPath, Interaction: interaction,
+			PromptProjector: promptProjector, Interrupt: session.interrupt,
+			GuestFileWriter: guestFileWriterFor(runtime, sandbox, vmState),
+		}, session.Receive(), publish)
 	} else {
 		transition, execErr = resumeCommandInteraction(runCtx, c, commandResume{
 			Run: run, Sandbox: sandbox, LogsPath: logsPath, Command: readInteractiveCommandText(artifactsDir), Interaction: interaction,
@@ -252,6 +259,7 @@ func (c *Controller) resumePromptInteraction(ctx context.Context, in commandResu
 	// completion frame arrives. Idle sessions accept their next turn immediately.
 	turnReady := make(chan struct{}, 1)
 	projector.projection.mu.Lock()
+	nextTurn := int(projector.projection.humanIndex) + 1
 	ready := !projector.projection.journal || projector.projection.turnEnded || run.Prompt == "" && projector.projection.humanIndex == 0
 	projector.projection.mu.Unlock()
 	if ready {
@@ -259,7 +267,11 @@ func (c *Controller) resumePromptInteraction(ctx context.Context, in commandResu
 	}
 	inputCtx, cancelInput := context.WithCancel(ctx)
 	defer cancelInput()
-	go pumpRunPromptAttachInput(inputCtx, receive, promptInputPump{Input: input, TurnReady: turnReady, OnHumanMessage: projector.AppendHumanMessageFrame})
+	pump := promptInputPump{Input: input, TurnReady: turnReady, Interrupt: in.Interrupt, OnHumanMessage: projector.AppendHumanMessageFrame}
+	if execution.SessionTagValue(sandbox.Summary.Tags, SandboxTagEntrypointDigest) != "" {
+		pump.Materialize = c.promptMaterializer(inputCtx, run, sandbox, in.GuestFileWriter, nextTurn)
+	}
+	go pumpRunPromptAttachInput(inputCtx, receive, pump)
 	return receivePromptInteractionFrames(run, sandbox, transition, promptInteractionReceiveState{Interaction: interaction, Projector: projector, TurnReady: turnReady}, send)
 }
 
@@ -272,6 +284,8 @@ type commandResume struct {
 	Command         string
 	Interaction     driverpkg.RuntimeInteraction
 	PromptProjector *promptAttachProjector
+	Interrupt       <-chan RunAttachInput
+	GuestFileWriter execution.GuestFileWriterFunc
 }
 
 func resumeCommandInteraction(ctx context.Context, c *Controller, in commandResume, receive RunAttachReceiver, send RunAttachSender) (TransitionRequest, error) {

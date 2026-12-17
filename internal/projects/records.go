@@ -160,6 +160,12 @@ type agentDefinitionConfig struct {
 	// Jupyter/Policy/Workspace above; runtime code decodes it back out of
 	// ConfigJSON where it's needed (see driverK8sOptionsFromAgentDefinition).
 	DriverK8s *projectdef.K8sDriverSpec `json:"driver_k8s,omitempty"`
+
+	// Entrypoint carries the agent's deterministic `entrypoint` command. Like
+	// the fields above it has no AgentDefinition column; pkg/runs decodes it
+	// from ConfigJSON and refuses to fall back to provider execution when it is
+	// declared but cannot be honored.
+	Entrypoint *projectdef.EntrypointSpec `json:"entrypoint,omitempty"`
 }
 
 func agentDefinitionConfigJSON(agent projectdef.NormalizedAgentSpec, projectMCPServers map[string]projectdef.NormalizedMCPServerSpec, projectOctoBusServers map[string]projectdef.NormalizedOctoBusServerSpec) (string, error) {
@@ -174,8 +180,9 @@ func agentDefinitionConfigJSON(agent projectdef.NormalizedAgentSpec, projectMCPS
 		OctoBusServers: selectedAgentOctoBusServers(agent, projectOctoBusServers),
 		Workspace:      agent.Workspace,
 		DriverK8s:      driverK8s,
+		Entrypoint:     agent.Entrypoint,
 	}
-	if payload.Jupyter == nil && payload.Policy == nil && payload.Workspace == nil && payload.DriverK8s == nil && len(payload.MCPServers) == 0 && len(payload.OctoBusServers) == 0 {
+	if payload.Jupyter == nil && payload.Policy == nil && payload.Workspace == nil && payload.DriverK8s == nil && payload.Entrypoint == nil && len(payload.MCPServers) == 0 && len(payload.OctoBusServers) == 0 {
 		return "{}", nil
 	}
 	data, err := MarshalCanonicalJSON(payload)

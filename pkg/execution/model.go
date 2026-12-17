@@ -58,6 +58,8 @@ const (
 )
 
 type ExecuteAgentRequest struct {
+	// Definition is the read-only snapshot pinned to the run revision.
+	Definition        *domain.AgentDefinition
 	History           AgentHistoryMode
 	Agent             string
 	AgentDefinitionID string
@@ -69,7 +71,10 @@ type ExecuteAgentRequest struct {
 	Input            []agentinput.Part
 	Timeout          time.Duration
 	OutputSchemaJSON string
-	Stream           AgentExecutionStream
+	// Entrypoint, when non-nil, executes the agent's deterministic entrypoint
+	// command instead of invoking the coding-agent provider.
+	Entrypoint *AgentEntrypointRun
+	Stream     AgentExecutionStream
 	// Detach runs the agent behind the guest supervisor so it can outlive a
 	// daemon restart. nil keeps the direct exec.
 	Detach *AgentDetach

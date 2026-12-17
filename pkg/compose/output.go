@@ -71,6 +71,7 @@ type orderedAgentSpec struct {
 	Sandbox      *NormalizedSandboxSpec      `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
 	Scheduler    *NormalizedSchedulerSpec    `yaml:"scheduler,omitempty" json:"scheduler,omitempty"`
 	Jupyter      *JupyterSpec                `yaml:"jupyter,omitempty" json:"jupyter,omitempty"`
+	Entrypoint   *EntrypointSpec             `yaml:"entrypoint,omitempty" json:"entrypoint,omitempty"`
 }
 
 type orderedMCPServerSpec struct {
@@ -175,6 +176,7 @@ func (s *NormalizedProjectSpec) ordered(redactSecrets bool) orderedProjectSpec {
 			Sandbox:      cloneNormalizedSandboxSpec(agent.Sandbox),
 			Scheduler:    cloneNormalizedSchedulerSpec(agent.Scheduler),
 			Jupyter:      cloneJupyterSpec(agent.Jupyter),
+			Entrypoint:   cloneEntrypointSpec(agent.Entrypoint),
 		})
 	}
 	slices.SortFunc(agents, func(a, b orderedAgentSpec) int {
@@ -223,6 +225,7 @@ func (s *NormalizedProjectSpec) clone(redactSecrets bool) *NormalizedProjectSpec
 			Sandbox:      cloneNormalizedSandboxSpec(agent.Sandbox),
 			Scheduler:    agent.Scheduler,
 			Jupyter:      agent.Jupyter,
+			Entrypoint:   cloneEntrypointSpec(agent.Entrypoint),
 		})
 	}
 	return cloned
@@ -539,6 +542,16 @@ func cloneJupyterSpec(value *JupyterSpec) *JupyterSpec {
 	}
 	cloned := *value
 	return &cloned
+}
+
+func cloneEntrypointSpec(value *EntrypointSpec) *EntrypointSpec {
+	if value == nil {
+		return nil
+	}
+	return &EntrypointSpec{
+		Command: append([]string(nil), value.Command...),
+		Cwd:     value.Cwd,
+	}
 }
 
 // cloneNormalizedSandboxSpec deep-clones the nested network declaration. The

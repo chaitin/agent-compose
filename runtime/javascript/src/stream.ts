@@ -2,6 +2,7 @@ import { createInterface } from "node:readline/promises";
 import type { Readable, Writable } from "node:stream";
 import { runRuntimeCommand, type RuntimeCommandRequest } from "./command.js";
 import { createFrameEmitter, decodeFrame, type StreamFrame } from "./frame.js";
+import { EntrypointFailedError, EntrypointInteractiveSession, createEntrypointSession, parseEntrypointFiles } from "./entrypoint.js";
 import { createInteractiveSession, UnsupportedProviderError, type InteractiveSession } from "./interactive.js";
 
 export interface RunStreamOptions {
@@ -17,6 +18,11 @@ export async function runStreamCommand(options: RunStreamOptions = {}): Promise<
   const stderr = options.stderr || process.stderr;
   let session: InteractiveSession | undefined;
   let finished = false;
+  // The daemon gates turns. For piped CLI input, drain already received turns
+  // on EOF while still accepting cancel during an active command.
+  const controller = options.abortController ?? new AbortController();
+  let turns = Promise.resolve();
+  let stopReason: "cancelled" | "eof" | undefined;
 
   const emit = createFrameEmitter((line) => { stdout.write(line); });
   const emitError = (error: unknown, inputSeq?: number) => {
@@ -24,16 +30,16 @@ export async function runStreamCommand(options: RunStreamOptions = {}): Promise<
   };
 
   const lines = createInterface({ input: stdin, crlfDelay: Infinity });
-  const signal = options.abortController?.signal;
+  const { signal } = controller;
   const closeOnAbort = () => lines.close();
-  signal?.addEventListener("abort", closeOnAbort, { once: true });
-  if (signal?.aborted) {
-    lines.close();
+  signal.addEventListener("abort", closeOnAbort, { once: true });
+  if (signal.aborted) {
+    closeOnAbort();
   }
   try {
-    for await (const line of lines) {
+    inputLoop: for await (const line of lines) {
       // Closing readline on abort can still leave buffered frames to consume.
-      if (signal?.aborted) {
+      if (finished || signal.aborted) {
         break;
       }
       if (!line.trim()) {
@@ -60,6 +66,11 @@ export async function runStreamCommand(options: RunStreamOptions = {}): Promise<
             lines.close();
             break;
           }
+          if (frame.mode === "entrypoint") {
+            session = createEntrypointSession(frame, emit, stderr, signal);
+            await session.start();
+            break;
+          }
           session = await createInteractiveSession({
             provider: stringField(frame, "provider"),
             stateRoot: stringField(frame, "stateRoot"),
@@ -76,7 +87,19 @@ export async function runStreamCommand(options: RunStreamOptions = {}): Promise<
           if (!session) {
             throw new Error("stream has not been started");
           }
-          await session.runHumanMessage(messageText(frame));
+          if (session instanceof EntrypointInteractiveSession) {
+            const current = session;
+            turns = turns.then(async () => {
+              if (finished || signal.aborted) return;
+              await current.runHumanMessage(messageText(frame), parseEntrypointFiles(frame.files));
+            }).catch((error) => {
+              emitError(error, frame.seq);
+              finished = true;
+              lines.close();
+            });
+          } else {
+            await session.runHumanMessage(messageText(frame));
+          }
           break;
         case "command":
           if (session) {
@@ -88,43 +111,46 @@ export async function runStreamCommand(options: RunStreamOptions = {}): Promise<
           lines.close();
           break;
         case "cancel":
-        case "eof": {
-          if (!session) {
-            emit("result", { stopReason: frame.type === "cancel" ? "cancelled" : "eof" });
-          } else {
-            emit("result", await session.finish(frame.type === "cancel" ? "cancelled" : "eof"));
-          }
-          finished = true;
+        case "eof":
+          stopReason = frame.type === "cancel" ? "cancelled" : "eof";
+          if (frame.type === "cancel" && session instanceof EntrypointInteractiveSession) controller.abort();
           lines.close();
-          break;
-        }
-          default:
-            throw new Error(`unsupported input frame type ${frame.type}`);
+          break inputLoop;
+        default:
+          throw new Error(`unsupported input frame type ${frame.type}`);
         }
       } catch (error) {
         emitError(error, frame.seq);
-        if (error instanceof UnsupportedProviderError || frame.type === "human_message") {
+        if (error instanceof UnsupportedProviderError || frame.type === "human_message" || (frame.type === "start" && frame.mode === "entrypoint")) {
           // A failed interactive turn leaves the provider session and daemon
           // turn gate unusable; terminate the stream without a success result.
+          // An entrypoint that cannot start must never fall back to a provider
+          // session, so its start failure ends the stream the same way.
           finished = true;
           lines.close();
           break;
         }
       }
     }
+  } catch (error) {
+    if (session instanceof EntrypointInteractiveSession) controller.abort();
+    throw error;
   } finally {
-    signal?.removeEventListener("abort", closeOnAbort);
+    await turns;
+    signal.removeEventListener("abort", closeOnAbort);
   }
 
-  if (!finished && session) {
-    try {
-      emit("result", await session.finish(signal?.aborted ? "cancelled" : "eof"));
-    } catch (error) {
-      stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-      emitError(error);
-    }
-  } else if (!finished && signal?.aborted) {
-    emit("result", { stopReason: "cancelled" });
+  if (finished) return;
+  if (signal.aborted) stopReason = "cancelled";
+  if (!session) {
+    if (stopReason) emit("result", { stopReason });
+    return;
+  }
+  try {
+    emit("result", await session.finish(stopReason ?? "eof"));
+  } catch (error) {
+    stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    emitError(error);
   }
 }
 
@@ -225,7 +251,7 @@ function messageText(frame: StreamFrame): string {
 
 function structuredError(error: unknown, inputSeq?: number): Record<string, unknown> {
   const record: Record<string, unknown> = {
-    code: "runtime_stream_error",
+    code: error instanceof EntrypointFailedError ? error.code : "runtime_stream_error",
     message: error instanceof Error ? error.message : String(error),
   };
   if (inputSeq !== undefined) {

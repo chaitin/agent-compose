@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/chaitin/agent-compose/internal/projects"
+	"github.com/chaitin/agent-compose/pkg/execution"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
 	"github.com/chaitin/agent-compose/pkg/workspaces"
@@ -140,20 +141,21 @@ type schedulerEffectiveSandboxConfig struct {
 }
 
 type schedulerAgentSandboxConfig struct {
-	ID           string                   `json:"id"`
-	Provider     string                   `json:"provider"`
-	Model        string                   `json:"model,omitempty"`
-	SystemPrompt string                   `json:"system_prompt,omitempty"`
-	Driver       string                   `json:"driver,omitempty"`
-	GuestImage   string                   `json:"guest_image,omitempty"`
-	WorkspaceID  string                   `json:"workspace_id,omitempty"`
-	EnvItems     []domain.SandboxEnvVar   `json:"env_items,omitempty"`
-	Volumes      []domain.VolumeMountSpec `json:"volumes,omitempty"`
-	ConfigJSON   string                   `json:"config_json"`
-	CapsetIDs    []string                 `json:"capset_ids,omitempty"`
-	Skills       []domain.AgentSkill      `json:"skills,omitempty"`
-	ProjectID    string                   `json:"managed_project_id,omitempty"`
-	AgentName    string                   `json:"managed_agent_name,omitempty"`
+	EntrypointRevision int64                    `json:"entrypoint_revision,omitempty"`
+	ID                 string                   `json:"id"`
+	Provider           string                   `json:"provider"`
+	Model              string                   `json:"model,omitempty"`
+	SystemPrompt       string                   `json:"system_prompt,omitempty"`
+	Driver             string                   `json:"driver,omitempty"`
+	GuestImage         string                   `json:"guest_image,omitempty"`
+	WorkspaceID        string                   `json:"workspace_id,omitempty"`
+	EnvItems           []domain.SandboxEnvVar   `json:"env_items,omitempty"`
+	Volumes            []domain.VolumeMountSpec `json:"volumes,omitempty"`
+	ConfigJSON         string                   `json:"config_json"`
+	CapsetIDs          []string                 `json:"capset_ids,omitempty"`
+	Skills             []domain.AgentSkill      `json:"skills,omitempty"`
+	ProjectID          string                   `json:"managed_project_id,omitempty"`
+	AgentName          string                   `json:"managed_agent_name,omitempty"`
 }
 
 // schedulerRequestSandboxConfigHashRequest bundles the request, agent
@@ -200,6 +202,13 @@ func schedulerRequestSandboxConfigHash(req schedulerRequestSandboxConfigHashRequ
 			Skills:       current.Skills,
 			ProjectID:    current.ProjectID,
 			AgentName:    current.AgentName,
+		}
+		ep, err := execution.AgentEntrypointFromDefinition(&current)
+		if err != nil {
+			return "", err
+		}
+		if ep != nil {
+			agentConfig.EntrypointRevision = current.ProjectRevision
 		}
 	}
 	payload, err := json.Marshal(schedulerEffectiveSandboxConfig{

@@ -55,6 +55,7 @@ export interface WorkflowRuntimeOptions {
   home: string;
   provider: string;
   model?: string;
+  skills?: string[];
   concurrency?: number;
   tokenBudget?: number;
   abortController: AbortController;
@@ -162,6 +163,7 @@ export class WorkflowRuntime {
       provider: options.provider,
       model: options.model ?? "",
       effort: options.effort ?? "",
+      skills: this.options.skills?.length ? this.options.skills : undefined,
       schema: options.schema ?? null,
       label,
       phase,
@@ -268,6 +270,7 @@ export class WorkflowRuntime {
         home: this.options.home,
         model: options.model,
         effort: options.effort,
+        skills: this.options.skills,
         outputSchema: options.schema,
         systemContextPrefix: workflowSystemContext(label, phase, options),
         abortController: abortController.controller,

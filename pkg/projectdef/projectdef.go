@@ -22,6 +22,7 @@ type K8sDriverSpec = compose.K8sDriverSpec
 type EnvFileSpec = compose.EnvFileSpec
 type EnvVarSpec = compose.EnvVarSpec
 type EventTriggerSpec = compose.EventTriggerSpec
+type EntrypointSpec = compose.EntrypointSpec
 type JupyterSpec = compose.JupyterSpec
 type MCPServerSpec = compose.MCPServerSpec
 type OctoBusServerSpec = compose.OctoBusServerSpec

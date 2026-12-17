@@ -155,11 +155,13 @@ func (e *AgentExecutor) ExecuteAgentRequest(ctx context.Context, session *domain
 		Session:           execSession,
 		Agent:             agent,
 		AgentDefinitionID: request.AgentDefinitionID,
+		Definition:        request.Definition,
 		Model:             model,
 		RunID:             request.RunID,
 		Message:           message,
 		Input:             request.Input,
 		OutputSchemaJSON:  request.OutputSchemaJSON,
+		Entrypoint:        request.Entrypoint,
 		Detach:            detach,
 	}, run.writeChunk)
 	return run.finish(execResult, result, err)

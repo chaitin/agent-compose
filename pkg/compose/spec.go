@@ -78,9 +78,19 @@ type AgentSpec struct {
 	// Sandbox is the deprecated spelling of Policy, kept so projects written
 	// before the rename keep parsing. Declaring both in one agent is rejected
 	// rather than silently resolved, because the two blocks could disagree.
-	Sandbox   *SandboxSpec   `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
-	Scheduler *SchedulerSpec `yaml:"scheduler,omitempty" json:"scheduler,omitempty"`
-	Jupyter   *JupyterSpec   `yaml:"jupyter,omitempty" json:"jupyter,omitempty"`
+	Sandbox    *SandboxSpec    `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
+	Scheduler  *SchedulerSpec  `yaml:"scheduler,omitempty" json:"scheduler,omitempty"`
+	Jupyter    *JupyterSpec    `yaml:"jupyter,omitempty" json:"jupyter,omitempty"`
+	Entrypoint *EntrypointSpec `yaml:"entrypoint,omitempty" json:"entrypoint,omitempty"`
+}
+
+// EntrypointSpec declares a deterministic guest command that handles every
+// business turn for an agent instead of invoking the coding-agent provider
+// directly. Command must be a non-empty argv slice; shell string parsing is
+// intentionally unsupported so argument boundaries stay explicit.
+type EntrypointSpec struct {
+	Command []string `yaml:"command,omitempty" json:"command,omitempty"`
+	Cwd     string   `yaml:"cwd,omitempty" json:"cwd,omitempty"`
 }
 
 // SandboxSpec is a policy block: the runtime policies one agent declares, or one
@@ -717,6 +727,14 @@ func validateAgent(node *yaml.Node, path string) error {
 		"sandbox":       validatePolicyReferenceOrBlock,
 		"scheduler":     validateScheduler,
 		"jupyter":       validateJupyter,
+		"entrypoint":    validateEntrypoint,
+	})
+}
+
+func validateEntrypoint(node *yaml.Node, path string) error {
+	return validateMapping(node, path, map[string]nodeValidator{
+		"command": validateStringList,
+		"cwd":     validateScalar,
 	})
 }
 

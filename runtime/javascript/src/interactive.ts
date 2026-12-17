@@ -5,6 +5,7 @@ import { codexThreadStateMetadata, hashSystemContext } from "./codex-thread-stat
 import { providerEnv, stringEnv } from "./env.js";
 import { buildPromptRuntimeOptions } from "./prompt.js";
 import type { AgentEvent } from "./agent-event.js";
+import type { EntrypointTurnFile } from "./entrypoint.js";
 import { ClaudeRunner } from "./runners/claude.js";
 import { CodexRunner } from "./runners/codex.js";
 import { DshRunner } from "./runners/dsh.js";
@@ -30,7 +31,8 @@ export type EmitInteractiveFrame = (type: string, fields?: object) => void;
 
 export interface InteractiveSession {
   start(): Promise<void>;
-  runHumanMessage(message: string): Promise<void>;
+  /** files is set only for entrypoint sessions; provider sessions read paths from the message. */
+  runHumanMessage(message: string, files?: EntrypointTurnFile[]): Promise<void>;
   finish(stopReason: string): Promise<AgentResult>;
 }
 

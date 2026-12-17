@@ -39,6 +39,7 @@ func (h *EngineCapabilitiesV2Handler) GetCapabilities(_ context.Context, _ *conn
 		CapturedAt:          timestamppb.New(h.snapshot.CapturedAt()),
 		Observations:        engineObservedCapabilitiesV2(h.snapshot.Observations()),
 		InputLimits:         engineInputLimitsV2(h.config),
+		AgentEntrypoint:     true,
 	}
 	for _, declaration := range h.snapshot.Drivers() {
 		driver := &agentcomposev2.EngineDriverCapabilities{Driver: declaration.Driver}

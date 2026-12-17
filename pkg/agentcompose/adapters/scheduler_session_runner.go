@@ -255,6 +255,11 @@ func (r *SchedulerSandboxRunner) createSchedulerSandbox(ctx context.Context, sch
 	tags = append(tags, capabilityTags...)
 	title := firstNonEmpty(strings.TrimSpace(request.Title), strings.TrimSpace(scheduler.Summary.Name), schedulers.DefaultName(time.Now().UTC()))
 	agentDefinition := cfg.AgentDefinition
+	entrypointTags, err := runs.EntrypointSandboxTags(agentDefinition)
+	if err != nil {
+		return nil, err
+	}
+	tags = append(tags, entrypointTags...)
 	if agentDefinition != nil {
 		tags = append(tags,
 			domain.SandboxTag{Name: domain.AgentSandboxTagSource, Value: domain.AgentSandboxTagSourceVal},

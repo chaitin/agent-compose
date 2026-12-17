@@ -48,6 +48,7 @@ type agentRunProjector struct {
 	pendingMessages    []domain.ProjectRunEventRecord
 	messageProjected   bool
 	terminal           *TransitionRequest
+	structuredResult   json.RawMessage
 	lastFrameSeq       uint64
 	hasFrameSeq        bool
 	// progress is closed after each journal record, for human input waiting
@@ -115,6 +116,9 @@ func (p *agentRunProjector) projectFrameOnce(frame execution.AgentFrame) (agentP
 		copied := *projection.Terminal
 		copied.TerminalEvents = append([]domain.ProjectRunEventRecord(nil), copied.TerminalEvents...)
 		p.terminal, terminal = &copied, &copied
+		if frame.Type == "result" && copied.Error == "" {
+			p.structuredResult = frame.Result
+		}
 	}
 	p.mu.Unlock()
 	if terminal != nil {

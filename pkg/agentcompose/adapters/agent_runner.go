@@ -66,6 +66,7 @@ func (r *AgentRunner) ValidateSessionRuntime(session *domain.Sandbox) error {
 // AgentRunRequest bundles the session and run identifiers/inputs
 // ExecuteAgentRun needs, as opposed to stream, the output callback.
 type AgentRunRequest struct {
+	Definition        *domain.AgentDefinition
 	Session           *domain.Sandbox
 	Agent             string
 	AgentDefinitionID string
@@ -75,6 +76,7 @@ type AgentRunRequest struct {
 	// Input is the ordered multimodal turn. Empty keeps Message as the turn.
 	Input            []agentinput.Part
 	OutputSchemaJSON string
+	Entrypoint       *execution.AgentEntrypointRun
 	// Detach runs the agent behind the guest supervisor; nil keeps the
 	// direct exec.
 	Detach *AgentRunDetach
@@ -125,32 +127,37 @@ func (r *AgentRunner) ExecuteAgentRun(ctx context.Context, req AgentRunRequest, 
 	if err != nil {
 		return domain.ExecResult{}, domain.AgentRunResult{}, err
 	}
-	// Files are written into the workspace before the prompt so the prompt can
-	// name their sandbox paths. Every provider receives the same text; no
-	// provider-specific attachment path exists.
-	message = execution.AppendFileReferences(message, files)
-	promptPath, err := execution.WriteAgentPromptFile(ctx, execution.AgentPromptFileRequest{
-		Config: r.config, Sandbox: session, Agent: agent, Message: message, WriteGuestFile: guestFileWriter,
-	})
-	if err != nil {
-		return domain.ExecResult{}, domain.AgentRunResult{}, err
+	var promptPath, schemaPath string
+	if req.Entrypoint == nil {
+		// Files are written into the workspace before the prompt so the prompt can
+		// name their sandbox paths. Every provider receives the same text; no
+		// provider-specific attachment path exists.
+		message = execution.AppendFileReferences(message, files)
+		promptPath, err = execution.WriteAgentPromptFile(ctx, execution.AgentPromptFileRequest{
+			Config: r.config, Sandbox: session, Agent: agent, Message: message, WriteGuestFile: guestFileWriter,
+		})
+		if err != nil {
+			return domain.ExecResult{}, domain.AgentRunResult{}, err
+		}
+		schemaPath, err = execution.WriteAgentOutputSchemaFile(ctx, execution.AgentOutputSchemaFileRequest{
+			Config: r.config, Sandbox: session, Agent: agent, SchemaJSON: outputSchemaJSON, WriteGuestFile: guestFileWriter,
+		})
+		if err != nil {
+			return domain.ExecResult{}, domain.AgentRunResult{}, err
+		}
 	}
-	schemaPath, err := execution.WriteAgentOutputSchemaFile(ctx, execution.AgentOutputSchemaFileRequest{
-		Config: r.config, Sandbox: session, Agent: agent, SchemaJSON: outputSchemaJSON, WriteGuestFile: guestFileWriter,
-	})
-	if err != nil {
-		return domain.ExecResult{}, domain.AgentRunResult{}, err
-	}
-	agentDef, err := r.resolveAgentDefinition(ctx, session, agentDefinitionID)
-	if err != nil {
-		slog.Warn("resolve agent definition failed", "agent_id", strings.TrimSpace(agentDefinitionID), "error", err)
-		agentDef = nil
+	// Only legacy, non-project callers need to resolve an agent by ID.
+	agentDef := req.Definition
+	if agentDef == nil {
+		agentDef, err = r.resolveAgentDefinition(ctx, session, agentDefinitionID)
+		if err != nil {
+			slog.Warn("resolve agent definition failed", "agent_id", strings.TrimSpace(agentDefinitionID), "error", err)
+			agentDef = nil
+		}
 	}
 	effectiveModel := strings.TrimSpace(model)
-	if agentDef != nil {
-		if effectiveModel == "" {
-			effectiveModel = strings.TrimSpace(agentDef.Model)
-		}
+	if agentDef != nil && effectiveModel == "" && (req.Definition == nil || agentDef.Provider == agent) {
+		effectiveModel = strings.TrimSpace(agentDef.Model)
 	}
 	skillNames, err := r.prepareAgentFiles(ctx, session, execution.AgentConfig{
 		Provider:          agent,
@@ -178,37 +185,48 @@ func (r *AgentRunner) ExecuteAgentRun(ctx context.Context, req AgentRunRequest, 
 	if err != nil {
 		return domain.ExecResult{}, domain.AgentRunResult{}, err
 	}
+	retainFacadeToken := false
+	if token := runtimeConfig.Env["AGENT_COMPOSE_SANDBOX_TOKEN"]; token != "" && r.configDB != nil {
+		defer func() {
+			if !retainFacadeToken {
+				_ = r.configDB.DeleteLLMFacadeToken(context.WithoutCancel(ctx), token)
+			}
+		}()
+	}
 	runtimeModel := effectiveModel
 	if strings.TrimSpace(runtimeConfig.Model) != "" {
 		runtimeModel = strings.TrimSpace(runtimeConfig.Model)
 	}
-	spec := BuildAgentExecSpec(ctx, r.config, AgentExecSpecRequest{
-		Session:    session,
-		Agent:      agent,
-		Model:      runtimeModel,
-		PromptPath: promptPath,
-		SchemaPath: schemaPath,
-		SkillNames: skillNames,
-	})
+	var taskArgs []string
+	if req.Entrypoint != nil {
+		epCtx := req.Entrypoint.Context
+		epCtx.EffectiveConfig = &execution.AgentEntrypointEffectiveConfig{
+			Provider: agent,
+			Model:    runtimeModel,
+			Skills:   append([]string(nil), skillNames...),
+		}
+		epCtx.RunID = runID
+		requestPath, err := execution.WriteAgentEntrypointRequestFile(ctx, r.config, session, execution.EntrypointInput{
+			Context: epCtx, Prompt: req.Message, Files: files,
+		}, guestFileWriter)
+		if err != nil {
+			return domain.ExecResult{}, domain.AgentRunResult{}, err
+		}
+		taskArgs = agentEntrypointArgs(r.config, requestPath, req.Entrypoint.Command, req.Entrypoint.Cwd)
+	} else {
+		taskArgs = agentPromptArgs(r.config, AgentExecSpecRequest{
+			Agent: agent, Model: runtimeModel, PromptPath: promptPath, SchemaPath: schemaPath, SkillNames: skillNames,
+		})
+	}
+	spec := agentRuntimeExecSpec(ctx, r.config, session, taskArgs)
 	spec.Env["AGENT_COMPOSE_RUN_ID"] = runID
 	spec.Env[execution.AgentOutputEnv] = "frames"
 	spec.Env["AGENT_COMPOSE_PROJECT_ID"] = ""
 	if agentDef != nil {
 		spec.Env["AGENT_COMPOSE_PROJECT_ID"] = agentDef.ProjectID
 	}
-	managedEnv := runtimeConfig.Env
-	retainFacadeToken := false
-	if len(managedEnv) > 0 {
-		spec.Env = llms.MergeManagedExecEnv(spec.Env, managedEnv)
-		if r.configDB != nil {
-			if token := managedEnv["AGENT_COMPOSE_SANDBOX_TOKEN"]; token != "" {
-				defer func() {
-					if !retainFacadeToken {
-						_ = r.configDB.DeleteLLMFacadeToken(context.WithoutCancel(ctx), token)
-					}
-				}()
-			}
-		}
+	if len(runtimeConfig.Env) > 0 {
+		spec.Env = llms.MergeManagedExecEnv(spec.Env, runtimeConfig.Env)
 	}
 	if err := r.syncPiRuntimeConfigToGuest(ctx, session, agent); err != nil {
 		return domain.ExecResult{}, domain.AgentRunResult{}, err
@@ -220,9 +238,7 @@ func (r *AgentRunner) ExecuteAgentRun(ctx context.Context, req AgentRunRequest, 
 	if req.Detach != nil {
 		result, err = r.executeDetachedAgent(ctx, detachedAgentExec{
 			Session: session, VMState: vmState, Runtime: runtime, Env: spec.Env, Detach: req.Detach, Stream: stream,
-			TaskArgs: agentPromptArgs(r.config, AgentExecSpecRequest{
-				Agent: agent, Model: runtimeModel, PromptPath: promptPath, SchemaPath: schemaPath, SkillNames: skillNames,
-			}),
+			TaskArgs: taskArgs,
 		})
 	} else {
 		result, err = runtime.ExecStream(ctx, session, vmState, spec, stream)
@@ -603,22 +619,19 @@ func agentPromptArgs(config *appconfig.Config, req AgentExecSpecRequest) []strin
 }
 
 func BuildAgentExecSpec(ctx context.Context, config *appconfig.Config, req AgentExecSpecRequest) domain.ExecSpec {
-	session, agent, model := req.Session, req.Agent, req.Model
-	promptPath, schemaPath, skillNames := req.PromptPath, req.SchemaPath, req.SkillNames
 	localConfig := *config
 	appconfig.ApplyDefaultGuestPaths(&localConfig)
-	config = &localConfig
+	return agentRuntimeExecSpec(ctx, &localConfig, req.Session, agentPromptArgs(&localConfig, req))
+}
+
+// Reuse the detached command's argv in the direct shell wrapper. Prompt flags
+// are fixed; entrypoint arguments after -- are entirely user supplied.
+func agentRuntimeExecSpec(ctx context.Context, config *appconfig.Config, session *domain.Sandbox, args []string) domain.ExecSpec {
 	agentHome := config.GuestHomePath
 	env := execution.BuildSandboxExecEnv(ctx, config, session, agentHome)
-
-	// The args are the subcommand followed by flag/value pairs; only the
-	// values are quoted, as the command line always was.
-	args := agentPromptArgs(config, AgentExecSpecRequest{
-		Agent: agent, Model: model, PromptPath: promptPath, SchemaPath: schemaPath, SkillNames: skillNames,
-	})
 	words := make([]string, 0, len(args))
 	for i, arg := range args {
-		if i > 0 && i%2 == 0 {
+		if i > 0 && (args[0] == "entrypoint" || i%2 == 0) {
 			arg = execution.ShellQuote(arg)
 		}
 		words = append(words, arg)
@@ -637,4 +650,20 @@ func BuildAgentExecSpec(ctx context.Context, config *appconfig.Config, req Agent
 		Env:     env,
 		Cwd:     config.GuestWorkspacePath,
 	}
+}
+
+func agentEntrypointArgs(config *appconfig.Config, requestPath string, command []string, cwd string) []string {
+	args := []string{
+		"entrypoint",
+		"--request-file", requestPath,
+		"--state-root", config.GuestStateRoot,
+		"--workspace", config.GuestWorkspacePath,
+		"--home", config.GuestHomePath,
+	}
+	if trimmed := strings.TrimSpace(cwd); trimmed != "" {
+		args = append(args, "--cwd", trimmed)
+	}
+	args = append(args, "--")
+	args = append(args, command...)
+	return args
 }

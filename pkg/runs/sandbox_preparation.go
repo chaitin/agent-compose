@@ -105,6 +105,11 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 		)
 	}
 	tags = append(tags, domain.SandboxTag{Name: domain.AgentSandboxTagProvider, Value: agentConfig.Provider})
+	entrypointTags, err := EntrypointSandboxTags(prepared.AgentDefinition)
+	if err != nil {
+		return SandboxResult{}, err
+	}
+	tags = append(tags, entrypointTags...)
 	capabilityVars, capabilityTags := capabilities.BuildGatewaySandboxVars(capabilities.ProxyTarget(c.cap), prepared.CapsetIDs)
 	tags = append(tags, capabilityTags...)
 	trustedHeaders := domain.TrustedHeadersFromContext(ctx)
@@ -174,6 +179,9 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 			if err := validateProjectRunSandboxOwnership(sandbox, run); err != nil {
 				return SandboxResult{}, err
 			}
+			if err := validateReusedSandboxEntrypoint(sandbox, entrypointTags); err != nil {
+				return SandboxResult{}, err
+			}
 			if pendingRunID, pending, err := c.pendingCompletionForSandbox(ctx, sandboxID); err != nil {
 				return SandboxResult{}, err
 			} else if pending && pendingRunID != run.RunID {
@@ -212,7 +220,7 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 			}
 			sandbox.EnvItems = domain.MergeEnvItems(sandbox.EnvItems, capabilityVars)
 			sandbox.Summary.Tags = MergeSandboxTags(sandbox.Summary.Tags, tags)
-			if err := c.startProjectRunSandbox(ctx, sandbox, sandboxStartEvent{Type: "sandbox.resumed", Message: "sandbox resumed for project run", ProjectID: run.ProjectID}, trustedHeaders); err != nil {
+			if err := c.startProjectRunSandbox(ctx, sandbox, prepared.AgentDefinition, sandboxStartEvent{Type: "sandbox.resumed", Message: "sandbox resumed for project run", ProjectID: run.ProjectID}, trustedHeaders); err != nil {
 				return SandboxResult{Sandbox: sandbox}, err
 			}
 			return SandboxResult{Sandbox: sandbox, Warnings: warnings}, nil
@@ -429,7 +437,7 @@ type sandboxStartEvent struct {
 	ProjectID string
 }
 
-func (c *Controller) startProjectRunSandbox(ctx context.Context, sandbox *domain.Sandbox, event sandboxStartEvent, trustedHeaders []domain.TrustedHeader) error {
+func (c *Controller) startProjectRunSandbox(ctx context.Context, sandbox *domain.Sandbox, definition *domain.AgentDefinition, event sandboxStartEvent, trustedHeaders []domain.TrustedHeader) error {
 	if sandbox == nil {
 		return fmt.Errorf("sandbox is required")
 	}
@@ -439,7 +447,7 @@ func (c *Controller) startProjectRunSandbox(ctx context.Context, sandbox *domain
 	if err := c.ensureProjectRunSandboxWorkspace(ctx, sandbox); err != nil {
 		return err
 	}
-	if err := c.prepareFreshStartAgentEnvironment(ctx, sandbox); err != nil {
+	if err := c.prepareFreshStartAgentEnvironment(ctx, sandbox, definition); err != nil {
 		sandbox.Summary.VMStatus = domain.VMStatusFailed
 		_ = c.store.UpdateSandbox(ctx, sandbox)
 		return err
@@ -456,7 +464,7 @@ func (c *Controller) ensureProjectRunSandboxWorkspace(ctx context.Context, sandb
 	return nil
 }
 
-func (c *Controller) prepareFreshStartAgentEnvironment(ctx context.Context, sandbox *domain.Sandbox) error {
+func (c *Controller) prepareFreshStartAgentEnvironment(ctx context.Context, sandbox *domain.Sandbox, definition *domain.AgentDefinition) error {
 	if sandbox.Summary.VMStatus == domain.VMStatusRunning {
 		return nil
 	}
@@ -470,7 +478,11 @@ func (c *Controller) prepareFreshStartAgentEnvironment(ctx context.Context, sand
 	if c.executor == nil {
 		return fmt.Errorf("agent executor is required")
 	}
-	return c.executor.PrepareSandboxAgentEnvironmentFromTags(ctx, sandbox)
+	if definition == nil {
+		return c.executor.PrepareSandboxAgentEnvironmentFromTags(ctx, sandbox)
+	}
+	config := execution.AgentConfigFromDefinition(*definition, domain.DefaultAgentProvider)
+	return c.executor.PrepareSandboxAgentEnvironment(ctx, sandbox, config, definition)
 }
 
 func (c *Controller) startProjectRunSandboxRuntime(ctx context.Context, sandbox *domain.Sandbox, event sandboxStartEvent, trustedHeaders []domain.TrustedHeader) error {

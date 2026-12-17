@@ -76,12 +76,23 @@ func AgentSpecsToProto(agents []compose.NormalizedAgentSpec) []*agentcomposev2.A
 			Sandbox:      SandboxSpecToProto(agent.PolicyBlock()),
 			Scheduler:    SchedulerSpecToProto(agent.Scheduler),
 			Jupyter:      JupyterSpecToProto(agent.Jupyter),
+			Entrypoint:   EntrypointSpecToProto(agent.Entrypoint),
 			Volumes:      VolumeMountSpecsToProto(agent.Volumes),
 			McpServers:   MCPServerSpecsToProto(agent.MCPServers),
 			Enabled:      &agent.Enabled,
 		})
 	}
 	return items
+}
+
+func EntrypointSpecToProto(spec *compose.EntrypointSpec) *agentcomposev2.EntrypointSpec {
+	if spec == nil {
+		return nil
+	}
+	return &agentcomposev2.EntrypointSpec{
+		Command: append([]string(nil), spec.Command...),
+		Cwd:     spec.Cwd,
+	}
 }
 
 func SandboxSpecToProto(sandbox *compose.NormalizedSandboxSpec) *agentcomposev2.SandboxSpec {

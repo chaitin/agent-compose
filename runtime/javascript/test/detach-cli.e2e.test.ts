@@ -19,7 +19,7 @@ describe("detach CLI commands", () => {
     } finally {
       stdio.restore();
     }
-    expect(stdio.stdout).toBe('{"detach":true}\n');
+    expect(JSON.parse(stdio.stdout)).toEqual({ detach: true, entrypoint: true });
     expect(stdio.stderr).toBe("");
   });
 

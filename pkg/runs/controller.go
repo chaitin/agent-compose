@@ -450,6 +450,9 @@ func (c *Controller) RunProjectCommandAttachRegistered(ctx, inputCtx context.Con
 	if err != nil {
 		return err
 	}
+	if mode == RunAttachModePrompt {
+		session.enablePromptInterrupt()
+	}
 	sessionTerminalState := InteractiveSessionCompleted
 	defer func() { _ = c.interactiveSessions.Remove(started.Run.RunID, sessionTerminalState) }()
 	inputCtx, cancelInput := context.WithCancel(inputCtx)
@@ -729,6 +732,7 @@ func (c *Controller) executeStartedProjectRun(ctx context.Context, started start
 	}
 	run = withRunWarnings(run, warnings)
 	sandboxed := sandboxedProjectRun{
+		Definition:    prepared.AgentDefinition,
 		TransitionCtx: transitionCtx,
 		Coordinator:   coordinator,
 		Run:           run,
@@ -748,6 +752,7 @@ func (c *Controller) executeStartedProjectRun(ctx context.Context, started start
 // sandbox: the transition-safe context, coordinator, run, sandbox, original
 // request, accumulated warnings, and output stream.
 type sandboxedProjectRun struct {
+	Definition    *domain.AgentDefinition
 	TransitionCtx context.Context
 	Coordinator   *Coordinator
 	Run           domain.ProjectRunRecord
@@ -793,7 +798,10 @@ func (c *Controller) completeProjectRunCommand(ctx context.Context, sandboxed sa
 func (c *Controller) completeProjectRunAgent(runCtx, prepCtx context.Context, sandboxed sandboxedProjectRun) (domain.ProjectRunRecord, error, error) {
 	ctx := prepCtx
 	run, warnings, req := sandboxed.Run, sandboxed.Warnings, sandboxed.Request
-	agentConfig, err := c.projectRunAgentConfig(ctx, run)
+	launch, err := c.prepareAgentLaunch(ctx, run, sandboxed.Sandbox, sandboxed.Definition, req.OutputSchemaJSON)
+	if err == nil && c.executor == nil {
+		err = fmt.Errorf("executor is required")
+	}
 	if err != nil {
 		run, markErr := c.completeProjectRun(sandboxed.TransitionCtx, TransitionRequest{
 			RunID:     run.RunID,
@@ -807,20 +815,7 @@ func (c *Controller) completeProjectRunAgent(runCtx, prepCtx context.Context, sa
 		}
 		return withRunWarnings(run, warnings), err, nil
 	}
-	if c.executor == nil {
-		err = fmt.Errorf("executor is required")
-		run, markErr := c.completeProjectRun(sandboxed.TransitionCtx, TransitionRequest{
-			RunID:     run.RunID,
-			Status:    domain.ProjectRunStatusFailed,
-			SandboxID: sandboxed.Sandbox.Summary.ID,
-			ExitCode:  1,
-			Error:     fmt.Sprintf("agent execution failed: %v", err),
-		})
-		if markErr != nil {
-			return domain.ProjectRunRecord{}, nil, markErr
-		}
-		return withRunWarnings(run, warnings), err, nil
-	}
+	agentConfig := launch.config
 	execCtx := ctx
 	detach := c.agentRunDetach(runCtx, sandboxed)
 	if detach != nil {
@@ -834,12 +829,14 @@ func (c *Controller) completeProjectRunAgent(runCtx, prepCtx context.Context, sa
 		History:           agentHistoryMode(run),
 		Agent:             agentConfig.Provider,
 		AgentDefinitionID: run.AgentID,
+		Definition:        sandboxed.Definition,
 		Model:             agentConfig.Model,
 		RunID:             run.RunID,
 		Message:           req.Prompt,
 		Input:             req.Input,
 		Timeout:           req.Timeout,
 		OutputSchemaJSON:  req.OutputSchemaJSON,
+		Entrypoint:        launch.entrypoint,
 		Stream: projectRunAgentExecutionStream(sandboxed.TransitionCtx, agentExecutionStreamRequest{
 			Projector:   projector,
 			Coordinator: sandboxed.Coordinator,

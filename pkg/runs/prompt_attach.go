@@ -27,6 +27,7 @@ type preparedPromptInteraction struct {
 	Run                domain.ProjectRunRecord
 	LogsPath           string
 	AgentConfig        execution.AgentConfig
+	Entrypoint         *execution.AgentEntrypointRun
 	SchemaPath         string
 	SkillNames         []string
 	Env                map[string]string
@@ -80,26 +81,27 @@ func (c *Controller) preparePromptInteractionRuntime(ctx context.Context, runCtx
 	if err != nil {
 		return preparedPromptInteraction{}, err
 	}
-	agentConfig, err := c.projectRunAgentConfig(ctx, run)
+	launch, err := c.prepareAgentLaunch(ctx, run, sandbox, runCtx.Definition, req.OutputSchemaJSON)
 	if err != nil {
 		return preparedPromptInteraction{}, err
 	}
-	if !promptAttachProviders[agentConfig.Provider] {
+	agentConfig, entrypoint := launch.config, launch.entrypoint
+	if entrypoint == nil && !promptAttachProviders[agentConfig.Provider] {
 		return preparedPromptInteraction{}, fmt.Errorf("%w: prompt attach currently supports codex, claude, opencode, pi, and dsh providers only", domain.ErrUnsupported)
 	}
-	systemPrompt, err := c.projectRunAgentSystemPrompt(ctx, run)
-	if err != nil {
-		return preparedPromptInteraction{}, err
-	}
+	systemPrompt := strings.TrimSpace(runCtx.Definition.SystemPrompt)
 	guestFileWriter := guestFileWriterFor(runtime, sandbox, vmState)
 	if err := execution.WriteAgentSystemPromptFile(ctx, c.config, sandbox, systemPrompt, guestFileWriter); err != nil {
 		return preparedPromptInteraction{}, err
 	}
-	schemaPath, err := execution.WriteAgentOutputSchemaFile(ctx, execution.AgentOutputSchemaFileRequest{
-		Config: c.config, Sandbox: sandbox, Agent: agentConfig.Provider, SchemaJSON: req.OutputSchemaJSON, WriteGuestFile: guestFileWriter,
-	})
-	if err != nil {
-		return preparedPromptInteraction{}, err
+	var schemaPath string
+	if entrypoint == nil {
+		schemaPath, err = execution.WriteAgentOutputSchemaFile(ctx, execution.AgentOutputSchemaFileRequest{
+			Config: c.config, Sandbox: sandbox, Agent: agentConfig.Provider, SchemaJSON: req.OutputSchemaJSON, WriteGuestFile: guestFileWriter,
+		})
+		if err != nil {
+			return preparedPromptInteraction{}, err
+		}
 	}
 	env := execution.BuildSandboxExecEnv(ctx, c.config, sandbox, c.config.GuestHomePath)
 	env["AGENT_COMPOSE_RUN_ID"] = run.RunID
@@ -113,7 +115,7 @@ func (c *Controller) preparePromptInteractionRuntime(ctx context.Context, runCtx
 		agentConfig.Model = promptAttachRuntimeModel(agentConfig, managedEnv)
 	}
 	var skillNames []string
-	if providerNeedsNamedSkills(agentConfig.Provider) {
+	if entrypoint != nil || providerNeedsNamedSkills(agentConfig.Provider) {
 		skillNames, err = execution.PublishedAgentSkillNames(sandbox)
 		if err != nil {
 			// The session still starts, with whichever names could be
@@ -121,10 +123,15 @@ func (c *Controller) preparePromptInteractionRuntime(ctx context.Context, runCtx
 			slog.Warn("some published agent skills are unavailable to the interactive session", "run_id", run.RunID, "sandbox_id", sandbox.Summary.ID, "provider", agentConfig.Provider, "named_skills", skillNames, "error", err)
 		}
 	}
+	if entrypoint != nil {
+		entrypoint.Context.EffectiveConfig.Model = agentConfig.Model
+		entrypoint.Context.EffectiveConfig.Skills = skillNames
+	}
 	return preparedPromptInteraction{
 		Run:                run,
 		LogsPath:           logsPath,
 		AgentConfig:        agentConfig,
+		Entrypoint:         entrypoint,
 		SchemaPath:         schemaPath,
 		SkillNames:         skillNames,
 		Env:                env,
@@ -214,7 +221,13 @@ func (c *Controller) runPromptInteractionSession(ctx context.Context, runCtx int
 	defer func() { _ = interaction.CloseSend() }()
 	projector := newPersistentPromptAttachProjector(context.WithoutCancel(ctx), persistentPromptAttachProjectorDeps{Run: run, Sandbox: sandbox, LogsPath: logsPath, Hub: c.runLogs, EventStore: c.configDB})
 	input := &promptWrapperInput{interaction: interaction}
-	if err := input.Start(promptStartFrame{Agent: prepared.AgentConfig, Config: c.config, SchemaPath: prepared.SchemaPath, SkillNames: prepared.SkillNames}); err != nil {
+	if err := input.Start(promptStartFrame{
+		Agent:      prepared.AgentConfig,
+		Config:     c.config,
+		SchemaPath: prepared.SchemaPath,
+		SkillNames: prepared.SkillNames,
+		Entrypoint: prepared.Entrypoint,
+	}); err != nil {
 		transition.ExitCode = 1
 		transition.Error = fmt.Sprintf("agent execution failed: %v", err)
 		return transition, err
@@ -222,32 +235,8 @@ func (c *Controller) runPromptInteractionSession(ctx context.Context, runCtx int
 	inputCtx, cancelInput := context.WithCancel(ctx)
 	defer cancelInput()
 	turnReady := make(chan struct{}, 1)
-	turn := 0
-	materialize := func(text string, parts []agentinput.Part) (string, error) {
-		normalized, _, err := agentinput.Normalize(text, parts)
-		if err != nil {
-			return "", err
-		}
-		// A continuation turn references uploads for the first time here.
-		// Resolving the admitted opening turn again only extends expiry.
-		if err := c.resolveAgentInputUploads(ctx, run.ProjectID, normalized); err != nil {
-			return "", err
-		}
-		if err := agentinput.Validate(normalized, c.agentInputLimits()); err != nil {
-			return "", err
-		}
-		files, err := execution.WriteAgentInputFiles(ctx, execution.AgentInputFileRequest{
-			Config: c.config, Sandbox: sandbox, RunID: run.RunID, Turn: turn, Input: normalized,
-			Limits:         c.agentInputLimits(),
-			WriteGuestFile: prepared.GuestFileWriter,
-		})
-		if err != nil {
-			return "", err
-		}
-		turn++
-		return execution.AppendFileReferences(agentinput.Text(normalized), files), nil
-	}
-	initialMessage, err := attachInitialMessage(runCtx.Request.Prompt, runCtx.Request.Input, materialize)
+	materialize := c.promptMaterializer(inputCtx, run, sandbox, prepared.GuestFileWriter, 0)
+	initialMessage, initialFiles, err := attachInitialMessage(runCtx.Request.Prompt, runCtx.Request.Input, materialize)
 	if err != nil {
 		transition.ExitCode = 1
 		transition.Error = fmt.Sprintf("agent execution failed: %v", err)
@@ -255,7 +244,7 @@ func (c *Controller) runPromptInteractionSession(ctx context.Context, runCtx int
 	}
 	if prompt := strings.TrimSpace(initialMessage); prompt != "" {
 		session.beginInitialPromptTurn()
-		if err := input.HumanMessage(prompt); err != nil {
+		if err := input.HumanMessageWithFiles(prompt, initialFiles); err != nil {
 			transition.ExitCode = 1
 			transition.Error = fmt.Sprintf("agent execution failed: %v", err)
 			return transition, err
@@ -264,7 +253,7 @@ func (c *Controller) runPromptInteractionSession(ctx context.Context, runCtx int
 		session.enablePromptTurns()
 		releasePromptTurn(turnReady)
 	}
-	go pumpRunPromptAttachInput(inputCtx, receive, promptInputPump{Input: input, TurnReady: turnReady, Materialize: materialize, OnHumanMessage: projector.AppendHumanMessageFrame})
+	go pumpRunPromptAttachInput(inputCtx, receive, promptInputPump{Input: input, TurnReady: turnReady, Interrupt: session.interrupt, Materialize: materialize, OnHumanMessage: projector.AppendHumanMessageFrame})
 	return receivePromptInteractionFrames(run, sandbox, transition, promptInteractionReceiveState{Interaction: interaction, Projector: projector, TurnReady: turnReady, Session: session}, send)
 }
 
@@ -368,6 +357,7 @@ type promptStartFrame struct {
 	Agent      execution.AgentConfig
 	Config     *appconfig.Config
 	SchemaPath string
+	Entrypoint *execution.AgentEntrypointRun
 	// SkillNames are the skills sandbox preparation published for this agent.
 	// They reach the runner only for providers that need them; see
 	// providerNeedsNamedSkills.
@@ -395,6 +385,23 @@ func providerNeedsNamedSkills(provider string) bool {
 
 func (w *promptWrapperInput) Start(start promptStartFrame) error {
 	agent, config, schemaPath := start.Agent, start.Config, start.SchemaPath
+	if start.Entrypoint != nil {
+		frame := map[string]any{
+			"v":         1,
+			"seq":       w.nextSeq(),
+			"type":      "start",
+			"mode":      "entrypoint",
+			"command":   start.Entrypoint.Command,
+			"context":   start.Entrypoint.Context,
+			"stateRoot": config.GuestStateRoot,
+			"workspace": config.GuestWorkspacePath,
+			"home":      config.GuestHomePath,
+		}
+		if strings.TrimSpace(start.Entrypoint.Cwd) != "" {
+			frame["cwd"] = strings.TrimSpace(start.Entrypoint.Cwd)
+		}
+		return w.send(frame)
+	}
 	frame := map[string]any{
 		"v":         1,
 		"seq":       w.nextSeq(),
@@ -417,12 +424,20 @@ func (w *promptWrapperInput) Start(start promptStartFrame) error {
 }
 
 func (w *promptWrapperInput) HumanMessage(message string) error {
-	return w.send(map[string]any{
+	return w.HumanMessageWithFiles(message, nil)
+}
+
+func (w *promptWrapperInput) HumanMessageWithFiles(message string, files []execution.ResolvedFile) error {
+	frame := map[string]any{
 		"v":       1,
 		"seq":     w.nextSeq(),
 		"type":    "human_message",
 		"message": message,
-	})
+	}
+	if len(files) > 0 {
+		frame["files"] = files
+	}
+	return w.send(frame)
 }
 
 func (w *promptWrapperInput) EOF() error {
@@ -448,14 +463,50 @@ func (w *promptWrapperInput) send(frame map[string]any) error {
 	return w.interaction.Send(driverpkg.RuntimeInputFrame{Type: driverpkg.RuntimeInputStdin, Data: data})
 }
 
+type materializePrompt func(string, []agentinput.Part) (string, []execution.ResolvedFile, error)
+
+// The same sandbox runs the same guest stream after daemon restart. Continue
+// staging turn inputs without overwriting files from an earlier turn.
+func (c *Controller) promptMaterializer(ctx context.Context, run domain.ProjectRunRecord, sandbox *domain.Sandbox, writeFile execution.GuestFileWriterFunc, turn int) materializePrompt {
+	config := *c.config
+	entrypoint := execution.SessionTagValue(sandbox.Summary.Tags, SandboxTagEntrypointDigest) != ""
+	return func(text string, parts []agentinput.Part) (string, []execution.ResolvedFile, error) {
+		normalized, _, err := agentinput.Normalize(text, parts)
+		if err != nil {
+			return "", nil, err
+		}
+		// A continuation turn references uploads for the first time here.
+		// Resolving the admitted opening turn again only extends expiry.
+		if err := c.resolveAgentInputUploads(ctx, run.ProjectID, normalized); err != nil {
+			return "", nil, err
+		}
+		if err := agentinput.Validate(normalized, c.agentInputLimits()); err != nil {
+			return "", nil, err
+		}
+		files, err := execution.WriteAgentInputFiles(ctx, execution.AgentInputFileRequest{
+			Config: &config, Sandbox: sandbox, RunID: run.RunID, Turn: turn, Input: normalized,
+			Limits:         c.agentInputLimits(),
+			WriteGuestFile: writeFile,
+		})
+		if err != nil {
+			return "", nil, err
+		}
+		turn++
+		if entrypoint {
+			return agentinput.Text(normalized), files, nil
+		}
+		return execution.AppendFileReferences(agentinput.Text(normalized), files), nil, nil
+	}
+}
+
 // attachInitialMessage materializes the opening turn's files. parts normally
 // come from the admitted request, where Normalize has already merged a
 // non-empty prompt into the first text part, so the opening turn must not
 // prepend it again. If the parts carry no text at all, the prompt is still
 // prepended as a fallback. A text-only request bypasses materialization.
-func attachInitialMessage(prompt string, parts []agentinput.Part, materialize func(string, []agentinput.Part) (string, error)) (string, error) {
+func attachInitialMessage(prompt string, parts []agentinput.Part, materialize materializePrompt) (string, []execution.ResolvedFile, error) {
 	if len(parts) == 0 {
-		return prompt, nil
+		return prompt, nil, nil
 	}
 	text := ""
 	if strings.TrimSpace(agentinput.Text(parts)) == "" {
@@ -467,11 +518,13 @@ func attachInitialMessage(prompt string, parts []agentinput.Part, materialize fu
 // promptInputPump groups the wrapper input stream, the gate that releases a
 // turn, and the callback notified of each forwarded human message.
 type promptInputPump struct {
+	Interrupt <-chan RunAttachInput
 	Input     *promptWrapperInput
 	TurnReady <-chan struct{}
-	// Materialize turns a human message with files into the text the guest
-	// receives. nil means the message has no files.
-	Materialize    func(string, []agentinput.Part) (string, error)
+	// Materialize turns a human message with files into the text (and optional
+	// structured entrypoint files) the guest receives. nil means the message
+	// has no files.
+	Materialize    materializePrompt
 	OnHumanMessage func(string, string) error
 }
 
@@ -510,27 +563,32 @@ func forwardPromptHumanMessage(ctx context.Context, pump promptInputPump, text s
 		select {
 		case <-ctx.Done():
 			return false
+		case cancel := <-pump.Interrupt:
+			_ = pump.Input.Cancel(cancel.Reason)
+			return false
 		case <-pump.TurnReady:
 		}
 	}
+	var files []execution.ResolvedFile
 	if len(parts) > 0 {
 		if pump.Materialize == nil {
 			_ = pump.Input.Cancel("human message input is unsupported")
 			return false
 		}
-		materialized, err := pump.Materialize(text, parts)
+		materialized, resolvedFiles, err := pump.Materialize(text, parts)
 		if err != nil {
 			_ = pump.Input.Cancel("invalid human message input: " + err.Error())
 			return false
 		}
 		text = materialized
+		files = resolvedFiles
 	}
 	if pump.OnHumanMessage != nil {
 		if err := pump.OnHumanMessage(text, clientFrameID); err != nil {
 			return false
 		}
 	}
-	return pump.Input.HumanMessage(text) == nil
+	return pump.Input.HumanMessageWithFiles(text, files) == nil
 }
 
 func releasePromptTurn(turnReady chan<- struct{}) {

@@ -7,11 +7,12 @@ import (
 )
 
 type ProjectRunResultFields struct {
-	CellID        string `json:"cellId"`
-	Agent         string `json:"agent"`
-	AgentThreadID string `json:"agentThreadId"`
-	StopReason    string `json:"stopReason"`
-	FinalText     string `json:"finalText"`
+	CellID        string          `json:"cellId"`
+	Agent         string          `json:"agent"`
+	AgentThreadID string          `json:"agentThreadId"`
+	StopReason    string          `json:"stopReason"`
+	Result        json.RawMessage `json:"result,omitempty"`
+	FinalText     string          `json:"finalText"`
 }
 
 func AgentResultFromProjectRun(run domain.ProjectRunRecord, outputSchemaJSON string) (domain.SchedulerAgentResult, error) {
@@ -26,7 +27,11 @@ func AgentResultFromProjectRun(run domain.ProjectRunRecord, outputSchemaJSON str
 		finalText = firstNonEmpty(metadata.FinalText, run.Output)
 	}
 	text := firstNonEmpty(finalText, run.Error)
-	jsonValue, jsonErr := JSONResult(text, outputSchemaJSON, "project run output")
+	jsonText := text
+	if succeeded && len(metadata.Result) > 0 {
+		jsonText = string(metadata.Result)
+	}
+	jsonValue, jsonErr := JSONResult(jsonText, outputSchemaJSON, "project run output")
 	return domain.SchedulerAgentResult{
 		ProjectRunID:  run.RunID,
 		Text:          text,

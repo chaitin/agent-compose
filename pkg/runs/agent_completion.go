@@ -37,11 +37,15 @@ func (c *Controller) finishProjectRunAgent(transitionCtx, runCtx context.Context
 // that only report events and a final cell. It uses the same terminal projection
 // as wire frames; the cell contributes compatibility artifacts and process errors.
 func (p *agentRunProjector) CompleteCell(cell domain.NotebookCell, assistant domain.SandboxEvent, execErr error) (transition TransitionRequest) {
-	transition = TransitionFromAgentCell(p.run, p.sandbox, cell, assistant.Message, execErr)
+	transition = agentCellTransition(p.run, p.sandbox, cell, execErr)
 	defer func() { transition.LogIncomplete = p.health.incomplete }()
 	p.mu.Lock()
-	terminal := p.terminal
+	terminal, result := p.terminal, p.structuredResult
 	p.mu.Unlock()
+	if execErr != nil {
+		result = nil
+	}
+	transition.ResultJSON = agentCellResultJSON(transition.SandboxID, cell, assistant.Message, result)
 	if terminal == nil {
 		frame := execution.AgentFrame{Type: "result", Provider: cell.Agent, StopReason: cell.StopReason,
 			FinalText: assistant.Message, FinalTextSource: domain.AgentFinalTextSourceProviderMessage}

@@ -204,6 +204,11 @@ func (b *SandboxRPCBridge) resolveSandboxCreateAgentConfig(ctx context.Context, 
 		agentConfig.Provider = domain.DefaultAgentProvider
 	}
 	tags := sandboxTagsWithoutAgentIdentity(req.Tags)
+	entrypointTags, err := runs.EntrypointSandboxTags(agentDefinition)
+	if err != nil {
+		return resolvedSandboxCreateAgentConfig{}, err
+	}
+	tags = append(tags, entrypointTags...)
 	tags = append(tags, domain.SandboxTag{Name: domain.AgentSandboxTagProvider, Value: agentConfig.Provider})
 	providerEnvItems := append([]domain.SandboxEnvVar(nil), req.EnvItems...)
 	globalEnvItems, err := b.configDB.ListGlobalEnv(ctx)
@@ -326,7 +331,7 @@ func sandboxTagsWithoutAgentIdentity(tags []domain.SandboxTag) []domain.SandboxT
 	filtered := make([]domain.SandboxTag, 0, len(tags))
 	for _, tag := range tags {
 		switch strings.TrimSpace(tag.Name) {
-		case domain.AgentSandboxTagID, domain.AgentSandboxTagName, domain.AgentSandboxTagProvider:
+		case domain.AgentSandboxTagID, domain.AgentSandboxTagName, domain.AgentSandboxTagProvider, runs.SandboxTagEntrypointDigest, runs.SandboxTagEntrypointRevision:
 			continue
 		default:
 			filtered = append(filtered, tag)
