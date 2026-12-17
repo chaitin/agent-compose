@@ -3,6 +3,7 @@ package adapters
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,9 +22,10 @@ import (
 func TestSchedulerLLMUsesAgentDeclaredUpstream(t *testing.T) {
 	for _, tc := range []struct {
 		name, protocol, path, authHeader, authValue, response string
+		agentOverride                                         bool
 	}{
-		{"ADP gateway", "responses", "/v1/responses", "Authorization", "Bearer test-key", `{"id":"r1","status":"completed","output_text":"ok"}`},
-		{"Anthropic gateway", "anthropic_messages", "/v1/messages", "x-api-key", "test-key", `{"id":"r1","content":[{"type":"text","text":"ok"}]}`},
+		{"project gateway", "responses", "/v1/responses", "Authorization", "Bearer test-key", `{"id":"r1","status":"completed","output_text":"ok"}`, false},
+		{"agent overrides project gateway", "anthropic_messages", "/v1/messages", "x-api-key", "test-key", `{"id":"r1","content":[{"type":"text","text":"ok"}]}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -35,7 +37,13 @@ func TestSchedulerLLMUsesAgentDeclaredUpstream(t *testing.T) {
 				w.WriteHeader(http.StatusInternalServerError)
 			}))
 			defer fallback.Close()
-			seedSchedulerLLMConnection(t, store, "global", fallback.URL, "responses", "provider/model-override")
+			const projectModel = "provider/project-model"
+			modelOverride, wantModel := "", projectModel
+			if tc.agentOverride {
+				modelOverride = "provider/model-override"
+				wantModel = modelOverride
+			}
+			seedSchedulerLLMConnection(t, store, "global", fallback.URL, "responses", wantModel)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var body struct {
 					Model string `json:"model"`
@@ -43,21 +51,33 @@ func TestSchedulerLLMUsesAgentDeclaredUpstream(t *testing.T) {
 				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 					t.Error(err)
 				}
-				if body.Model != "provider/model-override" || r.URL.Path != tc.path || r.Header.Get(tc.authHeader) != tc.authValue {
+				if body.Model != wantModel || r.URL.Path != tc.path || r.Header.Get(tc.authHeader) != tc.authValue {
 					t.Errorf("unexpected request path=%q model=%q auth header matches=%t", r.URL.Path, body.Model, r.Header.Get(tc.authHeader) == tc.authValue)
 				}
 				_, _ = io.WriteString(w, tc.response)
 			}))
 			defer server.Close()
-			host := schedulers.NewRuntimeHost(schedulers.RunHostDependencies{LLM: runner}, domain.Scheduler{
-				Summary: domain.SchedulerSummary{ID: "scheduler", DefaultAgent: "claude"}, AgentModel: "provider/agent-model",
-				EnvItems: []domain.SandboxEnvVar{
-					{Name: "LLM_API_ENDPOINT", Value: server.URL + "/v1"}, {Name: "LLM_API_PROTOCOL", Value: tc.protocol},
-					{Name: "LLM_API_KEY", Value: "test-key", Secret: true}, {Name: "LLM_MODEL", Value: "provider/agent-model"},
-				},
-			}, schedulers.RuntimeExecutionContext{}, schedulers.TriggerEventMetadata{})
-			result, err := host.LLM(ctx, "hello", domain.SchedulerLLMRequest{Model: "provider/model-override"})
-			if err != nil || result.Text != "ok" || result.Model != "provider/model-override" {
+			projectEnv := []domain.SandboxEnvVar{
+				{Name: "LLM_API_ENDPOINT", Value: server.URL + "/v1"}, {Name: "LLM_API_PROTOCOL", Value: tc.protocol},
+				{Name: "LLM_API_KEY", Value: "test-key", Secret: true}, {Name: "LLM_MODEL", Value: projectModel},
+			}
+			var agentEnv []domain.SandboxEnvVar
+			if tc.agentOverride {
+				agentEnv = []domain.SandboxEnvVar{projectEnv[0], projectEnv[2], {Name: "LLM_MODEL", Value: "provider/agent-model"}}
+				projectEnv[0].Value = fallback.URL + "/v1"
+				projectEnv[2].Value = "project-key"
+			}
+			scheduler := createNativeTestScheduler(t, ctx, store, domain.Scheduler{
+				Summary: domain.SchedulerSummary{ID: "scheduler", DefaultAgent: "claude", Enabled: true},
+				Script:  "scheduler.llm('hello')", ProjectEnvItems: projectEnv, EnvItems: agentEnv,
+			})
+			if len(scheduler.EnvItems) != len(agentEnv) {
+				t.Fatalf("project variables leaked into sandbox environment")
+			}
+			host := schedulers.NewRuntimeHost(schedulers.RunHostDependencies{LLM: runner}, scheduler,
+				schedulers.RuntimeExecutionContext{}, schedulers.TriggerEventMetadata{})
+			result, err := host.LLM(ctx, "hello", domain.SchedulerLLMRequest{Model: modelOverride})
+			if err != nil || result.Text != "ok" || result.Model != wantModel {
 				t.Fatalf("result = %+v, err = %v", result, err)
 			}
 			providers, err := store.ListEnabledLLMProviders(ctx)
@@ -92,6 +112,30 @@ func TestSchedulerLLMUsesAgentCatalogProtocolPreference(t *testing.T) {
 	direct, err := runner.Client.Generate(ctx, "hello", "shared", "")
 	if err != nil || direct.Text != "responses" {
 		t.Fatalf("daemon Generate result = %+v, err = %v", direct, err)
+	}
+}
+
+func TestSchedulerLLMUsesCatalogForUnmanagedCredential(t *testing.T) {
+	store, runner := newSchedulerLLMTestRunner(t)
+	request := schedulers.HostLLMGenerateRequest{
+		Prompt: "hello", Model: "catalog-model", AgentKind: "codex",
+		EnvItems: []domain.SandboxEnvVar{{Name: "AZURE_OPENAI_API_KEY", Value: "unmanaged-key", Secret: true}},
+	}
+	ctx := context.Background()
+	if _, err := runner.Generate(ctx, request); !errors.Is(err, llms.ErrNoConnection) {
+		t.Fatalf("expected the catalog configuration error, got %v", err)
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer catalog-key" {
+			t.Error("expected the catalog credential")
+		}
+		_, _ = io.WriteString(w, `{"output_text":"from catalog"}`)
+	}))
+	defer upstream.Close()
+	seedSchedulerLLMConnection(t, store, "catalog", upstream.URL, "responses", request.Model)
+	got, err := runner.Generate(ctx, request)
+	if err != nil || got.Text != "from catalog" {
+		t.Fatalf("catalog fallback result = %+v, err = %v", got, err)
 	}
 }
 

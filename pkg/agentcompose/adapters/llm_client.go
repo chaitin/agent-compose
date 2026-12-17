@@ -55,9 +55,6 @@ func (c *LLMClient) generateForAgent(ctx context.Context, request schedulers.Hos
 	agentKind := firstNonEmpty(strings.TrimSpace(request.AgentKind), domain.DefaultAgentProvider)
 	// The zero dialect leaves catalog protocol preference at the daemon default.
 	dialect, _ := llms.DialectFor(agentKind)
-	if credential, ok := llms.ClassifyDeclaredLLMCredential(request.EnvItems); ok && !credential.Absorbed {
-		return llms.GenerateResult{}, fmt.Errorf("scheduler.llm cannot use the Agent's declared %s connection", credential.EnvName)
-	}
 	target, err := llms.ResolveAgentLLMTarget(ctx, llms.AgentLLMTargetRequest{
 		Store:    c.store,
 		Dialect:  dialect,

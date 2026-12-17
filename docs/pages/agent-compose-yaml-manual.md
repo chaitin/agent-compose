@@ -1357,11 +1357,11 @@ Setting `scheduler.enabled: false` pauses scheduled triggers. Changing it back t
 | `sandbox_policy` | string | `new` | Scheduler default sandbox policy: `new` or `sticky`. |
 | `concurrency_policy` | string | `skip` | Overlapping run policy for the entire agent scheduler: `skip` or `parallel`. |
 | `run_timeout` | duration | Empty | Maximum duration of one scheduler run. Empty inherits `SCHEDULER_RUN_TIMEOUT`; accepts Go durations such as `30m` or `2h`. |
-| `model` | string | Agent model | Model ID used by `scheduler.llm`; a call-level `model` or `agents.<name>.env.LLM_MODEL` takes precedence. |
+| `model` | string | Agent model | Model ID used by `scheduler.llm`; a call-level `model` or the merged environment’s `LLM_MODEL` takes precedence. |
 | `triggers` | list | Empty | Declarative triggers. |
 | `script` | string/object | Empty | Inline JavaScript or a flat `file`/`http`/`git` source mapping. Cannot coexist with `triggers`. |
 
-`scheduler.llm()` runs in the daemon, without starting a sandbox. It uses the owning Agent’s declared upstream (endpoint, protocol, and credentials), including a model gateway declared in `agents.<name>.env`. Overriding the model does not switch a declared connection; if that upstream rejects the model, the call fails. Without a declared connection, it uses the Agent’s protocol preference to select from the daemon catalog. Equally ranked catalog connections are not pinned across calls.
+`scheduler.llm()` runs in the daemon, without starting a sandbox. It reads the upstream address, protocol, and credentials from the project revision’s `variables` and `agents.<name>.env`; the Agent’s values override project variables of the same name. An explicit call `model` takes precedence over `LLM_MODEL` from that merged environment. Overriding the model does not switch a declared connection; if that upstream rejects the model, the call fails. If the daemon cannot use a declared credential, or no connection is declared, it uses the Agent’s protocol preference to select from the daemon catalog. Equally ranked catalog connections are not pinned across calls.
 
 `new` creates a new sandbox for scheduler calls. `sticky` allows the scheduler to bind and reuse a sandbox. A trigger-level `sandbox_policy` controls the generated agent call for that trigger.
 

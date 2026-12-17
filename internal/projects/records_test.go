@@ -111,7 +111,7 @@ func TestProjectRecordsCarryVolumeMountSpecs(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("NewSchedulerRecordFromSpec = %#v/%v/%v", schedulerRecord, ok, err)
 	}
-	schedulerDefinition, err := NewSchedulerDefinition(project, schedulerRecord, agent)
+	schedulerDefinition, err := NewSchedulerDefinition(project, schedulerRecord, agent, nil)
 	if err != nil {
 		t.Fatalf("NewSchedulerDefinition returned error: %v", err)
 	}
@@ -218,7 +218,7 @@ func TestDisabledAgentDisablesManagedAgentAndSchedulerRecords(t *testing.T) {
 	if schedulerRecord.Enabled {
 		t.Fatalf("scheduler enabled = true, want false")
 	}
-	schedulerDefinition, err := NewSchedulerDefinition(project, schedulerRecord, agent)
+	schedulerDefinition, err := NewSchedulerDefinition(project, schedulerRecord, agent, nil)
 	if err != nil {
 		t.Fatalf("NewSchedulerDefinition returned error: %v", err)
 	}

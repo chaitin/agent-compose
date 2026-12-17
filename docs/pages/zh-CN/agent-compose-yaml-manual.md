@@ -1317,11 +1317,11 @@ Scheduler 可以使用声明式 `triggers`，也可以使用 JavaScript `script`
 | `sandbox_policy` | string | `new` | Scheduler 默认 sandbox 策略：`new` 或 `sticky`。 |
 | `concurrency_policy` | string | `skip` | 整个 Agent Scheduler 的重叠运行策略：`skip` 或 `parallel`。 |
 | `run_timeout` | duration | 空 | 单次 scheduler run 的最大时长。为空时继承 `SCHEDULER_RUN_TIMEOUT`；支持 `30m`、`2h` 等 Go duration。 |
-| `model` | string | Agent 的模型 | `scheduler.llm` 使用的模型 ID；调用参数中的 `model` 或 `agents.<name>.env.LLM_MODEL` 优先。 |
+| `model` | string | Agent 的模型 | `scheduler.llm` 使用的模型 ID；调用参数中的 `model` 或合并环境中的 `LLM_MODEL` 优先。 |
 | `triggers` | list | 空 | 声明式触发器。 |
 | `script` | string/object | 空 | 内联 JavaScript，或扁平的 `file`/`http`/`git` 来源配置。不能和 `triggers` 同时使用。 |
 
-`scheduler.llm()` 在 daemon 内运行，不启动 sandbox。它复用所属 Agent 声明的上游地址、协议和鉴权，包括 `agents.<name>.env` 配置的模型网关。覆盖模型不会切换已声明的连接；如果上游拒绝这个模型，调用直接报错。没有声明连接时，按 Agent 的协议偏好从 daemon 模型目录选连接；同优先级的目录连接不会跨调用固定。
+`scheduler.llm()` 在 daemon 内运行，不启动 sandbox。它从 Scheduler 所属项目版本的 `variables` 和 `agents.<name>.env` 读取上游地址、协议和凭据；同名时用 Agent 的值。调用参数里的 `model` 优先于合并后的 `LLM_MODEL`。覆盖模型不会切换已声明的连接；如果上游拒绝这个模型，调用直接报错。如果没有声明连接，或 daemon 无法使用声明的凭据，则按 Agent 的协议偏好从 daemon 模型目录选连接。同优先级的目录连接不会跨调用固定。
 
 `new` 为每次调用创建新 sandbox；`sticky` 允许 Scheduler 绑定并复用 sandbox。单个 Trigger 的 `sandbox_policy` 可覆盖执行 Agent 时的策略。
 

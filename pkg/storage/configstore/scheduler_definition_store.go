@@ -68,7 +68,7 @@ func (s *schedulerStore) loadSchedulerDefinition(ctx context.Context, schedulerI
 		if agent.Scheduler == nil {
 			return domain.Scheduler{}, fmt.Errorf("scheduler revision %s/%d agent %s has no scheduler", scheduler.ProjectID, scheduler.Revision, scheduler.AgentName)
 		}
-		definition, err := projects.NewSchedulerDefinition(project, scheduler, agent)
+		definition, err := projects.NewSchedulerDefinition(project, scheduler, agent, spec.Variables)
 		if err != nil {
 			return domain.Scheduler{}, fmt.Errorf("compile scheduler %s: %w", schedulerID, err)
 		}
