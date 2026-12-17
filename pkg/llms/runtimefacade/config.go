@@ -35,8 +35,9 @@ const (
 // is empty when the agent authenticates outside the facade, uses no managed
 // LLM at all, or nothing was resolved.
 type AgentRuntimeConfig struct {
-	Env   map[string]string
-	Model string
+	Env          map[string]string
+	Model        string
+	ConnectionID string
 }
 
 // SessionFacadeConfigRequest bundles the config, credential store, target
@@ -52,8 +53,10 @@ type SessionFacadeConfigRequest struct {
 	// publishes an LLM connection there, the daemon configures the agent
 	// against it and does not use the catalog.
 	AgentEnv []domain.SandboxEnvVar
-	Source   string
-	RunID    string
+	// Managed is the already prepared agent facade when adding startup aliases.
+	Managed AgentRuntimeConfig
+	Source  string
+	RunID   string
 }
 
 func EnsureSessionLLMFacadeConfig(ctx context.Context, req SessionFacadeConfigRequest) (map[string]string, error) {
@@ -97,5 +100,5 @@ func EnsureSessionAgentRuntimeConfig(ctx context.Context, req SessionFacadeConfi
 		}
 		return AgentRuntimeConfig{}, err
 	}
-	return AgentRuntimeConfig{Env: prepared.Env, Model: prepared.GuestModel}, nil
+	return AgentRuntimeConfig{Env: prepared.Env, Model: prepared.GuestModel, ConnectionID: prepared.Target.Provider.ID}, nil
 }

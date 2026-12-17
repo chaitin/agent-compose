@@ -378,17 +378,7 @@ func (r *AgentRunner) PrepareSandboxAgentEnvironment(ctx context.Context, sessio
 	if definition != nil {
 		definitionEnvItems = definition.EnvItems
 	}
-	startupEnv, err := runtimefacade.EnsureSessionStartupFacadeConfig(ctx, runtimefacade.SessionFacadeConfigRequest{
-		Config: r.config, Store: facadeStoreFor(r.configDB), Session: session,
-		Agent: agent.Provider, Model: agent.Model,
-		AgentEnv: session.DeclaredProviderEnv(definitionEnvItems), Source: runtimefacade.TokenSourceAgent, RunID: "",
-	})
-	if err != nil {
-		if r.configDB != nil {
-			_ = r.configDB.RevokeLLMFacadeTokensForSandbox(context.WithoutCancel(ctx), session.Summary.ID)
-		}
-		return err
-	}
+
 	// Seed private directories before publishing per-run managed files. In
 	// particular, a later home archive must not replace the canonical skills
 	// publication or materialize the provider projection a second time.
@@ -407,9 +397,19 @@ func (r *AgentRunner) PrepareSandboxAgentEnvironment(ctx context.Context, sessio
 	// A sandbox start, a release resume, and a run all decide direct versus
 	// managed from the same declaration: the provider environment the sandbox
 	// carries plus the definition it was prepared for.
-	managedEnv, err := runtimefacade.EnsureSessionLLMFacadeConfig(ctx, runtimefacade.SessionFacadeConfigRequest{
-		Config: r.config, Store: facadeStoreFor(r.configDB), Session: session, Agent: agent.Provider, Model: agent.Model, AgentEnv: session.DeclaredProviderEnv(definitionEnvItems), Source: "session", RunID: "",
-	})
+	facade := runtimefacade.SessionFacadeConfigRequest{
+		Config: r.config, Store: facadeStoreFor(r.configDB), Session: session, Agent: agent.Provider, Model: agent.Model,
+		AgentEnv: session.DeclaredProviderEnv(definitionEnvItems), Source: "session",
+	}
+	managed, err := runtimefacade.EnsureSessionAgentRuntimeConfig(ctx, facade)
+	if err != nil {
+		if r.configDB != nil {
+			_ = r.configDB.RevokeLLMFacadeTokensForSandbox(context.WithoutCancel(ctx), session.Summary.ID)
+		}
+		return err
+	}
+	facade.Managed, facade.Source = managed, runtimefacade.TokenSourceAgent
+	startupEnv, err := runtimefacade.EnsureSessionStartupFacadeConfig(ctx, facade)
 	if err != nil {
 		if r.configDB != nil {
 			_ = r.configDB.RevokeLLMFacadeTokensForSandbox(context.WithoutCancel(ctx), session.Summary.ID)
@@ -431,8 +431,8 @@ func (r *AgentRunner) PrepareSandboxAgentEnvironment(ctx context.Context, sessio
 	if len(startupEnv) > 0 {
 		session.RuntimeEnvItems = domain.MergeEnvItems(session.RuntimeEnvItems, llms.EnvItemsFromMap(startupEnv, true))
 	}
-	if len(managedEnv) > 0 {
-		session.RuntimeEnvItems = domain.MergeEnvItems(session.RuntimeEnvItems, llms.EnvItemsFromMap(managedEnv, true))
+	if len(managed.Env) > 0 {
+		session.RuntimeEnvItems = domain.MergeEnvItems(session.RuntimeEnvItems, llms.EnvItemsFromMap(managed.Env, true))
 	}
 	return nil
 }
