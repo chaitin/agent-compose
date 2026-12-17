@@ -339,9 +339,13 @@ func TestRunLogSummaryPreservesReportedUsage(t *testing.T) {
 	if old == nil || old.InputTokens != 20 || old.Usage != nil {
 		t.Fatalf("legacy summary: %v", old)
 	}
-	summary := runLogSummaryToProto(`{"input_tokens":20,"last_seq":10,"usage":{"input_tokens":20,"cache_write_tokens":0,"model_address":"company/gpt-5.4"}}`)
+	modelOnly := runLogSummaryToProto(`{"model_address":"company/gpt-5.4"}`)
+	if modelOnly.GetModelAddress() != "company/gpt-5.4" || modelOnly.GetUsage() != nil {
+		t.Fatalf("model-only summary: %v", modelOnly)
+	}
+	summary := runLogSummaryToProto(`{"last_seq":10,"model_address":"company/gpt-5.4","usage":{"input_tokens":20,"output_tokens":7,"reasoning_output_tokens":3,"cache_creation_input_tokens":0}}`)
 	u := summary.GetUsage()
-	if u == nil || u.GetModelAddress() != "company/gpt-5.4" || u.GetInputTokens() != 20 || u.CacheWriteTokens == nil || *u.CacheWriteTokens != 0 || u.CachedTokens != nil {
-		t.Fatalf("summary usage: %v", u)
+	if u == nil || summary.GetModelAddress() != "company/gpt-5.4" || u.GetTotalTokens() != 27 || u.GetReasoningOutputTokens() != 3 || u.CacheCreationInputTokens == nil || *u.CacheCreationInputTokens != 0 || u.CacheReadInputTokens != nil {
+		t.Fatalf("summary usage: %v", summary)
 	}
 }

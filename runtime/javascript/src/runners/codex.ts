@@ -308,25 +308,21 @@ export class CodexRunner {
     }
     if (event.type === "turn.completed") {
       this.turnCompleted = true;
-      // Codex accounts usage per turn, not per model call, and reports input
-      // tokens inclusive of the cached prefix; subtract so `inputTokens` means
-      // the same thing across providers. `cache_write_input_tokens` is on the
-      // wire and declared by @openai/codex-sdk 0.174.0, but keep reading it
-      // defensively because an older guest CLI still controls the payload.
+      // Codex already reports inclusive input and output totals per turn.
       const usage = event.usage as Record<string, number | undefined> | undefined;
       if (!usage) {
         return;
       }
-      const input = usage.input_tokens;
-      const cached = usage.cached_input_tokens;
       this.emit({
         kind: "usage",
         scope: "turn",
-        inputTokens: input !== undefined && cached !== undefined && cached <= input ? input - cached : undefined,
-        outputTokens: usage.output_tokens,
-        reasoningTokens: usage.reasoning_output_tokens,
-        cachedTokens: cached,
-        cacheWriteTokens: usage.cache_write_input_tokens,
+        tokenUsage: {
+          inputTokens: usage.input_tokens,
+          outputTokens: usage.output_tokens,
+          reasoningOutputTokens: usage.reasoning_output_tokens,
+          cacheReadInputTokens: usage.cached_input_tokens,
+          cacheCreationInputTokens: usage.cache_write_input_tokens,
+        },
       });
       return;
     }

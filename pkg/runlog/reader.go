@@ -61,6 +61,10 @@ func ReadEntryBatch(path string, from int64, afterSeq uint64, limit int) ([]Entr
 // without holding the log in memory. Scanning stops early when fn returns
 // false.
 func ScanEntries(path string, fn func(Entry) bool) error {
+	return scanLog(path, false, fn)
+}
+
+func scanLog(path string, includeRecords bool, fn func(Entry) bool) error {
 	file, err := openLog(path)
 	if err != nil {
 		return err
@@ -70,7 +74,7 @@ func ScanEntries(path string, fn func(Entry) bool) error {
 	if err != nil {
 		return err
 	}
-	_, err = scanEntries(reader, 0, fn)
+	_, err = scanLogEntries(reader, 0, includeRecords, fn)
 	return err
 }
 
@@ -97,13 +101,17 @@ func decodeEntries(r io.Reader, afterSeq uint64, start int64) ([]Entry, int64, e
 // skipped, a torn trailing line is left unconsumed, and only an I/O failure
 // is an error.
 func scanEntries(r io.Reader, start int64, fn func(Entry) bool) (int64, error) {
+	return scanLogEntries(r, start, false, fn)
+}
+
+func scanLogEntries(r io.Reader, start int64, includeRecords bool, fn func(Entry) bool) (int64, error) {
 	reader := bufio.NewReaderSize(r, 64<<10)
 	pos := start
 	for {
 		line, err := readLogLine(reader)
 		if line.complete {
 			pos += line.bytes
-			if entry, ok := decodeEntry(line.data); ok && !fn(entry) {
+			if entry, ok := decodeLogEntry(line.data, includeRecords); ok && !fn(entry) {
 				return pos, nil
 			}
 		}

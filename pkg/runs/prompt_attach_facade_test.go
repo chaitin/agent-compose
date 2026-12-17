@@ -119,7 +119,7 @@ func TestEnsurePromptAttachLLMFacadeEnvClaudeUsesControllerStore(t *testing.T) {
 	}
 	controller := &Controller{config: config, configDB: store}
 
-	env, err := controller.ensurePromptAttachLLMFacadeEnv(ctx, sandbox, execution.AgentConfig{Provider: "claude"}, "run-claude-attach")
+	env, err := promptAttachTestEnv(controller.preparePromptAttachLLMFacade(ctx, sandbox, execution.AgentConfig{Provider: "claude"}, "run-claude-attach"))
 	if err != nil {
 		t.Fatalf("ensurePromptAttachLLMFacadeEnv returned error: %v", err)
 	}
@@ -151,12 +151,12 @@ func TestEnsurePromptAttachLLMFacadeEnvRejectsManagedCodexWithoutReachableFacade
 		configDB: store,
 	}
 
-	env, err := controller.ensurePromptAttachLLMFacadeEnv(
+	env, err := promptAttachTestEnv(controller.preparePromptAttachLLMFacade(
 		context.Background(),
 		sandbox,
 		execution.AgentConfig{Provider: "codex", Model: "gpt-test"},
 		"run-codex-no-facade",
-	)
+	))
 	if !errors.Is(err, domain.ErrFailedPrecondition) {
 		t.Fatalf("ensurePromptAttachLLMFacadeEnv error = %v, want failed precondition", err)
 	}
@@ -180,12 +180,12 @@ func TestEnsurePromptAttachLLMFacadeEnvOpenCodeUsesSharedRuntimeConfig(t *testin
 	}}
 	controller := &Controller{config: config, configDB: store}
 
-	env, err := controller.ensurePromptAttachLLMFacadeEnv(
+	env, err := promptAttachTestEnv(controller.preparePromptAttachLLMFacade(
 		context.Background(),
 		sandbox,
 		execution.AgentConfig{Provider: "opencode", Model: "gpt-test"},
 		"run-opencode-attach",
-	)
+	))
 	if err != nil {
 		t.Fatalf("ensurePromptAttachLLMFacadeEnv returned error: %v", err)
 	}
@@ -255,12 +255,12 @@ func TestEnsurePromptAttachLLMFacadeEnvKeepsProviderMCPConfig(t *testing.T) {
 				t.Fatalf("seed %s mcp config: %v", tc.provider, err)
 			}
 			controller := &Controller{config: config, configDB: openAIFacadeStore()}
-			if _, err := controller.ensurePromptAttachLLMFacadeEnv(
+			if _, err := promptAttachTestEnv(controller.preparePromptAttachLLMFacade(
 				context.Background(),
 				sandbox,
 				execution.AgentConfig{Provider: tc.provider, Model: "gpt-test"},
 				"run-"+tc.provider+"-mcp",
-			); err != nil {
+			)); err != nil {
 				t.Fatalf("ensurePromptAttachLLMFacadeEnv returned error: %v", err)
 			}
 			data, err := os.ReadFile(filepath.Join(root, "sandbox", "home", tc.relPath))
@@ -308,12 +308,12 @@ func TestEnsurePromptAttachLLMFacadeEnvPiUsesSharedRuntimeConfig(t *testing.T) {
 	}}
 	controller := &Controller{config: config, configDB: store}
 
-	env, err := controller.ensurePromptAttachLLMFacadeEnv(
+	env, err := promptAttachTestEnv(controller.preparePromptAttachLLMFacade(
 		context.Background(),
 		sandbox,
 		execution.AgentConfig{Provider: "pi", Model: "gpt-test"},
 		"run-pi-attach",
-	)
+	))
 	if err != nil {
 		t.Fatalf("ensurePromptAttachLLMFacadeEnv returned error: %v", err)
 	}
@@ -355,12 +355,12 @@ func TestEnsurePromptAttachLLMFacadeEnvDshMintsRunScopedFacade(t *testing.T) {
 	sandbox := &domain.Sandbox{Summary: domain.SandboxSummary{ID: "sandbox-dsh-attach", Driver: driver.RuntimeDriverDocker}}
 	controller := &Controller{config: config, configDB: store}
 
-	env, err := controller.ensurePromptAttachLLMFacadeEnv(
+	env, err := promptAttachTestEnv(controller.preparePromptAttachLLMFacade(
 		context.Background(),
 		sandbox,
 		execution.AgentConfig{Provider: "dsh", Model: "gpt-test"},
 		"run-dsh-attach",
-	)
+	))
 	if err != nil {
 		t.Fatalf("ensurePromptAttachLLMFacadeEnv returned error: %v", err)
 	}
@@ -398,12 +398,12 @@ func TestPromptAttachProvidersAllHaveFacadeCases(t *testing.T) {
 			config:   &appconfig.Config{RuntimeBaseURL: "http://agent-compose.test:7410", GuestHomePath: "/root"},
 			configDB: store,
 		}
-		env, err := controller.ensurePromptAttachLLMFacadeEnv(
+		env, err := promptAttachTestEnv(controller.preparePromptAttachLLMFacade(
 			context.Background(),
 			sandbox,
 			execution.AgentConfig{Provider: provider, Model: models[provider]},
 			"run-"+provider,
-		)
+		))
 		if err != nil {
 			t.Fatalf("%s: ensurePromptAttachLLMFacadeEnv returned error: %v", provider, err)
 		}
@@ -445,4 +445,11 @@ func TestPromptAttachRuntimeModelIgnoresProviderSpecificModelEnv(t *testing.T) {
 	if model := promptAttachRuntimeModel(agent, managedEnv); model != "openai/gpt-test" {
 		t.Fatalf("runtime model = %q, want the configured model", model)
 	}
+}
+
+func promptAttachTestEnv(prepared *llms.AgentLLM, err error) (map[string]string, error) {
+	if prepared == nil {
+		return nil, err
+	}
+	return prepared.Env, err
 }

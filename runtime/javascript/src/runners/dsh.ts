@@ -292,11 +292,13 @@ export class DshRunner {
           kind: "usage",
           step,
           scope: "step",
-          inputTokens: addTokenBreakdown(usage.inputTokens, usage.cacheWriteTokens),
-          outputTokens: typeof usage.outputTokens === "number" ? usage.outputTokens : undefined,
-          reasoningTokens: typeof usage.reasoningTokens === "number" ? usage.reasoningTokens : undefined,
-          cachedTokens: typeof usage.cacheReadTokens === "number" ? usage.cacheReadTokens : undefined,
-          cacheWriteTokens: typeof usage.cacheWriteTokens === "number" ? usage.cacheWriteTokens : undefined,
+          tokenUsage: {
+            inputTokens: addTokenBreakdown(usage.inputTokens, usage.cacheReadTokens, usage.cacheWriteTokens),
+            outputTokens: typeof usage.outputTokens === "number" ? usage.outputTokens : undefined,
+            reasoningOutputTokens: typeof usage.reasoningTokens === "number" ? usage.reasoningTokens : undefined,
+            cacheReadInputTokens: typeof usage.cacheReadTokens === "number" ? usage.cacheReadTokens : undefined,
+            cacheCreationInputTokens: typeof usage.cacheWriteTokens === "number" ? usage.cacheWriteTokens : undefined,
+          },
         });
       }
       return;

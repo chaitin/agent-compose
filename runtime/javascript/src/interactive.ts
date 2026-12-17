@@ -4,8 +4,7 @@ import { codexModelConfig } from "./codex-model-config.js";
 import { codexThreadStateMetadata, hashSystemContext } from "./codex-thread-state.js";
 import { providerEnv, stringEnv } from "./env.js";
 import { buildPromptRuntimeOptions } from "./prompt.js";
-import type { AgentEvent } from "./agent-event.js";
-import { withUsageModelAddress } from "./agent-event.js";
+import { agentEventPayload, type AgentEvent } from "./agent-event.js";
 import { ClaudeRunner } from "./runners/claude.js";
 import { CodexRunner } from "./runners/codex.js";
 import { DshRunner } from "./runners/dsh.js";
@@ -152,7 +151,7 @@ export class CodexInteractiveSession implements InteractiveSession {
  */
 function agentEventEmitter(emit: EmitInteractiveFrame): (event: AgentEvent) => void {
   return (event) => {
-    emit("agent_event", { event });
+    emit("agent_event", { event: agentEventPayload(event) });
   };
 }
 
@@ -269,7 +268,7 @@ export async function createInteractiveSession(
   const base = await buildPromptRuntimeOptions(startOptions);
   // One sink for every provider: the runners publish neutral events, the
   // session classes no longer synthesise frames of their own.
-  const options = { ...base, onEvent: withUsageModelAddress(agentEventEmitter(emit), base.model) };
+  const options = { ...base, onEvent: agentEventEmitter(emit) };
   let session: InteractiveSession;
   switch (options.provider) {
     case "codex":

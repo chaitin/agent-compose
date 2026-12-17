@@ -158,12 +158,14 @@ export class OpenCodeRunner {
             kind: "usage",
             step: this.step,
             scope: "step",
-            inputTokens: addTokenBreakdown(tokens.input, cache.write),
-            outputTokens: addTokenBreakdown(tokens.output, tokens.reasoning),
-            reasoningTokens: numberOrUndefined(tokens.reasoning),
-            cachedTokens: numberOrUndefined(cache.read),
-            cacheWriteTokens: numberOrUndefined(cache.write),
-            costUsd: numberOrUndefined(part.cost),
+            tokenUsage: {
+              inputTokens: addTokenBreakdown(tokens.input, cache.read, cache.write),
+              outputTokens: addTokenBreakdown(tokens.output, tokens.reasoning),
+              reasoningOutputTokens: numberOrUndefined(tokens.reasoning),
+              cacheReadInputTokens: numberOrUndefined(cache.read),
+              cacheCreationInputTokens: numberOrUndefined(cache.write),
+              costUsd: numberOrUndefined(part.cost),
+            },
           });
         }
         this.emit({ kind: "step_end", step: this.step, rawStopReason: stringField(part, "reason") || undefined });

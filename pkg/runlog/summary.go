@@ -2,6 +2,7 @@ package runlog
 
 import (
 	"cmp"
+	"encoding/json"
 	"slices"
 )
 
@@ -27,8 +28,9 @@ type Summary struct {
 	// LastSeq is the sequence of the log's last entry. A writer numbers
 	// entries densely from 1, so a reader holding every entry up to LastSeq
 	// holds the whole log.
-	LastSeq uint64      `json:"last_seq,omitempty"`
-	Usage   *TokenUsage `json:"usage,omitempty"`
+	LastSeq      uint64      `json:"last_seq,omitempty"`
+	Usage        *TokenUsage `json:"usage,omitempty"`
+	ModelAddress string      `json:"model_address,omitempty"`
 }
 
 // Summarize folds entries into a Summary. Providers report usage at
@@ -48,7 +50,7 @@ func Summarize(entries []Entry) Summary {
 // summarizing a large log does not hold it in memory.
 func SummarizeLog(path string) (Summary, error) {
 	s := newSummarizer()
-	err := ScanEntries(path, func(entry Entry) bool {
+	err := scanLog(path, true, func(entry Entry) bool {
 		s.add(entry)
 		return true
 	})
@@ -68,14 +70,19 @@ type summarizer struct {
 	turns   map[turnIdentity]struct{}
 	tools   map[toolIdentity]struct{}
 	// usage holds each turn's usage totals by scope.
-	usage map[turnIdentity]map[string]*TokenUsage
+	usage map[turnIdentity]map[string]*scopedTokenUsage
+}
+
+type scopedTokenUsage struct {
+	normalized TokenUsage
+	legacy     LegacyTokenUsage
 }
 
 func newSummarizer() *summarizer {
 	return &summarizer{
 		turns: map[turnIdentity]struct{}{},
 		tools: map[toolIdentity]struct{}{},
-		usage: map[turnIdentity]map[string]*TokenUsage{},
+		usage: map[turnIdentity]map[string]*scopedTokenUsage{},
 	}
 }
 
@@ -94,21 +101,28 @@ func (s *summarizer) add(entry Entry) {
 			s.summary.ToolFailures++
 		}
 	case EntryUsage:
-		if entry.Usage == nil || !entry.Usage.Reported() {
+		if entry.Usage == nil || (!entry.Usage.Normalized.Reported() && !entry.Usage.LegacyTokenUsage.reported()) {
 			return
 		}
 		byScope := s.usage[turnIdentity{entry.InvocationID, entry.Turn}]
 		if byScope == nil {
-			byScope = map[string]*TokenUsage{}
+			byScope = map[string]*scopedTokenUsage{}
 			s.usage[turnIdentity{entry.InvocationID, entry.Turn}] = byScope
 		}
 		scope := entry.Usage.Scope
 		total := byScope[scope]
 		if total == nil {
-			total = &TokenUsage{}
+			total = &scopedTokenUsage{}
 			byScope[scope] = total
 		}
-		total.add(entry.Usage.TokenUsage)
+		total.legacy.add(entry.Usage.LegacyCounters())
+		if entry.Usage.Normalized != nil {
+			total.normalized.add(*entry.Usage.Normalized)
+		}
+	case EntryRecord:
+		if entry.Name == modelAddressRecord {
+			_ = json.Unmarshal(entry.Control, &s.summary.ModelAddress)
+		}
 	case EntryError:
 		if entry.Severity != "warning" {
 			s.summary.LastError = entry.Text
@@ -137,23 +151,23 @@ func (s *summarizer) result() Summary {
 		}
 		return cmp.Compare(a.turn, b.turn)
 	})
-	var usage TokenUsage
+	var usage scopedTokenUsage
 	for _, turn := range turns {
 		for _, scope := range []string{"run", "turn", "step", ""} {
 			if total := s.usage[turn][scope]; total != nil {
-				usage.add(*total)
+				usage.normalized.add(total.normalized)
+				usage.legacy.add(total.legacy)
 				break
 			}
 		}
 	}
-	if usage.Reported() {
-		summary.Usage = &usage
-		// Keep the legacy fields for older API clients.
-		summary.InputTokens = countOrZero(usage.InputTokens)
-		summary.OutputTokens = countOrZero(usage.OutputTokens)
-		summary.ReasoningTokens = countOrZero(usage.ReasoningTokens)
-		summary.CachedTokens = countOrZero(usage.CachedTokens)
-		summary.CostUSD = countOrZero(usage.CostUSD)
+	if usage.normalized.Reported() {
+		summary.Usage = &usage.normalized
 	}
+	summary.InputTokens = countOrZero(usage.legacy.InputTokens)
+	summary.OutputTokens = countOrZero(usage.legacy.OutputTokens)
+	summary.ReasoningTokens = countOrZero(usage.legacy.ReasoningTokens)
+	summary.CachedTokens = countOrZero(usage.legacy.CachedTokens)
+	summary.CostUSD = countOrZero(usage.legacy.CostUSD)
 	return summary
 }

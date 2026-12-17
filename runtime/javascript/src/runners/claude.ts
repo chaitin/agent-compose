@@ -15,11 +15,11 @@ function claudeTokenUsage(usage: Record<string, unknown>) {
   const details = usage.output_tokens_details as Record<string, unknown> | undefined;
   return {
     // Claude reports uncached input and cache creation separately.
-    inputTokens: addTokenBreakdown(usage.input_tokens, usage.cache_creation_input_tokens),
+    inputTokens: addTokenBreakdown(usage.input_tokens, usage.cache_read_input_tokens, usage.cache_creation_input_tokens),
     outputTokens: typeof usage.output_tokens === "number" ? usage.output_tokens : undefined,
-    reasoningTokens: typeof details?.thinking_tokens === "number" ? details.thinking_tokens : undefined,
-    cachedTokens: typeof usage.cache_read_input_tokens === "number" ? usage.cache_read_input_tokens : undefined,
-    cacheWriteTokens: typeof usage.cache_creation_input_tokens === "number" ? usage.cache_creation_input_tokens : undefined,
+    reasoningOutputTokens: typeof details?.thinking_tokens === "number" ? details.thinking_tokens : undefined,
+    cacheReadInputTokens: typeof usage.cache_read_input_tokens === "number" ? usage.cache_read_input_tokens : undefined,
+    cacheCreationInputTokens: typeof usage.cache_creation_input_tokens === "number" ? usage.cache_creation_input_tokens : undefined,
   };
 }
 
@@ -188,7 +188,7 @@ export class ClaudeRunner {
           kind: "usage",
           step: this.step,
           scope: "step",
-          ...claudeTokenUsage(usage),
+          tokenUsage: claudeTokenUsage(usage),
         });
       }
       return;
@@ -259,8 +259,10 @@ export class ClaudeRunner {
           model: dominantUsageModel(modelUsage, (entry) =>
             Number(entry.inputTokens ?? 0) + Number(entry.outputTokens ?? 0)
             + Number(entry.cacheReadInputTokens ?? 0) + Number(entry.cacheCreationInputTokens ?? 0)),
-          ...claudeTokenUsage(usage),
-          costUsd: typeof message.total_cost_usd === "number" ? message.total_cost_usd : undefined,
+          tokenUsage: {
+            ...claudeTokenUsage(usage),
+            costUsd: typeof message.total_cost_usd === "number" ? message.total_cost_usd : undefined,
+          },
         });
       }
       const stopReason = typeof message.stop_reason === "string" ? message.stop_reason : undefined;

@@ -75,6 +75,7 @@ type AgentRunRequest struct {
 	// Input is the ordered multimodal turn. Empty keeps Message as the turn.
 	Input            []agentinput.Part
 	OutputSchemaJSON string
+	OnModelResolved  func(string)
 	// Detach runs the agent behind the guest supervisor; nil keeps the
 	// direct exec.
 	Detach *AgentRunDetach
@@ -177,6 +178,9 @@ func (r *AgentRunner) ExecuteAgentRun(ctx context.Context, req AgentRunRequest, 
 	})
 	if err != nil {
 		return domain.ExecResult{}, domain.AgentRunResult{}, err
+	}
+	if req.OnModelResolved != nil && runtimeConfig.ModelAddress != "" {
+		req.OnModelResolved(runtimeConfig.ModelAddress)
 	}
 	runtimeModel := effectiveModel
 	if strings.TrimSpace(runtimeConfig.Model) != "" {

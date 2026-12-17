@@ -31,6 +31,8 @@ type AgentJournalResume struct {
 }
 
 type AgentExecutionStream struct {
+	// OnModelResolved receives the daemon model address before Guest execution.
+	OnModelResolved func(string)
 	// OnRuntimeOutput receives original runtime chunks before cell transcript
 	// rendering. When set, lifecycle consumers use it instead of OnFrame.
 	OnRuntimeOutput func(domain.ExecChunk) error

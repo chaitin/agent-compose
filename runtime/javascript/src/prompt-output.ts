@@ -1,3 +1,4 @@
+import { agentEventPayload } from "./agent-event.js";
 import process from "node:process";
 import { AGENT_OUTPUT_ENV, RESULT_PREFIX } from "./constants.js";
 import { formatError } from "./errors.js";
@@ -28,7 +29,7 @@ export async function runPromptWithOutput(
   try {
     const result = await runPromptCommand({
       ...options,
-      onEvent: (event) => emit("agent_event", { event }),
+      onEvent: (event) => emit("agent_event", { event: agentEventPayload(event) }),
     });
     // Same fields as stream's agent_turn_completed; the full result, with its
     // transcript, is carried once by the result frame.

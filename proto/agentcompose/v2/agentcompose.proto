@@ -1640,13 +1640,14 @@ message RunLogUsage {
   // cell, turn or run. Records of different scopes must not be summed.
   string scope = 1;
   string model = 2;
-  // Input not read from cache, including cache writes.
+  // Legacy: excludes cache reads. Prefer usage for normalized counters.
   int64 input_tokens = 3;
   int64 output_tokens = 4;
   int64 reasoning_tokens = 5;
-  int64 cached_tokens = 6; // Input read from cache.
-  int64 cache_write_tokens = 7; // Subset of input_tokens.
+  int64 cached_tokens = 6;
+  int64 cache_write_tokens = 7;
   double cost_usd = 8;
+  RunTokenUsage usage = 9;
 }
 
 message RunLogError {
@@ -1686,6 +1687,7 @@ message RunLogSummary {
   uint32 turns = 1;
   uint32 tool_calls = 2;
   uint32 tool_failures = 3;
+  // Legacy counters. Prefer usage; input_tokens here excludes cache reads.
   int64 input_tokens = 4;
   int64 output_tokens = 5;
   int64 reasoning_tokens = 6;
@@ -1704,23 +1706,24 @@ message RunLogSummary {
   // reached the log is RunSummary.log_incomplete. Zero when the log has no
   // entries or the summary predates this field.
   uint64 last_seq = 11;
-  // SDK-reported usage; absent when no counters were observed.
+  // Normalized SDK usage; absent when no normalized counters were observed.
   RunTokenUsage usage = 12;
+  // Daemon-resolved model before the CLI-specific namespace is applied.
+  // Set independently of usage. Unset if the daemon did not resolve a model.
+  string model_address = 13;
 }
 
-// An absent counter was not reported.
+// OpenTelemetry GenAI token accounting. An absent counter was not reported.
 message RunTokenUsage {
-  // Input not read from cache, including cache writes.
-  optional int64 input_tokens = 1;
-  optional int64 output_tokens = 2;
-  optional int64 reasoning_tokens = 3;
-  optional int64 cached_tokens = 4; // Input read from cache.
-  optional int64 cache_write_tokens = 5; // Subset of input_tokens.
+  optional int64 input_tokens = 1; // Includes cache reads and creation.
+  optional int64 output_tokens = 2; // Includes reasoning.
+  optional int64 reasoning_output_tokens = 3; // Subset of output_tokens.
+  optional int64 cache_read_input_tokens = 4; // Subset of input_tokens.
+  optional int64 cache_creation_input_tokens = 5; // Subset of input_tokens.
   optional double cost_usd = 6;
-  reserved 7, 8;
-  reserved "partial";
-  // Model address resolved for the run, before the CLI-specific namespace is applied.
-  string model_address = 9;
+  reserved 7, 8, 9;
+  reserved "partial", "model_address";
+  optional int64 total_tokens = 10; // Input plus output, when both are reported.
 }
 
 message StopRunRequest {

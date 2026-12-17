@@ -90,7 +90,8 @@ func projectRunAgentExecutionStream(ctx context.Context, req agentExecutionStrea
 	}
 	var rawOutput atomic.Bool
 	return execution.AgentExecutionStream{
-		OnRuntimeEnd: projector.FlushRuntimeOutput,
+		OnRuntimeEnd:    projector.FlushRuntimeOutput,
+		OnModelResolved: projector.recordModelAddress,
 		OnRuntimeOutput: func(chunk domain.ExecChunk) error {
 			rawOutput.Store(true)
 			_, err := projector.ProjectRuntimeOutput(chunk)

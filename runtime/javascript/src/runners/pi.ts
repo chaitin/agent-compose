@@ -213,12 +213,14 @@ export class PiRunner {
           step: this.step,
           scope: "step",
           model: firstString(message, "model") || undefined,
-          inputTokens: addTokenBreakdown(usage.input, usage.cacheWrite),
-          outputTokens: typeof usage.output === "number" ? usage.output : undefined,
-          reasoningTokens: typeof usage.reasoning === "number" ? usage.reasoning : undefined,
-          cachedTokens: typeof usage.cacheRead === "number" ? usage.cacheRead : undefined,
-          cacheWriteTokens: typeof usage.cacheWrite === "number" ? usage.cacheWrite : undefined,
-          costUsd: typeof cost?.total === "number" ? cost.total : undefined,
+          tokenUsage: {
+            inputTokens: addTokenBreakdown(usage.input, usage.cacheRead, usage.cacheWrite),
+            outputTokens: typeof usage.output === "number" ? usage.output : undefined,
+            reasoningOutputTokens: typeof usage.reasoning === "number" ? usage.reasoning : undefined,
+            cacheReadInputTokens: typeof usage.cacheRead === "number" ? usage.cacheRead : undefined,
+            cacheCreationInputTokens: typeof usage.cacheWrite === "number" ? usage.cacheWrite : undefined,
+            costUsd: typeof cost?.total === "number" ? cost.total : undefined,
+          },
         });
       }
       const stopReason = firstString(message, "stopReason", "stop_reason");

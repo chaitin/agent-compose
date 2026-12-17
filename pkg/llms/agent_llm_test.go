@@ -90,7 +90,6 @@ func agentLLMEnv(prepared *AgentLLM, entries map[string]string) map[string]strin
 		}
 		env[key] = value
 	}
-	env["AGENT_COMPOSE_MODEL_ADDRESS"] = prepared.Model
 	return env
 }
 

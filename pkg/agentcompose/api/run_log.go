@@ -45,12 +45,18 @@ func runLogSummaryToProto(summaryJSON string) *agentcomposev2.RunLogSummary {
 		Turns: uint32(summary.Turns), ToolCalls: uint32(summary.ToolCalls), ToolFailures: uint32(summary.ToolFailures),
 		InputTokens: summary.InputTokens, OutputTokens: summary.OutputTokens, ReasoningTokens: summary.ReasoningTokens,
 		CachedTokens: summary.CachedTokens, CostUsd: summary.CostUSD, LastError: summary.LastError, Truncated: summary.Truncated,
-		LastSeq: summary.LastSeq,
-	}
-	if u := summary.Usage; u != nil {
-		out.Usage = &agentcomposev2.RunTokenUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, ReasoningTokens: u.ReasoningTokens, CachedTokens: u.CachedTokens, CacheWriteTokens: u.CacheWriteTokens, CostUsd: u.CostUSD, ModelAddress: u.ModelAddress}
+		LastSeq: summary.LastSeq, ModelAddress: summary.ModelAddress, Usage: runTokenUsageToProto(summary.Usage),
 	}
 	return out
+}
+
+func runTokenUsageToProto(u *runlog.TokenUsage) *agentcomposev2.RunTokenUsage {
+	if !u.Reported() {
+		return nil
+	}
+	return &agentcomposev2.RunTokenUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
+		ReasoningOutputTokens: u.ReasoningOutputTokens, CacheReadInputTokens: u.CacheReadInputTokens,
+		CacheCreationInputTokens: u.CacheCreationInputTokens, CostUsd: u.CostUSD, TotalTokens: u.TotalTokens()}
 }
 
 // followRunLogEntries serves a structured FollowRunLogs: the run's log
@@ -203,9 +209,10 @@ func RunLogEntryToProto(entry runlog.Entry) *agentcomposev2.RunLogEntry {
 		}
 	case runlog.EntryUsage:
 		if usage := entry.Usage; usage != nil {
+			legacy := usage.LegacyCounters()
 			out.Entry = &agentcomposev2.RunLogEntry_Usage{Usage: &agentcomposev2.RunLogUsage{
-				Scope: usage.Scope, Model: usage.Model, InputTokens: valueOrZero(usage.InputTokens), OutputTokens: valueOrZero(usage.OutputTokens),
-				ReasoningTokens: valueOrZero(usage.ReasoningTokens), CachedTokens: valueOrZero(usage.CachedTokens), CacheWriteTokens: valueOrZero(usage.CacheWriteTokens), CostUsd: valueOrZero(usage.CostUSD),
+				Scope: usage.Scope, Model: usage.Model, Usage: runTokenUsageToProto(usage.Normalized), InputTokens: valueOrZero(legacy.InputTokens), OutputTokens: valueOrZero(legacy.OutputTokens),
+				ReasoningTokens: valueOrZero(legacy.ReasoningTokens), CachedTokens: valueOrZero(legacy.CachedTokens), CacheWriteTokens: valueOrZero(legacy.CacheWriteTokens), CostUsd: valueOrZero(legacy.CostUSD),
 			}}
 		}
 	case runlog.EntryError:

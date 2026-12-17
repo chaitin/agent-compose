@@ -139,12 +139,14 @@ type FileChange struct {
 type Usage struct {
 	Scope string `json:"scope,omitempty"`
 	Model string `json:"model,omitempty"`
-	TokenUsage
+	LegacyTokenUsage
+	// The nested field distinguishes normalized measurements from old Guest logs.
+	Normalized *TokenUsage `json:"token_usage,omitempty"`
 }
 
-// TokenUsage preserves omitted counters independently from explicitly reported zeroes.
-type TokenUsage struct {
-	ModelAddress     string   `json:"model_address,omitempty"`
+// LegacyTokenUsage reads the original SDK event and log counters. They must
+// not be used to infer normalized usage from older Guests.
+type LegacyTokenUsage struct {
 	InputTokens      *int64   `json:"input_tokens,omitempty"`
 	OutputTokens     *int64   `json:"output_tokens,omitempty"`
 	ReasoningTokens  *int64   `json:"reasoning_tokens,omitempty"`
@@ -153,14 +155,57 @@ type TokenUsage struct {
 	CostUSD          *float64 `json:"cost_usd,omitempty"`
 }
 
-func (u TokenUsage) Reported() bool {
-	return u.InputTokens != nil || u.OutputTokens != nil || u.ReasoningTokens != nil || u.CachedTokens != nil || u.CacheWriteTokens != nil || u.CostUSD != nil
+// LegacyCounters retains the original API shape for old clients.
+func (u Usage) LegacyCounters() LegacyTokenUsage {
+	if u.Normalized == nil {
+		return u.LegacyTokenUsage
+	}
+	n := u.Normalized
+	var input *int64
+	if n.InputTokens != nil && n.CacheReadInputTokens != nil && *n.CacheReadInputTokens <= *n.InputTokens {
+		uncached := *n.InputTokens - *n.CacheReadInputTokens
+		input = &uncached
+	}
+	return LegacyTokenUsage{InputTokens: input, OutputTokens: n.OutputTokens, ReasoningTokens: n.ReasoningOutputTokens,
+		CachedTokens: n.CacheReadInputTokens, CacheWriteTokens: n.CacheCreationInputTokens, CostUSD: n.CostUSD}
+}
+
+// TokenUsage preserves omitted OTel counters independently from reported zeroes.
+type TokenUsage struct {
+	InputTokens              *int64   `json:"input_tokens,omitempty"`
+	OutputTokens             *int64   `json:"output_tokens,omitempty"`
+	ReasoningOutputTokens    *int64   `json:"reasoning_output_tokens,omitempty"`
+	CacheReadInputTokens     *int64   `json:"cache_read_input_tokens,omitempty"`
+	CacheCreationInputTokens *int64   `json:"cache_creation_input_tokens,omitempty"`
+	CostUSD                  *float64 `json:"cost_usd,omitempty"`
+}
+
+func (u *TokenUsage) Reported() bool {
+	return u != nil && (u.InputTokens != nil || u.OutputTokens != nil || u.ReasoningOutputTokens != nil || u.CacheReadInputTokens != nil || u.CacheCreationInputTokens != nil || u.CostUSD != nil)
+}
+
+func (u TokenUsage) TotalTokens() *int64 {
+	if u.InputTokens == nil || u.OutputTokens == nil {
+		return nil
+	}
+	total := *u.InputTokens + *u.OutputTokens
+	return &total
 }
 
 func (u *TokenUsage) add(v TokenUsage) {
-	if u.ModelAddress == "" {
-		u.ModelAddress = v.ModelAddress
-	}
+	addCounter(&u.InputTokens, v.InputTokens)
+	addCounter(&u.OutputTokens, v.OutputTokens)
+	addCounter(&u.ReasoningOutputTokens, v.ReasoningOutputTokens)
+	addCounter(&u.CacheReadInputTokens, v.CacheReadInputTokens)
+	addCounter(&u.CacheCreationInputTokens, v.CacheCreationInputTokens)
+	addCounter(&u.CostUSD, v.CostUSD)
+}
+
+func (u LegacyTokenUsage) reported() bool {
+	return u.InputTokens != nil || u.OutputTokens != nil || u.ReasoningTokens != nil || u.CachedTokens != nil || u.CacheWriteTokens != nil || u.CostUSD != nil
+}
+
+func (u *LegacyTokenUsage) add(v LegacyTokenUsage) {
 	addCounter(&u.InputTokens, v.InputTokens)
 	addCounter(&u.OutputTokens, v.OutputTokens)
 	addCounter(&u.ReasoningTokens, v.ReasoningTokens)
@@ -259,11 +304,15 @@ func pathSegment(name, id string) (string, error) {
 // writer produced (no type, or no sequence number) is skipped like an
 // unparsable one, rather than resetting a reader's position to zero.
 func decodeEntry(line []byte) (Entry, bool) {
+	return decodeLogEntry(line, false)
+}
+
+func decodeLogEntry(line []byte, includeRecords bool) (Entry, bool) {
 	var entry Entry
-	if line == nil || json.Unmarshal(line, &entry) != nil || !isEntry(entry.Type, entry.Seq) {
+	if line == nil || json.Unmarshal(line, &entry) != nil {
 		return Entry{}, false
 	}
-	return entry, true
+	return entry, isEntry(entry.Type, entry.Seq) || (includeRecords && entry.Type == EntryRecord && entry.Seq == 0)
 }
 
 // entryHead is the part of an entry a reader needs to locate text without

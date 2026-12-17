@@ -13,7 +13,7 @@ import { OpenCodeRunner } from "./runners/opencode.js";
 import { PiRunner } from "./runners/pi.js";
 import { readMCPConfig } from "./mcp-config.js";
 import { agentSystemPromptPath, buildSystemContext, readSystemPromptFile } from "./system-context.js";
-import { withUsageModelAddress, type AgentEventSink } from "./agent-event.js";
+import type { AgentEventSink } from "./agent-event.js";
 import type { AgentResult, RuntimeJsonSchema } from "./types.js";
 
 export interface PromptCommandOptions {
@@ -77,7 +77,7 @@ export async function buildPromptRuntimeOptions(commandOptions: Omit<PromptComma
 }
 
 export async function runPromptCommand(commandOptions: PromptCommandOptions): Promise<AgentResult> {
-  const options = { ...await buildPromptRuntimeOptions(commandOptions), onEvent: withUsageModelAddress(commandOptions.onEvent, commandOptions.model) };
+  const options = { ...await buildPromptRuntimeOptions(commandOptions), onEvent: commandOptions.onEvent };
   const messageFile = commandOptions.messageFile;
   if (!messageFile && commandOptions.promptText === undefined) {
     throw new Error("--message-file is required");

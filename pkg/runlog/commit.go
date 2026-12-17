@@ -145,6 +145,18 @@ func (w *Writer) Settle() error {
 	return w.appendAllLocked(w.merger.FlushText())
 }
 
+const modelAddressRecord = "model_address"
+
+// RecordModelAddress records the daemon's resolution before the Guest runs.
+// It is not a numbered entry and does not depend on an SDK reporting usage.
+func (w *Writer) RecordModelAddress(address string) error {
+	data, err := json.Marshal(address)
+	if err != nil {
+		return err
+	}
+	return w.AppendRecord(modelAddressRecord, data)
+}
+
 // AppendRecord keeps a fact under name that the consumer needs after a
 // restart and cannot derive from entries. It becomes durable with the next
 // commit, and Resume then reports the last one of each name.

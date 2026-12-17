@@ -9,9 +9,8 @@
  * - A provider that structurally cannot produce a kind emits no event of that
  *   kind at all. Never emit a placeholder with empty fields: consumers cannot
  *   distinguish "did not happen" from "this provider never reports it".
- * - `inputTokens` counts input not read from cache, including cache writes.
- *   Together with `cachedTokens` (cache reads) it makes up the full input.
- *   `cacheWriteTokens` is a breakdown of `inputTokens`, not additive.
+ * - Token usage follows OpenTelemetry GenAI: input includes cache reads and
+ *   creation; output includes reasoning. Breakdowns are not additive.
  * - A tool call may be announced more than once. claude and codex report a
  *   call twice (`in_progress` then `completed`), the others once, so anything
  *   counting or listing tool calls must de-duplicate by `id` — the number of
@@ -39,6 +38,15 @@ export type ToolCallStatus = "pending" | "in_progress" | "completed" | "failed";
  * reports per turn, the rest per step. Consumers must not sum
  * records of differing scope.
  */
+export interface TokenUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  reasoningOutputTokens?: number;
+  cacheReadInputTokens?: number;
+  cacheCreationInputTokens?: number;
+  costUsd?: number;
+}
+
 export type UsageScope = "step" | "turn" | "run";
 
 export interface FileChange {
@@ -91,18 +99,7 @@ export type AgentEvent =
     step?: number;
     scope: UsageScope;
     model?: string;
-    /** Model address selected by the daemon for this execution (not the SDK label). */
-    modelAddress?: string;
-    /** Input not read from cache, including writes. */
-    inputTokens?: number;
-    /** Includes reasoning tokens, matching every provider's own convention. */
-    outputTokens?: number;
-    reasoningTokens?: number;
-    /** Input read from cache. */
-    cachedTokens?: number;
-    /** Subset of inputTokens written to cache. */
-    cacheWriteTokens?: number;
-    costUsd?: number;
+    tokenUsage: TokenUsage;
   }
   | {
     kind: "retry";
@@ -201,16 +198,34 @@ export function dominantUsageModel(
   return name;
 }
 
-/** Preserve the configured model address, independent of the CLI namespace. */
-export function withUsageModelAddress(sink: AgentEventSink | undefined, requestedModel: string | undefined): AgentEventSink | undefined {
-  const modelAddress = process.env.AGENT_COMPOSE_MODEL_ADDRESS?.trim() || requestedModel?.trim();
-  if (!sink || !modelAddress) return sink;
-  return (event) => sink(event.kind === "usage" ? { ...event, modelAddress } : event);
+// Add a provider's separately reported breakdowns to its base counter without
+// turning an unreported base counter into zero.
+export function addTokenBreakdown(base: unknown, ...breakdowns: unknown[]): number | undefined {
+  if (typeof base !== "number") return undefined;
+  let total = base;
+  for (const value of breakdowns) {
+    if (typeof value === "number") total += value;
+  }
+  return total;
 }
 
-// Add a provider's separately reported breakdown to its base counter without
-// turning an unreported base counter into zero.
-export function addTokenBreakdown(base: unknown, breakdown: unknown): number | undefined {
-  if (typeof base !== "number") return undefined;
-  return base + (typeof breakdown === "number" ? breakdown : 0);
+/** Keep legacy flat counters on the Guest wire for existing event consumers. */
+export function agentEventPayload(event: AgentEvent) {
+  if (event.kind !== "usage") return event;
+  const { inputTokens, outputTokens, cacheReadInputTokens, cacheCreationInputTokens, reasoningOutputTokens, costUsd } = event.tokenUsage;
+  const hasInput = inputTokens !== undefined;
+  return {
+    ...event,
+    inputTokens: hasInput && cacheReadInputTokens !== undefined && cacheReadInputTokens <= inputTokens
+      ? inputTokens - cacheReadInputTokens : undefined,
+    outputTokens,
+    cachedTokens: cacheReadInputTokens,
+    cacheWriteTokens: cacheCreationInputTokens,
+    reasoningTokens: reasoningOutputTokens,
+    costUsd,
+    tokenUsage: {
+      ...event.tokenUsage,
+      totalTokens: hasInput && outputTokens !== undefined ? inputTokens + outputTokens : undefined,
+    },
+  };
 }
