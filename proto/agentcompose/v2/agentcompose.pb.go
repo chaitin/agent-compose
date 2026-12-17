@@ -26915,7 +26915,7 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\ttruncated\x18\n" +
 	" \x01(\bR\ttruncated\x12\x19\n" +
 	"\blast_seq\x18\v \x01(\x04R\alastSeq\x124\n" +
-	"\x05usage\x18\f \x01(\v2\x1e.agentcompose.v2.RunTokenUsageR\x05usage\"\xb0\x03\n" +
+	"\x05usage\x18\f \x01(\v2\x1e.agentcompose.v2.RunTokenUsageR\x05usage\"\xb6\x03\n" +
 	"\rRunTokenUsage\x12&\n" +
 	"\finput_tokens\x18\x01 \x01(\x03H\x00R\vinputTokens\x88\x01\x01\x12(\n" +
 	"\routput_tokens\x18\x02 \x01(\x03H\x01R\foutputTokens\x88\x01\x01\x12.\n" +
@@ -26929,7 +26929,7 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\x11_reasoning_tokensB\x10\n" +
 	"\x0e_cached_tokensB\x15\n" +
 	"\x13_cache_write_tokensB\v\n" +
-	"\t_cost_usdJ\x04\b\a\x10\bR\apartial\"?\n" +
+	"\t_cost_usdJ\x04\b\a\x10\bJ\x04\b\b\x10\tR\apartial\"?\n" +
 	"\x0eStopRunRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\"f\n" +

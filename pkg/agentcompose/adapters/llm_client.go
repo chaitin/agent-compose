@@ -38,7 +38,11 @@ func (c *LLMClient) Generate(ctx context.Context, prompt, model, outputSchemaJSO
 	if c == nil || c.store == nil {
 		return llms.GenerateResult{}, fmt.Errorf("llm client is unavailable")
 	}
-	target, err := llms.ResolveAgentLLMTarget(ctx, c.config, c.store, llms.Dialect{}, "", model, nil)
+	target, err := llms.ResolveAgentLLMTarget(ctx, llms.AgentLLMTargetRequest{
+		Config: c.config,
+		Store:  c.store,
+		Model:  model,
+	})
 	if err != nil {
 		return llms.GenerateResult{}, err
 	}
@@ -56,7 +60,13 @@ func (c *LLMClient) generateForAgent(ctx context.Context, request schedulers.Hos
 	if credential, ok := llms.ClassifyDeclaredLLMCredential(request.EnvItems); ok && !credential.Absorbed {
 		return llms.GenerateResult{}, fmt.Errorf("scheduler.llm cannot use the Agent's declared %s connection", credential.EnvName)
 	}
-	target, err := llms.ResolveAgentLLMTarget(ctx, c.config, c.store, dialect, "", request.Model, request.EnvItems)
+	target, err := llms.ResolveAgentLLMTarget(ctx, llms.AgentLLMTargetRequest{
+		Config:   c.config,
+		Store:    c.store,
+		Dialect:  dialect,
+		Model:    request.Model,
+		AgentEnv: request.EnvItems,
+	})
 	if err != nil {
 		return llms.GenerateResult{}, err
 	}
