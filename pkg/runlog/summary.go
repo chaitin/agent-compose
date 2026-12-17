@@ -101,7 +101,7 @@ func (s *summarizer) add(entry Entry) {
 			s.summary.ToolFailures++
 		}
 	case EntryUsage:
-		if entry.Usage == nil || (!entry.Usage.Normalized.Reported() && !entry.Usage.LegacyTokenUsage.reported()) {
+		if entry.Usage == nil || (!entry.Usage.Normalized.Reported() && !entry.Usage.reported()) {
 			return
 		}
 		byScope := s.usage[turnIdentity{entry.InvocationID, entry.Turn}]
