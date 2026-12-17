@@ -93,7 +93,6 @@ type AgentLLM struct {
 // AgentLLMTargetRequest is the input needed to resolve an upstream, without
 // requiring a sandbox or a facade token store.
 type AgentLLMTargetRequest struct {
-	Config  *appconfig.Config
 	Store   CatalogStore
 	Dialect Dialect
 	// SandboxID may be empty when the caller uses the target immediately.
@@ -109,9 +108,6 @@ func ResolveAgentLLMTarget(ctx context.Context, req AgentLLMTargetRequest) (Reso
 	if ok && declared.Model != "" {
 		provider := NormalizeDeclaredConnection(declared.Provider)
 		return NewResolvedTarget(provider, Model{ID: declared.Model, Name: declared.Model, Enabled: true}, ProviderModelConfig{})
-	}
-	if req.Config != nil && req.Config.LLMRequireDeclaredUpstream {
-		return ResolvedTarget{}, domain.ClassifyError(domain.ErrFailedPrecondition, "agent requires a declared LLM upstream and model; daemon model fallback is disabled", nil)
 	}
 	if ok {
 		// Don't send a catalog default to an unrelated declared endpoint.
@@ -160,7 +156,6 @@ func PrepareAgentLLM(ctx context.Context, req AgentLLMRequest) (*AgentLLM, error
 		return nil, err
 	}
 	target, err := ResolveAgentLLMTarget(ctx, AgentLLMTargetRequest{
-		Config:    req.Config,
 		Store:     req.Store,
 		Dialect:   dialect,
 		SandboxID: req.Sandbox.Summary.ID,

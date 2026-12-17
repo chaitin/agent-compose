@@ -14,12 +14,11 @@ import (
 )
 
 type projectAgentModelResolver struct {
-	store                   *configstore.ConfigStore
-	requireDeclaredUpstream bool
+	store *configstore.ConfigStore
 }
 
-func newProjectAgentModelResolver(store *configstore.ConfigStore, requireDeclaredUpstream bool) *projectAgentModelResolver {
-	return &projectAgentModelResolver{store: store, requireDeclaredUpstream: requireDeclaredUpstream}
+func newProjectAgentModelResolver(store *configstore.ConfigStore) *projectAgentModelResolver {
+	return &projectAgentModelResolver{store: store}
 }
 
 // ResolveProjectAgentModels previews the model each current agent would select.
@@ -41,7 +40,7 @@ func (r *projectAgentModelResolver) ResolveProjectAgentModels(ctx context.Contex
 		}
 		definitions = append(definitions, definition)
 	}
-	resolved, err := llms.ResolveAgentModels(ctx, r.store, definitions, r.requireDeclaredUpstream)
+	resolved, err := llms.ResolveAgentModels(ctx, r.store, definitions)
 	if err != nil {
 		return nil, fmt.Errorf("resolve project agent models: %w", err)
 	}

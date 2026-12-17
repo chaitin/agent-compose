@@ -1050,8 +1050,6 @@ Common options:
 
 ## LLM Provider Commands
 
-For platform-managed deployments, set `LLM_REQUIRE_DECLARED_UPSTREAM=true` on the daemon to require an upstream and model declared by each managed Agent. Agent runs and `scheduler.llm()` will not fall back to the daemon catalog or `LLM_MODEL`. Existing projects without a declaration must be updated and published again.
-
 Manage API-owned upstream LLM providers configured on the daemon.
 
 ```bash

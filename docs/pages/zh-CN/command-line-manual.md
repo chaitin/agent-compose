@@ -1016,8 +1016,6 @@ agent-compose volume prune
 
 ## LLM Provider 命令
 
-由平台管理模型时，可在 daemon 设置 `LLM_REQUIRE_DECLARED_UPSTREAM=true`，要求每个受管理的 Agent 声明模型和上游连接。Agent 运行和 `scheduler.llm()` 不再回退到 daemon 模型目录或 `LLM_MODEL`。未声明上游的旧项目需要更新并重新发布。
-
 管理 daemon 上由 API 拥有的上游 LLM provider。
 
 ```bash

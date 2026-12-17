@@ -312,35 +312,3 @@ func TestPrepareAgentLLMPropagatesTokenSaveFailure(t *testing.T) {
 		t.Fatalf("saved tokens = %#v, want none", store.savedTokens)
 	}
 }
-
-func TestPrepareAgentLLMRequiresDeclaredUpstream(t *testing.T) {
-	isolateLLMEnv(t)
-	root := t.TempDir()
-	cfg := bareModelConfig(root)
-	cfg.LLMRequireDeclaredUpstream = true
-	store := &prepareAgentLLMStore{fakeCatalogStore: fakeCatalogStore{
-		providers: []Provider{catalogOpenAIConnection("daemon", "https://daemon-model.test")},
-	}}
-	req := AgentLLMRequest{
-		Config: cfg, Store: store, Sandbox: bareModelSandbox(root, agentLLMSandboxID),
-		AgentKind: "pi", RunID: "run-strict",
-	}
-	for _, model := range []string{"", "deepseek-flash"} {
-		req.Model = model
-		if _, err := PrepareAgentLLM(context.Background(), req); !errors.Is(err, domain.ErrFailedPrecondition) || IsUnmanagedAgentLLMError(err) {
-			t.Fatalf("PrepareAgentLLM(%q) error = %v, want a blocking precondition", model, err)
-		}
-	}
-	if len(store.savedTokens) != 0 {
-		t.Fatal("missing upstream minted a facade token")
-	}
-	req.Model = "openai-compatible/deepseek-flash"
-	req.AgentEnv = declaredEnvItems("LLM_API_ENDPOINT", "https://adp.test/v1", "LLM_API_PROTOCOL", "chat_completions", "LLM_API_KEY", "test-key")
-	prepared, err := PrepareAgentLLM(context.Background(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if prepared.Model != req.Model || !IsDeclaredConnectionID(prepared.Target.Provider.ID) || len(store.savedTokens) != 1 {
-		t.Fatalf("model/provider/tokens = %q/%q/%d, want one token for the declared ADP model", prepared.Model, prepared.Target.Provider.ID, len(store.savedTokens))
-	}
-}

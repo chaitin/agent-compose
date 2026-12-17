@@ -56,7 +56,7 @@ func newProjectAgentModelResolverFixture(t *testing.T, yaml, catalogDefaultModel
 	if err != nil {
 		t.Fatal(err)
 	}
-	return project, agents, newProjectAgentModelResolver(store, false)
+	return project, agents, newProjectAgentModelResolver(store)
 }
 
 func TestProjectAgentModelResolverUsesCurrentRevisionAndCatalogDefault(t *testing.T) {

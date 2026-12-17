@@ -59,55 +59,29 @@ func EnsureSessionStartupFacadeConfig(ctx context.Context, req SessionFacadeConf
 		return nil, nil
 	}
 	providerEnv := req.AgentEnv
-	var providers []llms.Provider
-	if !req.Config.LLMRequireDeclaredUpstream {
-		if globals, ok := req.Store.(globalEnvStore); ok {
-			items, err := globals.ListGlobalEnv(ctx)
-			if err != nil {
-				return nil, fmt.Errorf("load global environment for startup facade: %w", err)
-			}
-			providerEnv = domain.MergeEnvItems(items, providerEnv)
-		}
-		if err := ensureDeclaredStartupProviders(ctx, req.Store, req, providerEnv, families); err != nil {
-			return nil, err
-		}
-		var err error
-		providers, err = req.Store.ListEnabledLLMProviders(ctx)
+	if globals, ok := req.Store.(globalEnvStore); ok {
+		items, err := globals.ListGlobalEnv(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("list startup facade providers: %w", err)
+			return nil, fmt.Errorf("load global environment for startup facade: %w", err)
 		}
+		providerEnv = domain.MergeEnvItems(items, providerEnv)
+	}
+	if err := ensureDeclaredStartupProviders(ctx, req.Store, req, providerEnv, families); err != nil {
+		return nil, err
+	}
+	providers, err := req.Store.ListEnabledLLMProviders(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list startup facade providers: %w", err)
 	}
 	env := make(map[string]string)
 	for _, family := range families {
-		var provider llms.Provider
-		var model string
-		if req.Config.LLMRequireDeclaredUpstream {
-			// Compatibility aliases must also come from the current project,
-			// never the daemon environment or a stored catalog connection.
-			declared, ok, err := declaredStartupUpstream(req, providerEnv, family)
-			if err != nil {
-				return nil, err
-			}
-			if !ok || llms.NormalizeProviderType(declared.Provider.ProviderType) != family {
-				continue
-			}
-			provider, model = declared.Provider, declared.Model
-			if provider.ID != req.Managed.ConnectionID {
-				if err := req.Store.UpsertDeclaredConnection(ctx, provider); err != nil {
-					return nil, fmt.Errorf("save %s startup provider: %w", family, err)
-				}
-			}
-		} else {
-			var ok bool
-			provider, ok = startupProvider(providers, req.Session.Summary.ID, family)
-			if !ok {
-				continue
-			}
-			var err error
-			model, err = startupModel(ctx, req, provider, family, providerEnv)
-			if err != nil {
-				return nil, err
-			}
+		provider, ok := startupProvider(providers, req.Session.Summary.ID, family)
+		if !ok {
+			continue
+		}
+		model, err := startupModel(ctx, req, provider, family, providerEnv)
+		if err != nil {
+			return nil, err
 		}
 		if model == "" {
 			// The family's provider declares no model, so there is none to
