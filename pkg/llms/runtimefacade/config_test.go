@@ -885,3 +885,50 @@ func TestEnsureSessionStartupFacadeConfigPublishesBothFamiliesForAnUnknownAgent(
 		t.Fatalf("unknown agent startup environment = %#v, want both families published", env)
 	}
 }
+
+func TestEnsureSessionStartupFacadeConfigIgnoresDaemonModelsInDeclaredMode(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	cfg := &appconfig.Config{
+		DataRoot: root, DbAddr: filepath.Join(root, "data.db"), RuntimeBaseURL: "http://agent-compose.test:7410",
+		LLMRequireDeclaredUpstream: true, LLMModel: "deepseek-flash",
+	}
+	di := do.New()
+	do.ProvideValue(di, ctx)
+	do.ProvideValue(di, cfg)
+	store, err := testutil.OpenConfigStore(t, di)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpsertDefaultLLMConfig(ctx, llms.Provider{
+		ID: "daemon", Name: "Daemon", ProviderType: llms.ProviderFamilyOpenAI,
+		DefaultWireAPI: llms.APIProtocolResponses, BaseURL: "https://daemon-model.test", APIKey: "test-key", Scope: llms.ProviderScopeSystem,
+	}, llms.Model{ID: "deepseek-flash", Enabled: true, DefaultModel: true, Scope: llms.ProviderScopeSystem}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ReplaceGlobalEnv(ctx, []domain.SandboxEnvVar{
+		{Name: "ANTHROPIC_API_KEY", Value: "global-key", Secret: true}, {Name: "ANTHROPIC_MODEL", Value: "global-model"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	req := SessionFacadeConfigRequest{
+		Config: cfg, Store: store, Source: TokenSourceAgent,
+		Session: &domain.Sandbox{Summary: domain.SandboxSummary{ID: "sandbox-declared-only", Driver: driverpkg.RuntimeDriverDocker}},
+	}
+	if env, err := EnsureSessionStartupFacadeConfig(ctx, req); err != nil || len(env) != 0 {
+		t.Fatalf("startup returned %d aliases, err = %v; want no aliases from daemon models", len(env), err)
+	}
+	req.Model = "provider/adp-model"
+	req.AgentEnv = []domain.SandboxEnvVar{
+		{Name: "LLM_API_ENDPOINT", Value: "https://adp.test/v1"}, {Name: "LLM_API_PROTOCOL", Value: "responses"},
+		{Name: "LLM_API_KEY", Value: "adp-key", Secret: true},
+	}
+	env, err := EnsureSessionStartupFacadeConfig(ctx, req)
+	if err != nil || env["OPENAI_MODEL"] != req.Model || env["ANTHROPIC_API_KEY"] != "" {
+		t.Fatalf("startup model = %q, Anthropic alias present = %t, err = %v; want only ADP model", env["OPENAI_MODEL"], env["ANTHROPIC_API_KEY"] != "", err)
+	}
+	token, err := store.GetLLMFacadeToken(ctx, env["OPENAI_API_KEY"])
+	if err != nil || !llms.IsDeclaredConnectionID(token.ProviderID) {
+		t.Fatalf("startup provider = %q, err = %v; want declared upstream", token.ProviderID, err)
+	}
+}

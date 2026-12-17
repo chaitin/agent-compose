@@ -44,6 +44,9 @@ func loadLLMConfig(ctx context.Context, config *appconfig.Config, store llmConfi
 	if config == nil || store == nil {
 		return fmt.Errorf("llm configuration and store are required")
 	}
+	if config.LLMRequireDeclaredUpstream {
+		return nil
+	}
 	replacedDefault, err := loadModelCatalog(ctx, config, store)
 	if err != nil {
 		return err

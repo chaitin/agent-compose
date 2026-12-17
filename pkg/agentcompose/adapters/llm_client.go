@@ -38,7 +38,7 @@ func (c *LLMClient) Generate(ctx context.Context, prompt, model, outputSchemaJSO
 	if c == nil || c.store == nil {
 		return llms.GenerateResult{}, fmt.Errorf("llm client is unavailable")
 	}
-	target, err := llms.ResolveAgentLLMTarget(ctx, c.store, llms.Dialect{}, "", model, nil)
+	target, err := llms.ResolveAgentLLMTarget(ctx, c.config, c.store, llms.Dialect{}, "", model, nil)
 	if err != nil {
 		return llms.GenerateResult{}, err
 	}
@@ -50,13 +50,13 @@ func (c *LLMClient) generateForAgent(ctx context.Context, request schedulers.Hos
 		return llms.GenerateResult{}, fmt.Errorf("llm client is unavailable")
 	}
 	agentKind := firstNonEmpty(strings.TrimSpace(request.AgentKind), domain.DefaultAgentProvider)
-	// A scheduler attached to an unmanaged Agent can still call the catalog.
-	// The zero dialect leaves catalog protocol preference at the daemon default.
+	// The zero dialect leaves catalog protocol preference at the daemon default
+	// when fallback is allowed.
 	dialect, _ := llms.DialectFor(agentKind)
 	if credential, ok := llms.ClassifyDeclaredLLMCredential(request.EnvItems); ok && !credential.Absorbed {
 		return llms.GenerateResult{}, fmt.Errorf("scheduler.llm cannot use the Agent's declared %s connection", credential.EnvName)
 	}
-	target, err := llms.ResolveAgentLLMTarget(ctx, c.store, dialect, "", request.Model, request.EnvItems)
+	target, err := llms.ResolveAgentLLMTarget(ctx, c.config, c.store, dialect, "", request.Model, request.EnvItems)
 	if err != nil {
 		return llms.GenerateResult{}, err
 	}

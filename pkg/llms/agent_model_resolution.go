@@ -30,8 +30,26 @@ type AgentModelResolution struct {
 // read-only snapshot of the daemon LLM catalog. It reports only where a model
 // comes from: a model id is opaque and is never matched to a connection, and an
 // empty model leaves the final selection to the agent provider or its upstream.
-// It fails only when the catalog cannot be loaded.
-func ResolveAgentModels(ctx context.Context, store CatalogStore, agents []domain.AgentDefinition) ([]AgentModelResolution, error) {
+// With requireDeclaredUpstream it skips the catalog and only previews usable
+// agent declarations. Otherwise it fails only when the catalog cannot be loaded.
+func ResolveAgentModels(ctx context.Context, store CatalogStore, agents []domain.AgentDefinition, requireDeclaredUpstream bool) ([]AgentModelResolution, error) {
+	if requireDeclaredUpstream {
+		resolutions := make([]AgentModelResolution, 0, len(agents))
+		for _, agent := range agents {
+			resolution := AgentModelResolution{Source: AgentModelSourceUnresolved}
+			if dialect, err := DialectFor(domain.NormalizeAgentKind(agent.Provider)); err == nil {
+				if declared, ok := DeclaredUpstreamFromAgentEnv("", agent.EnvItems, dialect, agent.Model); ok && declared.Model != "" {
+					source := AgentModelSourceProject
+					if strings.TrimSpace(agent.Model) == "" {
+						source = AgentModelSourceAgentEnv
+					}
+					resolution = AgentModelResolution{Model: declared.Model, Source: source}
+				}
+			}
+			resolutions = append(resolutions, resolution)
+		}
+		return resolutions, nil
+	}
 	catalog, err := LoadCatalog(ctx, store)
 	if err != nil {
 		return nil, fmt.Errorf("load llm catalog for agent model preview: %w", err)

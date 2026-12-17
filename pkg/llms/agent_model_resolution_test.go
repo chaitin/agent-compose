@@ -93,7 +93,7 @@ func TestResolveAgentModelsPrecedence(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			got, err := ResolveAgentModels(context.Background(), store, []domain.AgentDefinition{test.agent})
+			got, err := ResolveAgentModels(context.Background(), store, []domain.AgentDefinition{test.agent}, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -125,7 +125,7 @@ func TestResolveAgentModelsReadsProviderSpecificAgentEnvironmentKeys(t *testing.
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			env := append([]domain.SandboxEnvVar{{Name: "LLM_API_KEY", Value: "sk-declared"}}, test.env...)
-			resolutions, err := ResolveAgentModels(context.Background(), catalogStoreStub{}, []domain.AgentDefinition{{Provider: test.provider, EnvItems: env}})
+			resolutions, err := ResolveAgentModels(context.Background(), catalogStoreStub{}, []domain.AgentDefinition{{Provider: test.provider, EnvItems: env}}, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -152,7 +152,7 @@ func TestResolveAgentModelsReportsProviderDefaultWhenNoModelExists(t *testing.T)
 		models:    []Model{{ID: "catalog-model", Name: "catalog-model", Enabled: true}},
 	}
 	agents := []domain.AgentDefinition{{Provider: "opencode"}, {Provider: "pi"}, {Provider: "dsh"}}
-	resolutions, err := ResolveAgentModels(context.Background(), store, agents)
+	resolutions, err := ResolveAgentModels(context.Background(), store, agents, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,8 +168,23 @@ func TestResolveAgentModelsReportsProviderDefaultWhenNoModelExists(t *testing.T)
 
 func TestResolveAgentModelsReturnsCatalogLoadFailure(t *testing.T) {
 	wantErr := errors.New("read failed")
-	_, err := ResolveAgentModels(context.Background(), catalogStoreStub{err: wantErr}, []domain.AgentDefinition{{Provider: "codex"}})
+	_, err := ResolveAgentModels(context.Background(), catalogStoreStub{err: wantErr}, []domain.AgentDefinition{{Provider: "codex"}}, false)
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("error = %v, want %v", err, wantErr)
+	}
+}
+
+func TestResolveAgentModelsRequiresDeclaredUpstream(t *testing.T) {
+	store := catalogStoreStub{err: errors.New("must not read daemon catalog")}
+	got, err := ResolveAgentModels(context.Background(), store, []domain.AgentDefinition{
+		{Provider: "pi"},
+		{Provider: "pi", Model: "bare-model"},
+		{Provider: "pi", Model: "provider/adp-model", EnvItems: declaredEnvItems("LLM_API_ENDPOINT", "https://adp.test/v1", "LLM_API_KEY", "test-key")},
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].Source != AgentModelSourceUnresolved || got[1].Source != AgentModelSourceUnresolved || got[2] != (AgentModelResolution{Model: "provider/adp-model", Source: AgentModelSourceProject}) {
+		t.Fatalf("preview = %+v, want only the declared ADP model", got)
 	}
 }

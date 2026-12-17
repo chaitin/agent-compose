@@ -109,6 +109,7 @@ type Config struct {
 	LLMAPIProtocol                  string
 	LLMAPIKey                       string
 	LLMModel                        string
+	LLMRequireDeclaredUpstream      bool
 	LLMTimeout                      time.Duration
 	LLMMaxOutputTokens              int
 	LLMUpstreamProbe                bool
@@ -529,6 +530,7 @@ func buildConfig(sources configSources, normalized configPathsToNormalize) *Conf
 		LLMAPIProtocol:                  llm.LLMAPIProtocol,
 		LLMAPIKey:                       llm.LLMAPIKey,
 		LLMModel:                        llm.LLMModel,
+		LLMRequireDeclaredUpstream:      llm.LLMRequireDeclaredUpstream,
 		LLMTimeout:                      llm.LLMTimeout,
 		LLMMaxOutputTokens:              llm.LLMMaxOutputTokens,
 		LLMUpstreamProbe:                llm.LLMUpstreamProbe,
@@ -753,18 +755,19 @@ func loadDaemonHTTPConfig() (daemonHTTPConfig, error) {
 // llmEnvConfig holds the LLM endpoint/credentials and the Codex runtime
 // retry/timeout settings derived from it.
 type llmEnvConfig struct {
-	LLMAPIEndpoint         string
-	LLMAPIProtocol         string
-	LLMAPIKey              string
-	LLMModel               string
-	LLMMaxOutputTokens     int
-	LLMUpstreamProbe       bool
-	LLMProbeTimeout        time.Duration
-	RuntimeBaseURL         string
-	LLMTimeout             time.Duration
-	CodexRequestMaxRetries uint64
-	CodexStreamMaxRetries  uint64
-	CodexStreamIdleTimeout time.Duration
+	LLMAPIEndpoint             string
+	LLMAPIProtocol             string
+	LLMAPIKey                  string
+	LLMModel                   string
+	LLMRequireDeclaredUpstream bool
+	LLMMaxOutputTokens         int
+	LLMUpstreamProbe           bool
+	LLMProbeTimeout            time.Duration
+	RuntimeBaseURL             string
+	LLMTimeout                 time.Duration
+	CodexRequestMaxRetries     uint64
+	CodexStreamMaxRetries      uint64
+	CodexStreamIdleTimeout     time.Duration
 }
 
 func loadLLMEnvConfig(logger *slog.Logger) llmEnvConfig {
@@ -773,6 +776,15 @@ func loadLLMEnvConfig(logger *slog.Logger) llmEnvConfig {
 	llmAPIKey := getenvFirst("LLM_API_KEY", "OPENAI_API_KEY")
 
 	llmModel := os.Getenv("LLM_MODEL")
+	llmRequireDeclaredUpstream := false
+	if raw := strings.TrimSpace(os.Getenv("LLM_REQUIRE_DECLARED_UPSTREAM")); raw != "" {
+		// A malformed opt-in must not enable catalog fallback.
+		parsed, err := strconv.ParseBool(raw)
+		llmRequireDeclaredUpstream = parsed || err != nil
+		if err != nil {
+			logger.Warn("invalid LLM_REQUIRE_DECLARED_UPSTREAM; requiring a declared upstream", "error", err)
+		}
+	}
 	llmMaxOutputTokens := envPositiveInt(logger, "LLM_MAX_OUTPUT_TOKENS")
 	runtimeBaseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("AGENT_COMPOSE_RUNTIME_BASE_URL")), "/")
 
@@ -812,18 +824,19 @@ func loadLLMEnvConfig(logger *slog.Logger) llmEnvConfig {
 		}
 	}
 	return llmEnvConfig{
-		LLMAPIEndpoint:         llmAPIEndpoint,
-		LLMAPIProtocol:         llmAPIProtocol,
-		LLMAPIKey:              llmAPIKey,
-		LLMModel:               llmModel,
-		LLMMaxOutputTokens:     llmMaxOutputTokens,
-		LLMUpstreamProbe:       llmUpstreamProbe,
-		LLMProbeTimeout:        llmProbeTimeout,
-		RuntimeBaseURL:         runtimeBaseURL,
-		LLMTimeout:             llmTimeout,
-		CodexRequestMaxRetries: codexRuntime.requestMaxRetries,
-		CodexStreamMaxRetries:  codexRuntime.streamMaxRetries,
-		CodexStreamIdleTimeout: codexRuntime.streamIdleTimeout,
+		LLMAPIEndpoint:             llmAPIEndpoint,
+		LLMAPIProtocol:             llmAPIProtocol,
+		LLMAPIKey:                  llmAPIKey,
+		LLMModel:                   llmModel,
+		LLMRequireDeclaredUpstream: llmRequireDeclaredUpstream,
+		LLMMaxOutputTokens:         llmMaxOutputTokens,
+		LLMUpstreamProbe:           llmUpstreamProbe,
+		LLMProbeTimeout:            llmProbeTimeout,
+		RuntimeBaseURL:             runtimeBaseURL,
+		LLMTimeout:                 llmTimeout,
+		CodexRequestMaxRetries:     codexRuntime.requestMaxRetries,
+		CodexStreamMaxRetries:      codexRuntime.streamMaxRetries,
+		CodexStreamIdleTimeout:     codexRuntime.streamIdleTimeout,
 	}
 }
 

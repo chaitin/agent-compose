@@ -93,14 +93,18 @@ type AgentLLM struct {
 // ResolveAgentLLMTarget resolves the Agent's upstream without creating guest
 // configuration, saving credentials, or minting a token. A daemon-side caller
 // can pass an empty sandbox ID because it uses the target immediately.
-func ResolveAgentLLMTarget(ctx context.Context, store CatalogStore, dialect Dialect, sandboxID, model string, env []domain.SandboxEnvVar) (ResolvedTarget, error) {
-	if declared, ok := DeclaredUpstreamFromAgentEnv(sandboxID, env, dialect, model); ok {
-		if declared.Model == "" {
-			// Don't send a catalog default to an unrelated declared endpoint.
-			return ResolvedTarget{}, ErrNoModel
-		}
+func ResolveAgentLLMTarget(ctx context.Context, config *appconfig.Config, store CatalogStore, dialect Dialect, sandboxID, model string, env []domain.SandboxEnvVar) (ResolvedTarget, error) {
+	declared, ok := DeclaredUpstreamFromAgentEnv(sandboxID, env, dialect, model)
+	if ok && declared.Model != "" {
 		provider := NormalizeDeclaredConnection(declared.Provider)
 		return NewResolvedTarget(provider, Model{ID: declared.Model, Name: declared.Model, Enabled: true}, ProviderModelConfig{})
+	}
+	if config != nil && config.LLMRequireDeclaredUpstream {
+		return ResolvedTarget{}, domain.ClassifyError(domain.ErrFailedPrecondition, "agent requires a declared LLM upstream and model; daemon model fallback is disabled", nil)
+	}
+	if ok {
+		// Don't send a catalog default to an unrelated declared endpoint.
+		return ResolvedTarget{}, ErrNoModel
 	}
 	catalog, err := LoadCatalog(ctx, store)
 	if err != nil {
@@ -144,7 +148,7 @@ func PrepareAgentLLM(ctx context.Context, req AgentLLMRequest) (*AgentLLM, error
 	if err != nil {
 		return nil, err
 	}
-	target, err := ResolveAgentLLMTarget(ctx, req.Store, dialect, req.Sandbox.Summary.ID, req.Model, req.AgentEnv)
+	target, err := ResolveAgentLLMTarget(ctx, req.Config, req.Store, dialect, req.Sandbox.Summary.ID, req.Model, req.AgentEnv)
 	if err != nil {
 		return nil, err
 	}

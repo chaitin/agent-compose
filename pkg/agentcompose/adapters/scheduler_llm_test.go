@@ -3,6 +3,7 @@ package adapters
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -28,6 +29,7 @@ func TestSchedulerLLMUsesAgentDeclaredUpstream(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			store, runner := newSchedulerLLMTestRunner(t)
+			runner.Client.config.LLMRequireDeclaredUpstream = true
 			// A daemon-wide connection is available, but must never see this call,
 			// even when the explicit model also matches the catalog.
 			fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -65,6 +67,23 @@ func TestSchedulerLLMUsesAgentDeclaredUpstream(t *testing.T) {
 				t.Fatalf("scheduler persisted its temporary connection: count=%d, err=%v", len(providers), err)
 			}
 		})
+	}
+}
+
+func TestSchedulerLLMRequiresDeclaredUpstream(t *testing.T) {
+	store, runner := newSchedulerLLMTestRunner(t)
+	runner.Client.config.LLMRequireDeclaredUpstream = true
+	fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("scheduler unexpectedly contacted the daemon model")
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer fallback.Close()
+	seedSchedulerLLMConnection(t, store, "global", fallback.URL, "responses", "deepseek-flash")
+	_, err := runner.Generate(context.Background(), schedulers.HostLLMGenerateRequest{
+		Prompt: "hello", Model: "deepseek-flash", AgentKind: "pi",
+	})
+	if !errors.Is(err, domain.ErrFailedPrecondition) {
+		t.Fatalf("scheduler error = %v, want a blocking precondition", err)
 	}
 }
 

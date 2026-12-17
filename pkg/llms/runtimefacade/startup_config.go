@@ -65,35 +65,54 @@ func EnsureSessionStartupFacadeConfig(ctx context.Context, req SessionFacadeConf
 		return nil, nil
 	}
 
-	providerEnv := append([]domain.SandboxEnvVar(nil), req.AgentEnv...)
-	if globals, ok := req.Store.(globalEnvStore); ok {
-		items, err := globals.ListGlobalEnv(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("load global environment for startup facade: %w", err)
+	providerEnv := req.AgentEnv
+	var providers []llms.Provider
+	if !req.Config.LLMRequireDeclaredUpstream {
+		if globals, ok := req.Store.(globalEnvStore); ok {
+			items, err := globals.ListGlobalEnv(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("load global environment for startup facade: %w", err)
+			}
+			providerEnv = domain.MergeEnvItems(items, providerEnv)
 		}
-		providerEnv = domain.MergeEnvItems(items, providerEnv)
-	}
-	// Both families are imported, because both are published: an image may read
-	// either one's credential. A declaration that names no model is skipped
-	// inside, so a credential that cannot be bound to a model does not become a
-	// connection.
-	if err := ensureDeclaredStartupProviders(ctx, req.Store, req, providerEnv, startupFacadeFamilies); err != nil {
-		return nil, err
-	}
-
-	providers, err := req.Store.ListEnabledLLMProviders(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("list startup facade providers: %w", err)
+		if err := ensureDeclaredStartupProviders(ctx, req.Store, req, providerEnv, startupFacadeFamilies); err != nil {
+			return nil, err
+		}
+		var err error
+		providers, err = req.Store.ListEnabledLLMProviders(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("list startup facade providers: %w", err)
+		}
 	}
 	env := make(map[string]string)
 	for _, family := range startupFacadeFamilies {
-		provider, ok := startupProvider(providers, req.Session.Summary.ID, family)
-		if !ok {
-			continue
-		}
-		model, err := startupModel(ctx, req, provider, family, providerEnv)
-		if err != nil {
-			return nil, err
+		var provider llms.Provider
+		var model string
+		if req.Config.LLMRequireDeclaredUpstream {
+			// Compatibility aliases must also come from the current project,
+			// never the daemon environment or a stored catalog connection.
+			declared, ok, err := declaredStartupUpstream(req, providerEnv, family)
+			if err != nil {
+				return nil, err
+			}
+			if !ok || llms.NormalizeProviderType(declared.Provider.ProviderType) != family {
+				continue
+			}
+			provider, model = declared.Provider, declared.Model
+			if err := req.Store.UpsertDeclaredConnection(ctx, provider); err != nil {
+				return nil, fmt.Errorf("save %s startup provider: %w", family, err)
+			}
+		} else {
+			var ok bool
+			provider, ok = startupProvider(providers, req.Session.Summary.ID, family)
+			if !ok {
+				continue
+			}
+			var err error
+			model, err = startupModel(ctx, req, provider, family, providerEnv)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if model == "" {
 			// The family's provider declares no model, so there is none to
@@ -257,18 +276,12 @@ func startupProvider(providers []llms.Provider, sandboxID, family string) (llms.
 // name, because that is what llms.PrepareAgentLLM passes. It is also what keeps
 // a stray credential for a family nothing declares from becoming a connection.
 func ensureDeclaredStartupProviders(ctx context.Context, store FacadeStore, req SessionFacadeConfigRequest, providerEnv []domain.SandboxEnvVar, families []string) error {
-	sandboxID := req.Session.Summary.ID
 	for _, family := range families {
-		dialect, err := startupFamilyDialect(family)
+		declared, ok, err := declaredStartupUpstream(req, providerEnv, family)
 		if err != nil {
 			return err
 		}
-		filtered := startupFamilyEnv(providerEnv, family)
-		if len(filtered) == 0 {
-			continue
-		}
-		declared, ok := llms.DeclaredUpstreamFromAgentEnv(sandboxID, filtered, dialect, req.Model)
-		if !ok || strings.TrimSpace(declared.Model) == "" {
+		if !ok {
 			continue
 		}
 		if err := store.UpsertDeclaredConnection(ctx, declared.Provider); err != nil {
@@ -276,6 +289,15 @@ func ensureDeclaredStartupProviders(ctx context.Context, store FacadeStore, req 
 		}
 	}
 	return nil
+}
+
+func declaredStartupUpstream(req SessionFacadeConfigRequest, providerEnv []domain.SandboxEnvVar, family string) (llms.DeclaredUpstream, bool, error) {
+	dialect, err := startupFamilyDialect(family)
+	if err != nil {
+		return llms.DeclaredUpstream{}, false, err
+	}
+	declared, ok := llms.DeclaredUpstreamFromAgentEnv(req.Session.Summary.ID, startupFamilyEnv(providerEnv, family), dialect, req.Model)
+	return declared, ok && declared.Model != "", nil
 }
 
 // startupFamilyDialect returns the agent dialect that reads one provider

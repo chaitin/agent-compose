@@ -223,6 +223,7 @@ func testNewConfigParsesEnvironment(t *testing.T) {
 	t.Setenv("LLM_API_PROTOCOL", "chat_completions")
 	t.Setenv("LLM_API_KEY", "llm-key")
 	t.Setenv("LLM_MODEL", "model-x")
+	t.Setenv("LLM_REQUIRE_DECLARED_UPSTREAM", "true")
 	t.Setenv("LLM_TIMEOUT", "7s")
 	t.Setenv("CODEX_REQUEST_MAX_RETRIES", "0")
 	t.Setenv("CODEX_STREAM_MAX_RETRIES", "7")
@@ -276,6 +277,9 @@ func testNewConfigParsesEnvironment(t *testing.T) {
 	}
 	if config.AgentComposeSocket != filepath.Join(root, "agent-compose.sock") || config.AgentComposeHost != "https://agent-compose.example" {
 		t.Fatalf("daemon endpoint config = %q/%q", config.AgentComposeSocket, config.AgentComposeHost)
+	}
+	if !config.LLMRequireDeclaredUpstream {
+		t.Fatal("LLMRequireDeclaredUpstream = false, want the configured true")
 	}
 	if config.LLMAPIEndpoint != "https://llm.example" || config.LLMAPIProtocol != "chat_completions" || config.LLMAPIKey != "llm-key" || config.LLMModel != "model-x" {
 		t.Fatalf("llm config = %#v", config)

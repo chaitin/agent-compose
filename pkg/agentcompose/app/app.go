@@ -132,7 +132,7 @@ func RegisterRoutes(di do.Injector) {
 		Store:            do.MustInvoke[*configstore.ConfigStore](di),
 		SchedulerRuntime: schedulerController,
 		SchedulerRuns:    schedulerController.SchedulerRuns(),
-		AgentModels:      newProjectAgentModelResolver(do.MustInvoke[*configstore.ConfigStore](di)),
+		AgentModels:      newProjectAgentModelResolver(do.MustInvoke[*configstore.ConfigStore](di), do.MustInvoke[*appconfig.Config](di).LLMRequireDeclaredUpstream),
 		SandboxDirs:      do.MustInvoke[*sandboxstore.Store](di),
 		RunHistory: &runhistory.Remover{
 			Store:      do.MustInvoke[*configstore.ConfigStore](di),
@@ -851,6 +851,11 @@ func registerRuntimeLLMFacadeRoutes(app *echo.Echo, di do.Injector) {
 		// belongs to that connection. The requested model is forwarded to it
 		// verbatim, which is what makes the daemon a weak caller.
 		Connections: func(ctx context.Context, connectionID, model string) (llms.ResolvedTarget, error) {
+			// A token issued before this daemon switched to declared upstreams
+			// cannot keep using a daemon catalog connection.
+			if config.LLMRequireDeclaredUpstream && !llms.IsDeclaredConnectionID(connectionID) {
+				return llms.ResolvedTarget{}, domain.ClassifyError(domain.ErrFailedPrecondition, "daemon model fallback is disabled", nil)
+			}
 			catalog, err := llms.LoadCatalog(ctx, configDB)
 			if err != nil {
 				return llms.ResolvedTarget{}, err
