@@ -3,25 +3,41 @@ package driver
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
-	"time"
+
+	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
-type SandboxEnvVar struct {
-	Name   string `json:"name"`
-	Value  string `json:"value,omitempty"`
-	Secret bool   `json:"secret,omitempty"`
-}
+// Pure value types shared directly with pkg/model so runtime drivers and
+// adapters pass them across the boundary without lossy mirror conversions.
+type (
+	SandboxEnvVar      = domain.SandboxEnvVar
+	SandboxSummary     = domain.SandboxSummary
+	SandboxWorkspace   = domain.SandboxWorkspace
+	SandboxVolumeMount = domain.SandboxVolumeMount
+	VMState            = domain.VMState
+	ProxyState         = domain.ProxyState
+	StdioStream        = domain.StdioStream
+	ExecChunk          = domain.ExecChunk
+	ExecSpec           = domain.ExecSpec
+	MetricValue        = domain.MetricValue
+	SandboxStats       = domain.SandboxStats
+	SandboxVMInfo      = domain.SandboxVMInfo
+	ExecStreamWriter   = domain.ExecStreamWriter
+)
 
-type SandboxSummary struct {
-	ID            string    `json:"id"`
-	Driver        string    `json:"driver"`
-	GuestImage    string    `json:"guest_image,omitempty"`
-	PullPolicy    string    `json:"pull_policy,omitempty"`
-	RuntimeRef    string    `json:"runtime_ref,omitempty"`
-	WorkspacePath string    `json:"workspace_path"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+const (
+	StdioStdout = domain.StdioStdout
+	StdioStderr = domain.StdioStderr
+
+	MetricStatusOK          = domain.MetricStatusOK
+	MetricStatusUnknown     = domain.MetricStatusUnknown
+	MetricStatusUnavailable = domain.MetricStatusUnavailable
+)
+
+func NormalizeStdioStream(stream StdioStream) StdioStream {
+	return domain.NormalizeStdioStream(stream)
 }
 
 type Sandbox struct {
@@ -52,60 +68,21 @@ type Sandbox struct {
 	ProxyEnv func(context.Context) ([]SandboxEnvVar, error) `json:"-"`
 }
 
-// SandboxWorkspace carries the persisted delivery contract into the runtime boundary.
-type SandboxWorkspace struct {
-	Type       string `json:"type"`
-	ConfigJSON string `json:"config_json"`
-}
-
-type SandboxVolumeMount struct {
-	ID       string `json:"id,omitempty"`
-	Type     string `json:"type"`
-	Source   string `json:"source"`
-	Target   string `json:"target"`
-	ReadOnly bool   `json:"read_only,omitempty"`
-	VolumeID string `json:"volume_id,omitempty"`
-	Driver   string `json:"driver,omitempty"`
-	HostPath string `json:"host_path"`
-}
-
-type VMState struct {
-	Driver string `json:"driver"`
-	Mode   string `json:"mode,omitempty"`
-	// SandboxInitState records whether the runtime was created with ac-init as
-	// its PID 1. It is persisted with the runtime so recreating a stopped
-	// sandbox keeps the process model it was created with even when the daemon
-	// flag changed in between. Empty means "unknown" for states written before
-	// this field existed.
-	SandboxInitState string    `json:"sandbox_init_state,omitempty"`
-	BoxName          string    `json:"box_name,omitempty"`
-	BoxID            string    `json:"box_id,omitempty"`
-	Image            string    `json:"image,omitempty"`
-	Registry         string    `json:"registry,omitempty"`
-	RuntimeHome      string    `json:"runtime_home,omitempty"`
-	StartedAt        time.Time `json:"started_at,omitempty"`
-	StartAttemptedAt time.Time `json:"start_attempted_at,omitempty"`
-	StoppedAt        time.Time `json:"stopped_at,omitempty"`
-	LastError        string    `json:"last_error,omitempty"`
-	BootstrapRef     string    `json:"bootstrap_ref,omitempty"`
-	// K8sContext and K8sNamespace override which cluster/namespace the k8s
-	// driver targets for this sandbox. Empty means "use the daemon's
-	// K8S_KUBECONFIG current-context / K8S_NAMESPACE default" (see
-	// k8sRuntime.client and k8sRuntime.namespaceFor). Other drivers ignore
-	// these fields.
-	K8sContext   string `json:"k8s_context,omitempty"`
-	K8sNamespace string `json:"k8s_namespace,omitempty"`
-}
-
-type ProxyState struct {
-	ProxyPath  string `json:"proxy_path"`
-	GuestHost  string `json:"guest_host"`
-	HostPort   int    `json:"host_port"`
-	GuestPort  int    `json:"guest_port"`
-	JupyterURL string `json:"jupyter_url,omitempty"`
-	Token      string `json:"token,omitempty"`
-	Enabled    bool   `json:"enabled,omitempty"`
-	Exposed    bool   `json:"exposed,omitempty"`
+// SandboxFromModel wraps a domain sandbox at the driver boundary without
+// re-copying its model value structs. RuntimeEnvItems is cloned so driver
+// adapters can append runtime-scoped environment entries without mutating the
+// caller's slice.
+func SandboxFromModel(session *domain.Sandbox) *Sandbox {
+	if session == nil {
+		return nil
+	}
+	return &Sandbox{
+		Summary:         session.Summary,
+		Workspace:       session.Workspace,
+		EnvItems:        session.EnvItems,
+		VolumeMounts:    session.VolumeMounts,
+		RuntimeEnvItems: slices.Clone(session.RuntimeEnvItems),
+	}
 }
 
 // ProxyStateReader fetches a sandbox's persisted ProxyState directly from
@@ -117,44 +94,6 @@ type ProxyState struct {
 // whether to launch jupyter has to come from durable state, not an ad-hoc
 // parameter. See k8sRuntime.resolveProxyState.
 type ProxyStateReader func(sandboxID string) (ProxyState, error)
-
-type StdioStream string
-
-const (
-	StdioStdout StdioStream = "stdout"
-	StdioStderr StdioStream = "stderr"
-)
-
-func NormalizeStdioStream(stream StdioStream) StdioStream {
-	if stream == StdioStderr {
-		return StdioStderr
-	}
-	return StdioStdout
-}
-
-type ExecChunk struct {
-	// Text is valid UTF-8. Runtime byte streams must buffer incomplete rune
-	// suffixes and replace irrecoverably invalid input before emitting a chunk.
-	Text   string
-	Stream StdioStream
-}
-
-type ExecSpec struct {
-	Command string            `json:"command"`
-	Args    []string          `json:"args,omitempty"`
-	Env     map[string]string `json:"env,omitempty"`
-	Cwd     string            `json:"cwd,omitempty"`
-	// Marker, when set, tags the exec's process tree with this value instead
-	// of a driver-generated one. The daemon uses a run's execution id as the
-	// marker for a detached task so it can later terminate that exact tree via
-	// ProcessTreeTerminator, independent of any exec handle.
-	Marker string `json:"marker,omitempty"`
-	// KillOnlyOnCancel reports that this exec is a single attach process whose
-	// process tree is not the task's. On context cancellation the driver must
-	// kill the exec directly and skip the whole-tree termination cleanup (which
-	// otherwise adds a bounded SIGTERM→SIGKILL escalation on VM drivers).
-	KillOnlyOnCancel bool `json:"kill_only_on_cancel,omitempty"`
-}
 
 type ExecResult struct {
 	ExitCode int
@@ -168,51 +107,16 @@ type ExecResult struct {
 	SecurityFacts ExecSecurityFacts
 }
 
-const (
-	MetricStatusOK          = "ok"
-	MetricStatusUnknown     = "unknown"
-	MetricStatusUnavailable = "unavailable"
-)
-
-type MetricValue struct {
-	Value   *float64
-	Unit    string
-	Status  string
-	Message string
-}
-
-type SandboxStats struct {
-	SandboxID        string
-	Driver           string
-	SampledAt        time.Time
-	CPUPercent       MetricValue
-	MemoryUsageBytes MetricValue
-	MemoryLimitBytes MetricValue
-	MemoryPercent    MetricValue
-	NetworkRxBytes   MetricValue
-	NetworkTxBytes   MetricValue
-	BlockReadBytes   MetricValue
-	BlockWriteBytes  MetricValue
-	UptimeSeconds    MetricValue
-}
-
-type ExecStreamWriter func(ExecChunk)
-
-type SandboxVMInfo struct {
-	BoxID      string
-	JupyterURL string
-	ProxyState *ProxyState
-	// SandboxInitState reports the process model of the runtime that is
-	// running now (enabled or disabled), so the engine can persist it. Empty
-	// means the driver did not report it.
-	SandboxInitState string
-	// RuntimeCreated reports that this call created the runtime rather than
-	// reusing one that already existed. The engine asks a start to *ensure* a
-	// runtime, so this is the only fact that distinguishes "built under the
-	// configuration resolved now" from "started again with the one it already
-	// had". A driver that does not report it leaves the engine unable to tell,
-	// and callers must treat false as unknown rather than as reuse.
-	RuntimeCreated bool
+// Domain strips driver-only isolation measurements and returns the domain
+// execution result.
+func (r ExecResult) Domain() domain.ExecResult {
+	return domain.ExecResult{
+		ExitCode: r.ExitCode,
+		Stdout:   r.Stdout,
+		Stderr:   r.Stderr,
+		Output:   r.Output,
+		Success:  r.Success,
+	}
 }
 
 type SandboxRuntime interface {

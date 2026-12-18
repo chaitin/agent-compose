@@ -163,7 +163,7 @@ func (*runtimeProviderTestRuntime) ExecStream(context.Context, *domain.Sandbox, 
 	return domain.ExecResult{}, nil
 }
 
-func TestDomainStreamFromDriver(t *testing.T) {
+func TestDriverRuntimeAdapterExecStreamNormalizesStream(t *testing.T) {
 	tests := []struct {
 		name   string
 		stream driverpkg.StdioStream
@@ -176,8 +176,8 @@ func TestDomainStreamFromDriver(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := domainStreamFromDriver(tt.stream); got != tt.want {
-				t.Fatalf("domainStreamFromDriver(%q) = %q, want %q", tt.stream, got, tt.want)
+			if got := driverpkg.NormalizeStdioStream(tt.stream); got != tt.want {
+				t.Fatalf("NormalizeStdioStream(%q) = %q, want %q", tt.stream, got, tt.want)
 			}
 		})
 	}

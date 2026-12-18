@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/chaitin/agent-compose/pkg/driver"
-	"github.com/chaitin/agent-compose/pkg/execution"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/sandboxes"
 
@@ -285,8 +284,7 @@ func (r driverRuntimeAdapter) signalReadyManagedExecutions(ctx context.Context, 
 		id  string
 		err error
 	}
-	driverSandbox := execution.ToDriverSandbox(session)
-	driverVMState := execution.ToDriverVMState(vmState)
+	driverSandbox := driver.SandboxFromModel(session)
 	results := make(chan signalResult, len(ids))
 	for _, id := range ids {
 		go func() {
@@ -295,7 +293,7 @@ func (r driverRuntimeAdapter) signalReadyManagedExecutions(ctx context.Context, 
 				err: signaler.SignalGuestRuntime(
 					ctx,
 					driverSandbox,
-					driverVMState,
+					vmState,
 					id,
 					driver.RuntimeSignalTerminate,
 				),
