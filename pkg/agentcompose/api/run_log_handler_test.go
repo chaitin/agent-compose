@@ -336,7 +336,7 @@ func TestFollowRunLogsStructuredSendsALongLogInBoundedChunks(t *testing.T) {
 
 func TestRunLogSummaryPreservesReportedUsage(t *testing.T) {
 	old := runLogSummaryToProto(`{"input_tokens":20,"last_seq":10}`)
-	if old == nil || old.InputTokens != 20 || old.Usage != nil {
+	if old == nil || old.InputTokens != 20 || old.Usage != nil { //nolint:staticcheck // Verify reads of already persisted legacy logs.
 		t.Fatalf("legacy summary: %v", old)
 	}
 	modelOnly := runLogSummaryToProto(`{"model_address":"company/gpt-5.4"}`)
