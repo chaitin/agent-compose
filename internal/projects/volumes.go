@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/chaitin/agent-compose/pkg/compose"
 	domain "github.com/chaitin/agent-compose/pkg/model"
-	"github.com/chaitin/agent-compose/pkg/projectdef"
 )
 
 // prepareProjectVolumes inspects or creates the volumes the spec declares and
@@ -15,7 +15,7 @@ import (
 // CommitProjectApply replaces the project's links in the same transaction as
 // the revision pointer, so a failed apply leaves the previous revision's
 // volumes in place.
-func (c *Controller) prepareProjectVolumes(ctx context.Context, project domain.ProjectRecord, spec *projectdef.NormalizedProjectSpec) (map[string]domain.ProjectVolumeLink, error) {
+func (c *Controller) prepareProjectVolumes(ctx context.Context, project domain.ProjectRecord, spec *compose.NormalizedProjectSpec) (map[string]domain.ProjectVolumeLink, error) {
 	if c.volumes == nil {
 		return nil, fmt.Errorf("volume manager is required")
 	}

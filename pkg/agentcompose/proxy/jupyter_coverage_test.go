@@ -17,7 +17,6 @@ import (
 
 	"github.com/labstack/echo/v4"
 
-	"github.com/chaitin/agent-compose/pkg/fxgo/echofn"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/sandboxes"
 )
@@ -77,7 +76,7 @@ func TestJupyterProxyAnswersWithoutLeakingStoragePaths(t *testing.T) {
 			t.Run(tc.name+" "+path, func(t *testing.T) {
 				var logs bytes.Buffer
 				e := echo.New()
-				e.HTTPErrorHandler = echofn.EchoHTTPErrorHandler
+				e.HTTPErrorHandler = EchoHTTPErrorHandler
 				RegisterJupyterRoutes(e, JupyterOptions{
 					BasePath: "/jupyter",
 					Store:    fakeJupyterStore{err: tc.ensureErr},

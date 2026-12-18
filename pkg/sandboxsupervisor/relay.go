@@ -3,13 +3,10 @@ package sandboxsupervisor
 import (
 	"bufio"
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"net"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/chaitin/agent-compose/pkg/egress"
@@ -59,13 +56,21 @@ func (s *Server) open(ctx context.Context, request Request, destination string) 
 		_ = conn.Close()
 		return nil, nil, err
 	}
-	requestBytes := s.connectRequest(request, destination)
+	requestBytes := egress.BuildConnectRequest(egress.ConnectRequest{
+		Authority:  destination,
+		AuthHeader: s.proxy.authHeader,
+		SandboxID:  s.options.SandboxID,
+		SessionID:  request.SessionID,
+		Marker:     request.Marker,
+		PID:        request.PID,
+		Binary:     request.Binary,
+	})
 	if _, err := conn.Write(requestBytes); err != nil {
 		_ = conn.Close()
 		return nil, nil, fmt.Errorf("write proxy CONNECT: %w", err)
 	}
 	reader := bufio.NewReader(conn)
-	if err := readProxyResponse(reader); err != nil {
+	if err := egress.ReadConnectResponse(reader, proxyHeaderLimit); err != nil {
 		_ = conn.Close()
 		return nil, nil, err
 	}
@@ -74,90 +79,6 @@ func (s *Server) open(ctx context.Context, request Request, destination string) 
 		return nil, nil, err
 	}
 	return conn, reader, nil
-}
-
-func (s *Server) connectRequest(request Request, destination string) []byte {
-	var builder strings.Builder
-	builder.WriteString("CONNECT ")
-	builder.WriteString(destination)
-	builder.WriteString(" HTTP/1.1\r\nHost: ")
-	builder.WriteString(destination)
-	builder.WriteString("\r\n")
-	if s.proxy.authHeader != "" {
-		builder.WriteString("Proxy-Authorization: ")
-		builder.WriteString(s.proxy.authHeader)
-		builder.WriteString("\r\n")
-	}
-	writeHeader(&builder, egress.IdentityHeaderSandbox, s.options.SandboxID)
-	writeHeader(&builder, egress.IdentityHeaderSession, request.SessionID)
-	writeHeader(&builder, egress.IdentityHeaderMarker, request.Marker)
-	if request.PID > 0 {
-		writeHeader(&builder, egress.IdentityHeaderPID, strconv.Itoa(request.PID))
-	}
-	if request.Binary != "" {
-		writeHeader(&builder, egress.IdentityHeaderBinary, base64.StdEncoding.EncodeToString([]byte(request.Binary)))
-	}
-	builder.WriteString("\r\n")
-	return []byte(builder.String())
-}
-
-func writeHeader(builder *strings.Builder, name, value string) {
-	value = strings.Map(func(character rune) rune {
-		if character == '\r' || character == '\n' || character == '\x00' {
-			return -1
-		}
-		return character
-	}, strings.TrimSpace(value))
-	if value == "" {
-		return
-	}
-	builder.WriteString(name)
-	builder.WriteString(": ")
-	builder.WriteString(value)
-	builder.WriteString("\r\n")
-}
-
-func readProxyResponse(reader *bufio.Reader) error {
-	statusLine, err := readHeaderLine(reader)
-	if err != nil {
-		return fmt.Errorf("read proxy CONNECT response: %w", err)
-	}
-	fields := strings.Fields(statusLine)
-	if len(fields) < 2 {
-		return fmt.Errorf("malformed proxy CONNECT response %q", statusLine)
-	}
-	switch fields[1] {
-	case "200":
-		return nil
-	case "403", "407":
-		return errors.New("the daemon proxy denied the destination")
-	default:
-		return fmt.Errorf("the daemon proxy answered %s", fields[1])
-	}
-}
-
-// readHeaderLine reads until the empty line that terminates the response
-// header, bounding the total size.
-func readHeaderLine(reader *bufio.Reader) (string, error) {
-	status := ""
-	total := 0
-	for {
-		line, err := reader.ReadString('\n')
-		total += len(line)
-		if err != nil {
-			return "", err
-		}
-		if total > proxyHeaderLimit {
-			return "", errors.New("proxy CONNECT response header is too large")
-		}
-		trimmed := strings.TrimRight(line, "\r\n")
-		if trimmed == "" {
-			return status, nil
-		}
-		if status == "" {
-			status = trimmed
-		}
-	}
 }
 
 // relay copies bytes in both directions until either side closes. Closing

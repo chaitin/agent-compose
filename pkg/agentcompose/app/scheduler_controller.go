@@ -10,7 +10,7 @@ import (
 	"github.com/chaitin/agent-compose/pkg/agentcompose/adapters"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	"github.com/chaitin/agent-compose/pkg/dashboard"
-	"github.com/chaitin/agent-compose/pkg/events/webhooks"
+	"github.com/chaitin/agent-compose/pkg/events"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/runs"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
@@ -19,7 +19,7 @@ import (
 
 func NewSchedulerController(di do.Injector) (*schedulers.Controller, error) {
 	config := do.MustInvoke[*appconfig.Config](di)
-	queue, err := webhooks.NewRunQueueFromConfig(config)
+	queue, err := newSchedulerRunQueue(config)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +53,7 @@ func NewSchedulerController(di do.Injector) (*schedulers.Controller, error) {
 		Notifier:           notifier,
 		Observer:           do.MustInvoke[*eventStreamBridge](di),
 		Artifacts:          schedulers.FSArtifacts{DataRoot: config.DataRoot, ArchiveRoot: config.RunLogArchiveRoot},
-		ReserveSlots: func(event domain.SchedulerTopicEvent, count int) ([]*webhooks.Reservation, bool) {
+		ReserveSlots: func(event domain.SchedulerTopicEvent, count int) ([]*events.Reservation, bool) {
 			return reserveSchedulerEventQueueSlots(config, &queue, event, count)
 		},
 		HostFactory: func(scheduler domain.Scheduler, execution schedulers.RuntimeExecutionContext, triggerEvent schedulers.TriggerEventMetadata) schedulers.RunHost {
@@ -78,22 +78,29 @@ func NewSchedulerController(di do.Injector) (*schedulers.Controller, error) {
 	return controller, nil
 }
 
-func reserveSchedulerEventQueueSlots(config *appconfig.Config, queue **webhooks.RunQueue, event domain.SchedulerTopicEvent, count int) ([]*webhooks.Reservation, bool) {
+func newSchedulerRunQueue(config *appconfig.Config) (*events.RunQueue, error) {
+	if config == nil {
+		return events.NewRunQueueFromConfig(8, "")
+	}
+	return events.NewRunQueueFromConfig(config.WebhookQueueDefaultWorkers, config.WebhookQueueRulesJSON)
+}
+
+func reserveSchedulerEventQueueSlots(config *appconfig.Config, queue **events.RunQueue, event domain.SchedulerTopicEvent, count int) ([]*events.Reservation, bool) {
 	if count <= 0 {
 		return nil, true
 	}
 	if event.Source != domain.TopicEventSourceWebhook {
-		return webhooks.NoopReservations(count), true
+		return events.NoopReservations(count), true
 	}
 	if *queue == nil {
-		next, err := webhooks.NewRunQueueFromConfig(config)
+		next, err := newSchedulerRunQueue(config)
 		if err != nil {
 			slog.Warn("failed to initialize webhook queue config", "error", err)
-			next = webhooks.NewRunQueue(0)
+			next = events.NewRunQueue(0)
 		}
 		*queue = next
 	}
-	reservations := make([]*webhooks.Reservation, 0, count)
+	reservations := make([]*events.Reservation, 0, count)
 	for i := 0; i < count; i++ {
 		reservation, ok := (*queue).Reserve(event)
 		if !ok {
