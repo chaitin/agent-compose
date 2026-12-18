@@ -31,9 +31,9 @@ func TestUsageSummaryDoesNotInferFromLegacyCounters(t *testing.T) {
 	}
 }
 
-func TestModelAddressSurvivesWithoutUsage(t *testing.T) {
+func TestModelIDSurvivesWithoutUsage(t *testing.T) {
 	w, path := openTest(t, Options{})
-	if err := w.RecordModelAddress("company/gpt-5.4"); err != nil {
+	if err := w.RecordModelID("company/gpt-5.4"); err != nil {
 		t.Fatal(err)
 	}
 	mustEvent(t, w, `{"kind":"error","message":"upstream rejected the request","severity":"error"}`)
@@ -41,7 +41,7 @@ func TestModelAddressSurvivesWithoutUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	summary, err := SummarizeLog(path)
-	if err != nil || summary.ModelAddress != "company/gpt-5.4" || summary.Usage != nil || summary.LastSeq != 1 {
+	if err != nil || summary.ModelID != "company/gpt-5.4" || summary.Usage != nil || summary.LastSeq != 1 {
 		t.Fatalf("summary=%+v err=%v", summary, err)
 	}
 	entries, err := ReadEntries(path, 0)

@@ -1725,9 +1725,7 @@ message RunTokenUsage {
   optional int64 cache_read_input_tokens = 4; // Subset of input_tokens.
   optional int64 cache_creation_input_tokens = 5; // Subset of input_tokens.
   optional double cost_usd = 6;
-  reserved 7, 8, 9;
-  reserved "partial", "model_address";
-  optional int64 total_tokens = 10; // Input plus output, when both are reported.
+  optional int64 total_tokens = 7; // Input plus output, when both are reported.
 }
 
 message StopRunRequest {

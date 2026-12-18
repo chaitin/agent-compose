@@ -28,9 +28,9 @@ type Summary struct {
 	// LastSeq is the sequence of the log's last entry. A writer numbers
 	// entries densely from 1, so a reader holding every entry up to LastSeq
 	// holds the whole log.
-	LastSeq      uint64      `json:"last_seq,omitempty"`
-	Usage        *TokenUsage `json:"usage,omitempty"`
-	ModelAddress string      `json:"model_address,omitempty"`
+	LastSeq uint64      `json:"last_seq,omitempty"`
+	Usage   *TokenUsage `json:"usage,omitempty"`
+	ModelID string      `json:"model_id,omitempty"`
 }
 
 // Summarize folds entries into a Summary. Providers report usage at
@@ -120,8 +120,8 @@ func (s *summarizer) add(entry Entry) {
 			total.normalized.add(*entry.Usage.Normalized)
 		}
 	case EntryRecord:
-		if entry.Name == modelAddressRecord {
-			_ = json.Unmarshal(entry.Control, &s.summary.ModelAddress)
+		if entry.Name == modelIDRecord {
+			_ = json.Unmarshal(entry.Control, &s.summary.ModelID)
 		}
 	case EntryError:
 		if entry.Severity != "warning" {

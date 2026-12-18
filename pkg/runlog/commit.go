@@ -145,16 +145,16 @@ func (w *Writer) Settle() error {
 	return w.appendAllLocked(w.merger.FlushText())
 }
 
-const modelAddressRecord = "model_address"
+const modelIDRecord = "model_id"
 
-// RecordModelAddress records the daemon's resolution before the Guest runs.
+// RecordModelID records the daemon-resolved request model ID before the Guest runs.
 // It is not a numbered entry and does not depend on an SDK reporting usage.
-func (w *Writer) RecordModelAddress(address string) error {
-	data, err := json.Marshal(address)
+func (w *Writer) RecordModelID(modelID string) error {
+	data, err := json.Marshal(modelID)
 	if err != nil {
 		return err
 	}
-	return w.AppendRecord(modelAddressRecord, data)
+	return w.AppendRecord(modelIDRecord, data)
 }
 
 // AppendRecord keeps a fact under name that the consumer needs after a

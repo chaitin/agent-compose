@@ -179,8 +179,8 @@ func (r *AgentRunner) ExecuteAgentRun(ctx context.Context, req AgentRunRequest, 
 	if err != nil {
 		return domain.ExecResult{}, domain.AgentRunResult{}, err
 	}
-	if req.OnModelResolved != nil && runtimeConfig.ModelAddress != "" {
-		req.OnModelResolved(runtimeConfig.ModelAddress)
+	if req.OnModelResolved != nil && runtimeConfig.ModelID != "" {
+		req.OnModelResolved(runtimeConfig.ModelID)
 	}
 	runtimeModel := effectiveModel
 	if strings.TrimSpace(runtimeConfig.Model) != "" {

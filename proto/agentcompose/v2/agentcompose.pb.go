@@ -11317,7 +11317,7 @@ type RunTokenUsage struct {
 	CacheReadInputTokens     *int64                 `protobuf:"varint,4,opt,name=cache_read_input_tokens,json=cacheReadInputTokens,proto3,oneof" json:"cache_read_input_tokens,omitempty"`             // Subset of input_tokens.
 	CacheCreationInputTokens *int64                 `protobuf:"varint,5,opt,name=cache_creation_input_tokens,json=cacheCreationInputTokens,proto3,oneof" json:"cache_creation_input_tokens,omitempty"` // Subset of input_tokens.
 	CostUsd                  *float64               `protobuf:"fixed64,6,opt,name=cost_usd,json=costUsd,proto3,oneof" json:"cost_usd,omitempty"`
-	TotalTokens              *int64                 `protobuf:"varint,10,opt,name=total_tokens,json=totalTokens,proto3,oneof" json:"total_tokens,omitempty"` // Input plus output, when both are reported.
+	TotalTokens              *int64                 `protobuf:"varint,7,opt,name=total_tokens,json=totalTokens,proto3,oneof" json:"total_tokens,omitempty"` // Input plus output, when both are reported.
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }
@@ -26971,7 +26971,7 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	" \x01(\bR\ttruncated\x12\x19\n" +
 	"\blast_seq\x18\v \x01(\x04R\alastSeq\x124\n" +
 	"\x05usage\x18\f \x01(\v2\x1e.agentcompose.v2.RunTokenUsageR\x05usage\x12\x19\n" +
-	"\bmodel_id\x18\r \x01(\tR\amodelId\"\xa9\x04\n" +
+	"\bmodel_id\x18\r \x01(\tR\amodelId\"\xff\x03\n" +
 	"\rRunTokenUsage\x12&\n" +
 	"\finput_tokens\x18\x01 \x01(\x03H\x00R\vinputTokens\x88\x01\x01\x12(\n" +
 	"\routput_tokens\x18\x02 \x01(\x03H\x01R\foutputTokens\x88\x01\x01\x12;\n" +
@@ -26979,16 +26979,14 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\x17cache_read_input_tokens\x18\x04 \x01(\x03H\x03R\x14cacheReadInputTokens\x88\x01\x01\x12B\n" +
 	"\x1bcache_creation_input_tokens\x18\x05 \x01(\x03H\x04R\x18cacheCreationInputTokens\x88\x01\x01\x12\x1e\n" +
 	"\bcost_usd\x18\x06 \x01(\x01H\x05R\acostUsd\x88\x01\x01\x12&\n" +
-	"\ftotal_tokens\x18\n" +
-	" \x01(\x03H\x06R\vtotalTokens\x88\x01\x01B\x0f\n" +
+	"\ftotal_tokens\x18\a \x01(\x03H\x06R\vtotalTokens\x88\x01\x01B\x0f\n" +
 	"\r_input_tokensB\x10\n" +
 	"\x0e_output_tokensB\x1a\n" +
 	"\x18_reasoning_output_tokensB\x1a\n" +
 	"\x18_cache_read_input_tokensB\x1e\n" +
 	"\x1c_cache_creation_input_tokensB\v\n" +
 	"\t_cost_usdB\x0f\n" +
-	"\r_total_tokensJ\x04\b\a\x10\bJ\x04\b\b\x10\tJ\x04\b\t\x10\n" +
-	"R\apartialR\rmodel_address\"?\n" +
+	"\r_total_tokens\"?\n" +
 	"\x0eStopRunRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\"f\n" +

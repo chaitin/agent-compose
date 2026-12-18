@@ -97,8 +97,8 @@ func (h *runLogHealth) appendOutput(hub *RunLogHub, run domain.ProjectRunRecord,
 	}
 }
 
-func (p *agentRunProjector) recordModelAddress(address string) {
-	if address != "" && usesRunLog(p.run) {
-		p.writeLog(func(w *runlog.Writer) error { return w.RecordModelAddress(address) })
+func (p *agentRunProjector) recordModelID(modelID string) {
+	if modelID != "" && usesRunLog(p.run) {
+		p.writeLog(func(w *runlog.Writer) error { return w.RecordModelID(modelID) })
 	}
 }

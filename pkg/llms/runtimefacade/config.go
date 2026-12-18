@@ -37,7 +37,7 @@ const (
 type AgentRuntimeConfig struct {
 	Env          map[string]string
 	Model        string
-	ModelAddress string // Before applying the Guest dialect namespace.
+	ModelID      string // Before applying the Guest dialect namespace.
 	ConnectionID string
 }
 
@@ -101,5 +101,5 @@ func EnsureSessionAgentRuntimeConfig(ctx context.Context, req SessionFacadeConfi
 		}
 		return AgentRuntimeConfig{}, err
 	}
-	return AgentRuntimeConfig{Env: prepared.Env, Model: prepared.GuestModel, ModelAddress: prepared.Model, ConnectionID: prepared.Target.Provider.ID}, nil
+	return AgentRuntimeConfig{Env: prepared.Env, Model: prepared.GuestModel, ModelID: prepared.Model, ConnectionID: prepared.Target.Provider.ID}, nil
 }

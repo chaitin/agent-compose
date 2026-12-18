@@ -31,7 +31,7 @@ type preparedPromptInteraction struct {
 	SkillNames         []string
 	Env                map[string]string
 	ManagedEnv         map[string]string
-	ModelAddress       string
+	ModelID            string
 	VMState            domain.VMState
 	InteractionRuntime InteractionRuntime
 	// GuestFileWriter is non-nil for drivers without a shared filesystem
@@ -110,9 +110,9 @@ func (c *Controller) preparePromptInteractionRuntime(ctx context.Context, runCtx
 		return preparedPromptInteraction{}, err
 	}
 	var managedEnv map[string]string
-	var modelAddress string
+	var modelID string
 	if managed != nil {
-		managedEnv, modelAddress = managed.Env, managed.Model
+		managedEnv, modelID = managed.Env, managed.Model
 		env = llms.MergeManagedExecEnv(env, managedEnv)
 		agentConfig.Model = promptAttachRuntimeModel(agentConfig, managedEnv)
 	}
@@ -133,7 +133,7 @@ func (c *Controller) preparePromptInteractionRuntime(ctx context.Context, runCtx
 		SkillNames:         skillNames,
 		Env:                env,
 		ManagedEnv:         managedEnv,
-		ModelAddress:       modelAddress,
+		ModelID:            modelID,
 		VMState:            vmState,
 		GuestFileWriter:    guestFileWriter,
 		InteractionRuntime: interactionRuntime,
@@ -165,7 +165,7 @@ func (c *Controller) runPromptInteractionSession(ctx context.Context, runCtx int
 	sandbox := runCtx.Sandbox
 	logsPath := prepared.LogsPath
 	projector := newPersistentPromptAttachProjector(context.WithoutCancel(ctx), persistentPromptAttachProjectorDeps{Run: run, Sandbox: sandbox, LogsPath: logsPath, Hub: c.runLogs, EventStore: c.configDB})
-	projector.projection.recordModelAddress(prepared.ModelAddress)
+	projector.projection.recordModelID(prepared.ModelID)
 	transition := TransitionRequest{RunID: run.RunID, SandboxID: sandbox.Summary.ID, LogsPath: logsPath}
 	command := strings.Join([]string{
 		"set -e",
