@@ -12,7 +12,6 @@ import (
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	"github.com/chaitin/agent-compose/pkg/egress"
-	"github.com/chaitin/agent-compose/pkg/execution"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/chaitin/agent-compose/pkg/sandboxinit"
@@ -195,13 +194,7 @@ func NewRuntimeProvider(config *appconfig.Config, proxyStateGetter ProxyStateGet
 	}
 	var proxyStateReader driverpkg.ProxyStateReader
 	if proxyStateGetter != nil {
-		proxyStateReader = func(sandboxID string) (driverpkg.ProxyState, error) {
-			state, err := proxyStateGetter.GetProxyState(sandboxID)
-			if err != nil {
-				return driverpkg.ProxyState{}, err
-			}
-			return execution.ToDriverProxyState(state), nil
-		}
+		proxyStateReader = proxyStateGetter.GetProxyState
 	}
 	k8sRuntime, err := driverpkg.NewK8sRuntime(config, proxyStateReader)
 	if err != nil {
@@ -275,9 +268,9 @@ func (p *runtimeProvider) ForSession(session *domain.Sandbox) (SandboxRuntime, e
 // EnsureSandbox: the guest-file paths materialize the runtime implicitly, so a
 // sandbox handed to the driver without the policy would create a Pod or
 // container before the enforcement gate ever saw the declaration. Every such
-// call site must use this helper rather than execution.ToDriverSandbox directly.
+// call site must use this helper rather than driverpkg.SandboxFromModel directly.
 func (r driverRuntimeAdapter) driverSandbox(ctx context.Context, session *domain.Sandbox) (*driverpkg.Sandbox, domain.SandboxEgressPolicy, error) {
-	driverSandbox := execution.ToDriverSandbox(session)
+	driverSandbox := driverpkg.SandboxFromModel(session)
 	if driverSandbox != nil {
 		// The daemon owns the egress mode it reports as enforced. VM drivers
 		// execute in the sandbox-host, whose own configuration can be older or
@@ -401,16 +394,15 @@ func (r driverRuntimeAdapter) EnsureSandbox(ctx context.Context, session *domain
 		endSpan(err)
 		return domain.SandboxVMInfo{}, err
 	}
-	info, err := r.runtime.EnsureSandbox(ctx, driverSandbox, execution.ToDriverVMState(vmState), execution.ToDriverProxyState(proxyState))
+	info, err := r.runtime.EnsureSandbox(ctx, driverSandbox, vmState, proxyState)
 	err = classifyResourceLimitsError(err)
 	r.recorder.RecordSandboxCreate(ctx, runtimeDriverName(session, vmState.Driver), time.Since(startedAt), err)
 	endSpan(err)
 	if err != nil {
 		return domain.SandboxVMInfo{}, err
 	}
-	domainInfo := execution.FromDriverSandboxVMInfo(info)
-	domainInfo.EgressPolicy = egressPolicy
-	return domainInfo, nil
+	info.EgressPolicy = egressPolicy
+	return info, nil
 }
 
 // PreflightSandboxRuntime forwards the capability to the wrapped runtime and
@@ -426,7 +418,7 @@ func (r driverRuntimeAdapter) PreflightSandboxRuntime(ctx context.Context, sessi
 	if !ok {
 		return nil
 	}
-	return preflight.PreflightSandboxRuntime(ctx, execution.ToDriverSandbox(session), execution.ToDriverVMState(vmState))
+	return preflight.PreflightSandboxRuntime(ctx, driverpkg.SandboxFromModel(session), vmState)
 }
 
 func (r driverRuntimeAdapter) StopSandbox(ctx context.Context, session *domain.Sandbox, vmState domain.VMState) (bool, error) {
@@ -438,14 +430,14 @@ func (r driverRuntimeAdapter) StopSandbox(ctx context.Context, session *domain.S
 		// returned after cancellation.
 		r.executions.cancel(session.Summary.ID)
 	}
-	missing, err := r.runtime.StopSandbox(ctx, execution.ToDriverSandbox(session), execution.ToDriverVMState(vmState))
+	missing, err := r.runtime.StopSandbox(ctx, driverpkg.SandboxFromModel(session), vmState)
 	endSpan(err)
 	return missing, err
 }
 
 func (r driverRuntimeAdapter) RemoveSandbox(ctx context.Context, session *domain.Sandbox, vmState domain.VMState) error {
 	ctx, endSpan := startRuntimeSpan(ctx, r.recorder, telemetry.SpanSandboxRemove, session, vmState.Driver)
-	err := r.runtime.RemoveSandbox(ctx, execution.ToDriverSandbox(session), execution.ToDriverVMState(vmState))
+	err := r.runtime.RemoveSandbox(ctx, driverpkg.SandboxFromModel(session), vmState)
 	endSpan(err)
 	return err
 }
@@ -458,10 +450,10 @@ func (r driverRuntimeAdapter) Exec(ctx context.Context, session *domain.Sandbox,
 		return domain.ExecResult{}, err
 	}
 	defer finish()
-	result, err := r.runtime.Exec(execCtx, execution.ToDriverSandbox(session), execution.ToDriverVMState(vmState), execution.ToDriverExecSpec(marked))
+	result, err := r.runtime.Exec(execCtx, driverpkg.SandboxFromModel(session), vmState, marked)
 	reportMeasuredLowerLayerIsolationFacts(session.Summary.ID, vmState.Driver, result.SecurityFacts)
 	endSpan(err)
-	return execution.FromDriverExecResult(result), classifyExecTerminationError(err)
+	return result.Domain(), classifyExecTerminationError(err)
 }
 
 func (r driverRuntimeAdapter) ExecStream(ctx context.Context, session *domain.Sandbox, vmState domain.VMState, spec domain.ExecSpec, stream domain.ExecStreamWriter) (domain.ExecResult, error) {
@@ -472,15 +464,16 @@ func (r driverRuntimeAdapter) ExecStream(ctx context.Context, session *domain.Sa
 		return domain.ExecResult{}, err
 	}
 	defer finish()
-	driverStream := func(chunk driverpkg.ExecChunk) {
+	driverStream := func(chunk domain.ExecChunk) {
 		if stream != nil {
-			stream(domain.ExecChunk{Text: chunk.Text, Stream: domainStreamFromDriver(chunk.Stream)})
+			chunk.Stream = domain.NormalizeStdioStream(chunk.Stream)
+			stream(chunk)
 		}
 	}
-	result, err := r.runtime.ExecStream(execCtx, execution.ToDriverSandbox(session), execution.ToDriverVMState(vmState), execution.ToDriverExecSpec(marked), driverStream)
+	result, err := r.runtime.ExecStream(execCtx, driverpkg.SandboxFromModel(session), vmState, marked, driverStream)
 	reportMeasuredLowerLayerIsolationFacts(session.Summary.ID, vmState.Driver, result.SecurityFacts)
 	endSpan(err)
-	return execution.FromDriverExecResult(result), classifyExecTerminationError(err)
+	return result.Domain(), classifyExecTerminationError(err)
 }
 
 // TerminateProcessTree forwards a marker-based process-tree termination to the
@@ -492,7 +485,7 @@ func (r driverRuntimeAdapter) TerminateProcessTree(ctx context.Context, session 
 	if !ok {
 		return nil
 	}
-	return terminator.TerminateProcessTree(ctx, execution.ToDriverSandbox(session), execution.ToDriverVMState(vmState), marker)
+	return terminator.TerminateProcessTree(ctx, driverpkg.SandboxFromModel(session), vmState, marker)
 }
 
 func classifyExecTerminationError(err error) error {
@@ -512,7 +505,7 @@ func (r driverRuntimeAdapter) OpenInteraction(ctx context.Context, session *doma
 		return nil, err
 	}
 	execCtx, endSpan := startRuntimeSpan(execCtx, r.recorder, telemetry.SpanSandboxInteraction, session, vmState.Driver)
-	interaction, err := interactor.OpenInteraction(execCtx, execution.ToDriverSandbox(session), execution.ToDriverVMState(vmState), marked)
+	interaction, err := interactor.OpenInteraction(execCtx, driverpkg.SandboxFromModel(session), vmState, marked)
 	endSpan(err)
 	if err != nil {
 		finish()
@@ -529,13 +522,6 @@ func (r driverRuntimeAdapter) OpenInteraction(ctx context.Context, session *doma
 	return tracked, nil
 }
 
-func domainStreamFromDriver(stream driverpkg.StdioStream) domain.StdioStream {
-	if driverpkg.NormalizeStdioStream(stream) == driverpkg.StdioStderr {
-		return domain.StdioStderr
-	}
-	return domain.StdioStdout
-}
-
 func (r driverRuntimeAdapter) Stats(ctx context.Context, session *domain.Sandbox, vmState domain.VMState) (domain.SandboxStats, error) {
 	statsRuntime, ok := r.runtime.(interface {
 		Stats(context.Context, *driverpkg.Sandbox, driverpkg.VMState) (driverpkg.SandboxStats, error)
@@ -543,8 +529,7 @@ func (r driverRuntimeAdapter) Stats(ctx context.Context, session *domain.Sandbox
 	if !ok {
 		return domain.SandboxStats{}, domain.ClassifyError(domain.ErrUnsupported, "sandbox stats are unsupported by this runtime driver", nil)
 	}
-	stats, err := statsRuntime.Stats(ctx, execution.ToDriverSandbox(session), execution.ToDriverVMState(vmState))
-	return execution.FromDriverSandboxStats(stats), err
+	return statsRuntime.Stats(ctx, driverpkg.SandboxFromModel(session), vmState)
 }
 
 func (r driverRuntimeAdapter) IsSandboxAlive(ctx context.Context, session *domain.Sandbox, vmState domain.VMState) (bool, error) {
@@ -554,7 +539,7 @@ func (r driverRuntimeAdapter) IsSandboxAlive(ctx context.Context, session *domai
 	if !ok {
 		return false, domain.ClassifyError(domain.ErrUnsupported, "runtime does not support sandbox liveness checks", nil)
 	}
-	return aliveRuntime.IsSandboxAlive(ctx, execution.ToDriverSandbox(session), execution.ToDriverVMState(vmState))
+	return aliveRuntime.IsSandboxAlive(ctx, driverpkg.SandboxFromModel(session), vmState)
 }
 
 func (r guestFileRuntimeAdapter) ReadGuestFile(ctx context.Context, session *domain.Sandbox, vmState domain.VMState, guestPath string) ([]byte, error) {

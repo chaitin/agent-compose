@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
 func TestParseEnvEntry(t *testing.T) {
@@ -230,5 +232,47 @@ func TestSandboxEnvMapWithProxyWithoutAProvider(t *testing.T) {
 	}
 	if len(env) != 1 || env["PROJECT_VAR"] != "declared" {
 		t.Fatalf("environment = %#v, want only the declared value", env)
+	}
+}
+
+func TestSandboxFromModelClonesRuntimeEnvAndPreservesFields(t *testing.T) {
+	if SandboxFromModel(nil) != nil {
+		t.Fatal("SandboxFromModel(nil) != nil")
+	}
+	session := &domain.Sandbox{
+		Summary:         domain.SandboxSummary{ID: "sandbox-1", Driver: RuntimeDriverDocker, WorkspacePath: "/w"},
+		Workspace:       &domain.SandboxWorkspace{Type: "file", ConfigJSON: `{}`},
+		EnvItems:        []domain.SandboxEnvVar{{Name: "A", Value: "1", Secret: true}},
+		VolumeMounts:    []domain.SandboxVolumeMount{{ID: "m1", Type: "bind", Source: "/s", Target: "/t", HostPath: "/s"}},
+		RuntimeEnvItems: make([]domain.SandboxEnvVar, 1, 4),
+	}
+	session.RuntimeEnvItems[0] = domain.SandboxEnvVar{Name: "R", Value: "1"}
+
+	wrapped := SandboxFromModel(session)
+	wrapped.RuntimeEnvItems = append(wrapped.RuntimeEnvItems, SandboxEnvVar{Name: "INJECTED", Value: "2"})
+
+	if wrapped.Summary.ID != "sandbox-1" || wrapped.Workspace != session.Workspace || len(wrapped.VolumeMounts) != 1 {
+		t.Fatalf("SandboxFromModel() = %#v", wrapped)
+	}
+	if len(session.RuntimeEnvItems) != 1 || session.RuntimeEnvItems[0].Name != "R" {
+		t.Fatalf("caller RuntimeEnvItems mutated: %#v", session.RuntimeEnvItems)
+	}
+	if len(wrapped.RuntimeEnvItems) != 2 || wrapped.RuntimeEnvItems[1].Name != "INJECTED" {
+		t.Fatalf("wrapped RuntimeEnvItems = %#v", wrapped.RuntimeEnvItems)
+	}
+}
+
+func TestExecResultDomainStripsSecurityFacts(t *testing.T) {
+	result := ExecResult{
+		ExitCode:      2,
+		Stdout:        "out",
+		Stderr:        "err",
+		Output:        "outerr",
+		Success:       false,
+		SecurityFacts: ExecSecurityFacts{SeccompUnavailable: 1},
+	}
+	want := domain.ExecResult{ExitCode: 2, Stdout: "out", Stderr: "err", Output: "outerr", Success: false}
+	if got := result.Domain(); got != want {
+		t.Fatalf("ExecResult.Domain() = %#v, want %#v", got, want)
 	}
 }

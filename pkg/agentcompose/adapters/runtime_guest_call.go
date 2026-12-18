@@ -4,7 +4,6 @@ import (
 	"context"
 
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
-	"github.com/chaitin/agent-compose/pkg/execution"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
@@ -63,7 +62,7 @@ func guestRuntimeCall[Capability any, T any](
 	if err != nil {
 		return zero, err
 	}
-	return call(capability, driverSandbox, execution.ToDriverVMState(target.vmState))
+	return call(capability, driverSandbox, target.vmState)
 }
 
 // guestRuntimeCallErr is guestRuntimeCall for capabilities that only report an
