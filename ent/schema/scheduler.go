@@ -43,6 +43,7 @@ func (SchedulerRun) Fields() []ent.Field {
 	return []ent.Field{
 		field.String("id").StorageKey("run_id"),
 		field.String("scheduler_id"),
+		field.String("client_request_id").Optional(),
 		field.String("trigger_id").Optional(),
 		field.String("trigger_kind").Optional(),
 		field.String("trigger_source").Optional(),

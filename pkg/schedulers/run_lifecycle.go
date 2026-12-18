@@ -55,8 +55,10 @@ type RunOptions struct {
 // options identifying which run to prepare/execute, shared by Run and
 // Prepare on both Controller and RunExecutor.
 type RunTriggerRequest struct {
-	Scheduler domain.Scheduler
-	Trigger   *domain.SchedulerTrigger
+	RunID           string // daemon-derived identity for a keyed manual start
+	ClientRequestID string
+	Scheduler       domain.Scheduler
+	Trigger         *domain.SchedulerTrigger
 	// EventID is the topic event that triggered this run. It is set only for
 	// event-triggered runs; together with the scheduler and trigger it makes
 	// the run id stable across redeliveries.
@@ -154,7 +156,10 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 		}
 		return PreparedRun{}, err
 	}
-	runID := identity.NewRandomID(identity.ResourceRun)
+	runID := req.RunID
+	if runID == "" {
+		runID = identity.NewRandomID(identity.ResourceRun)
+	}
 	stableRunID := ""
 	if trigger != nil {
 		stableRunID = eventRunID(req.EventID, scheduler.Summary.ID, trigger.ID)
@@ -165,6 +170,7 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 	now := time.Now().UTC()
 	run := domain.SchedulerRunSummary{
 		ID:               runID,
+		ClientRequestID:  req.ClientRequestID,
 		SchedulerID:      scheduler.Summary.ID,
 		TriggerSource:    strings.TrimSpace(source),
 		Status:           domain.SchedulerRunStatusRunning,
@@ -197,15 +203,16 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 		if err := os.MkdirAll(run.ArtifactsDir, 0o755); err != nil {
 			return PreparedRun{}, fmt.Errorf("create scheduler run artifacts dir: %w", err)
 		}
-		_ = e.writeArtifact(run.ArtifactsDir, "payload.json", payloadJSON)
 		run.Status = domain.SchedulerRunStatusSkipped
 		run.CompletedAt = now
 		run.Error = "scheduler is already running"
 		if err := e.deps.Store.CreateSchedulerRun(ctx, run); err != nil {
-			// The id is random here, so a duplicate means a real storage
-			// problem rather than this event's run already existing.
+			if req.RunID != "" && errors.Is(err, ErrSchedulerRunExists) {
+				return PreparedRun{Duplicate: true}, nil
+			}
 			return PreparedRun{}, err
 		}
+		_ = e.writeArtifact(run.ArtifactsDir, "payload.json", payloadJSON)
 		e.updateTriggerEventDelivery(ctx, run)
 		e.notify("scheduler_run_updated")
 		e.observeRunStatus(ctx, "", run, scheduler)
@@ -226,13 +233,10 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 		e.leaveRun(scheduler.Summary.ID)
 		return PreparedRun{}, fmt.Errorf("create scheduler run artifacts dir: %w", err)
 	}
-	_ = e.writeArtifact(run.ArtifactsDir, "payload.json", payloadJSON)
-
 	err = e.deps.Store.CreateSchedulerRun(ctx, run)
 	if errors.Is(err, ErrSchedulerRunExists) {
-		// The run for this event already exists (a redelivery after a lost
-		// ack, or two dispatchers racing the same claim). Release the slot
-		// this prepare took; the existing run keeps executing.
+		// An event redelivery or a caller-provided identity can name an
+		// existing run. Release the slot without changing its artifacts.
 		e.leaveRun(scheduler.Summary.ID)
 		return PreparedRun{Scheduler: scheduler, Trigger: trigger, Run: run, PayloadJSON: payloadJSON, Duplicate: true}, nil
 	}
@@ -240,6 +244,7 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 		e.leaveRun(scheduler.Summary.ID)
 		return PreparedRun{}, err
 	}
+	_ = e.writeArtifact(run.ArtifactsDir, "payload.json", payloadJSON)
 	e.updateTriggerEventDelivery(ctx, run)
 	e.notify("scheduler_run_updated")
 	e.observeRunStatus(ctx, "", run, scheduler)

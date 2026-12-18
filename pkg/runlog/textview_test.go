@@ -7,6 +7,7 @@ import (
 	"io"
 	"math/rand"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -318,7 +319,7 @@ func TestSummarizeLogMatchesSummarize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := Summarize(entries); got != want || got.Turns != 2 || got.ToolCalls != 40 || got.LastError != "boom" || got.LastSeq != w.Seq() {
+	if want := Summarize(entries); !reflect.DeepEqual(got, want) || got.Turns != 2 || got.ToolCalls != 40 || got.LastError != "boom" || got.LastSeq != w.Seq() {
 		t.Fatalf("SummarizeLog = %+v, Summarize = %+v", got, want)
 	}
 }

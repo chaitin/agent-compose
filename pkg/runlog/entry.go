@@ -137,14 +137,79 @@ type FileChange struct {
 }
 
 type Usage struct {
-	Scope            string  `json:"scope,omitempty"`
-	Model            string  `json:"model,omitempty"`
-	InputTokens      int64   `json:"input_tokens,omitempty"`
-	OutputTokens     int64   `json:"output_tokens,omitempty"`
-	ReasoningTokens  int64   `json:"reasoning_tokens,omitempty"`
-	CachedTokens     int64   `json:"cached_tokens,omitempty"`
-	CacheWriteTokens int64   `json:"cache_write_tokens,omitempty"`
-	CostUSD          float64 `json:"cost_usd,omitempty"`
+	Scope string `json:"scope,omitempty"`
+	Model string `json:"model,omitempty"`
+	LegacyTokenUsage
+	// The nested field distinguishes normalized measurements from old Guest logs.
+	Normalized *TokenUsage `json:"token_usage,omitempty"`
+}
+
+// LegacyTokenUsage preserves deprecated v2 counters as reported by the Guest.
+// Prefer TokenUsage; never derive either representation from the other.
+type LegacyTokenUsage struct {
+	InputTokens      *int64   `json:"input_tokens,omitempty"`
+	OutputTokens     *int64   `json:"output_tokens,omitempty"`
+	ReasoningTokens  *int64   `json:"reasoning_tokens,omitempty"`
+	CachedTokens     *int64   `json:"cached_tokens,omitempty"`
+	CacheWriteTokens *int64   `json:"cache_write_tokens,omitempty"`
+	CostUSD          *float64 `json:"cost_usd,omitempty"`
+}
+
+// TokenUsage preserves omitted OTel counters independently from reported zeroes.
+type TokenUsage struct {
+	InputTokens              *int64   `json:"input_tokens,omitempty"`
+	OutputTokens             *int64   `json:"output_tokens,omitempty"`
+	ReasoningOutputTokens    *int64   `json:"reasoning_output_tokens,omitempty"`
+	CacheReadInputTokens     *int64   `json:"cache_read_input_tokens,omitempty"`
+	CacheCreationInputTokens *int64   `json:"cache_creation_input_tokens,omitempty"`
+	CostUSD                  *float64 `json:"cost_usd,omitempty"`
+}
+
+func (u *TokenUsage) Reported() bool {
+	return u != nil && (u.InputTokens != nil || u.OutputTokens != nil || u.ReasoningOutputTokens != nil || u.CacheReadInputTokens != nil || u.CacheCreationInputTokens != nil || u.CostUSD != nil)
+}
+
+func (u TokenUsage) TotalTokens() *int64 {
+	if u.InputTokens == nil || u.OutputTokens == nil {
+		return nil
+	}
+	total := *u.InputTokens + *u.OutputTokens
+	return &total
+}
+
+func (u *TokenUsage) add(v TokenUsage) {
+	addCounter(&u.InputTokens, v.InputTokens)
+	addCounter(&u.OutputTokens, v.OutputTokens)
+	addCounter(&u.ReasoningOutputTokens, v.ReasoningOutputTokens)
+	addCounter(&u.CacheReadInputTokens, v.CacheReadInputTokens)
+	addCounter(&u.CacheCreationInputTokens, v.CacheCreationInputTokens)
+	addCounter(&u.CostUSD, v.CostUSD)
+}
+
+func (u *LegacyTokenUsage) add(v LegacyTokenUsage) {
+	addCounter(&u.InputTokens, v.InputTokens)
+	addCounter(&u.OutputTokens, v.OutputTokens)
+	addCounter(&u.ReasoningTokens, v.ReasoningTokens)
+	addCounter(&u.CachedTokens, v.CachedTokens)
+	addCounter(&u.CacheWriteTokens, v.CacheWriteTokens)
+	addCounter(&u.CostUSD, v.CostUSD)
+}
+
+func addCounter[T int64 | float64](sum **T, value *T) {
+	if value != nil {
+		n := *value
+		if *sum != nil {
+			n += **sum
+		}
+		*sum = &n
+	}
+}
+
+func countOrZero[T int64 | float64](value *T) T {
+	if value != nil {
+		return *value
+	}
+	return 0
 }
 
 // IsLogPath reports whether path names a run log (a run's run.log.jsonl or a
@@ -220,11 +285,15 @@ func pathSegment(name, id string) (string, error) {
 // writer produced (no type, or no sequence number) is skipped like an
 // unparsable one, rather than resetting a reader's position to zero.
 func decodeEntry(line []byte) (Entry, bool) {
+	return decodeLogEntry(line, false)
+}
+
+func decodeLogEntry(line []byte, includeRecords bool) (Entry, bool) {
 	var entry Entry
-	if line == nil || json.Unmarshal(line, &entry) != nil || !isEntry(entry.Type, entry.Seq) {
+	if line == nil || json.Unmarshal(line, &entry) != nil {
 		return Entry{}, false
 	}
-	return entry, true
+	return entry, isEntry(entry.Type, entry.Seq) || (includeRecords && entry.Type == EntryRecord && entry.Seq == 0)
 }
 
 // entryHead is the part of an entry a reader needs to locate text without

@@ -10,7 +10,7 @@ import { readStoredThread, writeStoredThread } from "../session-state.js";
 import { extractText, jsonString } from "../text.js";
 import { lineDiagnostic, TranscriptWriter, writeDiagnostic, type TranscriptTextWriter } from "../transcript.js";
 import type { AgentEvent } from "../agent-event.js";
-import { toolKindForName, toolOutputText } from "../agent-event.js";
+import { addTokenBreakdown, toolKindForName, toolOutputText } from "../agent-event.js";
 import type { AgentResult, RunnerOptions, StoredThread } from "../types.js";
 import { flattenEnvMap } from "../mcp-config.js";
 import { cancellationRequested } from "../shutdown.js";
@@ -159,11 +159,20 @@ export class OpenCodeRunner {
             step: this.step,
             scope: "step",
             inputTokens: Number(tokens.input ?? 0),
+            // Legacy OpenCode output excludes reasoning.
             outputTokens: Number(tokens.output ?? 0),
             reasoningTokens: numberOrUndefined(tokens.reasoning),
             cachedTokens: numberOrUndefined(cache.read),
             cacheWriteTokens: numberOrUndefined(cache.write),
             costUsd: numberOrUndefined(part.cost),
+            tokenUsage: {
+              inputTokens: addTokenBreakdown(tokens.input, cache.read, cache.write),
+              outputTokens: addTokenBreakdown(tokens.output, tokens.reasoning),
+              reasoningOutputTokens: numberOrUndefined(tokens.reasoning),
+              cacheReadInputTokens: numberOrUndefined(cache.read),
+              cacheCreationInputTokens: numberOrUndefined(cache.write),
+              costUsd: numberOrUndefined(part.cost),
+            },
           });
         }
         this.emit({ kind: "step_end", step: this.step, rawStopReason: stringField(part, "reason") || undefined });

@@ -10,6 +10,7 @@ import (
 func schedulerRunToProto(run domain.SchedulerRunSummary, scheduler domain.ProjectSchedulerRecord) *agentcomposev2.SchedulerRun {
 	return &agentcomposev2.SchedulerRun{
 		RunId:              run.ID,
+		ClientRequestId:    run.ClientRequestID,
 		ProjectId:          scheduler.ProjectID,
 		AgentName:          scheduler.AgentName,
 		SchedulerId:        scheduler.SchedulerID,

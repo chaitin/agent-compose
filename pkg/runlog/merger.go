@@ -229,14 +229,23 @@ type agentEvent struct {
 	Output          string          `json:"output"`
 	Error           string          `json:"error"`
 
-	Scope            string  `json:"scope"`
-	Model            string  `json:"model"`
-	InputTokens      int64   `json:"inputTokens"`
-	OutputTokens     int64   `json:"outputTokens"`
-	ReasoningTokens  int64   `json:"reasoningTokens"`
-	CachedTokens     int64   `json:"cachedTokens"`
-	CacheWriteTokens int64   `json:"cacheWriteTokens"`
-	CostUSD          float64 `json:"costUsd"`
+	Scope            string   `json:"scope"`
+	Model            string   `json:"model"`
+	InputTokens      *int64   `json:"inputTokens"`
+	OutputTokens     *int64   `json:"outputTokens"`
+	ReasoningTokens  *int64   `json:"reasoningTokens"`
+	CachedTokens     *int64   `json:"cachedTokens"`
+	CacheWriteTokens *int64   `json:"cacheWriteTokens"`
+	CostUSD          *float64 `json:"costUsd"`
+
+	TokenUsage *struct {
+		InputTokens              *int64   `json:"inputTokens"`
+		OutputTokens             *int64   `json:"outputTokens"`
+		ReasoningOutputTokens    *int64   `json:"reasoningOutputTokens"`
+		CacheReadInputTokens     *int64   `json:"cacheReadInputTokens"`
+		CacheCreationInputTokens *int64   `json:"cacheCreationInputTokens"`
+		CostUSD                  *float64 `json:"costUsd"`
+	} `json:"tokenUsage"`
 
 	Severity string `json:"severity"`
 	Code     string `json:"code"`
@@ -259,11 +268,16 @@ func (m *Merger) Event(raw []byte) ([]Pending, error) {
 	case "tool_result":
 		return m.toolResult(event), nil
 	case "usage":
-		return append(m.FlushText(), Pending{Entry: Entry{Type: EntryUsage, Usage: &Usage{
-			Scope: event.Scope, Model: event.Model,
+		usage := &Usage{Scope: event.Scope, Model: event.Model, LegacyTokenUsage: LegacyTokenUsage{
 			InputTokens: event.InputTokens, OutputTokens: event.OutputTokens, ReasoningTokens: event.ReasoningTokens,
 			CachedTokens: event.CachedTokens, CacheWriteTokens: event.CacheWriteTokens, CostUSD: event.CostUSD,
-		}}, Essential: true}), nil
+		}}
+		if u := event.TokenUsage; u != nil {
+			usage.Normalized = &TokenUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
+				ReasoningOutputTokens: u.ReasoningOutputTokens, CacheReadInputTokens: u.CacheReadInputTokens,
+				CacheCreationInputTokens: u.CacheCreationInputTokens, CostUSD: u.CostUSD}
+		}
+		return append(m.FlushText(), Pending{Entry: Entry{Type: EntryUsage, Usage: usage}, Essential: true}), nil
 	case "error":
 		return append(m.FlushText(), Pending{Entry: Entry{Type: EntryError, Text: event.Message, Severity: event.Severity, Code: event.Code}, Essential: true}), nil
 	default:

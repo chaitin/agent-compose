@@ -10,16 +10,19 @@ import (
 	"time"
 
 	"github.com/chaitin/agent-compose/pkg/events"
+	"github.com/chaitin/agent-compose/pkg/identity"
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	"golang.org/x/sync/singleflight"
 )
 
 var errSchedulerRunTimedOut = errors.New("scheduler run timed out")
 
 type SchedulerRunRequest struct {
-	SchedulerID string
-	TriggerID   string
-	PayloadJSON string
-	Timeout     time.Duration
+	ClientRequestID string
+	SchedulerID     string
+	TriggerID       string
+	PayloadJSON     string
+	Timeout         time.Duration
 }
 
 type schedulerRunStore interface {
@@ -39,7 +42,8 @@ type schedulerRunSupervisorDependencies struct {
 
 // SchedulerRunSupervisor owns scheduler-run execution, cancellation, and lookup.
 type SchedulerRunSupervisor struct {
-	deps schedulerRunSupervisorDependencies
+	deps   schedulerRunSupervisorDependencies
+	starts singleflight.Group // serialize starts of the same keyed Run before concurrency admission
 
 	mu     sync.Mutex
 	active map[SchedulerRunKey]*activeSchedulerRun
@@ -107,7 +111,11 @@ func (s *SchedulerRunSupervisor) runPrepared(ctx context.Context, prepared Prepa
 }
 
 func (s *SchedulerRunSupervisor) RunScheduler(ctx context.Context, request SchedulerRunRequest) (domain.SchedulerRunSummary, error) {
-	started, active, err := s.start(ctx, request)
+	request, err := normalizeSchedulerRunRequest(request)
+	if err != nil {
+		return domain.SchedulerRunSummary{}, err
+	}
+	started, active, err := s.start(ctx, request, "")
 	if err != nil || active == nil {
 		return started, err
 	}
@@ -121,29 +129,76 @@ func (s *SchedulerRunSupervisor) RunScheduler(ctx context.Context, request Sched
 }
 
 func (s *SchedulerRunSupervisor) StartSchedulerRun(ctx context.Context, request SchedulerRunRequest) (domain.SchedulerRunSummary, error) {
-	started, _, err := s.start(ctx, request)
-	return started, err
+	request, err := normalizeSchedulerRunRequest(request)
+	if err != nil {
+		return domain.SchedulerRunSummary{}, err
+	}
+	if request.ClientRequestID == "" {
+		started, _, err := s.start(ctx, request, "")
+		return started, err
+	}
+	if err := ctx.Err(); err != nil {
+		return domain.SchedulerRunSummary{}, err
+	}
+	runID := identity.NewID(identity.ResourceRun, "scheduler-manual", request.SchedulerID, request.TriggerID, request.ClientRequestID)
+	// Cancellation only ends one caller's wait. Shared preparation still
+	// observes daemon shutdown and uses the first caller's trusted metadata.
+	startCtx := domain.NewContextWithRequestMetadata(s.deps.RootCtx, domain.RequestMetadataFromContext(ctx))
+	pending := s.starts.DoChan(runID, func() (any, error) {
+		started, _, err := s.start(startCtx, request, runID)
+		return started, err
+	})
+	select {
+	case <-ctx.Done():
+		return domain.SchedulerRunSummary{}, ctx.Err()
+	case result := <-pending:
+		if result.Err != nil {
+			return domain.SchedulerRunSummary{}, result.Err
+		}
+		return result.Val.(domain.SchedulerRunSummary), nil
+	}
 }
 
-func (s *SchedulerRunSupervisor) start(ctx context.Context, request SchedulerRunRequest) (domain.SchedulerRunSummary, *activeSchedulerRun, error) {
+func normalizeSchedulerRunRequest(request SchedulerRunRequest) (SchedulerRunRequest, error) {
 	request.SchedulerID = strings.TrimSpace(request.SchedulerID)
 	request.TriggerID = strings.TrimSpace(request.TriggerID)
+	request.ClientRequestID = strings.TrimSpace(request.ClientRequestID)
 	if request.SchedulerID == "" {
-		return domain.SchedulerRunSummary{}, nil, domain.ClassifyError(domain.ErrRequired, "scheduler id is required", nil)
+		return request, domain.ClassifyError(domain.ErrRequired, "scheduler id is required", nil)
 	}
 	if request.TriggerID == "" {
-		return domain.SchedulerRunSummary{}, nil, domain.ClassifyError(domain.ErrRequired, "scheduler trigger id is required", nil)
+		return request, domain.ClassifyError(domain.ErrRequired, "scheduler trigger id is required", nil)
 	}
+	return request, nil
+}
+
+func (s *SchedulerRunSupervisor) start(ctx context.Context, request SchedulerRunRequest, runID string) (domain.SchedulerRunSummary, *activeSchedulerRun, error) {
 	if err := context.Cause(s.deps.RootCtx); err != nil {
 		return domain.SchedulerRunSummary{}, nil, err
+	}
+	if runID != "" {
+		existing, err := s.GetSchedulerRun(ctx, request.SchedulerID, runID)
+		if err == nil {
+			return existing, nil, nil
+		}
+		if !errors.Is(err, domain.ErrNotFound) {
+			return domain.SchedulerRunSummary{}, nil, err
+		}
 	}
 	scheduler, trigger, err := s.deps.LoadSchedulerForRun(ctx, request.SchedulerID, request.TriggerID)
 	if err != nil {
 		return domain.SchedulerRunSummary{}, nil, err
 	}
-	prepared, err := s.deps.Prepare(ctx, RunTriggerRequest{Scheduler: scheduler, Trigger: trigger, PayloadJSON: request.PayloadJSON, Source: "manual"})
+	prepared, err := s.deps.Prepare(ctx, RunTriggerRequest{
+		Scheduler: scheduler, Trigger: trigger, PayloadJSON: request.PayloadJSON, Source: "manual", RunID: runID, ClientRequestID: request.ClientRequestID,
+	})
 	if err != nil {
 		return domain.SchedulerRunSummary{}, nil, err
+	}
+	if prepared.Duplicate {
+		// Another request may have inserted the same Run after our first read.
+		existing, err := s.GetSchedulerRun(ctx, request.SchedulerID, runID)
+		return existing, nil, err
 	}
 	if SchedulerRunStatusIsTerminal(prepared.Run.Status) {
 		return prepared.Run, nil, nil

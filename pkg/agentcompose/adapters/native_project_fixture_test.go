@@ -82,7 +82,9 @@ func createNativeTestScheduler(t testing.TB, ctx context.Context, store *configs
 	if driver := strings.TrimSpace(scheduler.Summary.Driver); driver != "" {
 		agent.Driver = &compose.NormalizedDriverSpec{Name: driver}
 	}
-	specJSON, err := (&compose.NormalizedProjectSpec{Name: "test-project", Agents: []compose.NormalizedAgentSpec{agent}}).MarshalCanonicalJSON(false)
+	specJSON, err := (&compose.NormalizedProjectSpec{
+		Name: "test-project", Variables: adapterTestEnvSpec(scheduler.ProjectEnvItems), Agents: []compose.NormalizedAgentSpec{agent},
+	}).MarshalCanonicalJSON(false)
 	if err != nil {
 		t.Fatalf("marshal native scheduler fixture: %v", err)
 	}

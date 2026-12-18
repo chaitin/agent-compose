@@ -65,6 +65,10 @@ type Scheduler struct {
 	Triggers   []SchedulerTrigger `json:"triggers,omitempty"`
 	EnvItems   []SandboxEnvVar    `json:"env_items,omitempty"`
 	Volumes    []VolumeMountSpec  `json:"volumes,omitempty"`
+
+	// ProjectEnvItems come from the scheduler's pinned revision and are only
+	// used for host-side LLM resolution, not for sandbox configuration.
+	ProjectEnvItems []SandboxEnvVar `json:"-"`
 }
 
 type SchedulerTrigger struct {
@@ -82,6 +86,7 @@ type SchedulerTrigger struct {
 
 type SchedulerRunSummary struct {
 	ID               string    `json:"id"`
+	ClientRequestID  string    `json:"client_request_id,omitempty"`
 	SchedulerID      string    `json:"scheduler_id"`
 	TriggerID        string    `json:"trigger_id,omitempty"`
 	TriggerKind      string    `json:"trigger_kind,omitempty"`

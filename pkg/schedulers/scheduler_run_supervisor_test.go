@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/chaitin/agent-compose/pkg/events"
@@ -509,4 +510,110 @@ func (s *supervisorRunStore) ListSchedulerRuns(_ context.Context, schedulerID st
 		runs = runs[:limit]
 	}
 	return runs, nil
+}
+
+func TestStartSchedulerRunReplaysClientRequestID(t *testing.T) {
+	ctx := t.Context()
+	store := newSupervisorRunStore()
+	artifacts := t.TempDir()
+	executor := NewRunExecutor(RunExecutorDependencies{
+		ArtifactsDir: func(schedulerID, runID string) string { return filepath.Join(artifacts, schedulerID, runID) },
+		Store:        store,
+	})
+	prepares := 0
+	deps := schedulerRunSupervisorDependencies{
+		RootCtx: ctx, Store: store,
+		LoadSchedulerForRun: func(_ context.Context, id, trigger string) (domain.Scheduler, *domain.SchedulerTrigger, error) {
+			return domain.Scheduler{Summary: domain.SchedulerSummary{ID: id}}, &domain.SchedulerTrigger{ID: trigger}, nil
+		},
+		Prepare: func(ctx context.Context, req RunTriggerRequest) (PreparedRun, error) {
+			prepares++
+			prepared, err := executor.Prepare(ctx, req)
+			prepared.Run.Status = domain.SchedulerRunStatusSucceeded
+			return prepared, err
+		},
+	}
+	first := newSchedulerRunSupervisor(deps)
+	req := SchedulerRunRequest{SchedulerID: "scheduler", TriggerID: "trigger", ClientRequestID: "request:one", PayloadJSON: `{"value":1}`}
+	original, err := first.StartSchedulerRun(ctx, req)
+	if err != nil || original.ID == "" || original.ID == req.ClientRequestID || original.ClientRequestID != req.ClientRequestID {
+		t.Fatalf("start = %+v, %v", original, err)
+	}
+	// Simulate a lost start response followed by a retry on a fresh supervisor.
+	retry := newSchedulerRunSupervisor(deps)
+	req.SchedulerID, req.TriggerID, req.ClientRequestID = " scheduler ", " trigger ", " request:one "
+	req.PayloadJSON = `{"value":2}`
+	got, err := retry.StartSchedulerRun(ctx, req)
+	if err != nil || got.ID != original.ID || got.PayloadJSON != original.PayloadJSON || prepares != 1 {
+		t.Fatalf("retry = %+v, %v; prepares = %d", got, err, prepares)
+	}
+	req.TriggerID = "other-trigger"
+	got, err = retry.StartSchedulerRun(ctx, req)
+	if err != nil || got.ID == original.ID || prepares != 2 {
+		t.Fatalf("other trigger = %+v, %v; prepares = %d", got, err, prepares)
+	}
+}
+
+func TestStartSchedulerRunCallerCancellationDoesNotCancelSharedStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		root, shutdown := context.WithCancel(t.Context())
+		defer shutdown()
+		caller, disconnect := context.WithCancel(domain.NewContextWithTrustedHeaders(t.Context(), []domain.TrustedHeader{{Name: "x-mpi-user", Value: "first"}}))
+		defer disconnect()
+		store := newSupervisorRunStore()
+		preparing, finish := make(chan struct{}), make(chan struct{})
+		var prepares int
+		var operator string
+		supervisor := newSchedulerRunSupervisor(schedulerRunSupervisorDependencies{
+			RootCtx: root,
+			Store:   store,
+			LoadSchedulerForRun: func(_ context.Context, id, trigger string) (domain.Scheduler, *domain.SchedulerTrigger, error) {
+				return domain.Scheduler{Summary: domain.SchedulerSummary{ID: id}}, &domain.SchedulerTrigger{ID: trigger}, nil
+			},
+			Prepare: func(ctx context.Context, req RunTriggerRequest) (PreparedRun, error) {
+				prepares++
+				if prepares == 1 {
+					close(preparing)
+				}
+				select {
+				case <-ctx.Done():
+					return PreparedRun{}, ctx.Err()
+				case <-finish:
+				}
+				operator = domain.TrustedHeaderValue(ctx, "x-mpi-user")
+				run := domain.SchedulerRunSummary{ID: req.RunID, SchedulerID: req.Scheduler.Summary.ID, ClientRequestID: req.ClientRequestID, Status: domain.SchedulerRunStatusSucceeded}
+				store.set(run)
+				return PreparedRun{Run: run}, nil
+			},
+		})
+		request := SchedulerRunRequest{SchedulerID: "scheduler", TriggerID: "trigger", ClientRequestID: "request:one"}
+		first := make(chan error, 1)
+		go func() {
+			_, err := supervisor.StartSchedulerRun(caller, request)
+			first <- err
+		}()
+		<-preparing
+		type outcome struct {
+			run domain.SchedulerRunSummary
+			err error
+		}
+		retry := make(chan outcome, 1)
+		go func() {
+			run, err := supervisor.StartSchedulerRun(t.Context(), request)
+			retry <- outcome{run, err}
+		}()
+		synctest.Wait() // Both callers are waiting for the same preparation.
+		disconnect()
+		if err := <-first; !errors.Is(err, context.Canceled) {
+			t.Errorf("first caller error = %v, want context.Canceled", err)
+		}
+		close(finish)
+		got := <-retry
+		if got.err != nil || got.run.ClientRequestID != request.ClientRequestID || got.run.ID == "" {
+			t.Fatalf("retry = %+v, %v", got.run, got.err)
+		}
+		if prepares != 1 || operator != "first" {
+			t.Fatalf("prepares = %d, operator = %q; want a single preparation with first caller metadata", prepares, operator)
+		}
+	})
 }

@@ -8,7 +8,7 @@ import { extractText, jsonString } from "../text.js";
 import { readStoredThread, writeStoredThread } from "../session-state.js";
 import { TranscriptWriter, writeDiagnostic, type TranscriptTextWriter } from "../transcript.js";
 import type { AgentEvent } from "../agent-event.js";
-import { toolKindForName, toolOutputText } from "../agent-event.js";
+import { addTokenBreakdown, toolKindForName, toolOutputText } from "../agent-event.js";
 import type { AgentResult, RunnerOptions } from "../types.js";
 import { preparePiAgentDir } from "./pi-mcp.js";
 import { cancellationRequested } from "../shutdown.js";
@@ -219,6 +219,14 @@ export class PiRunner {
           cachedTokens: typeof usage.cacheRead === "number" ? usage.cacheRead : undefined,
           cacheWriteTokens: typeof usage.cacheWrite === "number" ? usage.cacheWrite : undefined,
           costUsd: typeof cost?.total === "number" ? cost.total : undefined,
+          tokenUsage: {
+            inputTokens: addTokenBreakdown(usage.input, usage.cacheRead, usage.cacheWrite),
+            outputTokens: typeof usage.output === "number" ? usage.output : undefined,
+            reasoningOutputTokens: typeof usage.reasoning === "number" ? usage.reasoning : undefined,
+            cacheReadInputTokens: typeof usage.cacheRead === "number" ? usage.cacheRead : undefined,
+            cacheCreationInputTokens: typeof usage.cacheWrite === "number" ? usage.cacheWrite : undefined,
+            costUsd: typeof cost?.total === "number" ? cost.total : undefined,
+          },
         });
       }
       const stopReason = firstString(message, "stopReason", "stop_reason");

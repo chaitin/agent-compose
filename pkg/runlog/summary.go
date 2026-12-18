@@ -2,6 +2,7 @@ package runlog
 
 import (
 	"cmp"
+	"encoding/json"
 	"slices"
 )
 
@@ -27,7 +28,9 @@ type Summary struct {
 	// LastSeq is the sequence of the log's last entry. A writer numbers
 	// entries densely from 1, so a reader holding every entry up to LastSeq
 	// holds the whole log.
-	LastSeq uint64 `json:"last_seq,omitempty"`
+	LastSeq uint64      `json:"last_seq,omitempty"`
+	Usage   *TokenUsage `json:"usage,omitempty"`
+	ModelID string      `json:"model_id,omitempty"`
 }
 
 // Summarize folds entries into a Summary. Providers report usage at
@@ -47,7 +50,7 @@ func Summarize(entries []Entry) Summary {
 // summarizing a large log does not hold it in memory.
 func SummarizeLog(path string) (Summary, error) {
 	s := newSummarizer()
-	err := ScanEntries(path, func(entry Entry) bool {
+	err := scanLog(path, true, func(entry Entry) bool {
 		s.add(entry)
 		return true
 	})
@@ -67,14 +70,19 @@ type summarizer struct {
 	turns   map[turnIdentity]struct{}
 	tools   map[toolIdentity]struct{}
 	// usage holds each turn's usage totals by scope.
-	usage map[turnIdentity]map[string]*Usage
+	usage map[turnIdentity]map[string]*scopedTokenUsage
+}
+
+type scopedTokenUsage struct {
+	normalized TokenUsage
+	legacy     LegacyTokenUsage
 }
 
 func newSummarizer() *summarizer {
 	return &summarizer{
 		turns: map[turnIdentity]struct{}{},
 		tools: map[toolIdentity]struct{}{},
-		usage: map[turnIdentity]map[string]*Usage{},
+		usage: map[turnIdentity]map[string]*scopedTokenUsage{},
 	}
 }
 
@@ -98,20 +106,23 @@ func (s *summarizer) add(entry Entry) {
 		}
 		byScope := s.usage[turnIdentity{entry.InvocationID, entry.Turn}]
 		if byScope == nil {
-			byScope = map[string]*Usage{}
+			byScope = map[string]*scopedTokenUsage{}
 			s.usage[turnIdentity{entry.InvocationID, entry.Turn}] = byScope
 		}
 		scope := entry.Usage.Scope
 		total := byScope[scope]
 		if total == nil {
-			total = &Usage{}
+			total = &scopedTokenUsage{}
 			byScope[scope] = total
 		}
-		total.InputTokens += entry.Usage.InputTokens
-		total.OutputTokens += entry.Usage.OutputTokens
-		total.ReasoningTokens += entry.Usage.ReasoningTokens
-		total.CachedTokens += entry.Usage.CachedTokens
-		total.CostUSD += entry.Usage.CostUSD
+		total.legacy.add(entry.Usage.LegacyTokenUsage)
+		if entry.Usage.Normalized != nil {
+			total.normalized.add(*entry.Usage.Normalized)
+		}
+	case EntryRecord:
+		if entry.Name == modelIDRecord {
+			_ = json.Unmarshal(entry.Control, &s.summary.ModelID)
+		}
 	case EntryError:
 		if entry.Severity != "warning" {
 			s.summary.LastError = entry.Text
@@ -140,17 +151,31 @@ func (s *summarizer) result() Summary {
 		}
 		return cmp.Compare(a.turn, b.turn)
 	})
+	var usage scopedTokenUsage
 	for _, turn := range turns {
+		legacyAdded := false
 		for _, scope := range []string{"run", "turn", "step", ""} {
 			if total := s.usage[turn][scope]; total != nil {
-				summary.InputTokens += total.InputTokens
-				summary.OutputTokens += total.OutputTokens
-				summary.ReasoningTokens += total.ReasoningTokens
-				summary.CachedTokens += total.CachedTokens
-				summary.CostUSD += total.CostUSD
-				break
+				// v2 has always selected the highest scope present, even if its
+				// counters are absent. OTel selects the highest scope with data.
+				if !legacyAdded {
+					usage.legacy.add(total.legacy)
+					legacyAdded = true
+				}
+				if total.normalized.Reported() {
+					usage.normalized.add(total.normalized)
+					break
+				}
 			}
 		}
 	}
+	if usage.normalized.Reported() {
+		summary.Usage = &usage.normalized
+	}
+	summary.InputTokens = countOrZero(usage.legacy.InputTokens)
+	summary.OutputTokens = countOrZero(usage.legacy.OutputTokens)
+	summary.ReasoningTokens = countOrZero(usage.legacy.ReasoningTokens)
+	summary.CachedTokens = countOrZero(usage.legacy.CachedTokens)
+	summary.CostUSD = countOrZero(usage.legacy.CostUSD)
 	return summary
 }

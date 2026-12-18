@@ -90,6 +90,40 @@ type AgentLLM struct {
 	Env        map[string]string
 }
 
+// AgentLLMTargetRequest is the input needed to resolve an upstream, without
+// requiring a sandbox or a facade token store.
+type AgentLLMTargetRequest struct {
+	Store   CatalogStore
+	Dialect Dialect
+	// SandboxID may be empty when the caller uses the target immediately.
+	SandboxID string
+	Model     string
+	AgentEnv  []domain.SandboxEnvVar
+}
+
+// ResolveAgentLLMTarget resolves the Agent's upstream without creating guest
+// configuration, saving credentials, or minting a token.
+func ResolveAgentLLMTarget(ctx context.Context, req AgentLLMTargetRequest) (ResolvedTarget, error) {
+	declared, ok := DeclaredUpstreamFromAgentEnv(req.SandboxID, req.AgentEnv, req.Dialect, req.Model)
+	if ok && declared.Model != "" {
+		provider := NormalizeDeclaredConnection(declared.Provider)
+		return NewResolvedTarget(provider, Model{ID: declared.Model, Name: declared.Model, Enabled: true}, ProviderModelConfig{})
+	}
+	if ok {
+		// Don't send a catalog default to an unrelated declared endpoint.
+		return ResolvedTarget{}, ErrNoModel
+	}
+	catalog, err := LoadCatalog(ctx, req.Store)
+	if err != nil {
+		return ResolvedTarget{}, err
+	}
+	model, err := catalog.SelectModel(req.Model)
+	if err != nil {
+		return ResolvedTarget{}, err
+	}
+	return catalog.Resolve("", model, req.Dialect.PreferredProtocols())
+}
+
 // PrepareAgentLLM is the single entry point that turns configured connections
 // into the guest-facing LLM configuration of one agent run.
 //
@@ -121,46 +155,21 @@ func PrepareAgentLLM(ctx context.Context, req AgentLLMRequest) (*AgentLLM, error
 	if err != nil {
 		return nil, err
 	}
-	declared, hasDeclared := DeclaredUpstreamFromAgentEnv(req.Sandbox.Summary.ID, req.AgentEnv, dialect, req.Model)
-	if hasDeclared && declared.Model == "" {
-		// A declaration that names no model has nothing to serve: guessing the
-		// catalog default would send an arbitrary model to the endpoint the agent
-		// named. Report it before persisting so a run that cannot use the
-		// credential does not leave it in the daemon's configuration.
-		return nil, ErrNoModel
-	}
-	if hasDeclared {
-		if err := req.Store.UpsertDeclaredConnection(ctx, declared.Provider); err != nil {
-			return nil, err
-		}
-	}
-	catalog, err := LoadCatalog(ctx, req.Store)
+	target, err := ResolveAgentLLMTarget(ctx, AgentLLMTargetRequest{
+		Store:     req.Store,
+		Dialect:   dialect,
+		SandboxID: req.Sandbox.Summary.ID,
+		Model:     req.Model,
+		AgentEnv:  req.AgentEnv,
+	})
 	if err != nil {
 		return nil, err
 	}
-	var model string
-	connectionID := ""
-	if hasDeclared {
-		connectionID = declared.Provider.ID
-		model = declared.Model
-	} else {
-		// Select the model before checking anything the facade needs, so an agent
-		// the daemon does not manage reports ErrNoModel even when this daemon has
-		// no sandbox-reachable URL. Such an agent keeps its own endpoint and
-		// credential, and a missing daemon URL is not its problem.
-		model, err = catalog.SelectModel(req.Model)
-		if err != nil {
-			return nil, err
-		}
-	}
+	model := target.Model.ID
 	baseURL := GuestRuntimeBaseURL(req.Config, req.Sandbox)
 	if strings.TrimSpace(baseURL) == "" {
 		return nil, domain.ClassifyError(domain.ErrFailedPrecondition,
 			fmt.Sprintf("agent %q needs a daemon URL reachable from the sandbox; configure %s", dialect.Kind, RuntimeBaseURLEnvName), nil)
-	}
-	target, err := catalog.Resolve(connectionID, model, dialect.PreferredProtocols())
-	if err != nil {
-		return nil, err
 	}
 	upstream := NormalizeProtocol(target.WireAPI)
 	if !upstream.Valid() {
@@ -171,6 +180,12 @@ func PrepareAgentLLM(ctx context.Context, req AgentLLMRequest) (*AgentLLM, error
 	if dialect.NeedsConversion(upstream) && !CanConvert(inbound, upstream) {
 		return nil, domain.ClassifyError(domain.ErrFailedPrecondition,
 			fmt.Sprintf("cannot serve a %s upstream to %s: no %s to %s conversion is available", upstream, dialect.Kind, inbound, upstream), nil)
+	}
+	if IsDeclaredConnectionID(target.Provider.ID) {
+		// The facade must be able to look up the connection after the guest starts.
+		if err := req.Store.UpsertDeclaredConnection(ctx, target.Provider); err != nil {
+			return nil, err
+		}
 	}
 	guestModel := dialect.GuestModel(model)
 	tokenValue, token, err := NewFacadeToken(NewFacadeTokenRequest{

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
+	"maps"
 
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	"github.com/chaitin/agent-compose/pkg/llms"
@@ -71,9 +71,8 @@ type CommandFacadeConfigRequest struct {
 // the command's selected agent on the command's in-memory Sandbox clone.
 //
 // The selected agent determines the dialect and the catalog supplies the
-// connection. The startup compatibility facade is prepared first so old guest
-// images can read provider-specific variables before the selected agent's
-// common facade variables are applied.
+// connection. The startup compatibility facade only supplies families not
+// already covered by the selected agent.
 //
 // Any failure removes every token successfully persisted by this invocation.
 // Successful callers own the returned token hashes until command termination.
@@ -99,41 +98,22 @@ func EnsureSessionCommandFacadeConfig(ctx context.Context, req CommandFacadeConf
 		returnErr = errors.Join(returnErr, cleanupErr)
 	}()
 
-	startupEnv, err := EnsureSessionStartupFacadeConfig(ctx, SessionFacadeConfigRequest{
+	facade := SessionFacadeConfigRequest{
 		Config: config, Store: tracker, Session: session, Agent: agent, Model: model, AgentEnv: req.AgentEnv, Source: source, RunID: runID,
-	})
+	}
+	managed, err := EnsureSessionAgentRuntimeConfig(ctx, facade)
 	if err != nil {
 		return CommandFacadeConfig{}, err
 	}
-	startupTokenHashes := append([]string(nil), tracker.tokenHashes...)
-
-	prepared, err := llms.PrepareAgentLLM(ctx, llms.AgentLLMRequest{
-		Config: config, Store: tracker, Sandbox: session, AgentKind: agent, Model: model, AgentEnv: req.AgentEnv, Source: source, RunID: runID,
-	})
+	facade.Managed = managed
+	startupEnv, err := EnsureSessionStartupFacadeConfig(ctx, facade)
 	if err != nil {
-		if llms.IsUnmanagedAgentLLMError(err) {
-			// The command's agent owns its upstream. Warn without failing: an
-			// agent that carries its own endpoint and token is a supported
-			// configuration, just not one the daemon can protect.
-			slog.Warn("command is not managed by the daemon llm facade",
-				"sandbox_id", session.Summary.ID, "agent", agent, "model", model,
-				"reason", llms.UnmanagedAgentLLMReason(err))
-			return CommandFacadeConfig{
-				Env: startupEnv, TokenHashes: startupTokenHashes,
-			}, nil
-		}
 		return CommandFacadeConfig{}, err
 	}
-	selectedTokenHashes := append([]string(nil), tracker.tokenHashes[len(startupTokenHashes):]...)
-	managedEnv := make(map[string]string, len(startupEnv)+len(prepared.Env))
-	for name, value := range startupEnv {
-		managedEnv[name] = value
+	if startupEnv == nil {
+		startupEnv = managed.Env
+	} else {
+		maps.Copy(startupEnv, managed.Env)
 	}
-	for name, value := range prepared.Env {
-		managedEnv[name] = value
-	}
-	return CommandFacadeConfig{
-		Env:         managedEnv,
-		TokenHashes: append(append([]string(nil), startupTokenHashes...), selectedTokenHashes...),
-	}, nil
+	return CommandFacadeConfig{Env: startupEnv, TokenHashes: tracker.tokenHashes}, nil
 }

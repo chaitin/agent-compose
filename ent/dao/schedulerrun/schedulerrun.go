@@ -13,6 +13,8 @@ const (
 	FieldID = "run_id"
 	// FieldSchedulerID holds the string denoting the scheduler_id field in the database.
 	FieldSchedulerID = "scheduler_id"
+	// FieldClientRequestID holds the string denoting the client_request_id field in the database.
+	FieldClientRequestID = "client_request_id"
 	// FieldTriggerID holds the string denoting the trigger_id field in the database.
 	FieldTriggerID = "trigger_id"
 	// FieldTriggerKind holds the string denoting the trigger_kind field in the database.
@@ -47,6 +49,7 @@ const (
 var Columns = []string{
 	FieldID,
 	FieldSchedulerID,
+	FieldClientRequestID,
 	FieldTriggerID,
 	FieldTriggerKind,
 	FieldTriggerSource,
@@ -83,6 +86,11 @@ func ByID(opts ...sql.OrderTermOption) OrderOption {
 // BySchedulerID orders the results by the scheduler_id field.
 func BySchedulerID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldSchedulerID, opts...).ToFunc()
+}
+
+// ByClientRequestID orders the results by the client_request_id field.
+func ByClientRequestID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldClientRequestID, opts...).ToFunc()
 }
 
 // ByTriggerID orders the results by the trigger_id field.

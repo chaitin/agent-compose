@@ -143,15 +143,14 @@ type ToolResultEntry struct {
 // Kind reports [LogToolResult].
 func (*ToolResultEntry) Kind() LogKind { return LogToolResult }
 
-// UsageEntry records token accounting. As with [UsageEvent], sum only records
-// sharing a Scope.
+// UsageEntry exposes deprecated, provider-specific v2 log counters. Sum only
+// records sharing a Scope. For OTel accounting, use the RunLogUsage token_usage
+// field in the Proto API, or UsageEvent.TokenUsage for live SDK events.
 type UsageEntry struct {
 	LogPosition
-	Scope UsageScope
-	Model string
-	// InputTokens excludes cached tokens.
-	InputTokens int64
-	// OutputTokens includes reasoning tokens.
+	Scope            UsageScope
+	Model            string
+	InputTokens      int64
 	OutputTokens     int64
 	ReasoningTokens  int64
 	CachedTokens     int64

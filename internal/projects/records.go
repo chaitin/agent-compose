@@ -215,7 +215,7 @@ func selectedAgentMCPServers(agent projectdef.NormalizedAgentSpec, projectMCPSer
 	return nil
 }
 
-func NewSchedulerDefinition(project domain.ProjectRecord, scheduler domain.ProjectSchedulerRecord, agent projectdef.NormalizedAgentSpec) (domain.Scheduler, error) {
+func NewSchedulerDefinition(project domain.ProjectRecord, scheduler domain.ProjectSchedulerRecord, agent projectdef.NormalizedAgentSpec, variables map[string]projectdef.EnvVarSpec) (domain.Scheduler, error) {
 	projectAgentID, err := StableProjectAgentID(project.ID, agent.Name)
 	if err != nil {
 		return domain.Scheduler{}, err
@@ -265,13 +265,14 @@ func NewSchedulerDefinition(project domain.ProjectRecord, scheduler domain.Proje
 			AgentName:          agent.Name,
 			ProjectSchedulerID: scheduler.SchedulerID,
 		},
-		Script:     script,
-		Model:      strings.TrimSpace(agent.Scheduler.Model),
-		AgentModel: strings.TrimSpace(agent.Model),
-		RunTimeout: runTimeout,
-		Triggers:   triggers,
-		EnvItems:   SandboxEnvItemsFromCompose(agent.Env),
-		Volumes:    VolumeMountSpecsFromCompose(agent.Volumes),
+		Script:          script,
+		Model:           strings.TrimSpace(agent.Scheduler.Model),
+		AgentModel:      strings.TrimSpace(agent.Model),
+		RunTimeout:      runTimeout,
+		Triggers:        triggers,
+		EnvItems:        SandboxEnvItemsFromCompose(agent.Env),
+		Volumes:         VolumeMountSpecsFromCompose(agent.Volumes),
+		ProjectEnvItems: SandboxEnvItemsFromCompose(variables),
 	}, nil
 }
 
@@ -380,7 +381,7 @@ func NewSchedulerBuildsFromSpec(project domain.ProjectRecord, revision int64, sp
 		if !ok {
 			continue
 		}
-		definition, err := NewSchedulerDefinition(project, record, agent)
+		definition, err := NewSchedulerDefinition(project, record, agent, spec.Variables)
 		if err != nil {
 			return nil, err
 		}

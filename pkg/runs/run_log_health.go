@@ -96,3 +96,9 @@ func (h *runLogHealth) appendOutput(hub *RunLogHub, run domain.ProjectRunRecord,
 		h.record(err)
 	}
 }
+
+func (p *agentRunProjector) recordModelID(modelID string) {
+	if modelID != "" && usesRunLog(p.run) {
+		p.writeLog(func(w *runlog.Writer) error { return w.RecordModelID(modelID) })
+	}
+}
