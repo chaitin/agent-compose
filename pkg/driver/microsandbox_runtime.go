@@ -504,7 +504,11 @@ func (r *microsandboxRuntime) EnsureSandbox(ctx context.Context, session *Sandbo
 			return SandboxVMInfo{}, err
 		}
 		bootstrap := directoryOnlyGuestSandboxBootstrapExecSpecForSandbox(r.config, session)
-		result, err := runSandboxInitExec(ctx, r.sandboxInitClient(session, vmState), session.Summary.ID, "/", bootstrap, nil)
+		result, err := runSandboxInitExec(ctx, sandboxInitExecTarget{
+			client:     r.sandboxInitClient(session, vmState),
+			sandboxID:  session.Summary.ID,
+			defaultCwd: "/",
+		}, bootstrap, nil)
 		if err != nil {
 			return SandboxVMInfo{}, err
 		}
@@ -666,7 +670,11 @@ func (r *microsandboxRuntime) Exec(ctx context.Context, session *Sandbox, vmStat
 	}
 	defer r.releaseSandboxHandle(name, sandbox)
 	if r.sandboxInitConfigured(session, vmState) {
-		return runSandboxInitExec(ctx, r.sandboxInitClient(session, vmState), session.Summary.ID, r.config.GuestWorkspacePath, spec, nil)
+		return runSandboxInitExec(ctx, sandboxInitExecTarget{
+			client:     r.sandboxInitClient(session, vmState),
+			sandboxID:  session.Summary.ID,
+			defaultCwd: r.config.GuestWorkspacePath,
+		}, spec, nil)
 	}
 	return executeUserCommandAfterBootstrap(
 		func() error {
@@ -712,7 +720,11 @@ func (r *microsandboxRuntime) ExecStream(ctx context.Context, session *Sandbox, 
 	}
 	defer r.releaseSandboxHandle(name, sandbox)
 	if r.sandboxInitConfigured(session, vmState) {
-		return runSandboxInitExec(ctx, r.sandboxInitClient(session, vmState), session.Summary.ID, r.config.GuestWorkspacePath, spec, stream)
+		return runSandboxInitExec(ctx, sandboxInitExecTarget{
+			client:     r.sandboxInitClient(session, vmState),
+			sandboxID:  session.Summary.ID,
+			defaultCwd: r.config.GuestWorkspacePath,
+		}, spec, stream)
 	}
 	return executeUserCommandAfterBootstrap(
 		func() error {

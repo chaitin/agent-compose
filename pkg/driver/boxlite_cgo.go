@@ -513,7 +513,11 @@ func (r *cgoSandboxRuntime) EnsureSandbox(ctx context.Context, sandbox *Sandbox,
 			return SandboxVMInfo{}, err
 		}
 		bootstrap := directoryOnlyGuestSandboxBootstrapExecSpecForSandbox(r.config, sandbox)
-		result, err := runSandboxInitExec(ctx, r.sandboxInitClient(sandbox), sandbox.Summary.ID, "/", bootstrap, nil)
+		result, err := runSandboxInitExec(ctx, sandboxInitExecTarget{
+			client:     r.sandboxInitClient(sandbox),
+			sandboxID:  sandbox.Summary.ID,
+			defaultCwd: "/",
+		}, bootstrap, nil)
 		if err != nil {
 			return SandboxVMInfo{}, err
 		}
@@ -745,14 +749,22 @@ func (r *cgoSandboxRuntime) execWithStream(ctx context.Context, sandbox *Sandbox
 	if r.sandboxInitConfigured(sandbox, vmState) {
 		client := r.sandboxInitClient(sandbox)
 		bootstrap := directoryOnlyGuestSandboxBootstrapExecSpecForSandbox(r.config, sandbox)
-		result, err := runSandboxInitExec(ctx, client, sandbox.Summary.ID, "/", bootstrap, nil)
+		result, err := runSandboxInitExec(ctx, sandboxInitExecTarget{
+			client:     client,
+			sandboxID:  sandbox.Summary.ID,
+			defaultCwd: "/",
+		}, bootstrap, nil)
 		if err != nil {
 			return ExecResult{}, err
 		}
 		if err := requireSandboxInitExecSuccess(result, "boxlite init bootstrap"); err != nil {
 			return ExecResult{}, err
 		}
-		return runSandboxInitExec(ctx, client, sandbox.Summary.ID, r.config.GuestWorkspacePath, spec, stream)
+		return runSandboxInitExec(ctx, sandboxInitExecTarget{
+			client:     client,
+			sandboxID:  sandbox.Summary.ID,
+			defaultCwd: r.config.GuestWorkspacePath,
+		}, spec, stream)
 	}
 	return executeUserCommandAfterBootstrap(
 		func() error {

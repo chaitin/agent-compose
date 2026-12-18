@@ -1,5 +1,3 @@
-//go:build k8scompose || microsandboxcgo || boxlitecgo
-
 package driver
 
 import (

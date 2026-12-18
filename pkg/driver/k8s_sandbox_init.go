@@ -148,5 +148,9 @@ func (r *k8sRuntime) waitForK8sSandboxInit(ctx context.Context, clientset kubern
 }
 
 func (r *k8sRuntime) initExecWithStream(ctx context.Context, sandbox *Sandbox, vmState VMState, spec ExecSpec, stream ExecStreamWriter) (ExecResult, error) {
-	return runSandboxInitExec(ctx, r.sandboxInitClient(sandbox, vmState), sandbox.Summary.ID, r.config.GuestWorkspacePath, spec, stream)
+	return runSandboxInitExec(ctx, sandboxInitExecTarget{
+		client:     r.sandboxInitClient(sandbox, vmState),
+		sandboxID:  sandbox.Summary.ID,
+		defaultCwd: r.config.GuestWorkspacePath,
+	}, spec, stream)
 }
