@@ -144,8 +144,8 @@ type Usage struct {
 	Normalized *TokenUsage `json:"token_usage,omitempty"`
 }
 
-// LegacyTokenUsage reads the original SDK event and log counters. They must
-// not be used to infer normalized usage from older Guests.
+// LegacyTokenUsage preserves deprecated v2 counters as reported by the Guest.
+// Prefer TokenUsage; never derive either representation from the other.
 type LegacyTokenUsage struct {
 	InputTokens      *int64   `json:"input_tokens,omitempty"`
 	OutputTokens     *int64   `json:"output_tokens,omitempty"`
@@ -153,22 +153,6 @@ type LegacyTokenUsage struct {
 	CachedTokens     *int64   `json:"cached_tokens,omitempty"`
 	CacheWriteTokens *int64   `json:"cache_write_tokens,omitempty"`
 	CostUSD          *float64 `json:"cost_usd,omitempty"`
-}
-
-// LegacyCounters supplies deprecated flat fields. Values derived from normalized
-// records need not match historic provider-specific counters.
-func (u Usage) LegacyCounters() LegacyTokenUsage {
-	if u.Normalized == nil {
-		return u.LegacyTokenUsage
-	}
-	n := u.Normalized
-	var input *int64
-	if n.InputTokens != nil && n.CacheReadInputTokens != nil && *n.CacheReadInputTokens <= *n.InputTokens {
-		uncached := *n.InputTokens - *n.CacheReadInputTokens
-		input = &uncached
-	}
-	return LegacyTokenUsage{InputTokens: input, OutputTokens: n.OutputTokens, ReasoningTokens: n.ReasoningOutputTokens,
-		CachedTokens: n.CacheReadInputTokens, CacheWriteTokens: n.CacheCreationInputTokens, CostUSD: n.CostUSD}
 }
 
 // TokenUsage preserves omitted OTel counters independently from reported zeroes.
@@ -200,10 +184,6 @@ func (u *TokenUsage) add(v TokenUsage) {
 	addCounter(&u.CacheReadInputTokens, v.CacheReadInputTokens)
 	addCounter(&u.CacheCreationInputTokens, v.CacheCreationInputTokens)
 	addCounter(&u.CostUSD, v.CostUSD)
-}
-
-func (u LegacyTokenUsage) reported() bool {
-	return u.InputTokens != nil || u.OutputTokens != nil || u.ReasoningTokens != nil || u.CachedTokens != nil || u.CacheWriteTokens != nil || u.CostUSD != nil
 }
 
 func (u *LegacyTokenUsage) add(v LegacyTokenUsage) {

@@ -268,14 +268,14 @@ func (m *Merger) Event(raw []byte) ([]Pending, error) {
 	case "tool_result":
 		return m.toolResult(event), nil
 	case "usage":
-		usage := &Usage{Scope: event.Scope, Model: event.Model}
+		usage := &Usage{Scope: event.Scope, Model: event.Model, LegacyTokenUsage: LegacyTokenUsage{
+			InputTokens: event.InputTokens, OutputTokens: event.OutputTokens, ReasoningTokens: event.ReasoningTokens,
+			CachedTokens: event.CachedTokens, CacheWriteTokens: event.CacheWriteTokens, CostUSD: event.CostUSD,
+		}}
 		if u := event.TokenUsage; u != nil {
 			usage.Normalized = &TokenUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
 				ReasoningOutputTokens: u.ReasoningOutputTokens, CacheReadInputTokens: u.CacheReadInputTokens,
 				CacheCreationInputTokens: u.CacheCreationInputTokens, CostUSD: u.CostUSD}
-		} else {
-			usage.LegacyTokenUsage = LegacyTokenUsage{InputTokens: event.InputTokens, OutputTokens: event.OutputTokens,
-				ReasoningTokens: event.ReasoningTokens, CachedTokens: event.CachedTokens, CacheWriteTokens: event.CacheWriteTokens, CostUSD: event.CostUSD}
 		}
 		return append(m.FlushText(), Pending{Entry: Entry{Type: EntryUsage, Usage: usage}, Essential: true}), nil
 	case "error":

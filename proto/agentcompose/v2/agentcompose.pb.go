@@ -10795,8 +10795,12 @@ type RunLogUsage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// cell, turn or run. Records of different scopes must not be summed.
 	Scope string `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Legacy SDK-reported label, not a resolved request model ID. Prefer RunLogSummary.model_id.
+	//
+	// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
 	Model string `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
-	// Deprecated legacy counters; semantics may differ from earlier Guests.
+	// Deprecated provider-specific counters, preserving v2 semantics. Prefer the
+	// normalized counters below. Removal requires a future incompatible API version.
 	//
 	// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
 	InputTokens int64 `protobuf:"varint,3,opt,name=input_tokens,json=inputTokens,proto3" json:"input_tokens,omitempty"`
@@ -10853,6 +10857,7 @@ func (x *RunLogUsage) GetScope() string {
 	return ""
 }
 
+// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
 func (x *RunLogUsage) GetModel() string {
 	if x != nil {
 		return x.Model
@@ -11148,7 +11153,8 @@ type RunLogSummary struct {
 	Turns        uint32                 `protobuf:"varint,1,opt,name=turns,proto3" json:"turns,omitempty"`
 	ToolCalls    uint32                 `protobuf:"varint,2,opt,name=tool_calls,json=toolCalls,proto3" json:"tool_calls,omitempty"`
 	ToolFailures uint32                 `protobuf:"varint,3,opt,name=tool_failures,json=toolFailures,proto3" json:"tool_failures,omitempty"`
-	// Deprecated legacy counters; semantics may differ from earlier Guests.
+	// Deprecated provider-specific counters, preserving v2 semantics. Prefer the
+	// normalized counters below. Removal requires a future incompatible API version.
 	//
 	// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
 	InputTokens int64 `protobuf:"varint,4,opt,name=input_tokens,json=inputTokens,proto3" json:"input_tokens,omitempty"`
@@ -26928,10 +26934,10 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\x05error\x18\b \x01(\tR\x05errorB\x05\n" +
 	"\x03_okB\f\n" +
 	"\n" +
-	"_exit_code\"\xf3\x02\n" +
+	"_exit_code\"\xf7\x02\n" +
 	"\vRunLogUsage\x12\x14\n" +
-	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x14\n" +
-	"\x05model\x18\x02 \x01(\tR\x05model\x12%\n" +
+	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x18\n" +
+	"\x05model\x18\x02 \x01(\tB\x02\x18\x01R\x05model\x12%\n" +
 	"\finput_tokens\x18\x03 \x01(\x03B\x02\x18\x01R\vinputTokens\x12'\n" +
 	"\routput_tokens\x18\x04 \x01(\x03B\x02\x18\x01R\foutputTokens\x12-\n" +
 	"\x10reasoning_tokens\x18\x05 \x01(\x03B\x02\x18\x01R\x0freasoningTokens\x12'\n" +

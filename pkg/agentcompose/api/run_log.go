@@ -209,7 +209,7 @@ func RunLogEntryToProto(entry runlog.Entry) *agentcomposev2.RunLogEntry {
 		}
 	case runlog.EntryUsage:
 		if usage := entry.Usage; usage != nil {
-			legacy := usage.LegacyCounters()
+			legacy := usage.LegacyTokenUsage
 			out.Entry = &agentcomposev2.RunLogEntry_Usage{Usage: &agentcomposev2.RunLogUsage{
 				Scope: usage.Scope, Model: usage.Model, TokenUsage: runTokenUsageToProto(usage.Normalized), InputTokens: valueOrZero(legacy.InputTokens), OutputTokens: valueOrZero(legacy.OutputTokens),
 				ReasoningTokens: valueOrZero(legacy.ReasoningTokens), CachedTokens: valueOrZero(legacy.CachedTokens), CacheWriteTokens: valueOrZero(legacy.CacheWriteTokens), CostUsd: valueOrZero(legacy.CostUSD),

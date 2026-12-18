@@ -343,7 +343,10 @@ func TestRunLogSummaryPreservesReportedUsage(t *testing.T) {
 	if modelOnly.GetModelId() != "company/gpt-5.4" || modelOnly.GetUsage() != nil {
 		t.Fatalf("model-only summary: %v", modelOnly)
 	}
-	summary := runLogSummaryToProto(`{"last_seq":10,"model_id":"company/gpt-5.4","usage":{"input_tokens":20,"output_tokens":7,"reasoning_output_tokens":3,"cache_creation_input_tokens":0}}`)
+	summary := runLogSummaryToProto(`{"last_seq":10,"model_id":"company/gpt-5.4","input_tokens":8,"output_tokens":4,"usage":{"input_tokens":20,"output_tokens":7,"reasoning_output_tokens":3,"cache_creation_input_tokens":0}}`)
+	if summary.GetInputTokens() != 8 || summary.GetOutputTokens() != 4 { //nolint:staticcheck // Verify the published v2 counters.
+		t.Fatalf("legacy summary: %v", summary)
+	}
 	u := summary.GetUsage()
 	if u == nil || summary.GetModelId() != "company/gpt-5.4" || u.GetTotalTokens() != 27 || u.GetReasoningOutputTokens() != 3 || u.CacheCreationInputTokens == nil || *u.CacheCreationInputTokens != 0 || u.CacheReadInputTokens != nil {
 		t.Fatalf("summary usage: %v", summary)
@@ -352,10 +355,16 @@ func TestRunLogSummaryPreservesReportedUsage(t *testing.T) {
 
 func TestRunLogEntryExposesNormalizedTokenUsage(t *testing.T) {
 	input, output, cacheRead := int64(20), int64(7), int64(5)
+	legacyInput, legacyOutput := int64(8), int64(4)
 	entry := RunLogEntryToProto(runlog.Entry{Type: runlog.EntryUsage, Usage: &runlog.Usage{
-		Scope: "step", Normalized: &runlog.TokenUsage{InputTokens: &input, OutputTokens: &output, CacheReadInputTokens: &cacheRead},
-	}})
-	usage := entry.GetUsage().GetTokenUsage()
+		Scope: "step", Model: "sdk-label",
+		LegacyTokenUsage: runlog.LegacyTokenUsage{InputTokens: &legacyInput, OutputTokens: &legacyOutput},
+		Normalized:       &runlog.TokenUsage{InputTokens: &input, OutputTokens: &output, CacheReadInputTokens: &cacheRead},
+	}}).GetUsage()
+	if entry.GetInputTokens() != legacyInput || entry.GetOutputTokens() != legacyOutput || entry.GetModel() != "sdk-label" { //nolint:staticcheck // Verify the published v2 event fields.
+		t.Fatalf("legacy event usage = %v", entry)
+	}
+	usage := entry.GetTokenUsage()
 	if usage.GetInputTokens() != input || usage.GetOutputTokens() != output || usage.GetTotalTokens() != input+output || usage.GetCacheReadInputTokens() != cacheRead {
 		t.Fatalf("normalized usage = %v", usage)
 	}

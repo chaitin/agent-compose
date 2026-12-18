@@ -269,21 +269,19 @@ type TokenUsage struct {
 
 // UsageEvent reports token accounting.
 //
-// Sum only records sharing a Scope. InputTokens always excludes cached tokens,
-// and OutputTokens always includes reasoning tokens.
+// Sum only records sharing a Scope. Prefer TokenUsage for normalized accounting.
+// The flat fields keep provider-specific v2 semantics and are deprecated.
 type UsageEvent struct {
 	eventAt
-	Step  *int       `json:"step,omitempty"`
-	Scope UsageScope `json:"scope"`
-	Model string     `json:"model,omitempty"`
-	// InputTokens always excludes cached tokens.
-	InputTokens int64 `json:"inputTokens"`
-	// OutputTokens includes reasoning tokens.
-	OutputTokens     int64    `json:"outputTokens"`
-	ReasoningTokens  *int64   `json:"reasoningTokens,omitempty"`
-	CachedTokens     *int64   `json:"cachedTokens,omitempty"`
-	CacheWriteTokens *int64   `json:"cacheWriteTokens,omitempty"`
-	CostUSD          *float64 `json:"costUsd,omitempty"`
+	Step             *int       `json:"step,omitempty"`
+	Scope            UsageScope `json:"scope"`
+	Model            string     `json:"model,omitempty"`
+	InputTokens      int64      `json:"inputTokens"`
+	OutputTokens     int64      `json:"outputTokens"`
+	ReasoningTokens  *int64     `json:"reasoningTokens,omitempty"`
+	CachedTokens     *int64     `json:"cachedTokens,omitempty"`
+	CacheWriteTokens *int64     `json:"cacheWriteTokens,omitempty"`
+	CostUSD          *float64   `json:"costUsd,omitempty"`
 	// TokenUsage is absent on events from older Guests. Prefer it to the legacy counters above.
 	TokenUsage *TokenUsage `json:"tokenUsage,omitempty"`
 }

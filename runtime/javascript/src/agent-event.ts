@@ -98,7 +98,16 @@ export type AgentEvent =
     kind: "usage";
     step?: number;
     scope: UsageScope;
+    /** Legacy SDK label, not the daemon-resolved model ID. */
     model?: string;
+    /** Deprecated provider-specific counters. Keep the v2 values from the SDK; never derive them from tokenUsage. */
+    inputTokens?: number;
+    outputTokens?: number;
+    reasoningTokens?: number;
+    cachedTokens?: number;
+    cacheWriteTokens?: number;
+    costUsd?: number;
+    /** Preferred OTel counters; legacy fields will be removed in a future incompatible API version. */
     tokenUsage: TokenUsage;
   }
   | {
@@ -213,26 +222,19 @@ export function finiteNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-/** Keep legacy flat counters on the Guest wire for existing event consumers. */
+/** Preserve runner-provided legacy counters and serialize independent OTel totals. */
 export function agentEventPayload(event: AgentEvent) {
   if (event.kind !== "usage") return event;
   const inputTokens = finiteNumber(event.tokenUsage.inputTokens);
   const outputTokens = finiteNumber(event.tokenUsage.outputTokens);
-  const cacheReadInputTokens = finiteNumber(event.tokenUsage.cacheReadInputTokens);
-  const cacheCreationInputTokens = finiteNumber(event.tokenUsage.cacheCreationInputTokens);
-  const reasoningOutputTokens = finiteNumber(event.tokenUsage.reasoningOutputTokens);
-  const costUsd = finiteNumber(event.tokenUsage.costUsd);
   return {
     ...event,
-    inputTokens: inputTokens !== undefined && cacheReadInputTokens !== undefined && cacheReadInputTokens <= inputTokens
-      ? inputTokens - cacheReadInputTokens : undefined,
-    outputTokens,
-    cachedTokens: cacheReadInputTokens,
-    cacheWriteTokens: cacheCreationInputTokens,
-    reasoningTokens: reasoningOutputTokens,
-    costUsd,
     tokenUsage: {
-      inputTokens, outputTokens, cacheReadInputTokens, cacheCreationInputTokens, reasoningOutputTokens, costUsd,
+      inputTokens, outputTokens,
+      cacheReadInputTokens: finiteNumber(event.tokenUsage.cacheReadInputTokens),
+      cacheCreationInputTokens: finiteNumber(event.tokenUsage.cacheCreationInputTokens),
+      reasoningOutputTokens: finiteNumber(event.tokenUsage.reasoningOutputTokens),
+      costUsd: finiteNumber(event.tokenUsage.costUsd),
       totalTokens: inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined,
     },
   };

@@ -313,15 +313,26 @@ export class CodexRunner {
       if (!usage) {
         return;
       }
+      const input = finiteNumber(usage.input_tokens);
+      const output = finiteNumber(usage.output_tokens);
+      const cached = finiteNumber(usage.cached_input_tokens);
+      const reasoning = finiteNumber(usage.reasoning_output_tokens);
+      const cacheWrite = finiteNumber(usage.cache_write_input_tokens);
       this.emit({
         kind: "usage",
         scope: "turn",
+        // The v2 flat fields default missing counts to zero; OTel does not.
+        inputTokens: Math.max((input ?? 0) - (cached ?? 0), 0),
+        outputTokens: output ?? 0,
+        cachedTokens: cached ?? 0,
+        reasoningTokens: reasoning,
+        cacheWriteTokens: cacheWrite,
         tokenUsage: {
-          inputTokens: finiteNumber(usage.input_tokens),
-          outputTokens: finiteNumber(usage.output_tokens),
-          reasoningOutputTokens: finiteNumber(usage.reasoning_output_tokens),
-          cacheReadInputTokens: finiteNumber(usage.cached_input_tokens),
-          cacheCreationInputTokens: finiteNumber(usage.cache_write_input_tokens),
+          inputTokens: input,
+          outputTokens: output,
+          reasoningOutputTokens: reasoning,
+          cacheReadInputTokens: cached,
+          cacheCreationInputTokens: cacheWrite,
         },
       });
       return;

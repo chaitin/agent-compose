@@ -292,6 +292,10 @@ export class DshRunner {
           kind: "usage",
           step,
           scope: "step",
+          inputTokens: Number(usage.inputTokens ?? 0),
+          outputTokens: Number(usage.outputTokens ?? 0),
+          reasoningTokens: typeof usage.reasoningTokens === "number" ? usage.reasoningTokens : undefined,
+          cachedTokens: typeof usage.cacheReadTokens === "number" ? usage.cacheReadTokens : undefined,
           tokenUsage: {
             inputTokens: addTokenBreakdown(usage.inputTokens, usage.cacheReadTokens, usage.cacheWriteTokens),
             outputTokens: typeof usage.outputTokens === "number" ? usage.outputTokens : undefined,

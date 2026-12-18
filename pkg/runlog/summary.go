@@ -101,7 +101,7 @@ func (s *summarizer) add(entry Entry) {
 			s.summary.ToolFailures++
 		}
 	case EntryUsage:
-		if entry.Usage == nil || (!entry.Usage.Normalized.Reported() && !entry.Usage.reported()) {
+		if entry.Usage == nil {
 			return
 		}
 		byScope := s.usage[turnIdentity{entry.InvocationID, entry.Turn}]
@@ -115,7 +115,7 @@ func (s *summarizer) add(entry Entry) {
 			total = &scopedTokenUsage{}
 			byScope[scope] = total
 		}
-		total.legacy.add(entry.Usage.LegacyCounters())
+		total.legacy.add(entry.Usage.LegacyTokenUsage)
 		if entry.Usage.Normalized != nil {
 			total.normalized.add(*entry.Usage.Normalized)
 		}
@@ -153,11 +153,19 @@ func (s *summarizer) result() Summary {
 	})
 	var usage scopedTokenUsage
 	for _, turn := range turns {
+		legacyAdded := false
 		for _, scope := range []string{"run", "turn", "step", ""} {
 			if total := s.usage[turn][scope]; total != nil {
-				usage.normalized.add(total.normalized)
-				usage.legacy.add(total.legacy)
-				break
+				// v2 has always selected the highest scope present, even if its
+				// counters are absent. OTel selects the highest scope with data.
+				if !legacyAdded {
+					usage.legacy.add(total.legacy)
+					legacyAdded = true
+				}
+				if total.normalized.Reported() {
+					usage.normalized.add(total.normalized)
+					break
+				}
 			}
 		}
 	}

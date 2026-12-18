@@ -214,14 +214,27 @@ describe("provider event mapping", () => {
     for (const report of reports) {
       expect(report.tokenUsage).toMatchObject({ inputTokens: 100, cacheReadInputTokens: 40, cacheCreationInputTokens: 20, outputTokens: 5 });
     }
+    expect(reports.map((report) => [report.inputTokens, report.outputTokens, report.cacheWriteTokens])).toEqual([
+      [60, 5, 20], [40, 5, 20], [40, 3, 20], [40, 5, 20], [40, 5, undefined],
+    ]);
   });
 
-  it("keeps flat legacy event counters without changing OTel totals", () => {
-    const event = agentEventPayload({
-      kind: "usage", scope: "turn",
-      tokenUsage: { inputTokens: 100, outputTokens: 5, cacheReadInputTokens: 40, cacheCreationInputTokens: 20, reasoningOutputTokens: 2 },
-    });
-    expect(event).toMatchObject({ inputTokens: 60, cachedTokens: 40, reasoningTokens: 2, tokenUsage: { totalTokens: 105 } });
+  it("preserves every provider's legacy counters alongside OTel reports", () => {
+    // These are the v2 flat values from the recorded SDK fixtures, not
+    // values calculated by subtracting cache reads from OTel input.
+    const expected: Record<Provider, [number, number]> = {
+      codex: [25788, 201],
+      claude: [4, 104],
+      opencode: [6978, 73],
+      pi: [1467, 60],
+      dsh: [7504, 61],
+    };
+    for (const provider of providers) {
+      const events = replay(provider).filter((event) => event.kind === "usage");
+      const record = provider === "claude" ? events.at(-1)! : events[0];
+      const [inputTokens, outputTokens] = expected[provider];
+      expect(agentEventPayload(record), provider).toMatchObject({ inputTokens, outputTokens });
+    }
   });
 
   it("does not assume zero hits when Codex omits the cache counter", () => {
@@ -252,14 +265,14 @@ describe("provider event mapping", () => {
     ]);
     const first = agentEventPayload(reports[0]);
     const second = agentEventPayload(reports[1]);
-    expect(first).toMatchObject({ inputTokens: undefined, tokenUsage: { totalTokens: 105 } });
-    expect(second).toMatchObject({ inputTokens: undefined, cachedTokens: 0, tokenUsage: { totalTokens: undefined } });
+    expect(first).toMatchObject({ inputTokens: 100, cachedTokens: 0, tokenUsage: { totalTokens: 105 } });
+    expect(second).toMatchObject({ inputTokens: 0, cachedTokens: 0, tokenUsage: { totalTokens: undefined } });
   });
 
   it("does not coerce malformed usage at the Guest serialization boundary", () => {
     const malformed = JSON.parse('{"kind":"usage","scope":"turn","tokenUsage":{"inputTokens":null,"outputTokens":5,"cacheReadInputTokens":null}}') as AgentEvent;
     expect(JSON.parse(JSON.stringify(agentEventPayload(malformed)))).toEqual({
-      kind: "usage", scope: "turn", outputTokens: 5, tokenUsage: { outputTokens: 5 },
+      kind: "usage", scope: "turn", tokenUsage: { outputTokens: 5 },
     });
   });
 

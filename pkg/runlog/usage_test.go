@@ -6,8 +6,8 @@ func tokenCount(n int64) *int64 { return &n }
 
 func TestUsageSummaryPreservesPresenceAndSelectsOneScope(t *testing.T) {
 	w, path := openTest(t, Options{})
-	mustEvent(t, w, `{"kind":"usage","scope":"step","tokenUsage":{"inputTokens":100,"outputTokens":20,"cacheCreationInputTokens":20}}`)
-	mustEvent(t, w, `{"kind":"usage","scope":"turn","model":"sdk-label","tokenUsage":{"inputTokens":101,"outputTokens":21,"reasoningOutputTokens":8,"cacheReadInputTokens":20,"cacheCreationInputTokens":0}}`)
+	mustEvent(t, w, `{"kind":"usage","scope":"step","inputTokens":80,"outputTokens":20,"tokenUsage":{"inputTokens":100,"outputTokens":20,"cacheCreationInputTokens":20}}`)
+	mustEvent(t, w, `{"kind":"usage","scope":"turn","model":"sdk-label","inputTokens":78,"outputTokens":13,"reasoningTokens":8,"cachedTokens":20,"tokenUsage":{"inputTokens":101,"outputTokens":21,"reasoningOutputTokens":8,"cacheReadInputTokens":20,"cacheCreationInputTokens":0}}`)
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -19,8 +19,18 @@ func TestUsageSummaryPreservesPresenceAndSelectsOneScope(t *testing.T) {
 	if u == nil || countOrZero(u.TotalTokens()) != 122 || countOrZero(u.OutputTokens) != 21 || countOrZero(u.ReasoningOutputTokens) != 8 || u.CacheCreationInputTokens == nil || *u.CacheCreationInputTokens != 0 || countOrZero(u.CacheReadInputTokens) != 20 {
 		t.Fatalf("unexpected summary: %+v", u)
 	}
-	if summary.InputTokens != 81 || summary.CachedTokens != 20 || summary.OutputTokens != 21 {
+	if summary.InputTokens != 78 || summary.CachedTokens != 20 || summary.OutputTokens != 13 {
 		t.Fatalf("legacy summary changed: %+v", summary)
+	}
+}
+
+func TestUsageSummaryPreservesLegacyScopeWithoutInferringNormalizedCounters(t *testing.T) {
+	summary := Summarize([]Entry{
+		{Type: EntryUsage, Usage: &Usage{Scope: "step", LegacyTokenUsage: LegacyTokenUsage{InputTokens: tokenCount(3)}, Normalized: &TokenUsage{InputTokens: tokenCount(7)}}},
+		{Type: EntryUsage, Usage: &Usage{Scope: "run"}},
+	})
+	if summary.InputTokens != 0 || summary.Usage == nil || countOrZero(summary.Usage.InputTokens) != 7 {
+		t.Fatalf("legacy selects the highest scope present; normalized selects the highest reported scope: %+v", summary)
 	}
 }
 

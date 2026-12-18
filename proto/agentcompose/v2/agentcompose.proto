@@ -1642,8 +1642,10 @@ message RunLogToolResult {
 message RunLogUsage {
   // cell, turn or run. Records of different scopes must not be summed.
   string scope = 1;
-  string model = 2;
-  // Deprecated legacy counters; semantics may differ from earlier Guests.
+  // Legacy SDK-reported label, not a resolved request model ID. Prefer RunLogSummary.model_id.
+  string model = 2 [deprecated = true];
+  // Deprecated provider-specific counters, preserving v2 semantics. Prefer the
+  // normalized counters below. Removal requires a future incompatible API version.
   int64 input_tokens = 3 [deprecated = true];
   int64 output_tokens = 4 [deprecated = true];
   int64 reasoning_tokens = 5 [deprecated = true];
@@ -1691,7 +1693,8 @@ message RunLogSummary {
   uint32 turns = 1;
   uint32 tool_calls = 2;
   uint32 tool_failures = 3;
-  // Deprecated legacy counters; semantics may differ from earlier Guests.
+  // Deprecated provider-specific counters, preserving v2 semantics. Prefer the
+  // normalized counters below. Removal requires a future incompatible API version.
   int64 input_tokens = 4 [deprecated = true];
   int64 output_tokens = 5 [deprecated = true];
   int64 reasoning_tokens = 6 [deprecated = true];

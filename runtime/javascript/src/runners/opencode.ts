@@ -158,6 +158,13 @@ export class OpenCodeRunner {
             kind: "usage",
             step: this.step,
             scope: "step",
+            inputTokens: Number(tokens.input ?? 0),
+            // Legacy OpenCode output excludes reasoning.
+            outputTokens: Number(tokens.output ?? 0),
+            reasoningTokens: numberOrUndefined(tokens.reasoning),
+            cachedTokens: numberOrUndefined(cache.read),
+            cacheWriteTokens: numberOrUndefined(cache.write),
+            costUsd: numberOrUndefined(part.cost),
             tokenUsage: {
               inputTokens: addTokenBreakdown(tokens.input, cache.read, cache.write),
               outputTokens: addTokenBreakdown(tokens.output, tokens.reasoning),
