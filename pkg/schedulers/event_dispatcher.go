@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/chaitin/agent-compose/pkg/events"
-	"github.com/chaitin/agent-compose/pkg/events/webhooks"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
@@ -26,7 +25,7 @@ type EventDispatcherDependencies struct {
 	Store        EventDeliveryStore
 	Targets      func(event domain.SchedulerTopicEvent) []EventTarget
 	IsBusy       func(targets []EventTarget) bool
-	ReserveSlots func(event domain.SchedulerTopicEvent, count int) ([]*webhooks.Reservation, bool)
+	ReserveSlots func(event domain.SchedulerTopicEvent, count int) ([]*events.Reservation, bool)
 	Prepare      func(ctx context.Context, req RunTriggerRequest) (PreparedRun, error)
 	Execute      func(ctx context.Context, prepared PreparedRun) (domain.SchedulerRunSummary, error)
 	Abort        func(ctx context.Context, prepared PreparedRun, reason string)
@@ -127,7 +126,7 @@ func (d *EventDispatcher) ackNoSubscriber(event domain.SchedulerTopicEvent) {
 // settlement that would release a prepared run also releases the claim the
 // other targets depend on. A prepared run that loses that claim is aborted and
 // keeps a stable run id, which a redelivery treats as already delivered.
-func (d *EventDispatcher) dispatchTargets(event domain.SchedulerTopicEvent, targets []EventTarget, payloadJSON string, reservations []*webhooks.Reservation) {
+func (d *EventDispatcher) dispatchTargets(event domain.SchedulerTopicEvent, targets []EventTarget, payloadJSON string, reservations []*events.Reservation) {
 	for _, target := range targets {
 		d.recordMatched(event, target)
 	}
@@ -189,12 +188,12 @@ func (d *EventDispatcher) dispatchTargets(event domain.SchedulerTopicEvent, targ
 		}
 	}
 	for index, item := range prepared {
-		var reservation *webhooks.Reservation
+		var reservation *events.Reservation
 		if index < len(reservations) {
 			reservation = reservations[index]
 		}
 		runCtx, cancel := context.WithTimeout(d.rootCtx(), d.runTimeoutFor(item.Scheduler, 0))
-		go func(item PreparedRun, reservation *webhooks.Reservation) {
+		go func(item PreparedRun, reservation *events.Reservation) {
 			defer cancel()
 			defer reservation.Release()
 			if _, err := d.deps.Execute(runCtx, item); err != nil {
@@ -227,7 +226,7 @@ func (d *EventDispatcher) rollbackPrepared(prepared []PreparedRun) {
 // abortPrepared discards prepared runs whose event could not be confirmed
 // settled: the runs were persisted by Prepare, but the event is canceled, owned
 // by another worker, or its settlement failed, so none of them may execute.
-func (d *EventDispatcher) abortPrepared(event domain.SchedulerTopicEvent, prepared []PreparedRun, reservations []*webhooks.Reservation, cause error) {
+func (d *EventDispatcher) abortPrepared(event domain.SchedulerTopicEvent, prepared []PreparedRun, reservations []*events.Reservation, cause error) {
 	abortCtx := context.WithoutCancel(d.rootCtx())
 	for _, item := range prepared {
 		d.deps.Abort(abortCtx, item, cause.Error())
@@ -372,12 +371,12 @@ func (d *EventDispatcher) shouldRetryForBusy(targets []EventTarget) bool {
 	return d.deps.IsBusy(targets)
 }
 
-func (d *EventDispatcher) reserveQueueSlots(event domain.SchedulerTopicEvent, count int) ([]*webhooks.Reservation, bool) {
+func (d *EventDispatcher) reserveQueueSlots(event domain.SchedulerTopicEvent, count int) ([]*events.Reservation, bool) {
 	if count <= 0 {
 		return nil, true
 	}
 	if d.deps.ReserveSlots == nil {
-		return webhooks.NoopReservations(count), true
+		return events.NoopReservations(count), true
 	}
 	return d.deps.ReserveSlots(event, count)
 }

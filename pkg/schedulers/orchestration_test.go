@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/chaitin/agent-compose/pkg/events"
-	"github.com/chaitin/agent-compose/pkg/events/webhooks"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
 )
@@ -160,8 +159,8 @@ func TestEventDispatcherWorkflows(t *testing.T) {
 		Targets: func(domain.SchedulerTopicEvent) []schedulers.EventTarget {
 			return []schedulers.EventTarget{{Scheduler: scheduler, Trigger: scheduler.Triggers[0]}}
 		},
-		ReserveSlots: func(domain.SchedulerTopicEvent, int) ([]*webhooks.Reservation, bool) {
-			return webhooks.NoopReservations(1), true
+		ReserveSlots: func(domain.SchedulerTopicEvent, int) ([]*events.Reservation, bool) {
+			return events.NoopReservations(1), true
 		},
 		RunTimeout: func(time.Duration) time.Duration { return time.Second },
 		Prepare: func(_ context.Context, req schedulers.RunTriggerRequest) (schedulers.PreparedRun, error) {
@@ -241,7 +240,7 @@ func TestEventDispatcherWebhookAndWrapperWorkflows(t *testing.T) {
 		Targets: func(domain.SchedulerTopicEvent) []schedulers.EventTarget {
 			return []schedulers.EventTarget{target}
 		},
-		ReserveSlots: func(domain.SchedulerTopicEvent, int) ([]*webhooks.Reservation, bool) {
+		ReserveSlots: func(domain.SchedulerTopicEvent, int) ([]*events.Reservation, bool) {
 			return nil, false
 		},
 	})
@@ -260,8 +259,8 @@ func TestEventDispatcherWebhookAndWrapperWorkflows(t *testing.T) {
 		Targets: func(domain.SchedulerTopicEvent) []schedulers.EventTarget {
 			return []schedulers.EventTarget{target}
 		},
-		ReserveSlots: func(domain.SchedulerTopicEvent, int) ([]*webhooks.Reservation, bool) {
-			return webhooks.NoopReservations(1), true
+		ReserveSlots: func(domain.SchedulerTopicEvent, int) ([]*events.Reservation, bool) {
+			return events.NoopReservations(1), true
 		},
 		RunTimeout: func(time.Duration) time.Duration { return time.Second },
 		Prepare: func(_ context.Context, req schedulers.RunTriggerRequest) (schedulers.PreparedRun, error) {
@@ -307,8 +306,8 @@ func TestEventDispatcherWebhookAndWrapperWorkflows(t *testing.T) {
 			second.Summary.ID = "scheduler-2"
 			return []schedulers.EventTarget{target, {Scheduler: second, Trigger: second.Triggers[0]}}
 		},
-		ReserveSlots: func(domain.SchedulerTopicEvent, int) ([]*webhooks.Reservation, bool) {
-			return webhooks.NoopReservations(2), true
+		ReserveSlots: func(domain.SchedulerTopicEvent, int) ([]*events.Reservation, bool) {
+			return events.NoopReservations(2), true
 		},
 		EnterRun: func(domain.Scheduler) bool {
 			entered++
@@ -335,8 +334,8 @@ func TestEventDispatcherWebhookAndWrapperWorkflows(t *testing.T) {
 			second.Summary.ID = "scheduler-2"
 			return []schedulers.EventTarget{target, {Scheduler: second, Trigger: second.Triggers[0]}}
 		},
-		ReserveSlots: func(domain.SchedulerTopicEvent, int) ([]*webhooks.Reservation, bool) {
-			return webhooks.NoopReservations(2), true
+		ReserveSlots: func(domain.SchedulerTopicEvent, int) ([]*events.Reservation, bool) {
+			return events.NoopReservations(2), true
 		},
 		Prepare: func(_ context.Context, req schedulers.RunTriggerRequest) (schedulers.PreparedRun, error) {
 			scheduler, trigger, payloadJSON := req.Scheduler, req.Trigger, req.PayloadJSON
@@ -398,8 +397,8 @@ func TestWebhookDispatchAbortsPreparedRunsWhenAckFails(t *testing.T) {
 				Targets: func(domain.SchedulerTopicEvent) []schedulers.EventTarget {
 					return []schedulers.EventTarget{{Scheduler: first}, {Scheduler: second}}
 				},
-				ReserveSlots: func(domain.SchedulerTopicEvent, int) ([]*webhooks.Reservation, bool) {
-					return webhooks.NoopReservations(2), true
+				ReserveSlots: func(domain.SchedulerTopicEvent, int) ([]*events.Reservation, bool) {
+					return events.NoopReservations(2), true
 				},
 				RunTimeout: func(time.Duration) time.Duration { return time.Second },
 				Prepare: func(_ context.Context, req schedulers.RunTriggerRequest) (schedulers.PreparedRun, error) {

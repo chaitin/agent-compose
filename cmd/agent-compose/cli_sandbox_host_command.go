@@ -11,7 +11,6 @@ import (
 
 	"github.com/chaitin/agent-compose/pkg/config"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
-	"github.com/chaitin/agent-compose/pkg/fxgo/utils"
 	"github.com/joho/godotenv"
 	"github.com/samber/do/v2"
 	"github.com/spf13/cobra"
@@ -42,7 +41,7 @@ func runSandboxHost(ctx context.Context) error {
 	// The host owns the VM processes, which inherit its file-descriptor limit;
 	// raise it the same way the daemon does so a VM's open files are not capped
 	// by whatever limit the host process inherited.
-	if err := utils.SetRlimitNoFile(); err != nil {
+	if err := setRlimitNoFile(); err != nil {
 		log.Printf("Warning: Failed to set RLIMIT_NOFILE: %v", err)
 	}
 

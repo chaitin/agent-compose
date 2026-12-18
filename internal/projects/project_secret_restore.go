@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/chaitin/agent-compose/pkg/apierror"
-	"github.com/chaitin/agent-compose/pkg/projectdef"
+	"github.com/chaitin/agent-compose/pkg/compose"
 
 	"gopkg.in/yaml.v3"
 )
@@ -13,7 +13,7 @@ const secretRedactionMarker = "********"
 
 // RestoreProjectSecrets returns a caller-owned copy of submitted with
 // user-facing redaction markers replaced from the current persisted spec.
-func RestoreProjectSecrets(current *projectdef.NormalizedProjectSpec, submitted *projectdef.ProjectSpec) (*projectdef.ProjectSpec, []ValidationIssue, error) {
+func RestoreProjectSecrets(current *compose.NormalizedProjectSpec, submitted *compose.ProjectSpec) (*compose.ProjectSpec, []ValidationIssue, error) {
 	if submitted == nil {
 		return nil, []ValidationIssue{{Path: "spec", Message: "project spec is required", Reason: apierror.ReasonProjectSpecInvalid}}, nil
 	}
@@ -31,7 +31,7 @@ func RestoreProjectSecrets(current *projectdef.NormalizedProjectSpec, submitted 
 	restoreOctoBusSecrets(current.OctoBusServers, cloned.OctoBusServers, &issues)
 	restoreWorkspaceMarkers("workspaces", current.Workspaces, cloned.Workspaces, &issues)
 
-	currentAgents := make(map[string]projectdef.NormalizedAgentSpec, len(current.Agents))
+	currentAgents := make(map[string]compose.NormalizedAgentSpec, len(current.Agents))
 	for _, agent := range current.Agents {
 		currentAgents[agent.Name] = agent
 	}
@@ -51,12 +51,12 @@ func RestoreProjectSecrets(current *projectdef.NormalizedProjectSpec, submitted 
 	return cloned, issues, nil
 }
 
-func cloneProjectSpec(spec *projectdef.ProjectSpec) (*projectdef.ProjectSpec, error) {
+func cloneProjectSpec(spec *compose.ProjectSpec) (*compose.ProjectSpec, error) {
 	data, err := yaml.Marshal(spec)
 	if err != nil {
 		return nil, fmt.Errorf("marshal project spec clone: %w", err)
 	}
-	cloned, err := projectdef.Parse(data)
+	cloned, err := compose.Parse(data)
 	if err != nil {
 		return nil, fmt.Errorf("parse project spec clone: %w", err)
 	}
@@ -77,7 +77,7 @@ func cloneProjectSpec(spec *projectdef.ProjectSpec) (*projectdef.ProjectSpec, er
 //
 // A marker with no stored value is rejected: nothing can be restored, so the
 // client is trying to persist the marker itself.
-func restoreEnvSecrets(path string, current, submitted map[string]projectdef.EnvVarSpec, issues *[]ValidationIssue) {
+func restoreEnvSecrets(path string, current, submitted map[string]compose.EnvVarSpec, issues *[]ValidationIssue) {
 	for name, value := range submitted {
 		if value.Value != secretRedactionMarker {
 			continue
@@ -92,7 +92,7 @@ func restoreEnvSecrets(path string, current, submitted map[string]projectdef.Env
 	}
 }
 
-func restoreMCPSecrets(path string, current map[string]projectdef.NormalizedMCPServerSpec, submitted map[string]projectdef.MCPServerSpec, issues *[]ValidationIssue) {
+func restoreMCPSecrets(path string, current map[string]compose.NormalizedMCPServerSpec, submitted map[string]compose.MCPServerSpec, issues *[]ValidationIssue) {
 	for name, server := range submitted {
 		currentServer := current[name]
 		restoreEnvSecrets(path+"."+name+".env", currentServer.Env, server.Env, issues)
@@ -101,7 +101,7 @@ func restoreMCPSecrets(path string, current map[string]projectdef.NormalizedMCPS
 	}
 }
 
-func restoreAgentMCPSecrets(path string, current map[string]projectdef.NormalizedMCPServerSpec, submitted projectdef.AgentMCPEntriesSpec, issues *[]ValidationIssue) {
+func restoreAgentMCPSecrets(path string, current map[string]compose.NormalizedMCPServerSpec, submitted compose.AgentMCPEntriesSpec, issues *[]ValidationIssue) {
 	for index := range submitted {
 		server := &submitted[index]
 		name := server.Name
@@ -115,7 +115,7 @@ func restoreAgentMCPSecrets(path string, current map[string]projectdef.Normalize
 	}
 }
 
-func restoreOctoBusSecrets(current map[string]projectdef.NormalizedOctoBusServerSpec, submitted map[string]projectdef.OctoBusServerSpec, issues *[]ValidationIssue) {
+func restoreOctoBusSecrets(current map[string]compose.NormalizedOctoBusServerSpec, submitted map[string]compose.OctoBusServerSpec, issues *[]ValidationIssue) {
 	for name, server := range submitted {
 		if server.Token != secretRedactionMarker {
 			continue
@@ -130,14 +130,14 @@ func restoreOctoBusSecrets(current map[string]projectdef.NormalizedOctoBusServer
 	}
 }
 
-func rejectAgentMarkers(path string, agent projectdef.AgentSpec, issues *[]ValidationIssue) {
+func rejectAgentMarkers(path string, agent compose.AgentSpec, issues *[]ValidationIssue) {
 	restoreEnvSecrets(path+".env", nil, agent.Env, issues)
 	restoreAgentMCPSecrets(path+".mcp_servers", nil, agent.MCPServers, issues)
 	restoreWorkspaceMarker(path+".workspace", nil, agent.Workspace, issues)
 	restoreSkillMarkers(path+".skills", nil, agent.Skills, issues)
 }
 
-func restoreWorkspaceMarkers(path string, current map[string]projectdef.WorkspaceSpec, submitted map[string]projectdef.WorkspaceSpec, issues *[]ValidationIssue) {
+func restoreWorkspaceMarkers(path string, current map[string]compose.WorkspaceSpec, submitted map[string]compose.WorkspaceSpec, issues *[]ValidationIssue) {
 	for name, workspace := range submitted {
 		existing, found := current[name]
 		if !found {
@@ -149,7 +149,7 @@ func restoreWorkspaceMarkers(path string, current map[string]projectdef.Workspac
 	}
 }
 
-func restoreWorkspaceMarker(path string, current, submitted *projectdef.WorkspaceSpec, issues *[]ValidationIssue) {
+func restoreWorkspaceMarker(path string, current, submitted *compose.WorkspaceSpec, issues *[]ValidationIssue) {
 	if submitted == nil {
 		return
 	}
@@ -164,8 +164,8 @@ func restoreWorkspaceMarker(path string, current, submitted *projectdef.Workspac
 	restoreSourceCredentialMarker(path+".token", currentToken, &submitted.Token, issues)
 }
 
-func restoreSkillMarkers(path string, current []projectdef.NormalizedSkillSpec, submitted []projectdef.SkillSpec, issues *[]ValidationIssue) {
-	currentByName := make(map[string]projectdef.NormalizedSkillSpec, len(current))
+func restoreSkillMarkers(path string, current []compose.NormalizedSkillSpec, submitted []compose.SkillSpec, issues *[]ValidationIssue) {
+	currentByName := make(map[string]compose.NormalizedSkillSpec, len(current))
 	for _, skill := range current {
 		currentByName[skill.Name] = skill
 	}

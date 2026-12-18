@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chaitin/agent-compose/pkg/events/webhooks"
+	"github.com/chaitin/agent-compose/pkg/events"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
 )
@@ -41,8 +41,8 @@ func TestEventDispatcherBusyReleasesWithoutSpendingAttemptBudget(t *testing.T) {
 		Targets: func(domain.SchedulerTopicEvent) []schedulers.EventTarget {
 			return []schedulers.EventTarget{target}
 		},
-		ReserveSlots: func(domain.SchedulerTopicEvent, int) ([]*webhooks.Reservation, bool) {
-			return webhooks.NoopReservations(1), true
+		ReserveSlots: func(domain.SchedulerTopicEvent, int) ([]*events.Reservation, bool) {
+			return events.NoopReservations(1), true
 		},
 		RunTimeout: func(time.Duration) time.Duration { return time.Second },
 		EnterRun:   func(domain.Scheduler) bool { return false },
@@ -130,8 +130,8 @@ func TestEventDispatcherDeadLettersPermanentFailures(t *testing.T) {
 				Targets: func(domain.SchedulerTopicEvent) []schedulers.EventTarget {
 					return []schedulers.EventTarget{target}
 				},
-				ReserveSlots: func(domain.SchedulerTopicEvent, int) ([]*webhooks.Reservation, bool) {
-					return webhooks.NoopReservations(1), true
+				ReserveSlots: func(domain.SchedulerTopicEvent, int) ([]*events.Reservation, bool) {
+					return events.NoopReservations(1), true
 				},
 				RunTimeout: func(time.Duration) time.Duration { return time.Second },
 				EnterRun:   func(domain.Scheduler) bool { return !test.busy },
@@ -188,11 +188,11 @@ func TestEventDispatcherDispatchCapacityReleasesWithoutSpendingAttemptBudget(t *
 					return []schedulers.EventTarget{target}
 				},
 				IsBusy: func([]schedulers.EventTarget) bool { return test.isBusy },
-				ReserveSlots: func(domain.SchedulerTopicEvent, int) ([]*webhooks.Reservation, bool) {
+				ReserveSlots: func(domain.SchedulerTopicEvent, int) ([]*events.Reservation, bool) {
 					if test.reserveSlotFails {
 						return nil, false
 					}
-					return webhooks.NoopReservations(1), true
+					return events.NoopReservations(1), true
 				},
 				Prepare: func(context.Context, schedulers.RunTriggerRequest) (schedulers.PreparedRun, error) {
 					outcome <- "prepare"

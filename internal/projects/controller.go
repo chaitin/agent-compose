@@ -9,11 +9,11 @@ import (
 
 	"github.com/chaitin/agent-compose/pkg/apierror"
 	"github.com/chaitin/agent-compose/pkg/capability"
+	"github.com/chaitin/agent-compose/pkg/compose"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	"github.com/chaitin/agent-compose/pkg/images"
 	domain "github.com/chaitin/agent-compose/pkg/model"
-	"github.com/chaitin/agent-compose/pkg/projectdef"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
 )
 
@@ -62,7 +62,7 @@ type CapabilityGatewaySource interface {
 }
 
 type NormalizedProject struct {
-	Spec       *projectdef.NormalizedProjectSpec
+	Spec       *compose.NormalizedProjectSpec
 	SpecHash   string
 	SourcePath string
 }
@@ -108,7 +108,7 @@ type Controller struct {
 	volumes    VolumeManager
 	gateway    CapabilityGatewaySource
 	stop       func(context.Context, *domain.Sandbox) error
-	admit      func(context.Context, *projectdef.NormalizedProjectSpec) error
+	admit      func(context.Context, *compose.NormalizedProjectSpec) error
 	defaultDR  string
 	lifecycle  projectLifecycleGates
 }
@@ -126,7 +126,7 @@ type ControllerDependencies struct {
 	// The application layer composes it for policy that the compose domain does
 	// not own; a returned error aborts the apply before a project or revision is
 	// persisted.
-	Admit func(context.Context, *projectdef.NormalizedProjectSpec) error
+	Admit func(context.Context, *compose.NormalizedProjectSpec) error
 }
 
 func NewController(deps ControllerDependencies) *Controller {
@@ -190,7 +190,7 @@ type ApplyResult struct {
 	Issues       []ValidationIssue
 	Applied      bool
 	Unchanged    bool
-	RevisionSpec *projectdef.NormalizedProjectSpec
+	RevisionSpec *compose.NormalizedProjectSpec
 	// Effect describes what the response channel can promise when Applied is
 	// false. UNSPECIFIED means the daemon did not classify it; clients must
 	// treat that as UNKNOWN.
@@ -204,7 +204,7 @@ func (c *Controller) ApplyProject(ctx context.Context, req ApplyRequest) (ApplyR
 type PatchRequest struct {
 	Project                 ProjectRef
 	ExpectedCurrentSpecHash string
-	Spec                    *projectdef.ProjectSpec
+	Spec                    *compose.ProjectSpec
 	Issues                  []ValidationIssue
 	DryRun                  bool
 }
@@ -243,7 +243,7 @@ func (c *Controller) PatchProject(ctx context.Context, req PatchRequest) (ApplyR
 	if expectedHash != revision.SpecHash {
 		return ApplyResult{}, apierror.NotApplied(fmt.Errorf("%w: expected spec hash %s does not match current spec hash %s", ErrRevisionConflict, expectedHash, revision.SpecHash))
 	}
-	current, err := projectdef.ParseCanonicalJSON([]byte(revision.SpecJSON))
+	current, err := compose.ParseCanonicalJSON([]byte(revision.SpecJSON))
 	if err != nil {
 		return ApplyResult{}, apierror.NotApplied(fmt.Errorf("patch project %s: parse current revision: %w", project.Name, err))
 	}
@@ -260,12 +260,12 @@ func (c *Controller) PatchProject(ctx context.Context, req PatchRequest) (ApplyR
 	if HasValidationErrors(restoreIssues) {
 		return ApplyResult{Issues: restoreIssues, RevisionSpec: current, Effect: apierror.EffectNotApplied}, nil
 	}
-	normalizedSpec, err := projectdef.Normalize(restored, projectdef.NormalizeOptions{
+	normalizedSpec, err := compose.Normalize(restored, compose.NormalizeOptions{
 		ComposePath:       project.SourcePath,
-		SourceCredentials: projectdef.SourceCredentialsResolved,
+		SourceCredentials: compose.SourceCredentialsResolved,
 	})
 	if err != nil {
-		var validationErr *projectdef.ValidationError
+		var validationErr *compose.ValidationError
 		if errors.As(err, &validationErr) {
 			return ApplyResult{Issues: []ValidationIssue{{Path: validationErr.Path, Message: validationErr.Message, Reason: apierror.ReasonProjectSpecInvalid}}, RevisionSpec: current, Effect: apierror.EffectNotApplied}, nil
 		}
@@ -529,7 +529,7 @@ func (c *Controller) projectByNameIfExists(ctx context.Context, name string) (do
 	return domain.ProjectRecord{}, false, err
 }
 
-func (c *Controller) capabilityGatewayWarnings(ctx context.Context, spec *projectdef.NormalizedProjectSpec) ([]ValidationIssue, error) {
+func (c *Controller) capabilityGatewayWarnings(ctx context.Context, spec *compose.NormalizedProjectSpec) ([]ValidationIssue, error) {
 	if c.gateway == nil || !usesGlobalCapabilityGateway(spec) {
 		return nil, nil
 	}
@@ -547,7 +547,7 @@ func (c *Controller) capabilityGatewayWarnings(ctx context.Context, spec *projec
 	}}, nil
 }
 
-func usesGlobalCapabilityGateway(spec *projectdef.NormalizedProjectSpec) bool {
+func usesGlobalCapabilityGateway(spec *compose.NormalizedProjectSpec) bool {
 	if spec == nil {
 		return false
 	}
@@ -727,7 +727,7 @@ func (c *Controller) projectArtifacts(ctx context.Context, project domain.Projec
 	return agentRecords, agentDefinitions, schedulerRecords, schedulerDefinitions, nil
 }
 
-func (c *Controller) projectSchedulersFromSpec(ctx context.Context, project domain.ProjectRecord, revision int64, spec *projectdef.NormalizedProjectSpec) ([]domain.ProjectSchedulerRecord, []domain.Scheduler, error) {
+func (c *Controller) projectSchedulersFromSpec(ctx context.Context, project domain.ProjectRecord, revision int64, spec *compose.NormalizedProjectSpec) ([]domain.ProjectSchedulerRecord, []domain.Scheduler, error) {
 	builds, err := c.projectSchedulerBuildsFromSpec(ctx, project, revision, spec)
 	if err != nil {
 		return nil, nil, err
@@ -735,7 +735,7 @@ func (c *Controller) projectSchedulersFromSpec(ctx context.Context, project doma
 	return SchedulerRecords(builds), SchedulerDefinitions(builds), nil
 }
 
-func (c *Controller) projectSchedulerBuildsFromSpec(ctx context.Context, project domain.ProjectRecord, revision int64, spec *projectdef.NormalizedProjectSpec) ([]SchedulerBuild, error) {
+func (c *Controller) projectSchedulerBuildsFromSpec(ctx context.Context, project domain.ProjectRecord, revision int64, spec *compose.NormalizedProjectSpec) ([]SchedulerBuild, error) {
 	builds, err := NewSchedulerBuildsFromSpec(project, revision, spec)
 	if err != nil {
 		return nil, err

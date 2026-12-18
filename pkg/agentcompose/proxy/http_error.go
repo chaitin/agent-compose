@@ -1,4 +1,4 @@
-package echofn
+package proxy
 
 import (
 	"encoding/json"
@@ -11,13 +11,8 @@ import (
 	"google.golang.org/grpc/codes"
 )
 
-func EchoWrap(h func(w http.ResponseWriter, r *http.Request)) echo.HandlerFunc {
-	return func(c echo.Context) error {
-		h(c.Response().Writer, c.Request())
-		return nil
-	}
-}
-
+// EchoHTTPErrorHandler formats Echo HTTP errors with the daemon's standard
+// {"err": ..., "msg": ...} JSON envelope.
 func EchoHTTPErrorHandler(err error, c echo.Context) {
 	if c.Response().Committed {
 		return
@@ -38,31 +33,24 @@ func EchoHTTPErrorHandler(err error, c echo.Context) {
 		}
 	}
 
-	// Issue #1426
 	code := he.Code
 	msg := he.Message
-
 	switch m := he.Message.(type) {
 	case string:
 		msg = fmt.Sprintf("%s, %s", m, err.Error())
 	case json.Marshaler:
-		// do nothing - this type knows how to format itself to JSON
+		// Keep custom marshaler payload intact.
 	case error:
 		msg = m.Error()
 	}
 
-	// Send response
-	if c.Request().Method == http.MethodHead { // Issue #608
+	if c.Request().Method == http.MethodHead {
 		err = c.NoContent(he.Code)
 	} else {
-		var errType string
-
+		errType := codes.Internal.String()
 		if code < http.StatusInternalServerError {
 			errType = codes.Unknown.String()
-		} else {
-			errType = codes.Internal.String()
 		}
-
 		err = c.JSON(code, echo.Map{
 			"err": &errType,
 			"msg": msg,

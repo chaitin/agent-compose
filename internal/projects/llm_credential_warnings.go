@@ -8,7 +8,6 @@ import (
 	"github.com/chaitin/agent-compose/pkg/compose"
 	"github.com/chaitin/agent-compose/pkg/llms"
 	domain "github.com/chaitin/agent-compose/pkg/model"
-	"github.com/chaitin/agent-compose/pkg/projectdef"
 )
 
 // llmCredentialWarnings reports the LLM credentials a project declares in its
@@ -24,7 +23,7 @@ import (
 // name is on the passthrough denylist, so the agent never sees it either; a
 // credential-looking name the daemon does not recognize is passed through to the
 // agent runtime and can be read by anything running there.
-func llmCredentialWarnings(spec *projectdef.NormalizedProjectSpec) []ValidationIssue {
+func llmCredentialWarnings(spec *compose.NormalizedProjectSpec) []ValidationIssue {
 	if spec == nil {
 		return nil
 	}
