@@ -107,10 +107,10 @@ func (h *ProjectHandler) StartSchedulerRun(ctx context.Context, req *connect.Req
 		return nil, ConnectErrorForDomainWrite(err, ResourceScheduler)
 	}
 	run, err := runtime.StartSchedulerRun(ctx, schedulers.SchedulerRunRequest{
-		SchedulerID: scheduler.ID,
-		TriggerID:   req.Msg.GetTriggerId(),
-		PayloadJSON: payloadJSON,
-		RunID:       req.Msg.GetRunId(),
+		SchedulerID:     scheduler.ID,
+		TriggerID:       req.Msg.GetTriggerId(),
+		PayloadJSON:     payloadJSON,
+		ClientRequestID: req.Msg.GetClientRequestId(),
 	})
 	if err != nil {
 		return nil, ConnectErrorForDomainWrite(err, ResourceScheduler)

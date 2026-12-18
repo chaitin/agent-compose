@@ -5362,11 +5362,12 @@ type StartSchedulerRunRequest struct {
 	AgentName   string                 `protobuf:"bytes,2,opt,name=agent_name,json=agentName,proto3" json:"agent_name,omitempty"`
 	TriggerId   string                 `protobuf:"bytes,3,opt,name=trigger_id,json=triggerId,proto3" json:"trigger_id,omitempty"`
 	PayloadJson string                 `protobuf:"bytes,4,opt,name=payload_json,json=payloadJson,proto3" json:"payload_json,omitempty"`
-	// Optional caller-allocated run identity (64 lowercase hex digits). Lets a
-	// control plane correlate an observed run even if it lost the start reply.
-	RunId         string `protobuf:"bytes,5,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Optional opaque idempotency key, scoped to this project, Agent and trigger.
+	// Retrying a key returns the original Run (and keeps its original payload)
+	// while that Run is retained. An empty key starts a new Run each time.
+	ClientRequestId string `protobuf:"bytes,5,opt,name=client_request_id,json=clientRequestId,proto3" json:"client_request_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *StartSchedulerRunRequest) Reset() {
@@ -5427,9 +5428,9 @@ func (x *StartSchedulerRunRequest) GetPayloadJson() string {
 	return ""
 }
 
-func (x *StartSchedulerRunRequest) GetRunId() string {
+func (x *StartSchedulerRunRequest) GetClientRequestId() string {
 	if x != nil {
-		return x.RunId
+		return x.ClientRequestId
 	}
 	return ""
 }
@@ -6170,9 +6171,11 @@ type SchedulerRun struct {
 	// persisted with the project. Empty for script triggers, whose trigger id is
 	// already the registered name, and for runs whose trigger is no longer
 	// declared; clients fall back to trigger_id in both cases.
-	TriggerName   string `protobuf:"bytes,18,opt,name=trigger_name,json=triggerName,proto3" json:"trigger_name,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	TriggerName string `protobuf:"bytes,18,opt,name=trigger_name,json=triggerName,proto3" json:"trigger_name,omitempty"`
+	// Key from StartSchedulerRun, preserved in reads and status events.
+	ClientRequestId string `protobuf:"bytes,19,opt,name=client_request_id,json=clientRequestId,proto3" json:"client_request_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *SchedulerRun) Reset() {
@@ -6327,6 +6330,13 @@ func (x *SchedulerRun) GetSandboxIds() []string {
 func (x *SchedulerRun) GetTriggerName() string {
 	if x != nil {
 		return x.TriggerName
+	}
+	return ""
+}
+
+func (x *SchedulerRun) GetClientRequestId() string {
+	if x != nil {
+		return x.ClientRequestId
 	}
 	return ""
 }
@@ -10786,16 +10796,24 @@ type RunLogUsage struct {
 	// cell, turn or run. Records of different scopes must not be summed.
 	Scope string `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	Model string `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
-	// Legacy: excludes cache reads. Prefer usage for normalized counters.
-	InputTokens      int64          `protobuf:"varint,3,opt,name=input_tokens,json=inputTokens,proto3" json:"input_tokens,omitempty"`
-	OutputTokens     int64          `protobuf:"varint,4,opt,name=output_tokens,json=outputTokens,proto3" json:"output_tokens,omitempty"`
-	ReasoningTokens  int64          `protobuf:"varint,5,opt,name=reasoning_tokens,json=reasoningTokens,proto3" json:"reasoning_tokens,omitempty"`
-	CachedTokens     int64          `protobuf:"varint,6,opt,name=cached_tokens,json=cachedTokens,proto3" json:"cached_tokens,omitempty"`
-	CacheWriteTokens int64          `protobuf:"varint,7,opt,name=cache_write_tokens,json=cacheWriteTokens,proto3" json:"cache_write_tokens,omitempty"`
-	CostUsd          float64        `protobuf:"fixed64,8,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
-	Usage            *RunTokenUsage `protobuf:"bytes,9,opt,name=usage,proto3" json:"usage,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Deprecated legacy counters; semantics may differ from earlier Guests.
+	//
+	// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
+	InputTokens int64 `protobuf:"varint,3,opt,name=input_tokens,json=inputTokens,proto3" json:"input_tokens,omitempty"`
+	// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
+	OutputTokens int64 `protobuf:"varint,4,opt,name=output_tokens,json=outputTokens,proto3" json:"output_tokens,omitempty"`
+	// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
+	ReasoningTokens int64 `protobuf:"varint,5,opt,name=reasoning_tokens,json=reasoningTokens,proto3" json:"reasoning_tokens,omitempty"`
+	// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
+	CachedTokens int64 `protobuf:"varint,6,opt,name=cached_tokens,json=cachedTokens,proto3" json:"cached_tokens,omitempty"`
+	// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
+	CacheWriteTokens int64 `protobuf:"varint,7,opt,name=cache_write_tokens,json=cacheWriteTokens,proto3" json:"cache_write_tokens,omitempty"`
+	// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
+	CostUsd float64 `protobuf:"fixed64,8,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
+	// Authoritative normalized counters; absent with legacy-only Guests.
+	TokenUsage    *RunTokenUsage `protobuf:"bytes,9,opt,name=token_usage,json=tokenUsage,proto3" json:"token_usage,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RunLogUsage) Reset() {
@@ -10842,6 +10860,7 @@ func (x *RunLogUsage) GetModel() string {
 	return ""
 }
 
+// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
 func (x *RunLogUsage) GetInputTokens() int64 {
 	if x != nil {
 		return x.InputTokens
@@ -10849,6 +10868,7 @@ func (x *RunLogUsage) GetInputTokens() int64 {
 	return 0
 }
 
+// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
 func (x *RunLogUsage) GetOutputTokens() int64 {
 	if x != nil {
 		return x.OutputTokens
@@ -10856,6 +10876,7 @@ func (x *RunLogUsage) GetOutputTokens() int64 {
 	return 0
 }
 
+// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
 func (x *RunLogUsage) GetReasoningTokens() int64 {
 	if x != nil {
 		return x.ReasoningTokens
@@ -10863,6 +10884,7 @@ func (x *RunLogUsage) GetReasoningTokens() int64 {
 	return 0
 }
 
+// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
 func (x *RunLogUsage) GetCachedTokens() int64 {
 	if x != nil {
 		return x.CachedTokens
@@ -10870,6 +10892,7 @@ func (x *RunLogUsage) GetCachedTokens() int64 {
 	return 0
 }
 
+// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
 func (x *RunLogUsage) GetCacheWriteTokens() int64 {
 	if x != nil {
 		return x.CacheWriteTokens
@@ -10877,6 +10900,7 @@ func (x *RunLogUsage) GetCacheWriteTokens() int64 {
 	return 0
 }
 
+// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
 func (x *RunLogUsage) GetCostUsd() float64 {
 	if x != nil {
 		return x.CostUsd
@@ -10884,9 +10908,9 @@ func (x *RunLogUsage) GetCostUsd() float64 {
 	return 0
 }
 
-func (x *RunLogUsage) GetUsage() *RunTokenUsage {
+func (x *RunLogUsage) GetTokenUsage() *RunTokenUsage {
 	if x != nil {
-		return x.Usage
+		return x.TokenUsage
 	}
 	return nil
 }
@@ -11124,13 +11148,19 @@ type RunLogSummary struct {
 	Turns        uint32                 `protobuf:"varint,1,opt,name=turns,proto3" json:"turns,omitempty"`
 	ToolCalls    uint32                 `protobuf:"varint,2,opt,name=tool_calls,json=toolCalls,proto3" json:"tool_calls,omitempty"`
 	ToolFailures uint32                 `protobuf:"varint,3,opt,name=tool_failures,json=toolFailures,proto3" json:"tool_failures,omitempty"`
-	// Legacy counters. Prefer usage; input_tokens here excludes cache reads.
-	InputTokens     int64   `protobuf:"varint,4,opt,name=input_tokens,json=inputTokens,proto3" json:"input_tokens,omitempty"`
-	OutputTokens    int64   `protobuf:"varint,5,opt,name=output_tokens,json=outputTokens,proto3" json:"output_tokens,omitempty"`
-	ReasoningTokens int64   `protobuf:"varint,6,opt,name=reasoning_tokens,json=reasoningTokens,proto3" json:"reasoning_tokens,omitempty"`
-	CachedTokens    int64   `protobuf:"varint,7,opt,name=cached_tokens,json=cachedTokens,proto3" json:"cached_tokens,omitempty"`
-	CostUsd         float64 `protobuf:"fixed64,8,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
-	LastError       string  `protobuf:"bytes,9,opt,name=last_error,json=lastError,proto3" json:"last_error,omitempty"`
+	// Deprecated legacy counters; semantics may differ from earlier Guests.
+	//
+	// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
+	InputTokens int64 `protobuf:"varint,4,opt,name=input_tokens,json=inputTokens,proto3" json:"input_tokens,omitempty"`
+	// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
+	OutputTokens int64 `protobuf:"varint,5,opt,name=output_tokens,json=outputTokens,proto3" json:"output_tokens,omitempty"`
+	// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
+	ReasoningTokens int64 `protobuf:"varint,6,opt,name=reasoning_tokens,json=reasoningTokens,proto3" json:"reasoning_tokens,omitempty"`
+	// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
+	CachedTokens int64 `protobuf:"varint,7,opt,name=cached_tokens,json=cachedTokens,proto3" json:"cached_tokens,omitempty"`
+	// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
+	CostUsd   float64 `protobuf:"fixed64,8,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
+	LastError string  `protobuf:"bytes,9,opt,name=last_error,json=lastError,proto3" json:"last_error,omitempty"`
 	// Part of the log is missing: it reached its size limit or the guest
 	// journal discarded records. Reasoning stopping at its own budget does not
 	// count.
@@ -11143,11 +11173,11 @@ type RunLogSummary struct {
 	// reached the log is RunSummary.log_incomplete. Zero when the log has no
 	// entries or the summary predates this field.
 	LastSeq uint64 `protobuf:"varint,11,opt,name=last_seq,json=lastSeq,proto3" json:"last_seq,omitempty"`
-	// Normalized SDK usage; absent when no normalized counters were observed.
+	// Authoritative normalized counters; absent when none were observed.
 	Usage *RunTokenUsage `protobuf:"bytes,12,opt,name=usage,proto3" json:"usage,omitempty"`
-	// Daemon-resolved model before the CLI-specific namespace is applied.
-	// Set independently of usage. Unset if the daemon did not resolve a model.
-	ModelAddress  string `protobuf:"bytes,13,opt,name=model_address,json=modelAddress,proto3" json:"model_address,omitempty"`
+	// Daemon-resolved request model ID, before applying the Guest CLI namespace.
+	// Not an upstream URL or a response model. Set independently of usage.
+	ModelId       string `protobuf:"bytes,13,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -11203,6 +11233,7 @@ func (x *RunLogSummary) GetToolFailures() uint32 {
 	return 0
 }
 
+// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
 func (x *RunLogSummary) GetInputTokens() int64 {
 	if x != nil {
 		return x.InputTokens
@@ -11210,6 +11241,7 @@ func (x *RunLogSummary) GetInputTokens() int64 {
 	return 0
 }
 
+// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
 func (x *RunLogSummary) GetOutputTokens() int64 {
 	if x != nil {
 		return x.OutputTokens
@@ -11217,6 +11249,7 @@ func (x *RunLogSummary) GetOutputTokens() int64 {
 	return 0
 }
 
+// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
 func (x *RunLogSummary) GetReasoningTokens() int64 {
 	if x != nil {
 		return x.ReasoningTokens
@@ -11224,6 +11257,7 @@ func (x *RunLogSummary) GetReasoningTokens() int64 {
 	return 0
 }
 
+// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
 func (x *RunLogSummary) GetCachedTokens() int64 {
 	if x != nil {
 		return x.CachedTokens
@@ -11231,6 +11265,7 @@ func (x *RunLogSummary) GetCachedTokens() int64 {
 	return 0
 }
 
+// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
 func (x *RunLogSummary) GetCostUsd() float64 {
 	if x != nil {
 		return x.CostUsd
@@ -11266,9 +11301,9 @@ func (x *RunLogSummary) GetUsage() *RunTokenUsage {
 	return nil
 }
 
-func (x *RunLogSummary) GetModelAddress() string {
+func (x *RunLogSummary) GetModelId() string {
 	if x != nil {
-		return x.ModelAddress
+		return x.ModelId
 	}
 	return ""
 }
@@ -26395,15 +26430,15 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"trigger_id\x18\x03 \x01(\tR\ttriggerId\x12!\n" +
 	"\fpayload_json\x18\x04 \x01(\tR\vpayloadJson\"G\n" +
 	"\x14RunSchedulerResponse\x12/\n" +
-	"\x03run\x18\x01 \x01(\v2\x1d.agentcompose.v2.SchedulerRunR\x03run\"\xc9\x01\n" +
+	"\x03run\x18\x01 \x01(\v2\x1d.agentcompose.v2.SchedulerRunR\x03run\"\xde\x01\n" +
 	"\x18StartSchedulerRunRequest\x125\n" +
 	"\aproject\x18\x01 \x01(\v2\x1b.agentcompose.v2.ProjectRefR\aproject\x12\x1d\n" +
 	"\n" +
 	"agent_name\x18\x02 \x01(\tR\tagentName\x12\x1d\n" +
 	"\n" +
 	"trigger_id\x18\x03 \x01(\tR\ttriggerId\x12!\n" +
-	"\fpayload_json\x18\x04 \x01(\tR\vpayloadJson\x12\x15\n" +
-	"\x06run_id\x18\x05 \x01(\tR\x05runId\"L\n" +
+	"\fpayload_json\x18\x04 \x01(\tR\vpayloadJson\x12*\n" +
+	"\x11client_request_id\x18\x05 \x01(\tR\x0fclientRequestId\"L\n" +
 	"\x19StartSchedulerRunResponse\x12/\n" +
 	"\x03run\x18\x01 \x01(\v2\x1d.agentcompose.v2.SchedulerRunR\x03run\"f\n" +
 	"\x16GetSchedulerRunRequest\x125\n" +
@@ -26457,7 +26492,7 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\"r\n" +
 	"\x18StopSchedulerRunResponse\x12/\n" +
 	"\x03run\x18\x01 \x01(\v2\x1d.agentcompose.v2.SchedulerRunR\x03run\x12%\n" +
-	"\x0estop_requested\x18\x02 \x01(\bR\rstopRequested\"\xda\x05\n" +
+	"\x0estop_requested\x18\x02 \x01(\bR\rstopRequested\"\x86\x06\n" +
 	"\fSchedulerRun\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1d\n" +
 	"\n" +
@@ -26484,7 +26519,8 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\rartifacts_dir\x18\x10 \x01(\tR\fartifactsDir\x12\x1f\n" +
 	"\vsandbox_ids\x18\x11 \x03(\tR\n" +
 	"sandboxIds\x12!\n" +
-	"\ftrigger_name\x18\x12 \x01(\tR\vtriggerName\"\x8c\x01\n" +
+	"\ftrigger_name\x18\x12 \x01(\tR\vtriggerName\x12*\n" +
+	"\x11client_request_id\x18\x13 \x01(\tR\x0fclientRequestId\"\x8c\x01\n" +
 	"\x1aSetSchedulerEnabledRequest\x125\n" +
 	"\aproject\x18\x01 \x01(\v2\x1b.agentcompose.v2.ProjectRefR\aproject\x12\x1d\n" +
 	"\n" +
@@ -26892,17 +26928,18 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\x05error\x18\b \x01(\tR\x05errorB\x05\n" +
 	"\x03_okB\f\n" +
 	"\n" +
-	"_exit_code\"\xd0\x02\n" +
+	"_exit_code\"\xf3\x02\n" +
 	"\vRunLogUsage\x12\x14\n" +
 	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x14\n" +
-	"\x05model\x18\x02 \x01(\tR\x05model\x12!\n" +
-	"\finput_tokens\x18\x03 \x01(\x03R\vinputTokens\x12#\n" +
-	"\routput_tokens\x18\x04 \x01(\x03R\foutputTokens\x12)\n" +
-	"\x10reasoning_tokens\x18\x05 \x01(\x03R\x0freasoningTokens\x12#\n" +
-	"\rcached_tokens\x18\x06 \x01(\x03R\fcachedTokens\x12,\n" +
-	"\x12cache_write_tokens\x18\a \x01(\x03R\x10cacheWriteTokens\x12\x19\n" +
-	"\bcost_usd\x18\b \x01(\x01R\acostUsd\x124\n" +
-	"\x05usage\x18\t \x01(\v2\x1e.agentcompose.v2.RunTokenUsageR\x05usage\"W\n" +
+	"\x05model\x18\x02 \x01(\tR\x05model\x12%\n" +
+	"\finput_tokens\x18\x03 \x01(\x03B\x02\x18\x01R\vinputTokens\x12'\n" +
+	"\routput_tokens\x18\x04 \x01(\x03B\x02\x18\x01R\foutputTokens\x12-\n" +
+	"\x10reasoning_tokens\x18\x05 \x01(\x03B\x02\x18\x01R\x0freasoningTokens\x12'\n" +
+	"\rcached_tokens\x18\x06 \x01(\x03B\x02\x18\x01R\fcachedTokens\x120\n" +
+	"\x12cache_write_tokens\x18\a \x01(\x03B\x02\x18\x01R\x10cacheWriteTokens\x12\x1d\n" +
+	"\bcost_usd\x18\b \x01(\x01B\x02\x18\x01R\acostUsd\x12?\n" +
+	"\vtoken_usage\x18\t \x01(\v2\x1e.agentcompose.v2.RunTokenUsageR\n" +
+	"tokenUsage\"W\n" +
 	"\vRunLogError\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x1a\n" +
 	"\bseverity\x18\x02 \x01(\tR\bseverity\x12\x12\n" +
@@ -26917,24 +26954,24 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"final_text\x18\x02 \x01(\tR\tfinalText\"T\n" +
 	"\x0fRunLogTruncated\x12#\n" +
 	"\rdropped_bytes\x18\x01 \x01(\x04R\fdroppedBytes\x12\x1c\n" +
-	"\treasoning\x18\x02 \x01(\bR\treasoning\"\xcf\x03\n" +
+	"\treasoning\x18\x02 \x01(\bR\treasoning\"\xd9\x03\n" +
 	"\rRunLogSummary\x12\x14\n" +
 	"\x05turns\x18\x01 \x01(\rR\x05turns\x12\x1d\n" +
 	"\n" +
 	"tool_calls\x18\x02 \x01(\rR\ttoolCalls\x12#\n" +
-	"\rtool_failures\x18\x03 \x01(\rR\ftoolFailures\x12!\n" +
-	"\finput_tokens\x18\x04 \x01(\x03R\vinputTokens\x12#\n" +
-	"\routput_tokens\x18\x05 \x01(\x03R\foutputTokens\x12)\n" +
-	"\x10reasoning_tokens\x18\x06 \x01(\x03R\x0freasoningTokens\x12#\n" +
-	"\rcached_tokens\x18\a \x01(\x03R\fcachedTokens\x12\x19\n" +
-	"\bcost_usd\x18\b \x01(\x01R\acostUsd\x12\x1d\n" +
+	"\rtool_failures\x18\x03 \x01(\rR\ftoolFailures\x12%\n" +
+	"\finput_tokens\x18\x04 \x01(\x03B\x02\x18\x01R\vinputTokens\x12'\n" +
+	"\routput_tokens\x18\x05 \x01(\x03B\x02\x18\x01R\foutputTokens\x12-\n" +
+	"\x10reasoning_tokens\x18\x06 \x01(\x03B\x02\x18\x01R\x0freasoningTokens\x12'\n" +
+	"\rcached_tokens\x18\a \x01(\x03B\x02\x18\x01R\fcachedTokens\x12\x1d\n" +
+	"\bcost_usd\x18\b \x01(\x01B\x02\x18\x01R\acostUsd\x12\x1d\n" +
 	"\n" +
 	"last_error\x18\t \x01(\tR\tlastError\x12\x1c\n" +
 	"\ttruncated\x18\n" +
 	" \x01(\bR\ttruncated\x12\x19\n" +
 	"\blast_seq\x18\v \x01(\x04R\alastSeq\x124\n" +
-	"\x05usage\x18\f \x01(\v2\x1e.agentcompose.v2.RunTokenUsageR\x05usage\x12#\n" +
-	"\rmodel_address\x18\r \x01(\tR\fmodelAddress\"\xa9\x04\n" +
+	"\x05usage\x18\f \x01(\v2\x1e.agentcompose.v2.RunTokenUsageR\x05usage\x12\x19\n" +
+	"\bmodel_id\x18\r \x01(\tR\amodelId\"\xa9\x04\n" +
 	"\rRunTokenUsage\x12&\n" +
 	"\finput_tokens\x18\x01 \x01(\x03H\x00R\vinputTokens\x88\x01\x01\x12(\n" +
 	"\routput_tokens\x18\x02 \x01(\x03H\x01R\foutputTokens\x88\x01\x01\x12;\n" +
@@ -29104,7 +29141,7 @@ var file_agentcompose_v2_agentcompose_proto_depIdxs = []int32{
 	148, // 180: agentcompose.v2.RunLogEntry.truncated:type_name -> agentcompose.v2.RunLogTruncated
 	140, // 181: agentcompose.v2.RunLogEntry.reasoning:type_name -> agentcompose.v2.RunLogReasoning
 	142, // 182: agentcompose.v2.RunLogToolCall.changes:type_name -> agentcompose.v2.RunLogFileChange
-	150, // 183: agentcompose.v2.RunLogUsage.usage:type_name -> agentcompose.v2.RunTokenUsage
+	150, // 183: agentcompose.v2.RunLogUsage.token_usage:type_name -> agentcompose.v2.RunTokenUsage
 	150, // 184: agentcompose.v2.RunLogSummary.usage:type_name -> agentcompose.v2.RunTokenUsage
 	185, // 185: agentcompose.v2.StopRunResponse.run:type_name -> agentcompose.v2.RunDetail
 	185, // 186: agentcompose.v2.AbandonRunCompletionResponse.run:type_name -> agentcompose.v2.RunDetail

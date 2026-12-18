@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -512,34 +511,43 @@ func (s *supervisorRunStore) ListSchedulerRuns(_ context.Context, schedulerID st
 	return runs, nil
 }
 
-func TestStartSchedulerRunUsesAllocatedIdentity(t *testing.T) {
-	ctx := context.Background()
-	runID := strings.Repeat("a", 64)
+func TestStartSchedulerRunReplaysClientRequestID(t *testing.T) {
+	ctx := t.Context()
+	store := newSupervisorRunStore()
+	artifacts := t.TempDir()
 	executor := NewRunExecutor(RunExecutorDependencies{
-		ArtifactsDir: func(_, _ string) string { return t.TempDir() },
-		Store:        &cancelRunStore{},
+		ArtifactsDir: func(schedulerID, runID string) string { return filepath.Join(artifacts, schedulerID, runID) },
+		Store:        store,
 	})
-	supervisor := newSchedulerRunSupervisor(schedulerRunSupervisorDependencies{
-		RootCtx: ctx,
-		LoadSchedulerForRun: func(context.Context, string, string) (domain.Scheduler, *domain.SchedulerTrigger, error) {
-			return domain.Scheduler{Summary: domain.SchedulerSummary{ID: "scheduler"}}, &domain.SchedulerTrigger{ID: "trigger"}, nil
+	prepares := 0
+	deps := schedulerRunSupervisorDependencies{
+		RootCtx: ctx, Store: store,
+		LoadSchedulerForRun: func(_ context.Context, id, trigger string) (domain.Scheduler, *domain.SchedulerTrigger, error) {
+			return domain.Scheduler{Summary: domain.SchedulerSummary{ID: id}}, &domain.SchedulerTrigger{ID: trigger}, nil
 		},
 		Prepare: func(ctx context.Context, req RunTriggerRequest) (PreparedRun, error) {
+			prepares++
 			prepared, err := executor.Prepare(ctx, req)
-			if err != nil {
-				return prepared, err
-			}
 			prepared.Run.Status = domain.SchedulerRunStatusSucceeded
-			return prepared, nil
+			return prepared, err
 		},
-	})
-	req := SchedulerRunRequest{SchedulerID: "scheduler", TriggerID: "trigger", RunID: "../invalid"}
-	if _, err := supervisor.StartSchedulerRun(ctx, req); !errors.Is(err, domain.ErrInvalidArgument) {
-		t.Fatalf("invalid run ID: %v", err)
 	}
-	req.RunID = runID
-	run, err := supervisor.StartSchedulerRun(ctx, req)
-	if err != nil || run.ID != runID {
-		t.Fatalf("run id = %q, err = %v", run.ID, err)
+	first := newSchedulerRunSupervisor(deps)
+	req := SchedulerRunRequest{SchedulerID: "scheduler", TriggerID: "trigger", ClientRequestID: "request:one", PayloadJSON: `{"value":1}`}
+	original, err := first.StartSchedulerRun(ctx, req)
+	if err != nil || original.ID == "" || original.ID == req.ClientRequestID || original.ClientRequestID != req.ClientRequestID {
+		t.Fatalf("start = %+v, %v", original, err)
+	}
+	// Simulate a lost start response followed by a retry on a fresh supervisor.
+	retry := newSchedulerRunSupervisor(deps)
+	req.PayloadJSON = `{"value":2}`
+	got, err := retry.StartSchedulerRun(ctx, req)
+	if err != nil || got.ID != original.ID || got.PayloadJSON != original.PayloadJSON || prepares != 1 {
+		t.Fatalf("retry = %+v, %v; prepares = %d", got, err, prepares)
+	}
+	req.TriggerID = "other-trigger"
+	got, err = retry.StartSchedulerRun(ctx, req)
+	if err != nil || got.ID == original.ID || prepares != 2 {
+		t.Fatalf("other trigger = %+v, %v; prepares = %d", got, err, prepares)
 	}
 }

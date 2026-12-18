@@ -11,7 +11,7 @@ func ScanSchedulerRun(scan func(dest ...any) error) (domain.SchedulerRunSummary,
 	var item domain.SchedulerRunSummary
 	var startedAtRaw any
 	var completedAtRaw any
-	if err := scan(&item.SchedulerID, &item.ID, &item.TriggerID, &item.TriggerKind, &item.TriggerSource, &item.Status, &startedAtRaw, &completedAtRaw, &item.DurationMs, &item.Error, &item.ResultJSON, &item.PayloadJSON, &item.SourceScriptHash, &item.ArtifactsDir); err != nil {
+	if err := scan(&item.SchedulerID, &item.ID, &item.TriggerID, &item.TriggerKind, &item.TriggerSource, &item.Status, &startedAtRaw, &completedAtRaw, &item.DurationMs, &item.Error, &item.ResultJSON, &item.PayloadJSON, &item.SourceScriptHash, &item.ArtifactsDir, &item.ClientRequestID); err != nil {
 		return domain.SchedulerRunSummary{}, fmt.Errorf("scan scheduler run: %w", err)
 	}
 	item.StartedAt = storedtime.ParseStoredTime(startedAtRaw)

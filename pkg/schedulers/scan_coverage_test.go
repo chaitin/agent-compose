@@ -7,7 +7,7 @@ import (
 )
 
 func TestSchedulerScanFunctionsAndStoredTimeEdges(t *testing.T) {
-	run, err := ScanSchedulerRun(assignScanValues("scheduler-1", "run-1", "trigger-1", "interval", "manual", "succeeded", int(1700000000), "2026-07-01T02:03:04Z", int64(10), "", `{}`, `{}`, "hash", "/tmp/artifacts"))
+	run, err := ScanSchedulerRun(assignScanValues("scheduler-1", "run-1", "trigger-1", "interval", "manual", "succeeded", int(1700000000), "2026-07-01T02:03:04Z", int64(10), "", `{}`, `{}`, "hash", "/tmp/artifacts", "request-key"))
 	if err != nil {
 		t.Fatalf("ScanSchedulerRun returned error: %v", err)
 	}

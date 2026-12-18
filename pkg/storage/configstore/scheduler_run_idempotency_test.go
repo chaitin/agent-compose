@@ -33,7 +33,7 @@ func TestCreateSchedulerRunIsIdempotent(t *testing.T) {
 	ctx, store, schedulerID := newSchedulerRunIdempotencyFixture(t)
 	startedAt := time.Now().UTC().Round(0)
 	run := domain.SchedulerRunSummary{
-		ID: "run-stable", SchedulerID: schedulerID, TriggerID: "trigger-1",
+		ID: "run-stable", SchedulerID: schedulerID, TriggerID: "trigger-1", ClientRequestID: "request-key",
 		TriggerKind: domain.SchedulerTriggerKindEvent, Status: domain.SchedulerRunStatusRunning,
 		StartedAt: startedAt, PayloadJSON: `{"payload":{"eventId":"evt-1"}}`, SourceScriptHash: "hash-1",
 	}
@@ -45,6 +45,7 @@ func TestCreateSchedulerRunIsIdempotent(t *testing.T) {
 	duplicate.Status = domain.SchedulerRunStatusSkipped
 	duplicate.PayloadJSON = `{"payload":{"eventId":"evt-1"},"attempt":2}`
 	duplicate.SourceScriptHash = "hash-2"
+	duplicate.ClientRequestID = "different-key"
 	if err := store.CreateSchedulerRun(ctx, duplicate); !errors.Is(err, schedulers.ErrSchedulerRunExists) {
 		t.Fatalf("duplicate insert error = %v, want ErrSchedulerRunExists", err)
 	}
@@ -53,7 +54,7 @@ func TestCreateSchedulerRunIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get stored run: %v", err)
 	}
-	if stored.Status != domain.SchedulerRunStatusRunning || stored.PayloadJSON != run.PayloadJSON || stored.SourceScriptHash != "hash-1" {
+	if stored.Status != domain.SchedulerRunStatusRunning || stored.PayloadJSON != run.PayloadJSON || stored.SourceScriptHash != "hash-1" || stored.ClientRequestID != run.ClientRequestID {
 		t.Fatalf("stored run = %+v, want the first dispatch's run", stored)
 	}
 }

@@ -18,6 +18,8 @@ type SchedulerRun struct {
 	ID string `json:"id,omitempty"`
 	// SchedulerID holds the value of the "scheduler_id" field.
 	SchedulerID string `json:"scheduler_id,omitempty"`
+	// ClientRequestID holds the value of the "client_request_id" field.
+	ClientRequestID string `json:"client_request_id,omitempty"`
 	// TriggerID holds the value of the "trigger_id" field.
 	TriggerID string `json:"trigger_id,omitempty"`
 	// TriggerKind holds the value of the "trigger_kind" field.
@@ -54,7 +56,7 @@ func (*SchedulerRun) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case schedulerrun.FieldStartedAt, schedulerrun.FieldCompletedAt, schedulerrun.FieldDurationMs, schedulerrun.FieldChangeSeq:
 			values[i] = new(sql.NullInt64)
-		case schedulerrun.FieldID, schedulerrun.FieldSchedulerID, schedulerrun.FieldTriggerID, schedulerrun.FieldTriggerKind, schedulerrun.FieldTriggerSource, schedulerrun.FieldStatus, schedulerrun.FieldError, schedulerrun.FieldResultJSON, schedulerrun.FieldPayloadJSON, schedulerrun.FieldSourceScriptSha256, schedulerrun.FieldArtifactsDir:
+		case schedulerrun.FieldID, schedulerrun.FieldSchedulerID, schedulerrun.FieldClientRequestID, schedulerrun.FieldTriggerID, schedulerrun.FieldTriggerKind, schedulerrun.FieldTriggerSource, schedulerrun.FieldStatus, schedulerrun.FieldError, schedulerrun.FieldResultJSON, schedulerrun.FieldPayloadJSON, schedulerrun.FieldSourceScriptSha256, schedulerrun.FieldArtifactsDir:
 			values[i] = new(sql.NullString)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -82,6 +84,12 @@ func (_m *SchedulerRun) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field scheduler_id", values[i])
 			} else if value.Valid {
 				_m.SchedulerID = value.String
+			}
+		case schedulerrun.FieldClientRequestID:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field client_request_id", values[i])
+			} else if value.Valid {
+				_m.ClientRequestID = value.String
 			}
 		case schedulerrun.FieldTriggerID:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -199,6 +207,9 @@ func (_m *SchedulerRun) String() string {
 	builder.WriteString(fmt.Sprintf("id=%v, ", _m.ID))
 	builder.WriteString("scheduler_id=")
 	builder.WriteString(_m.SchedulerID)
+	builder.WriteString(", ")
+	builder.WriteString("client_request_id=")
+	builder.WriteString(_m.ClientRequestID)
 	builder.WriteString(", ")
 	builder.WriteString("trigger_id=")
 	builder.WriteString(_m.TriggerID)

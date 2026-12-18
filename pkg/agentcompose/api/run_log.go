@@ -45,7 +45,7 @@ func runLogSummaryToProto(summaryJSON string) *agentcomposev2.RunLogSummary {
 		Turns: uint32(summary.Turns), ToolCalls: uint32(summary.ToolCalls), ToolFailures: uint32(summary.ToolFailures),
 		InputTokens: summary.InputTokens, OutputTokens: summary.OutputTokens, ReasoningTokens: summary.ReasoningTokens,
 		CachedTokens: summary.CachedTokens, CostUsd: summary.CostUSD, LastError: summary.LastError, Truncated: summary.Truncated,
-		LastSeq: summary.LastSeq, ModelAddress: summary.ModelAddress, Usage: runTokenUsageToProto(summary.Usage),
+		LastSeq: summary.LastSeq, ModelId: summary.ModelAddress, Usage: runTokenUsageToProto(summary.Usage),
 	}
 	return out
 }
@@ -211,7 +211,7 @@ func RunLogEntryToProto(entry runlog.Entry) *agentcomposev2.RunLogEntry {
 		if usage := entry.Usage; usage != nil {
 			legacy := usage.LegacyCounters()
 			out.Entry = &agentcomposev2.RunLogEntry_Usage{Usage: &agentcomposev2.RunLogUsage{
-				Scope: usage.Scope, Model: usage.Model, Usage: runTokenUsageToProto(usage.Normalized), InputTokens: valueOrZero(legacy.InputTokens), OutputTokens: valueOrZero(legacy.OutputTokens),
+				Scope: usage.Scope, Model: usage.Model, TokenUsage: runTokenUsageToProto(usage.Normalized), InputTokens: valueOrZero(legacy.InputTokens), OutputTokens: valueOrZero(legacy.OutputTokens),
 				ReasoningTokens: valueOrZero(legacy.ReasoningTokens), CachedTokens: valueOrZero(legacy.CachedTokens), CacheWriteTokens: valueOrZero(legacy.CacheWriteTokens), CostUsd: valueOrZero(legacy.CostUSD),
 			}}
 		}

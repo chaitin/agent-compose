@@ -55,9 +55,10 @@ type RunOptions struct {
 // options identifying which run to prepare/execute, shared by Run and
 // Prepare on both Controller and RunExecutor.
 type RunTriggerRequest struct {
-	RunID     string // optional preallocated identity for a manual start
-	Scheduler domain.Scheduler
-	Trigger   *domain.SchedulerTrigger
+	RunID           string // daemon-derived identity for a keyed manual start
+	ClientRequestID string
+	Scheduler       domain.Scheduler
+	Trigger         *domain.SchedulerTrigger
 	// EventID is the topic event that triggered this run. It is set only for
 	// event-triggered runs; together with the scheduler and trigger it makes
 	// the run id stable across redeliveries.
@@ -169,6 +170,7 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 	now := time.Now().UTC()
 	run := domain.SchedulerRunSummary{
 		ID:               runID,
+		ClientRequestID:  req.ClientRequestID,
 		SchedulerID:      scheduler.Summary.ID,
 		TriggerSource:    strings.TrimSpace(source),
 		Status:           domain.SchedulerRunStatusRunning,

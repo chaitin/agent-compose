@@ -86,6 +86,7 @@ type SchedulerTrigger struct {
 
 type SchedulerRunSummary struct {
 	ID               string    `json:"id"`
+	ClientRequestID  string    `json:"client_request_id,omitempty"`
 	SchedulerID      string    `json:"scheduler_id"`
 	TriggerID        string    `json:"trigger_id,omitempty"`
 	TriggerKind      string    `json:"trigger_kind,omitempty"`

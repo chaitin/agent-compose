@@ -916,9 +916,10 @@ message StartSchedulerRunRequest {
   string agent_name = 2;
   string trigger_id = 3;
   string payload_json = 4;
-  // Optional caller-allocated run identity (64 lowercase hex digits). Lets a
-  // control plane correlate an observed run even if it lost the start reply.
-  string run_id = 5;
+  // Optional opaque idempotency key, scoped to this project, Agent and trigger.
+  // Retrying a key returns the original Run (and keeps its original payload)
+  // while that Run is retained. An empty key starts a new Run each time.
+  string client_request_id = 5;
 }
 
 message StartSchedulerRunResponse {
@@ -1021,6 +1022,8 @@ message SchedulerRun {
   // already the registered name, and for runs whose trigger is no longer
   // declared; clients fall back to trigger_id in both cases.
   string trigger_name = 18;
+  // Key from StartSchedulerRun, preserved in reads and status events.
+  string client_request_id = 19;
 }
 
 message SetSchedulerEnabledRequest {
@@ -1640,14 +1643,15 @@ message RunLogUsage {
   // cell, turn or run. Records of different scopes must not be summed.
   string scope = 1;
   string model = 2;
-  // Legacy: excludes cache reads. Prefer usage for normalized counters.
-  int64 input_tokens = 3;
-  int64 output_tokens = 4;
-  int64 reasoning_tokens = 5;
-  int64 cached_tokens = 6;
-  int64 cache_write_tokens = 7;
-  double cost_usd = 8;
-  RunTokenUsage usage = 9;
+  // Deprecated legacy counters; semantics may differ from earlier Guests.
+  int64 input_tokens = 3 [deprecated = true];
+  int64 output_tokens = 4 [deprecated = true];
+  int64 reasoning_tokens = 5 [deprecated = true];
+  int64 cached_tokens = 6 [deprecated = true];
+  int64 cache_write_tokens = 7 [deprecated = true];
+  double cost_usd = 8 [deprecated = true];
+  // Authoritative normalized counters; absent with legacy-only Guests.
+  RunTokenUsage token_usage = 9;
 }
 
 message RunLogError {
@@ -1687,12 +1691,12 @@ message RunLogSummary {
   uint32 turns = 1;
   uint32 tool_calls = 2;
   uint32 tool_failures = 3;
-  // Legacy counters. Prefer usage; input_tokens here excludes cache reads.
-  int64 input_tokens = 4;
-  int64 output_tokens = 5;
-  int64 reasoning_tokens = 6;
-  int64 cached_tokens = 7;
-  double cost_usd = 8;
+  // Deprecated legacy counters; semantics may differ from earlier Guests.
+  int64 input_tokens = 4 [deprecated = true];
+  int64 output_tokens = 5 [deprecated = true];
+  int64 reasoning_tokens = 6 [deprecated = true];
+  int64 cached_tokens = 7 [deprecated = true];
+  double cost_usd = 8 [deprecated = true];
   string last_error = 9;
   // Part of the log is missing: it reached its size limit or the guest
   // journal discarded records. Reasoning stopping at its own budget does not
@@ -1706,11 +1710,11 @@ message RunLogSummary {
   // reached the log is RunSummary.log_incomplete. Zero when the log has no
   // entries or the summary predates this field.
   uint64 last_seq = 11;
-  // Normalized SDK usage; absent when no normalized counters were observed.
+  // Authoritative normalized counters; absent when none were observed.
   RunTokenUsage usage = 12;
-  // Daemon-resolved model before the CLI-specific namespace is applied.
-  // Set independently of usage. Unset if the daemon did not resolve a model.
-  string model_address = 13;
+  // Daemon-resolved request model ID, before applying the Guest CLI namespace.
+  // Not an upstream URL or a response model. Set independently of usage.
+  string model_id = 13;
 }
 
 // OpenTelemetry GenAI token accounting. An absent counter was not reported.

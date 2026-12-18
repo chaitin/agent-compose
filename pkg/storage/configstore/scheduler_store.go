@@ -429,6 +429,7 @@ func createSchedulerRun(ctx context.Context, tx *dao.Tx, run domain.SchedulerRun
 		SetResultJSON(run.ResultJSON).
 		SetPayloadJSON(run.PayloadJSON).
 		SetSourceScriptSha256(run.SourceScriptHash).
+		SetClientRequestID(run.ClientRequestID).
 		SetArtifactsDir(strings.TrimSpace(run.ArtifactsDir)).
 		SetChangeSeq(changeSeq).
 		OnConflict(entsql.ConflictColumns(schedulerrun.FieldID), entsql.DoNothing()).
@@ -825,6 +826,7 @@ func schedulerRunFromEntity(entity *dao.SchedulerRun) domain.SchedulerRunSummary
 		ResultJSON:       entity.ResultJSON,
 		PayloadJSON:      entity.PayloadJSON,
 		SourceScriptHash: entity.SourceScriptSha256,
+		ClientRequestID:  entity.ClientRequestID,
 		ArtifactsDir:     entity.ArtifactsDir,
 		ChangeSeq:        entity.ChangeSeq,
 	}

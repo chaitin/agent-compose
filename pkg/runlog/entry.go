@@ -155,7 +155,8 @@ type LegacyTokenUsage struct {
 	CostUSD          *float64 `json:"cost_usd,omitempty"`
 }
 
-// LegacyCounters retains the original API shape for old clients.
+// LegacyCounters supplies deprecated flat fields. Values derived from normalized
+// records need not match historic provider-specific counters.
 func (u Usage) LegacyCounters() LegacyTokenUsage {
 	if u.Normalized == nil {
 		return u.LegacyTokenUsage

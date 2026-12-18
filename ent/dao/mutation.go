@@ -25021,6 +25021,7 @@ type SchedulerRunMutation struct {
 	typ                  string
 	id                   *string
 	scheduler_id         *string
+	client_request_id    *string
 	trigger_id           *string
 	trigger_kind         *string
 	trigger_source       *string
@@ -25182,6 +25183,55 @@ func (m *SchedulerRunMutation) OldSchedulerID(ctx context.Context) (v string, er
 // ResetSchedulerID resets all changes to the "scheduler_id" field.
 func (m *SchedulerRunMutation) ResetSchedulerID() {
 	m.scheduler_id = nil
+}
+
+// SetClientRequestID sets the "client_request_id" field.
+func (m *SchedulerRunMutation) SetClientRequestID(s string) {
+	m.client_request_id = &s
+}
+
+// ClientRequestID returns the value of the "client_request_id" field in the mutation.
+func (m *SchedulerRunMutation) ClientRequestID() (r string, exists bool) {
+	v := m.client_request_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldClientRequestID returns the old "client_request_id" field's value of the SchedulerRun entity.
+// If the SchedulerRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *SchedulerRunMutation) OldClientRequestID(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldClientRequestID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldClientRequestID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldClientRequestID: %w", err)
+	}
+	return oldValue.ClientRequestID, nil
+}
+
+// ClearClientRequestID clears the value of the "client_request_id" field.
+func (m *SchedulerRunMutation) ClearClientRequestID() {
+	m.client_request_id = nil
+	m.clearedFields[schedulerrun.FieldClientRequestID] = struct{}{}
+}
+
+// ClientRequestIDCleared returns if the "client_request_id" field was cleared in this mutation.
+func (m *SchedulerRunMutation) ClientRequestIDCleared() bool {
+	_, ok := m.clearedFields[schedulerrun.FieldClientRequestID]
+	return ok
+}
+
+// ResetClientRequestID resets all changes to the "client_request_id" field.
+func (m *SchedulerRunMutation) ResetClientRequestID() {
+	m.client_request_id = nil
+	delete(m.clearedFields, schedulerrun.FieldClientRequestID)
 }
 
 // SetTriggerID sets the "trigger_id" field.
@@ -25925,9 +25975,12 @@ func (m *SchedulerRunMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *SchedulerRunMutation) Fields() []string {
-	fields := make([]string, 0, 14)
+	fields := make([]string, 0, 15)
 	if m.scheduler_id != nil {
 		fields = append(fields, schedulerrun.FieldSchedulerID)
+	}
+	if m.client_request_id != nil {
+		fields = append(fields, schedulerrun.FieldClientRequestID)
 	}
 	if m.trigger_id != nil {
 		fields = append(fields, schedulerrun.FieldTriggerID)
@@ -25978,6 +26031,8 @@ func (m *SchedulerRunMutation) Field(name string) (ent.Value, bool) {
 	switch name {
 	case schedulerrun.FieldSchedulerID:
 		return m.SchedulerID()
+	case schedulerrun.FieldClientRequestID:
+		return m.ClientRequestID()
 	case schedulerrun.FieldTriggerID:
 		return m.TriggerID()
 	case schedulerrun.FieldTriggerKind:
@@ -26015,6 +26070,8 @@ func (m *SchedulerRunMutation) OldField(ctx context.Context, name string) (ent.V
 	switch name {
 	case schedulerrun.FieldSchedulerID:
 		return m.OldSchedulerID(ctx)
+	case schedulerrun.FieldClientRequestID:
+		return m.OldClientRequestID(ctx)
 	case schedulerrun.FieldTriggerID:
 		return m.OldTriggerID(ctx)
 	case schedulerrun.FieldTriggerKind:
@@ -26056,6 +26113,13 @@ func (m *SchedulerRunMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetSchedulerID(v)
+		return nil
+	case schedulerrun.FieldClientRequestID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetClientRequestID(v)
 		return nil
 	case schedulerrun.FieldTriggerID:
 		v, ok := value.(string)
@@ -26229,6 +26293,9 @@ func (m *SchedulerRunMutation) AddField(name string, value ent.Value) error {
 // mutation.
 func (m *SchedulerRunMutation) ClearedFields() []string {
 	var fields []string
+	if m.FieldCleared(schedulerrun.FieldClientRequestID) {
+		fields = append(fields, schedulerrun.FieldClientRequestID)
+	}
 	if m.FieldCleared(schedulerrun.FieldTriggerID) {
 		fields = append(fields, schedulerrun.FieldTriggerID)
 	}
@@ -26279,6 +26346,9 @@ func (m *SchedulerRunMutation) FieldCleared(name string) bool {
 // error if the field is not defined in the schema.
 func (m *SchedulerRunMutation) ClearField(name string) error {
 	switch name {
+	case schedulerrun.FieldClientRequestID:
+		m.ClearClientRequestID()
+		return nil
 	case schedulerrun.FieldTriggerID:
 		m.ClearTriggerID()
 		return nil
@@ -26325,6 +26395,9 @@ func (m *SchedulerRunMutation) ResetField(name string) error {
 	switch name {
 	case schedulerrun.FieldSchedulerID:
 		m.ResetSchedulerID()
+		return nil
+	case schedulerrun.FieldClientRequestID:
+		m.ResetClientRequestID()
 		return nil
 	case schedulerrun.FieldTriggerID:
 		m.ResetTriggerID()

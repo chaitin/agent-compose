@@ -340,12 +340,23 @@ func TestRunLogSummaryPreservesReportedUsage(t *testing.T) {
 		t.Fatalf("legacy summary: %v", old)
 	}
 	modelOnly := runLogSummaryToProto(`{"model_address":"company/gpt-5.4"}`)
-	if modelOnly.GetModelAddress() != "company/gpt-5.4" || modelOnly.GetUsage() != nil {
+	if modelOnly.GetModelId() != "company/gpt-5.4" || modelOnly.GetUsage() != nil {
 		t.Fatalf("model-only summary: %v", modelOnly)
 	}
 	summary := runLogSummaryToProto(`{"last_seq":10,"model_address":"company/gpt-5.4","usage":{"input_tokens":20,"output_tokens":7,"reasoning_output_tokens":3,"cache_creation_input_tokens":0}}`)
 	u := summary.GetUsage()
-	if u == nil || summary.GetModelAddress() != "company/gpt-5.4" || u.GetTotalTokens() != 27 || u.GetReasoningOutputTokens() != 3 || u.CacheCreationInputTokens == nil || *u.CacheCreationInputTokens != 0 || u.CacheReadInputTokens != nil {
+	if u == nil || summary.GetModelId() != "company/gpt-5.4" || u.GetTotalTokens() != 27 || u.GetReasoningOutputTokens() != 3 || u.CacheCreationInputTokens == nil || *u.CacheCreationInputTokens != 0 || u.CacheReadInputTokens != nil {
 		t.Fatalf("summary usage: %v", summary)
+	}
+}
+
+func TestRunLogEntryExposesNormalizedTokenUsage(t *testing.T) {
+	input, output, cacheRead := int64(20), int64(7), int64(5)
+	entry := RunLogEntryToProto(runlog.Entry{Type: runlog.EntryUsage, Usage: &runlog.Usage{
+		Scope: "step", Normalized: &runlog.TokenUsage{InputTokens: &input, OutputTokens: &output, CacheReadInputTokens: &cacheRead},
+	}})
+	usage := entry.GetUsage().GetTokenUsage()
+	if usage.GetInputTokens() != input || usage.GetOutputTokens() != output || usage.GetTotalTokens() != input+output || usage.GetCacheReadInputTokens() != cacheRead {
+		t.Fatalf("normalized usage = %v", usage)
 	}
 }

@@ -42,6 +42,26 @@ func (_u *SchedulerRunUpdate) SetNillableSchedulerID(v *string) *SchedulerRunUpd
 	return _u
 }
 
+// SetClientRequestID sets the "client_request_id" field.
+func (_u *SchedulerRunUpdate) SetClientRequestID(v string) *SchedulerRunUpdate {
+	_u.mutation.SetClientRequestID(v)
+	return _u
+}
+
+// SetNillableClientRequestID sets the "client_request_id" field if the given value is not nil.
+func (_u *SchedulerRunUpdate) SetNillableClientRequestID(v *string) *SchedulerRunUpdate {
+	if v != nil {
+		_u.SetClientRequestID(*v)
+	}
+	return _u
+}
+
+// ClearClientRequestID clears the value of the "client_request_id" field.
+func (_u *SchedulerRunUpdate) ClearClientRequestID() *SchedulerRunUpdate {
+	_u.mutation.ClearClientRequestID()
+	return _u
+}
+
 // SetTriggerID sets the "trigger_id" field.
 func (_u *SchedulerRunUpdate) SetTriggerID(v string) *SchedulerRunUpdate {
 	_u.mutation.SetTriggerID(v)
@@ -374,6 +394,12 @@ func (_u *SchedulerRunUpdate) sqlSave(ctx context.Context) (_node int, err error
 	if value, ok := _u.mutation.SchedulerID(); ok {
 		_spec.SetField(schedulerrun.FieldSchedulerID, field.TypeString, value)
 	}
+	if value, ok := _u.mutation.ClientRequestID(); ok {
+		_spec.SetField(schedulerrun.FieldClientRequestID, field.TypeString, value)
+	}
+	if _u.mutation.ClientRequestIDCleared() {
+		_spec.ClearField(schedulerrun.FieldClientRequestID, field.TypeString)
+	}
 	if value, ok := _u.mutation.TriggerID(); ok {
 		_spec.SetField(schedulerrun.FieldTriggerID, field.TypeString, value)
 	}
@@ -494,6 +520,26 @@ func (_u *SchedulerRunUpdateOne) SetNillableSchedulerID(v *string) *SchedulerRun
 	if v != nil {
 		_u.SetSchedulerID(*v)
 	}
+	return _u
+}
+
+// SetClientRequestID sets the "client_request_id" field.
+func (_u *SchedulerRunUpdateOne) SetClientRequestID(v string) *SchedulerRunUpdateOne {
+	_u.mutation.SetClientRequestID(v)
+	return _u
+}
+
+// SetNillableClientRequestID sets the "client_request_id" field if the given value is not nil.
+func (_u *SchedulerRunUpdateOne) SetNillableClientRequestID(v *string) *SchedulerRunUpdateOne {
+	if v != nil {
+		_u.SetClientRequestID(*v)
+	}
+	return _u
+}
+
+// ClearClientRequestID clears the value of the "client_request_id" field.
+func (_u *SchedulerRunUpdateOne) ClearClientRequestID() *SchedulerRunUpdateOne {
+	_u.mutation.ClearClientRequestID()
 	return _u
 }
 
@@ -858,6 +904,12 @@ func (_u *SchedulerRunUpdateOne) sqlSave(ctx context.Context) (_node *SchedulerR
 	}
 	if value, ok := _u.mutation.SchedulerID(); ok {
 		_spec.SetField(schedulerrun.FieldSchedulerID, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.ClientRequestID(); ok {
+		_spec.SetField(schedulerrun.FieldClientRequestID, field.TypeString, value)
+	}
+	if _u.mutation.ClientRequestIDCleared() {
+		_spec.ClearField(schedulerrun.FieldClientRequestID, field.TypeString)
 	}
 	if value, ok := _u.mutation.TriggerID(); ok {
 		_spec.SetField(schedulerrun.FieldTriggerID, field.TypeString, value)
