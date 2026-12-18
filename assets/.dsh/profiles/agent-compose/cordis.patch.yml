@@ -109,8 +109,26 @@
 # instead would be worse, since dsh-base derives the approval policy from the
 # same variable ('never' only under danger-full-access) and this guest has no
 # one to answer an approval prompt.
+#
+# bash-sandbox uses our thin LocalBashExecutor subclass (`./bash-local.js`) so
+# sandbox credentials such as CAP_TOKEN and user-declared agent env vars survive
+# dsh-subprocess's ambient SENSITIVE_ENV_PATTERN scrub while keeping DSH_*
+# scrubbed and managed by dsh-shell-env. Cordis patch entries cannot rewrite an
+# existing entry's `name` (a mismatched name causes the patch to be skipped), so
+# disable dsh-base's bash-sandbox (and permission-presets, which rejects an
+# unconfined bash executor) and insert our local executor alongside it.
 - id: bash-sandbox
-  name: '@deepseek-ai/dsh-bash-local'
+  disabled: true
+
+- id: permission
+  disabled: true
+
+- insert:
+    - id: agent-compose-bash
+      name: './bash-local.js'
+      disabled: !!js process.platform === 'win32'
+      config:
+        timeoutMs: 60000
 
 - id: pwsh-sandbox
   name: '@deepseek-ai/dsh-pwsh-local'
