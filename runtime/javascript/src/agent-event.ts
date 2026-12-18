@@ -209,14 +209,22 @@ export function addTokenBreakdown(base: unknown, ...breakdowns: unknown[]): numb
   return total;
 }
 
+export function finiteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
 /** Keep legacy flat counters on the Guest wire for existing event consumers. */
 export function agentEventPayload(event: AgentEvent) {
   if (event.kind !== "usage") return event;
-  const { inputTokens, outputTokens, cacheReadInputTokens, cacheCreationInputTokens, reasoningOutputTokens, costUsd } = event.tokenUsage;
-  const hasInput = inputTokens !== undefined;
+  const inputTokens = finiteNumber(event.tokenUsage.inputTokens);
+  const outputTokens = finiteNumber(event.tokenUsage.outputTokens);
+  const cacheReadInputTokens = finiteNumber(event.tokenUsage.cacheReadInputTokens);
+  const cacheCreationInputTokens = finiteNumber(event.tokenUsage.cacheCreationInputTokens);
+  const reasoningOutputTokens = finiteNumber(event.tokenUsage.reasoningOutputTokens);
+  const costUsd = finiteNumber(event.tokenUsage.costUsd);
   return {
     ...event,
-    inputTokens: hasInput && cacheReadInputTokens !== undefined && cacheReadInputTokens <= inputTokens
+    inputTokens: inputTokens !== undefined && cacheReadInputTokens !== undefined && cacheReadInputTokens <= inputTokens
       ? inputTokens - cacheReadInputTokens : undefined,
     outputTokens,
     cachedTokens: cacheReadInputTokens,
@@ -224,8 +232,8 @@ export function agentEventPayload(event: AgentEvent) {
     reasoningTokens: reasoningOutputTokens,
     costUsd,
     tokenUsage: {
-      ...event.tokenUsage,
-      totalTokens: hasInput && outputTokens !== undefined ? inputTokens + outputTokens : undefined,
+      inputTokens, outputTokens, cacheReadInputTokens, cacheCreationInputTokens, reasoningOutputTokens, costUsd,
+      totalTokens: inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined,
     },
   };
 }

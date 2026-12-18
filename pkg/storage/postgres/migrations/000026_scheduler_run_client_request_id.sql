@@ -1,1 +1,1 @@
-ALTER TABLE scheduler_run ADD COLUMN client_request_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE scheduler_run ADD COLUMN client_request_id TEXT COLLATE "C" NOT NULL DEFAULT '';

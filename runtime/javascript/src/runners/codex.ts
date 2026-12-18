@@ -8,7 +8,7 @@ import { readStoredThread, writeStoredThread } from "../session-state.js";
 import { extractText, jsonString } from "../text.js";
 import { appendDelta, TranscriptWriter, type TextWriter } from "../transcript.js";
 import type { AgentEvent, AgentEventSink } from "../agent-event.js";
-import { toolOutputText } from "../agent-event.js";
+import { finiteNumber, toolOutputText } from "../agent-event.js";
 import type { AgentResult, RunnerOptions } from "../types.js";
 import { cancellationRequested } from "../shutdown.js";
 
@@ -309,7 +309,7 @@ export class CodexRunner {
     if (event.type === "turn.completed") {
       this.turnCompleted = true;
       // Codex already reports inclusive input and output totals per turn.
-      const usage = event.usage as Record<string, number | undefined> | undefined;
+      const usage = event.usage as Record<string, unknown> | null | undefined;
       if (!usage) {
         return;
       }
@@ -317,11 +317,11 @@ export class CodexRunner {
         kind: "usage",
         scope: "turn",
         tokenUsage: {
-          inputTokens: usage.input_tokens,
-          outputTokens: usage.output_tokens,
-          reasoningOutputTokens: usage.reasoning_output_tokens,
-          cacheReadInputTokens: usage.cached_input_tokens,
-          cacheCreationInputTokens: usage.cache_write_input_tokens,
+          inputTokens: finiteNumber(usage.input_tokens),
+          outputTokens: finiteNumber(usage.output_tokens),
+          reasoningOutputTokens: finiteNumber(usage.reasoning_output_tokens),
+          cacheReadInputTokens: finiteNumber(usage.cached_input_tokens),
+          cacheCreationInputTokens: finiteNumber(usage.cache_write_input_tokens),
         },
       });
       return;

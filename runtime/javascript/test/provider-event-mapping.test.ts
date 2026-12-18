@@ -235,6 +235,34 @@ describe("provider event mapping", () => {
     expect(record?.tokenUsage.cacheReadInputTokens).toBeUndefined();
   });
 
+  it("omits null Codex counters while preserving reported zero", () => {
+    const events: AgentEvent[] = [];
+    const runner = new CodexRunner(options("codex", (event) => events.push(event)), silentWriter);
+    runner.handleEvent({
+      type: "turn.completed",
+      usage: { input_tokens: 100, output_tokens: 5, cached_input_tokens: null, cache_write_input_tokens: null, reasoning_output_tokens: null },
+    }, blankResult("codex"));
+    runner.handleEvent({
+      type: "turn.completed", usage: { input_tokens: null, output_tokens: 5, cached_input_tokens: 0 },
+    }, blankResult("codex"));
+    const reports = events.filter((event) => event.kind === "usage");
+    expect(reports.map((report) => JSON.parse(JSON.stringify(report.tokenUsage)))).toEqual([
+      { inputTokens: 100, outputTokens: 5 },
+      { outputTokens: 5, cacheReadInputTokens: 0 },
+    ]);
+    const first = agentEventPayload(reports[0]);
+    const second = agentEventPayload(reports[1]);
+    expect(first).toMatchObject({ inputTokens: undefined, tokenUsage: { totalTokens: 105 } });
+    expect(second).toMatchObject({ inputTokens: undefined, cachedTokens: 0, tokenUsage: { totalTokens: undefined } });
+  });
+
+  it("does not coerce malformed usage at the Guest serialization boundary", () => {
+    const malformed = JSON.parse('{"kind":"usage","scope":"turn","tokenUsage":{"inputTokens":null,"outputTokens":5,"cacheReadInputTokens":null}}') as AgentEvent;
+    expect(JSON.parse(JSON.stringify(agentEventPayload(malformed)))).toEqual({
+      kind: "usage", scope: "turn", outputTokens: 5, tokenUsage: { outputTokens: 5 },
+    });
+  });
+
   it("omits kinds the provider cannot produce rather than emitting empty ones", () => {
     // No provider reported reasoning in these runs (design doc §7): the kind
     // must be absent, not present with an empty payload.
