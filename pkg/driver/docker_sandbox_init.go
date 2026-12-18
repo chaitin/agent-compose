@@ -239,21 +239,16 @@ func (i *initCommandInteraction) run() {
 	defer func() { _ = i.session.Close() }()
 
 	var stdoutDecoder, stderrDecoder utf8StreamDecoder
-	stderrFilter := newExecOutputFilter()
-	emitStderrChunk := func(chunk ExecChunk) {
-		if chunk.Text == "" {
-			return
-		}
-		i.emit(RuntimeOutputFrame{Type: RuntimeOutputStderr, Data: []byte(chunk.Text)})
-	}
+	stderrObserver := newSecurityFactsObserver()
 	flushOutput := func() {
 		if text := stdoutDecoder.Finish(); text != "" {
 			i.emit(RuntimeOutputFrame{Type: RuntimeOutputStdout, Data: []byte(text)})
 		}
 		if text := stderrDecoder.Finish(); text != "" {
-			stderrFilter.Write(ExecChunk{Text: text, Stream: StdioStderr}, emitStderrChunk)
+			i.emit(RuntimeOutputFrame{Type: RuntimeOutputStderr, Data: []byte(text)})
+			stderrObserver.ObserveStderr(text)
 		}
-		stderrFilter.Finish(emitStderrChunk)
+		stderrObserver.Finish()
 	}
 	for {
 		frame, err := i.session.Next(i.ctx)
@@ -262,10 +257,10 @@ func (i *initCommandInteraction) run() {
 			if i.ctx.Err() != nil {
 				_ = i.session.Signal(context.Background(), "TERM")
 				killSandboxInitTree(i.client, i.marker)
-				i.fail(i.ctx.Err(), stderrFilter.SecurityFacts().Pointer())
+				i.fail(i.ctx.Err(), stderrObserver.SecurityFacts().Pointer())
 				return
 			}
-			i.fail(fmt.Errorf("read sandbox init interaction: %w", err), stderrFilter.SecurityFacts().Pointer())
+			i.fail(fmt.Errorf("read sandbox init interaction: %w", err), stderrObserver.SecurityFacts().Pointer())
 			return
 		}
 		switch frame.Type {
@@ -275,11 +270,12 @@ func (i *initCommandInteraction) run() {
 			}
 		case sandboxinit.FrameStderr:
 			if text := stderrDecoder.Write(frame.Data); text != "" {
-				stderrFilter.Write(ExecChunk{Text: text, Stream: StdioStderr}, emitStderrChunk)
+				i.emit(RuntimeOutputFrame{Type: RuntimeOutputStderr, Data: []byte(text)})
+				stderrObserver.ObserveStderr(text)
 			}
 		case sandboxinit.FrameError:
 			flushOutput()
-			i.fail(errors.New(frame.Message), stderrFilter.SecurityFacts().Pointer())
+			i.fail(errors.New(frame.Message), stderrObserver.SecurityFacts().Pointer())
 			return
 		case sandboxinit.FrameExit:
 			flushOutput()
@@ -290,7 +286,7 @@ func (i *initCommandInteraction) run() {
 				Success:       frame.Code == 0,
 				StartedAt:     i.startedAt,
 				CompletedAt:   completedAt,
-				SecurityFacts: stderrFilter.SecurityFacts().Pointer(),
+				SecurityFacts: stderrObserver.SecurityFacts().Pointer(),
 			}
 			i.emit(RuntimeOutputFrame{Type: RuntimeOutputResult, Result: &i.result})
 			return

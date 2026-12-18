@@ -42,7 +42,7 @@ func runSandboxInitExec(ctx context.Context, target sandboxInitExecTarget, spec 
 	// docker exec does, otherwise a command that reads stdin waits forever.
 	_ = session.CloseStdin(ctx)
 
-	collector := &dockerExecCollector{stream: stream, filter: newExecOutputFilter()}
+	collector := &dockerExecCollector{stream: stream, securityObserver: newSecurityFactsObserver()}
 	for {
 		frame, err := session.Next(ctx)
 		if err != nil {
@@ -77,7 +77,7 @@ func runSandboxInitExec(ctx context.Context, target sandboxInitExecTarget, spec 
 				Stdout:        collector.stdout.String(),
 				Stderr:        collector.stderr.String(),
 				Output:        collector.output.String(),
-				SecurityFacts: collector.filter.SecurityFacts(),
+				SecurityFacts: collector.securityObserver.SecurityFacts(),
 			}
 			result.Success = result.ExitCode == 0
 			return result, nil

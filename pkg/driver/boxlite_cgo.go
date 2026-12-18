@@ -197,14 +197,14 @@ type cgoBoxInfo struct {
 }
 
 type cgoExecCollector struct {
-	stream        ExecStreamWriter
-	filter        *execOutputFilter
-	streamOnly    bool
-	stdoutDecoder utf8StreamDecoder
-	stderrDecoder utf8StreamDecoder
-	stdout        bytes.Buffer
-	stderr        bytes.Buffer
-	output        bytes.Buffer
+	stream           ExecStreamWriter
+	securityObserver *securityFactsObserver
+	streamOnly       bool
+	stdoutDecoder    utf8StreamDecoder
+	stderrDecoder    utf8StreamDecoder
+	stdout           bytes.Buffer
+	stderr           bytes.Buffer
+	output           bytes.Buffer
 }
 
 type boxliteHandleResult struct {
@@ -319,20 +319,14 @@ func (c *cgoExecCollector) writeChunk(chunk ExecChunk) {
 	if chunk.Text == "" {
 		return
 	}
-	if c.filter == nil {
-		c.appendChunk(chunk)
-		return
-	}
-	c.filter.Write(chunk, c.appendChunk)
+	c.appendChunk(chunk)
+	c.securityObserver.Observe(chunk)
 }
 
 func (c *cgoExecCollector) finish() {
 	c.writeChunk(ExecChunk{Text: c.stdoutDecoder.Finish(), Stream: StdioStdout})
 	c.writeChunk(ExecChunk{Text: c.stderrDecoder.Finish(), Stream: StdioStderr})
-	if c.filter == nil {
-		return
-	}
-	c.filter.Finish(c.appendChunk)
+	c.securityObserver.Finish()
 }
 
 func (c *cgoExecCollector) writeBytes(data []byte, stream StdioStream) {
@@ -1607,7 +1601,7 @@ func (r *cgoSandboxRuntime) executeBoxCommand(ctx context.Context, box *cgoBoxHa
 		defer C.free(unsafe.Pointer(workdir))
 	}
 
-	collector := &cgoExecCollector{stream: stream, filter: newExecOutputFilter()}
+	collector := &cgoExecCollector{stream: stream, securityObserver: newSecurityFactsObserver()}
 	awaiter := &boxliteExecAwaiter{collector: collector, waitCh: make(chan boxliteExecWaitResult, 1), exitCh: make(chan int, 1), outputCh: make(chan struct{}, 1)}
 	awaiterHandle := globalBoxliteAwaiters.register(awaiter)
 	defer globalBoxliteAwaiters.delete(awaiterHandle)
@@ -1666,7 +1660,7 @@ func (r *cgoSandboxRuntime) executeBoxCommand(ctx context.Context, box *cgoBoxHa
 		Stdout:        collector.stdout.String(),
 		Stderr:        collector.stderr.String(),
 		Output:        collector.output.String(),
-		SecurityFacts: collector.filter.SecurityFacts(),
+		SecurityFacts: collector.securityObserver.SecurityFacts(),
 	}
 	result.Success = result.ExitCode == 0
 	return result, nil

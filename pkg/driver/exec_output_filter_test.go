@@ -1,102 +1,71 @@
 package driver
 
 import (
-	"reflect"
 	"testing"
 )
 
-// BEHAVIOR CHANGE under test: the exec output filter used to DROP the
-// libcontainer seccomp/no_new_privileges failure lines. It must now preserve
-// every line and report the isolation facts. These tests used to assert the
-// drop; they assert the report.
+// BEHAVIOR CHANGE under test: lower-layer seccomp/no_new_privileges failure
+// lines are never dropped. securityFactsObserver is a pure side-channel scanner
+// that reassembles split stderr lines to count isolation facts while callers
+// emit every chunk immediately.
 
 const testSeccompWarning = "\x1b[2m2026-05-05T15:49:43.862984Z\x1b[0m \x1b[33m WARN\x1b[0m \x1b[2mlibcontainer::process::init::process\x1b[0m\x1b[2m:\x1b[0m seccomp not available, unable to set seccomp privileges!\n"
 
 func TestExecOutputFilterReportsKnownSeccompWarning(t *testing.T) {
-	filter := newExecOutputFilter()
-	chunks := collectFilteredChunks(filter,
+	observer := newSecurityFactsObserver()
+	observeChunks(observer,
 		ExecChunk{Text: testSeccompWarning, Stream: StdioStderr},
 		ExecChunk{Text: "ok\n", Stream: StdioStdout},
 	)
 
-	want := []ExecChunk{
-		{Text: testSeccompWarning, Stream: StdioStderr},
-		{Text: "ok\n", Stream: StdioStdout},
-	}
-	if !reflect.DeepEqual(chunks, want) {
-		t.Fatalf("the seccomp warning must reach the user: got %#v want %#v", chunks, want)
-	}
-	if facts := filter.SecurityFacts(); facts.SeccompUnavailable != 1 || facts.NoNewPrivilegesUnavailable != 0 {
+	if facts := observer.SecurityFacts(); facts.SeccompUnavailable != 1 || facts.NoNewPrivilegesUnavailable != 0 {
 		t.Fatalf("SecurityFacts() = %+v, want one seccomp report", facts)
 	}
 
 	// A warning that appears on stdout is not an engine-observed sandbox
-	// report; it stays visible but is never counted.
-	stdoutFilter := newExecOutputFilter()
-	stdoutChunks := collectFilteredChunks(stdoutFilter, ExecChunk{Text: testSeccompWarning})
-	if wantStdout := []ExecChunk{{Text: testSeccompWarning}}; !reflect.DeepEqual(stdoutChunks, wantStdout) {
-		t.Fatalf("stdout warning text should pass through unchanged: got %#v want %#v", stdoutChunks, wantStdout)
-	}
-	if facts := stdoutFilter.SecurityFacts(); !facts.IsZero() {
+	// report; it is never counted.
+	stdoutObserver := newSecurityFactsObserver()
+	observeChunks(stdoutObserver, ExecChunk{Text: testSeccompWarning})
+	if facts := stdoutObserver.SecurityFacts(); !facts.IsZero() {
 		t.Fatalf("SecurityFacts() = %+v, want no facts from stdout", facts)
 	}
 }
 
 func TestExecOutputFilterHandlesSplitWarning(t *testing.T) {
-	filter := newExecOutputFilter()
-	chunks := collectFilteredChunks(filter,
+	observer := newSecurityFactsObserver()
+	observeChunks(observer,
 		ExecChunk{Text: "\x1b[2m2026-05-05T15:49:43.862984Z\x1b[0m \x1b[33m WARN\x1b[0m \x1b[2mlibcontainer::process::init::process", Stream: StdioStderr},
+		ExecChunk{Text: "interleaved stdout\n", Stream: StdioStdout},
 		ExecChunk{Text: "\x1b[0m\x1b[2m:\x1b[0m seccomp not available, unable to set seccomp privileges!\n", Stream: StdioStderr},
 		ExecChunk{Text: "done\n", Stream: StdioStdout},
 	)
 
-	want := []ExecChunk{
-		{Text: testSeccompWarning, Stream: StdioStderr},
-		{Text: "done\n", Stream: StdioStdout},
-	}
-	if !reflect.DeepEqual(chunks, want) {
-		t.Fatalf("a warning split across chunks must be reassembled and reported: got %#v want %#v", chunks, want)
-	}
-	if facts := filter.SecurityFacts(); facts.SeccompUnavailable != 1 {
+	if facts := observer.SecurityFacts(); facts.SeccompUnavailable != 1 {
 		t.Fatalf("SecurityFacts() = %+v, want exactly one seccomp report for a split warning", facts)
 	}
 }
 
 func TestExecOutputFilterPreservesRealStderr(t *testing.T) {
-	filter := newExecOutputFilter()
-	chunks := collectFilteredChunks(filter,
+	observer := newSecurityFactsObserver()
+	observeChunks(observer,
 		ExecChunk{Text: "real error", Stream: StdioStderr},
 		ExecChunk{Text: "stdout\n", Stream: StdioStdout},
 	)
 
-	want := []ExecChunk{
-		{Text: "real error", Stream: StdioStderr},
-		{Text: "stdout\n", Stream: StdioStdout},
-	}
-	if !reflect.DeepEqual(chunks, want) {
-		t.Fatalf("unexpected chunks: got %#v want %#v", chunks, want)
-	}
-	if facts := filter.SecurityFacts(); !facts.IsZero() {
+	if facts := observer.SecurityFacts(); !facts.IsZero() {
 		t.Fatalf("SecurityFacts() = %+v, want no facts for real stderr", facts)
 	}
 }
 
 func TestExecOutputFilterKeepsStderrAfterWarning(t *testing.T) {
-	filter := newExecOutputFilter()
+	observer := newSecurityFactsObserver()
 	warning := "2026-05-05T15:49:43Z WARN libcontainer::process::init::process: seccomp not available, unable to set seccomp privileges!\n"
-	chunks := collectFilteredChunks(filter,
+	observeChunks(observer,
 		ExecChunk{Text: warning, Stream: StdioStderr},
 		ExecChunk{Text: "boom\n", Stream: StdioStderr},
 	)
 
-	want := []ExecChunk{
-		{Text: warning, Stream: StdioStderr},
-		{Text: "boom\n", Stream: StdioStderr},
-	}
-	if !reflect.DeepEqual(chunks, want) {
-		t.Fatalf("stderr after the warning must be preserved: got %#v want %#v", chunks, want)
-	}
-	if facts := filter.SecurityFacts(); facts.SeccompUnavailable != 1 {
+	if facts := observer.SecurityFacts(); facts.SeccompUnavailable != 1 {
 		t.Fatalf("SecurityFacts() = %+v, want one seccomp report", facts)
 	}
 }
@@ -104,16 +73,12 @@ func TestExecOutputFilterKeepsStderrAfterWarning(t *testing.T) {
 // TestExecOutputFilterReportsNoNewPrivilegesWarning covers the second silenced
 // message, which has no logger prefix and must still be counted.
 func TestExecOutputFilterReportsNoNewPrivilegesWarning(t *testing.T) {
-	filter := newExecOutputFilter()
-	chunks := collectFilteredChunks(filter,
+	observer := newSecurityFactsObserver()
+	observeChunks(observer,
 		ExecChunk{Text: "seccomp not available, unable to enforce no_new_privileges!\n", Stream: StdioStderr},
 	)
 
-	want := []ExecChunk{{Text: "seccomp not available, unable to enforce no_new_privileges!\n", Stream: StdioStderr}}
-	if !reflect.DeepEqual(chunks, want) {
-		t.Fatalf("the no_new_privileges warning must reach the user: got %#v want %#v", chunks, want)
-	}
-	facts := filter.SecurityFacts()
+	facts := observer.SecurityFacts()
 	if facts.NoNewPrivilegesUnavailable != 1 || facts.SeccompUnavailable != 0 {
 		t.Fatalf("SecurityFacts() = %+v, want one no_new_privileges report", facts)
 	}
@@ -138,14 +103,9 @@ func TestExecSecurityFactsMergeAccumulates(t *testing.T) {
 	}
 }
 
-func collectFilteredChunks(filter *execOutputFilter, input ...ExecChunk) []ExecChunk {
-	var output []ExecChunk
-	emit := func(chunk ExecChunk) {
-		output = append(output, chunk)
-	}
+func observeChunks(observer *securityFactsObserver, input ...ExecChunk) {
 	for _, chunk := range input {
-		filter.Write(chunk, emit)
+		observer.Observe(chunk)
 	}
-	filter.Finish(emit)
-	return output
+	observer.Finish()
 }

@@ -40,13 +40,13 @@ type microsandboxRuntime struct {
 }
 
 type microsandboxExecCollector struct {
-	stream        ExecStreamWriter
-	filter        *execOutputFilter
-	stdoutDecoder utf8StreamDecoder
-	stderrDecoder utf8StreamDecoder
-	stdout        bytes.Buffer
-	stderr        bytes.Buffer
-	output        bytes.Buffer
+	stream           ExecStreamWriter
+	securityObserver *securityFactsObserver
+	stdoutDecoder    utf8StreamDecoder
+	stderrDecoder    utf8StreamDecoder
+	stdout           bytes.Buffer
+	stderr           bytes.Buffer
+	output           bytes.Buffer
 }
 
 const microsandboxExecExitIdleGracePeriod = 2 * time.Second
@@ -310,7 +310,7 @@ func microsandboxExecResult(collector *microsandboxExecCollector, exitCode int, 
 		Stdout:        collector.stdout.String(),
 		Stderr:        collector.stderr.String(),
 		Output:        collector.output.String(),
-		SecurityFacts: collector.filter.SecurityFacts(),
+		SecurityFacts: collector.securityObserver.SecurityFacts(),
 	}
 }
 
@@ -363,20 +363,14 @@ func (c *microsandboxExecCollector) writeChunk(chunk ExecChunk) {
 	if chunk.Text == "" {
 		return
 	}
-	if c.filter == nil {
-		c.appendChunk(chunk)
-		return
-	}
-	c.filter.Write(chunk, c.appendChunk)
+	c.appendChunk(chunk)
+	c.securityObserver.Observe(chunk)
 }
 
 func (c *microsandboxExecCollector) finish() {
 	c.writeChunk(ExecChunk{Text: c.stdoutDecoder.Finish(), Stream: StdioStdout})
 	c.writeChunk(ExecChunk{Text: c.stderrDecoder.Finish(), Stream: StdioStderr})
-	if c.filter == nil {
-		return
-	}
-	c.filter.Finish(c.appendChunk)
+	c.securityObserver.Finish()
 }
 
 func (c *microsandboxExecCollector) writeBytes(data []byte, stream StdioStream) {
@@ -758,7 +752,7 @@ func (r *microsandboxRuntime) ExecStream(ctx context.Context, session *Sandbox, 
 				}
 			}()
 
-			collector := &microsandboxExecCollector{stream: stream, filter: newExecOutputFilter()}
+			collector := &microsandboxExecCollector{stream: stream, securityObserver: newSecurityFactsObserver()}
 			return consumeMicrosandboxExecStream(
 				ctx,
 				handle.Recv,
