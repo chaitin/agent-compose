@@ -10,6 +10,7 @@ import (
 
 	"github.com/chaitin/agent-compose/pkg/llms"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
+	agentcomposev2connect "github.com/chaitin/agent-compose/proto/agentcompose/v2/agentcomposev2connect"
 )
 
 // A caller configures a connection and the model names an operator typed, and
@@ -62,7 +63,7 @@ func TestProviderDeclaredModelsRoundTrip(t *testing.T) {
 	// A model outside the connection's protocol family is rejected at the
 	// transport boundary as an invalid argument.
 	spec.Models = &agentcomposev2.LLMProviderModels{Models: []*agentcomposev2.LLMModelSpec{{Id: "claude", Protocol: "anthropic_messages"}}}
-	if _, err := handler.UpdateProvider(ctx, connect.NewRequest(&agentcomposev2.UpdateProviderRequest{Provider: spec})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+	if _, err := handler.UpdateProvider(ctx, connect.NewRequest(&agentcomposev2.UpdateProviderRequest{Provider: spec})); connect.CodeOf(translateError(agentcomposev2connect.LLMServiceUpdateProviderProcedure, err)) != connect.CodeInvalidArgument {
 		t.Fatalf("cross-family model error = %v, want an invalid-argument error", err)
 	}
 }
@@ -158,10 +159,10 @@ func TestDefaultModelServiceRoundTrip(t *testing.T) {
 	_, err = handler.SetDefaultModel(ctx, connect.NewRequest(&agentcomposev2.SetDefaultModelRequest{
 		Model: &agentcomposev2.LLMModelReference{ProviderId: "absent", ModelId: "gpt-4o"},
 	}))
-	if connect.CodeOf(err) != connect.CodeNotFound {
+	if connect.CodeOf(translateError(agentcomposev2connect.LLMServiceSetDefaultModelProcedure, err)) != connect.CodeNotFound {
 		t.Fatalf("unknown provider error = %v, want a not-found code", err)
 	}
-	if _, err := handler.SetDefaultModel(ctx, connect.NewRequest(&agentcomposev2.SetDefaultModelRequest{})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+	if _, err := handler.SetDefaultModel(ctx, connect.NewRequest(&agentcomposev2.SetDefaultModelRequest{})); connect.CodeOf(translateError(agentcomposev2connect.LLMServiceSetDefaultModelProcedure, err)) != connect.CodeInvalidArgument {
 		t.Fatalf("missing model error = %v, want an invalid-argument code", err)
 	}
 	stored, err = handler.GetDefaultModel(ctx, connect.NewRequest(&agentcomposev2.GetDefaultModelRequest{}))

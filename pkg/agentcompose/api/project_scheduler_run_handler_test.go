@@ -20,6 +20,7 @@ import (
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
+	"github.com/chaitin/agent-compose/proto/agentcompose/v2/agentcomposev2connect"
 	"github.com/chaitin/agent-compose/proto/agentcompose/v2/errdetail"
 )
 
@@ -84,8 +85,8 @@ func TestProjectHandlerRunSchedulerValidatesPayloadAndMissingTrigger(t *testing.
 	request.PayloadJson = `{}`
 	request.TriggerId = "missing"
 	runtime.runErr = domain.ResourceError(domain.ErrNotFound, "scheduler trigger", "missing", "scheduler trigger missing not found", nil)
-	if _, err := handler.RunScheduler(context.Background(), connect.NewRequest(request)); connect.CodeOf(err) != connect.CodeNotFound {
-		t.Fatalf("missing trigger code=%v err=%v", connect.CodeOf(err), err)
+	if _, err := handler.RunScheduler(context.Background(), connect.NewRequest(request)); connect.CodeOf(translateError(agentcomposev2connect.ProjectServiceRunSchedulerProcedure, err)) != connect.CodeNotFound {
+		t.Fatalf("missing trigger code=%v err=%v", connect.CodeOf(translateError(agentcomposev2connect.ProjectServiceRunSchedulerProcedure, err)), err)
 	}
 }
 
@@ -282,6 +283,7 @@ func TestListSchedulerEventsClassifiesStoreErrors(t *testing.T) {
 				Project:   &agentcomposev2.ProjectRef{Selector: &agentcomposev2.ProjectRef_ProjectId{ProjectId: store.project.ID}},
 				AgentName: store.scheduler.AgentName,
 			}))
+			err = translateError(agentcomposev2connect.ProjectServiceListSchedulerEventsProcedure, err)
 			if connect.CodeOf(err) != tc.code {
 				t.Fatalf("code = %s, want %s (err=%v)", connect.CodeOf(err), tc.code, err)
 			}
@@ -326,6 +328,7 @@ func TestGetSchedulerPreservesStoreErrorClassification(t *testing.T) {
 				Project:   &agentcomposev2.ProjectRef{Selector: &agentcomposev2.ProjectRef_ProjectId{ProjectId: "project-1"}},
 				AgentName: "worker",
 			}))
+			err = translateError(agentcomposev2connect.ProjectServiceGetSchedulerProcedure, err)
 			if connect.CodeOf(err) != tc.code {
 				t.Fatalf("code = %s, want %s (err=%v)", connect.CodeOf(err), tc.code, err)
 			}

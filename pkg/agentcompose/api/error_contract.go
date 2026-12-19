@@ -10,8 +10,13 @@ import (
 	"github.com/chaitin/agent-compose/proto/agentcompose/v2/errdetail"
 )
 
-// rpcKind is the operation direction the external error contract needs: a read
-// RPC reports no effect, a write RPC must always report one.
+// rpcContract pairs an RPC's read/write direction with the primary resource it
+// addresses, so errorContractInterceptor can derive both the wire effect and
+// resource-specific not-found reasons without per-handler mappers.
+type rpcContract struct {
+	kind     rpcKind
+	resource ResourceKind
+}
 type rpcKind uint8
 
 const (
@@ -71,8 +76,8 @@ func translateError(procedure string, err error) error {
 	if err == nil {
 		return nil
 	}
-	kind := rpcKindFor(procedure)
-	effect := effectFor(kind, err)
+	contract := rpcContractFor(procedure)
+	effect := effectFor(contract.kind, err)
 
 	var failure *apierror.Failure
 	if errors.As(err, &failure) {
@@ -83,7 +88,7 @@ func translateError(procedure string, err error) error {
 		} else if connectErr, ok := errors.AsType[*connect.Error](err); ok {
 			// The producer gave no reason but the call site chose a code.
 			code = connectErr.Code()
-			reason = reasonForConnectCode(code, ResourceGeneric)
+			reason = reasonForConnectCode(code, contract.resource)
 		} else {
 			reason = apierror.ReasonInternal
 		}
@@ -103,11 +108,11 @@ func translateError(procedure string, err error) error {
 	}
 
 	if connectErr, ok := errors.AsType[*connect.Error](err); ok {
-		reason := reasonForConnectCode(connectErr.Code(), ResourceGeneric)
+		reason := reasonForConnectCode(connectErr.Code(), contract.resource)
 		return NewOperationError(connectErr.Code(), reason, effect, err)
 	}
 
-	code, reason := classifyDomainError(err, ResourceGeneric)
+	code, reason := classifyDomainError(err, contract.resource)
 	return NewOperationError(code, reason, effect, err)
 }
 
@@ -121,15 +126,15 @@ func effectFor(kind rpcKind, err error) apierror.Effect {
 	return apierror.EffectFor(err)
 }
 
-// rpcKindFor reports the direction of a registered procedure. An unknown
-// procedure is treated as a write: reporting UNKNOWN is the fail-closed
-// choice. TestErrorContractCoversEveryRPC makes an unknown procedure a CI
-// failure before it can reach production.
-func rpcKindFor(procedure string) rpcKind {
-	if kind, ok := rpcKinds[procedure]; ok {
-		return kind
+// rpcContractFor reports the direction and primary resource of a registered
+// procedure. An unknown procedure is treated as a write: reporting UNKNOWN is
+// the fail-closed choice. TestErrorContractCoversEveryRPC makes an unknown
+// procedure a CI failure before it can reach production.
+func rpcContractFor(procedure string) rpcContract {
+	if contract, ok := rpcContracts[procedure]; ok {
+		return contract
 	}
-	return rpcWrite
+	return rpcContract{kind: rpcWrite, resource: ResourceGeneric}
 }
 
 // reasonCodes is the single reason -> Connect code table. It is a map rather

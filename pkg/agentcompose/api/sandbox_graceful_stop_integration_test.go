@@ -32,7 +32,7 @@ func TestIntegrationGracefulStopPropagatesOptionsOverConnect(t *testing.T) {
 		Remover:   nil,
 		Dashboard: nil,
 	})
-	servicePath, serviceHandler := agentcomposev2connect.NewSandboxServiceHandler(handler)
+	servicePath, serviceHandler := agentcomposev2connect.NewSandboxServiceHandler(handler, ErrorContractHandlerOptions()...)
 	mux := http.NewServeMux()
 	mux.Handle(servicePath, serviceHandler)
 	server := httptest.NewServer(mux)

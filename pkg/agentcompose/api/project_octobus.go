@@ -24,8 +24,8 @@ func OctoBusServerSpecsToProto(values map[string]compose.NormalizedOctoBusServer
 	return items
 }
 
-func OctoBusServerYAMLMap(servers []*agentcomposev2.OctoBusServerSpec) (map[string]any, []*agentcomposev2.ProjectValidationIssue) {
-	values := make(map[string]any, len(servers))
+func octoBusServersFromProto(servers []*agentcomposev2.OctoBusServerSpec) (map[string]compose.OctoBusServerSpec, []*agentcomposev2.ProjectValidationIssue) {
+	values := make(map[string]compose.OctoBusServerSpec, len(servers))
 	for i, server := range servers {
 		name := strings.TrimSpace(server.GetName())
 		if name == "" {
@@ -34,11 +34,10 @@ func OctoBusServerYAMLMap(servers []*agentcomposev2.OctoBusServerSpec) (map[stri
 		if _, ok := values[name]; ok {
 			return nil, []*agentcomposev2.ProjectValidationIssue{ProjectValidationIssue(fmt.Sprintf("octobus_servers[%d].name", i), fmt.Sprintf("duplicate octobus server %q", name))}
 		}
-		raw := map[string]any{"url": server.GetUrl()}
-		if server.GetToken() != "" {
-			raw["token"] = server.GetToken()
+		values[name] = compose.OctoBusServerSpec{
+			URL:   server.GetUrl(),
+			Token: server.GetToken(),
 		}
-		values[name] = raw
 	}
 	return values, nil
 }

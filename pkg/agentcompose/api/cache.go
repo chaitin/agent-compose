@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/chaitin/agent-compose/pkg/apierror"
 	"github.com/chaitin/agent-compose/pkg/cache"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 )
@@ -36,11 +36,11 @@ func (h *CacheHandler) ListCaches(ctx context.Context, req *connect.Request[agen
 	}
 	filter, err := RuntimeCacheFilterFromProto(req.Msg.GetFilter())
 	if err != nil {
-		return nil, ConnectErrorForRuntimeCache(err)
+		return nil, err
 	}
 	result, err := h.controller.ListCaches(ctx, cache.ListRequest{Filter: filter})
 	if err != nil {
-		return nil, ConnectErrorForRuntimeCache(err)
+		return nil, err
 	}
 	items, total, err := paginateList(RuntimeCacheItemsToProto(result.Items), req.Msg.GetOffset(), req.Msg.GetLimit())
 	if err != nil {
@@ -62,14 +62,14 @@ func (h *CacheHandler) InspectCache(ctx context.Context, req *connect.Request[ag
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("cache_id is required"))
 	}
 	if err := cache.ValidateCacheIDReference(cacheID); err != nil {
-		return nil, ConnectErrorForRuntimeCache(err)
+		return nil, err
 	}
 	result, err := h.controller.InspectCache(ctx, cacheID)
 	if err != nil {
-		return nil, ConnectErrorForRuntimeCache(err)
+		return nil, err
 	}
 	if len(result.Items) == 0 {
-		return nil, ConnectErrorForRuntimeCache(fmt.Errorf("%w: %s", cache.ErrCacheNotFound, cacheID))
+		return nil, fmt.Errorf("%w: %s", cache.ErrCacheNotFound, cacheID)
 	}
 	return connect.NewResponse(&agentcomposev2.InspectCacheResponse{
 		Cache:    RuntimeCacheItemToProto(result.Items[0]),
@@ -79,39 +79,39 @@ func (h *CacheHandler) InspectCache(ctx context.Context, req *connect.Request[ag
 
 func (h *CacheHandler) PruneCaches(ctx context.Context, req *connect.Request[agentcomposev2.PruneCachesRequest]) (*connect.Response[agentcomposev2.PruneCachesResponse], error) {
 	if h == nil || h.controller == nil {
-		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("cache controller is unavailable"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeUnavailable, fmt.Errorf("cache controller is unavailable")))
 	}
 	filter, err := RuntimeCacheFilterFromProto(req.Msg.GetFilter())
 	if err != nil {
-		return nil, ConnectErrorForRuntimeCache(err)
+		return nil, apierror.NotApplied(err)
 	}
 	result, err := h.controller.PruneCaches(ctx, cache.PruneRequest{
 		Filter: filter,
 		Force:  req.Msg.GetForce(),
 	})
 	if err != nil {
-		return nil, ConnectErrorForRuntimeCache(err)
+		return nil, err
 	}
 	return connect.NewResponse(RuntimeCacheResultToPruneProto(result)), nil
 }
 
 func (h *CacheHandler) RemoveCache(ctx context.Context, req *connect.Request[agentcomposev2.RemoveCacheRequest]) (*connect.Response[agentcomposev2.RemoveCacheResponse], error) {
 	if h == nil || h.controller == nil {
-		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("cache controller is unavailable"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeUnavailable, fmt.Errorf("cache controller is unavailable")))
 	}
 	cacheID := strings.TrimSpace(req.Msg.GetCacheId())
 	if cacheID == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("cache_id is required"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("cache_id is required")))
 	}
 	if err := cache.ValidateCacheIDReference(cacheID); err != nil {
-		return nil, ConnectErrorForRuntimeCache(err)
+		return nil, apierror.NotApplied(err)
 	}
 	result, err := h.controller.RemoveCache(ctx, cache.RemoveRequest{
 		CacheID: cacheID,
 		Force:   req.Msg.GetForce(),
 	})
 	if err != nil {
-		return nil, ConnectErrorForRuntimeCache(err)
+		return nil, err
 	}
 	return connect.NewResponse(RuntimeCacheResultToRemoveProto(result)), nil
 }
@@ -304,23 +304,5 @@ func RuntimeCacheResultToRemoveProto(result cache.Result) *agentcomposev2.Remove
 		Removed:  result.Removed,
 		Skipped:  RuntimeCacheItemsToProto(result.Skipped),
 		Warnings: result.Warnings,
-	}
-}
-
-func ConnectErrorForRuntimeCache(err error) error {
-	if err == nil {
-		return nil
-	}
-	switch {
-	case errors.Is(err, cache.ErrCacheNotFound):
-		return connect.NewError(connect.CodeNotFound, err)
-	case errors.Is(err, cache.ErrInvalidFilter), errors.Is(err, cache.ErrInvalidCacheID), errors.Is(err, cache.ErrAmbiguousCacheID):
-		return connect.NewError(connect.CodeInvalidArgument, err)
-	case errors.Is(err, cache.ErrUnsafePath):
-		return connect.NewError(connect.CodeFailedPrecondition, err)
-	case errors.Is(err, cache.ErrRemoveUnavailable):
-		return connect.NewError(connect.CodeUnavailable, err)
-	default:
-		return connect.NewError(connect.CodeInternal, err)
 	}
 }

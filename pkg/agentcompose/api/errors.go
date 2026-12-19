@@ -7,8 +7,13 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/chaitin/agent-compose/internal/projects"
 	"github.com/chaitin/agent-compose/pkg/apierror"
+	"github.com/chaitin/agent-compose/pkg/cache"
+	"github.com/chaitin/agent-compose/pkg/images"
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/pkg/resources"
+	"github.com/chaitin/agent-compose/pkg/runs"
 	"github.com/chaitin/agent-compose/proto/agentcompose/v2/errdetail"
 )
 
@@ -25,18 +30,13 @@ const (
 	ResourceRun
 	ResourceSandbox
 	ResourceImage
+	ResourceVolume
 )
 
 // ConnectErrorForDomain maps a domain error for a read RPC: it carries a
 // reason but no effect.
 func ConnectErrorForDomain(err error) error {
 	return connectErrorForDomain(err, ResourceGeneric, apierror.EffectUnspecified, false)
-}
-
-// ConnectErrorForDomainKind is ConnectErrorForDomain with an attributed
-// resource kind.
-func ConnectErrorForDomainKind(err error, kind ResourceKind) error {
-	return connectErrorForDomain(err, kind, apierror.EffectUnspecified, false)
 }
 
 // ConnectErrorForDomainWrite maps a domain error for a write RPC: the effect is
@@ -48,20 +48,11 @@ func ConnectErrorForDomainWrite(err error, kind ResourceKind) error {
 	return connectErrorForDomain(err, kind, apierror.EffectFor(err), true)
 }
 
-func connectErrorForDomain(err error, kind ResourceKind, effect apierror.Effect, upgradeUnspecified bool) error {
-	return connectErrorForDomainWith(err, kind, effect, upgradeUnspecified, classifyDomainError)
-}
-
-// domainErrorClassifier maps a domain error to a Connect code and reason. Every
-// write boundary shares the skeleton below; only the sentinel table differs.
-type domainErrorClassifier func(error, ResourceKind) (connect.Code, apierror.Reason)
-
-func connectErrorForDomainWith(
+func connectErrorForDomain(
 	err error,
 	kind ResourceKind,
 	effect apierror.Effect,
 	upgradeUnspecified bool,
-	classify domainErrorClassifier,
 ) error {
 	if err == nil {
 		return nil
@@ -80,30 +71,8 @@ func connectErrorForDomainWith(
 		attachOperationDetail(connectErr, reasonForConnectCode(connectErr.Code(), kind), effect)
 		return connectErr
 	}
-	code, reason := classify(err, kind)
+	code, reason := classifyDomainError(err, kind)
 	return NewOperationError(code, reason, effect, err)
-}
-
-// ErrorForCode builds a read-RPC error with a reason derived from the code and
-// the resource kind. Use it where a handler already knows the code.
-func ErrorForCode(code connect.Code, kind ResourceKind, cause error) error {
-	return NewOperationError(code, reasonForConnectCode(code, kind), apierror.EffectUnspecified, cause)
-}
-
-// WriteErrorForCode builds a write-RPC error with a reason derived from the
-// code. It reports UNKNOWN: only an explicit NOT_APPLIED marker may say less.
-func WriteErrorForCode(code connect.Code, kind ResourceKind, cause error) error {
-	return NewOperationError(code, reasonForConnectCode(code, kind), apierror.EffectUnknown, cause)
-}
-
-// WriteErrorNotAppliedForCode builds a write-RPC error that provably changed
-// nothing. It derives the reason from the code and resource kind like
-// WriteErrorForCode, but the effect is NOT_APPLIED and is routed through the
-// apierror marker so EffectFor and IsNotApplied remain the single source of
-// truth for the not-applied claim.
-func WriteErrorNotAppliedForCode(code connect.Code, kind ResourceKind, cause error) error {
-	marked := apierror.NotApplied(cause)
-	return NewOperationError(code, reasonForConnectCode(code, kind), apierror.EffectFor(marked), marked)
 }
 
 // preserveOrUpgradeDetail keeps a detail an inner boundary attached, but a
@@ -149,6 +118,9 @@ func reasonForConnectCode(code connect.Code, kind ResourceKind) apierror.Reason 
 		if kind == ResourceImage {
 			return apierror.ReasonImageBackendUnavailable
 		}
+		if kind == ResourceVolume {
+			return apierror.ReasonVolumeUnavailable
+		}
 		return apierror.ReasonInternal
 	default:
 		return apierror.ReasonInternal
@@ -161,6 +133,35 @@ func classifyDomainError(err error, kind ResourceKind) (connect.Code, apierror.R
 		return connect.CodeCanceled, apierror.ReasonOperationCanceled
 	case errors.Is(err, context.DeadlineExceeded):
 		return connect.CodeDeadlineExceeded, apierror.ReasonOperationTimeout
+	case errors.Is(err, projects.ErrRevisionConflict):
+		return codeForReason(apierror.ReasonRevisionConflict), apierror.ReasonRevisionConflict
+	case errors.Is(err, projects.ErrVolumeNotFound):
+		return codeForReason(apierror.ReasonVolumeNotFound), apierror.ReasonVolumeNotFound
+	case errors.Is(err, projects.ErrVolumeUnavailable):
+		return codeForReason(apierror.ReasonVolumeUnavailable), apierror.ReasonVolumeUnavailable
+	case errors.Is(err, images.ErrImageNotFound):
+		return codeForReason(apierror.ReasonImageNotFound), apierror.ReasonImageNotFound
+	case errors.Is(err, images.ErrPullFailed):
+		return codeForReason(apierror.ReasonImagePullFailed), apierror.ReasonImagePullFailed
+	case errors.Is(err, images.ErrInvalidReference):
+		return codeForReason(apierror.ReasonImageReferenceInvalid), apierror.ReasonImageReferenceInvalid
+	case errors.Is(err, images.ErrInspectFailed):
+		return codeForReason(apierror.ReasonImageBackendUnavailable), apierror.ReasonImageBackendUnavailable
+	case errors.Is(err, projects.ErrUnavailable):
+		return connect.CodeUnavailable, apierror.ReasonInternal
+	case errors.Is(err, projects.ErrInvalidRequest), errors.Is(err, runs.ErrInvalidRequest),
+		errors.Is(err, resources.ErrInvalidID), errors.Is(err, resources.ErrUnsupportedKind):
+		return connect.CodeInvalidArgument, apierror.ReasonInvalidRequest
+	case errors.Is(err, projects.ErrUnimplemented):
+		return connect.CodeUnimplemented, apierror.ReasonUnsupported
+	case errors.Is(err, cache.ErrCacheNotFound):
+		return connect.CodeNotFound, apierror.ReasonResourceNotFound
+	case errors.Is(err, cache.ErrInvalidFilter), errors.Is(err, cache.ErrInvalidCacheID), errors.Is(err, cache.ErrAmbiguousCacheID):
+		return connect.CodeInvalidArgument, apierror.ReasonInvalidRequest
+	case errors.Is(err, cache.ErrUnsafePath):
+		return connect.CodeFailedPrecondition, apierror.ReasonPreconditionFailed
+	case errors.Is(err, cache.ErrRemoveUnavailable):
+		return connect.CodeUnavailable, apierror.ReasonInternal
 	case errors.Is(err, domain.ErrUnsupported):
 		return connect.CodeUnimplemented, apierror.ReasonUnsupported
 	case errors.Is(err, sql.ErrNoRows), errors.Is(err, domain.ErrNotFound):
@@ -190,6 +191,8 @@ func notFoundReason(kind ResourceKind) apierror.Reason {
 		return apierror.ReasonSandboxNotFound
 	case ResourceImage:
 		return apierror.ReasonImageNotFound
+	case ResourceVolume:
+		return apierror.ReasonVolumeNotFound
 	default:
 		return apierror.ReasonResourceNotFound
 	}

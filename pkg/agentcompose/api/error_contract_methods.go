@@ -4,133 +4,133 @@ import (
 	agentcomposev2connect "github.com/chaitin/agent-compose/proto/agentcompose/v2/agentcomposev2connect"
 )
 
-// rpcKinds is the exhaustive read/write classification of the agentcompose v2
-// API. The interceptor needs it because the direction cannot be inferred from
-// the error: only the operation decides whether an effect is meaningful.
+// rpcContracts is the exhaustive read/write and resource classification of the
+// agentcompose v2 API. The interceptor needs it because neither direction nor
+// the primary resource can be inferred from a generic sentinel error alone.
 //
 // Every procedure must have an entry. TestErrorContractCoversEveryRPC walks the
 // proto descriptor and fails when a new RPC is not classified, so a missing
 // entry cannot silently default to a write in production.
 //
 // The table is read-only after initialization.
-var rpcKinds = map[string]rpcKind{
+var rpcContracts = map[string]rpcContract{
 	// ProjectService
-	agentcomposev2connect.ProjectServiceValidateProjectProcedure:              rpcRead, // pure validation; no mutation
-	agentcomposev2connect.ProjectServiceApplyProjectProcedure:                 rpcWrite,
-	agentcomposev2connect.ProjectServicePatchProjectProcedure:                 rpcWrite,
-	agentcomposev2connect.ProjectServiceGetProjectProcedure:                   rpcRead,
-	agentcomposev2connect.ProjectServiceListProjectsProcedure:                 rpcRead,
-	agentcomposev2connect.ProjectServiceRemoveProjectProcedure:                rpcWrite,
-	agentcomposev2connect.ProjectServiceRemoveRunHistoryProcedure:             rpcWrite,
-	agentcomposev2connect.ProjectServiceWatchProjectProcedure:                 rpcRead,
-	agentcomposev2connect.ProjectServiceGetSchedulerProcedure:                 rpcRead,
-	agentcomposev2connect.ProjectServiceListSchedulersProcedure:               rpcRead,
-	agentcomposev2connect.ProjectServiceListSchedulerEventsProcedure:          rpcRead,
-	agentcomposev2connect.ProjectServiceListProjectSchedulerEventsProcedure:   rpcRead,
-	agentcomposev2connect.ProjectServiceStreamProjectSchedulerEventsProcedure: rpcRead, // read-only event stream
-	agentcomposev2connect.ProjectServiceInvokeSchedulerProcedure:              rpcWrite,
-	agentcomposev2connect.ProjectServiceRunSchedulerProcedure:                 rpcWrite,
-	agentcomposev2connect.ProjectServiceStartSchedulerRunProcedure:            rpcWrite,
-	agentcomposev2connect.ProjectServiceGetSchedulerRunProcedure:              rpcRead,
-	agentcomposev2connect.ProjectServiceListSchedulerRunsProcedure:            rpcRead,
-	agentcomposev2connect.ProjectServiceBatchGetLatestSchedulerRunsProcedure:  rpcRead,
-	agentcomposev2connect.ProjectServiceStreamSchedulerRunsProcedure:          rpcRead, // read-only run stream
-	agentcomposev2connect.ProjectServicePruneSchedulerRunsProcedure:           rpcWrite,
-	agentcomposev2connect.ProjectServiceStopSchedulerRunProcedure:             rpcWrite,
-	agentcomposev2connect.ProjectServiceSetSchedulerEnabledProcedure:          rpcWrite,
-	agentcomposev2connect.ProjectServiceSetSchedulerTriggerEnabledProcedure:   rpcWrite,
+	agentcomposev2connect.ProjectServiceValidateProjectProcedure:              {rpcRead, ResourceProject}, // pure validation; no mutation
+	agentcomposev2connect.ProjectServiceApplyProjectProcedure:                 {rpcWrite, ResourceProject},
+	agentcomposev2connect.ProjectServicePatchProjectProcedure:                 {rpcWrite, ResourceProject},
+	agentcomposev2connect.ProjectServiceGetProjectProcedure:                   {rpcRead, ResourceProject},
+	agentcomposev2connect.ProjectServiceListProjectsProcedure:                 {rpcRead, ResourceProject},
+	agentcomposev2connect.ProjectServiceRemoveProjectProcedure:                {rpcWrite, ResourceProject},
+	agentcomposev2connect.ProjectServiceRemoveRunHistoryProcedure:             {rpcWrite, ResourceProject},
+	agentcomposev2connect.ProjectServiceWatchProjectProcedure:                 {rpcRead, ResourceProject},
+	agentcomposev2connect.ProjectServiceGetSchedulerProcedure:                 {rpcRead, ResourceScheduler},
+	agentcomposev2connect.ProjectServiceListSchedulersProcedure:               {rpcRead, ResourceScheduler},
+	agentcomposev2connect.ProjectServiceListSchedulerEventsProcedure:          {rpcRead, ResourceScheduler},
+	agentcomposev2connect.ProjectServiceListProjectSchedulerEventsProcedure:   {rpcRead, ResourceScheduler},
+	agentcomposev2connect.ProjectServiceStreamProjectSchedulerEventsProcedure: {rpcRead, ResourceScheduler}, // read-only event stream
+	agentcomposev2connect.ProjectServiceInvokeSchedulerProcedure:              {rpcWrite, ResourceScheduler},
+	agentcomposev2connect.ProjectServiceRunSchedulerProcedure:                 {rpcWrite, ResourceScheduler},
+	agentcomposev2connect.ProjectServiceStartSchedulerRunProcedure:            {rpcWrite, ResourceScheduler},
+	agentcomposev2connect.ProjectServiceGetSchedulerRunProcedure:              {rpcRead, ResourceSchedulerRun},
+	agentcomposev2connect.ProjectServiceListSchedulerRunsProcedure:            {rpcRead, ResourceSchedulerRun},
+	agentcomposev2connect.ProjectServiceBatchGetLatestSchedulerRunsProcedure:  {rpcRead, ResourceSchedulerRun},
+	agentcomposev2connect.ProjectServiceStreamSchedulerRunsProcedure:          {rpcRead, ResourceSchedulerRun}, // read-only run stream
+	agentcomposev2connect.ProjectServicePruneSchedulerRunsProcedure:           {rpcWrite, ResourceSchedulerRun},
+	agentcomposev2connect.ProjectServiceStopSchedulerRunProcedure:             {rpcWrite, ResourceSchedulerRun},
+	agentcomposev2connect.ProjectServiceSetSchedulerEnabledProcedure:          {rpcWrite, ResourceScheduler},
+	agentcomposev2connect.ProjectServiceSetSchedulerTriggerEnabledProcedure:   {rpcWrite, ResourceScheduler},
 
 	// RunService
-	agentcomposev2connect.RunServiceRunAgentProcedure:             rpcWrite,
-	agentcomposev2connect.RunServiceStartAgentRunProcedure:        rpcWrite,
-	agentcomposev2connect.RunServiceStreamAgentRunProcedure:       rpcWrite, // creates a run and drives an agent
-	agentcomposev2connect.RunServiceAttachAgentRunProcedure:       rpcWrite, // drives an interactive agent run
-	agentcomposev2connect.RunServiceGetRunProcedure:               rpcRead,
-	agentcomposev2connect.RunServiceListRunsProcedure:             rpcRead,
-	agentcomposev2connect.RunServiceFollowRunLogsProcedure:        rpcRead,
-	agentcomposev2connect.RunServiceStopRunProcedure:              rpcWrite,
-	agentcomposev2connect.RunServiceAbandonRunCompletionProcedure: rpcWrite,
-	agentcomposev2connect.RunServiceListRunEventsProcedure:        rpcRead,
-	agentcomposev2connect.RunServiceListRunMessagesProcedure:      rpcRead,
-	agentcomposev2connect.RunServiceListSandboxRunEventsProcedure: rpcRead,
-	agentcomposev2connect.RunServiceUploadRunInputProcedure:       rpcWrite, // stages content for a later run
+	agentcomposev2connect.RunServiceRunAgentProcedure:             {rpcWrite, ResourceRun},
+	agentcomposev2connect.RunServiceStartAgentRunProcedure:        {rpcWrite, ResourceRun},
+	agentcomposev2connect.RunServiceStreamAgentRunProcedure:       {rpcWrite, ResourceRun}, // creates a run and drives an agent
+	agentcomposev2connect.RunServiceAttachAgentRunProcedure:       {rpcWrite, ResourceRun}, // drives an interactive agent run
+	agentcomposev2connect.RunServiceGetRunProcedure:               {rpcRead, ResourceRun},
+	agentcomposev2connect.RunServiceListRunsProcedure:             {rpcRead, ResourceRun},
+	agentcomposev2connect.RunServiceFollowRunLogsProcedure:        {rpcRead, ResourceRun},
+	agentcomposev2connect.RunServiceStopRunProcedure:              {rpcWrite, ResourceRun},
+	agentcomposev2connect.RunServiceAbandonRunCompletionProcedure: {rpcWrite, ResourceRun},
+	agentcomposev2connect.RunServiceListRunEventsProcedure:        {rpcRead, ResourceRun},
+	agentcomposev2connect.RunServiceListRunMessagesProcedure:      {rpcRead, ResourceRun},
+	agentcomposev2connect.RunServiceListSandboxRunEventsProcedure: {rpcRead, ResourceRun},
+	agentcomposev2connect.RunServiceUploadRunInputProcedure:       {rpcWrite, ResourceRun}, // stages content for a later run
 
 	// EventService
-	agentcomposev2connect.EventServiceGetEventStreamCapabilitiesProcedure: rpcRead,
-	agentcomposev2connect.EventServiceWatchEventsProcedure:                rpcRead, // read-only observation stream
+	agentcomposev2connect.EventServiceGetEventStreamCapabilitiesProcedure: {rpcRead, ResourceGeneric},
+	agentcomposev2connect.EventServiceWatchEventsProcedure:                {rpcRead, ResourceGeneric}, // read-only observation stream
 
 	// ExecService
-	agentcomposev2connect.ExecServiceExecProcedure:       rpcWrite, // executes a command that may mutate the sandbox
-	agentcomposev2connect.ExecServiceStreamExecProcedure: rpcWrite, // same as Exec, streamed
-	agentcomposev2connect.ExecServiceAttachExecProcedure: rpcWrite, // drives an interactive process
+	agentcomposev2connect.ExecServiceExecProcedure:       {rpcWrite, ResourceSandbox}, // executes a command that may mutate the sandbox
+	agentcomposev2connect.ExecServiceStreamExecProcedure: {rpcWrite, ResourceSandbox}, // same as Exec, streamed
+	agentcomposev2connect.ExecServiceAttachExecProcedure: {rpcWrite, ResourceSandbox}, // drives an interactive process
 
 	// ImageService
-	agentcomposev2connect.ImageServiceListImagesProcedure:   rpcRead,
-	agentcomposev2connect.ImageServicePullImageProcedure:    rpcWrite,
-	agentcomposev2connect.ImageServiceInspectImageProcedure: rpcRead,
-	agentcomposev2connect.ImageServiceRemoveImageProcedure:  rpcWrite,
-	agentcomposev2connect.ImageServiceBuildImageProcedure:   rpcWrite,
+	agentcomposev2connect.ImageServiceListImagesProcedure:   {rpcRead, ResourceImage},
+	agentcomposev2connect.ImageServicePullImageProcedure:    {rpcWrite, ResourceImage},
+	agentcomposev2connect.ImageServiceInspectImageProcedure: {rpcRead, ResourceImage},
+	agentcomposev2connect.ImageServiceRemoveImageProcedure:  {rpcWrite, ResourceImage},
+	agentcomposev2connect.ImageServiceBuildImageProcedure:   {rpcWrite, ResourceImage},
 
 	// CacheService
-	agentcomposev2connect.CacheServiceListCachesProcedure:   rpcRead,
-	agentcomposev2connect.CacheServiceInspectCacheProcedure: rpcRead,
-	agentcomposev2connect.CacheServicePruneCachesProcedure:  rpcWrite,
-	agentcomposev2connect.CacheServiceRemoveCacheProcedure:  rpcWrite,
+	agentcomposev2connect.CacheServiceListCachesProcedure:   {rpcRead, ResourceGeneric},
+	agentcomposev2connect.CacheServiceInspectCacheProcedure: {rpcRead, ResourceGeneric},
+	agentcomposev2connect.CacheServicePruneCachesProcedure:  {rpcWrite, ResourceGeneric},
+	agentcomposev2connect.CacheServiceRemoveCacheProcedure:  {rpcWrite, ResourceGeneric},
 
 	// VolumeService
-	agentcomposev2connect.VolumeServiceListVolumesProcedure:   rpcRead,
-	agentcomposev2connect.VolumeServiceCreateVolumeProcedure:  rpcWrite,
-	agentcomposev2connect.VolumeServiceInspectVolumeProcedure: rpcRead,
-	agentcomposev2connect.VolumeServiceRemoveVolumeProcedure:  rpcWrite,
-	agentcomposev2connect.VolumeServicePruneVolumesProcedure:  rpcWrite,
+	agentcomposev2connect.VolumeServiceListVolumesProcedure:   {rpcRead, ResourceVolume},
+	agentcomposev2connect.VolumeServiceCreateVolumeProcedure:  {rpcWrite, ResourceVolume},
+	agentcomposev2connect.VolumeServiceInspectVolumeProcedure: {rpcRead, ResourceVolume},
+	agentcomposev2connect.VolumeServiceRemoveVolumeProcedure:  {rpcWrite, ResourceVolume},
+	agentcomposev2connect.VolumeServicePruneVolumesProcedure:  {rpcWrite, ResourceVolume},
 
 	// SandboxService
-	agentcomposev2connect.SandboxServiceRemoveSandboxProcedure:                rpcWrite,
-	agentcomposev2connect.SandboxServicePruneSandboxesProcedure:               rpcWrite,
-	agentcomposev2connect.SandboxServiceGetSandboxStatsProcedure:              rpcRead,
-	agentcomposev2connect.SandboxServiceGetSandboxProcedure:                   rpcRead,
-	agentcomposev2connect.SandboxServiceStopSandboxProcedure:                  rpcWrite,
-	agentcomposev2connect.SandboxServiceResumeSandboxProcedure:                rpcWrite,
-	agentcomposev2connect.SandboxServiceListSandboxesProcedure:                rpcRead,
-	agentcomposev2connect.SandboxServiceListSandboxHistoryProcedure:           rpcRead,
-	agentcomposev2connect.SandboxServiceWatchSandboxProcedure:                 rpcRead,
-	agentcomposev2connect.SandboxServiceListSandboxWorkspaceProcedure:         rpcRead,
-	agentcomposev2connect.SandboxServiceDownloadSandboxWorkspaceFileProcedure: rpcRead,
+	agentcomposev2connect.SandboxServiceRemoveSandboxProcedure:                {rpcWrite, ResourceSandbox},
+	agentcomposev2connect.SandboxServicePruneSandboxesProcedure:               {rpcWrite, ResourceSandbox},
+	agentcomposev2connect.SandboxServiceGetSandboxStatsProcedure:              {rpcRead, ResourceSandbox},
+	agentcomposev2connect.SandboxServiceGetSandboxProcedure:                   {rpcRead, ResourceSandbox},
+	agentcomposev2connect.SandboxServiceStopSandboxProcedure:                  {rpcWrite, ResourceSandbox},
+	agentcomposev2connect.SandboxServiceResumeSandboxProcedure:                {rpcWrite, ResourceSandbox},
+	agentcomposev2connect.SandboxServiceListSandboxesProcedure:                {rpcRead, ResourceSandbox},
+	agentcomposev2connect.SandboxServiceListSandboxHistoryProcedure:           {rpcRead, ResourceSandbox},
+	agentcomposev2connect.SandboxServiceWatchSandboxProcedure:                 {rpcRead, ResourceSandbox},
+	agentcomposev2connect.SandboxServiceListSandboxWorkspaceProcedure:         {rpcRead, ResourceSandbox},
+	agentcomposev2connect.SandboxServiceDownloadSandboxWorkspaceFileProcedure: {rpcRead, ResourceSandbox},
 
 	// DashboardService
-	agentcomposev2connect.DashboardServiceGetDashboardOverviewProcedure:   rpcRead,
-	agentcomposev2connect.DashboardServiceWatchDashboardOverviewProcedure: rpcRead,
+	agentcomposev2connect.DashboardServiceGetDashboardOverviewProcedure:   {rpcRead, ResourceGeneric},
+	agentcomposev2connect.DashboardServiceWatchDashboardOverviewProcedure: {rpcRead, ResourceGeneric},
 
 	// SettingsService
-	agentcomposev2connect.SettingsServiceGetGlobalEnvProcedure:                  rpcRead,
-	agentcomposev2connect.SettingsServiceUpdateGlobalEnvProcedure:               rpcWrite,
-	agentcomposev2connect.SettingsServiceGetCapabilityGatewayConfigProcedure:    rpcRead,
-	agentcomposev2connect.SettingsServiceUpdateCapabilityGatewayConfigProcedure: rpcWrite,
-	agentcomposev2connect.SettingsServiceGetEventDeliveryScopeProcedure:         rpcRead,
-	agentcomposev2connect.SettingsServiceListWorkspacePresetsProcedure:          rpcRead,
-	agentcomposev2connect.SettingsServiceCreateWorkspacePresetProcedure:         rpcWrite,
-	agentcomposev2connect.SettingsServiceUpdateWorkspacePresetProcedure:         rpcWrite,
-	agentcomposev2connect.SettingsServiceDeleteWorkspacePresetProcedure:         rpcWrite,
+	agentcomposev2connect.SettingsServiceGetGlobalEnvProcedure:                  {rpcRead, ResourceGeneric},
+	agentcomposev2connect.SettingsServiceUpdateGlobalEnvProcedure:               {rpcWrite, ResourceGeneric},
+	agentcomposev2connect.SettingsServiceGetCapabilityGatewayConfigProcedure:    {rpcRead, ResourceGeneric},
+	agentcomposev2connect.SettingsServiceUpdateCapabilityGatewayConfigProcedure: {rpcWrite, ResourceGeneric},
+	agentcomposev2connect.SettingsServiceGetEventDeliveryScopeProcedure:         {rpcRead, ResourceGeneric},
+	agentcomposev2connect.SettingsServiceListWorkspacePresetsProcedure:          {rpcRead, ResourceGeneric},
+	agentcomposev2connect.SettingsServiceCreateWorkspacePresetProcedure:         {rpcWrite, ResourceGeneric},
+	agentcomposev2connect.SettingsServiceUpdateWorkspacePresetProcedure:         {rpcWrite, ResourceGeneric},
+	agentcomposev2connect.SettingsServiceDeleteWorkspacePresetProcedure:         {rpcWrite, ResourceGeneric},
 
 	// CapabilityService
-	agentcomposev2connect.CapabilityServiceGetCapabilityStatusProcedure:  rpcRead,
-	agentcomposev2connect.CapabilityServiceListCapabilitySetsProcedure:   rpcRead,
-	agentcomposev2connect.CapabilityServiceGetCapabilityCatalogProcedure: rpcRead,
+	agentcomposev2connect.CapabilityServiceGetCapabilityStatusProcedure:  {rpcRead, ResourceGeneric},
+	agentcomposev2connect.CapabilityServiceListCapabilitySetsProcedure:   {rpcRead, ResourceGeneric},
+	agentcomposev2connect.CapabilityServiceGetCapabilityCatalogProcedure: {rpcRead, ResourceGeneric},
 
 	// LLMService
-	agentcomposev2connect.LLMServiceCreateProviderProcedure:    rpcWrite,
-	agentcomposev2connect.LLMServiceGetProviderProcedure:       rpcRead,
-	agentcomposev2connect.LLMServiceListProvidersProcedure:     rpcRead,
-	agentcomposev2connect.LLMServiceUpdateProviderProcedure:    rpcWrite,
-	agentcomposev2connect.LLMServiceDeleteProviderProcedure:    rpcWrite,
-	agentcomposev2connect.LLMServiceGetDefaultModelProcedure:   rpcRead,
-	agentcomposev2connect.LLMServiceSetDefaultModelProcedure:   rpcWrite,
-	agentcomposev2connect.LLMServiceClearDefaultModelProcedure: rpcWrite,
-	agentcomposev2connect.LLMServiceGenerateProcedure:          rpcRead, // stateless upstream call; no daemon state changes
+	agentcomposev2connect.LLMServiceCreateProviderProcedure:    {rpcWrite, ResourceGeneric},
+	agentcomposev2connect.LLMServiceGetProviderProcedure:       {rpcRead, ResourceGeneric},
+	agentcomposev2connect.LLMServiceListProvidersProcedure:     {rpcRead, ResourceGeneric},
+	agentcomposev2connect.LLMServiceUpdateProviderProcedure:    {rpcWrite, ResourceGeneric},
+	agentcomposev2connect.LLMServiceDeleteProviderProcedure:    {rpcWrite, ResourceGeneric},
+	agentcomposev2connect.LLMServiceGetDefaultModelProcedure:   {rpcRead, ResourceGeneric},
+	agentcomposev2connect.LLMServiceSetDefaultModelProcedure:   {rpcWrite, ResourceGeneric},
+	agentcomposev2connect.LLMServiceClearDefaultModelProcedure: {rpcWrite, ResourceGeneric},
+	agentcomposev2connect.LLMServiceGenerateProcedure:          {rpcRead, ResourceGeneric}, // stateless upstream call; no daemon state changes
 
 	// ResourceService
-	agentcomposev2connect.ResourceServiceResolveIDProcedure: rpcRead,
+	agentcomposev2connect.ResourceServiceResolveIDProcedure: {rpcRead, ResourceGeneric},
 
 	// EngineService
-	agentcomposev2connect.EngineServiceGetCapabilitiesProcedure: rpcRead,
+	agentcomposev2connect.EngineServiceGetCapabilitiesProcedure: {rpcRead, ResourceGeneric},
 }

@@ -16,6 +16,7 @@ import (
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
+	"github.com/chaitin/agent-compose/proto/agentcompose/v2/agentcomposev2connect"
 	"github.com/chaitin/agent-compose/proto/agentcompose/v2/errdetail"
 )
 
@@ -374,6 +375,7 @@ func TestV2SandboxRemoveKeepsMetadataWhenRuntimeRemovalFails(t *testing.T) {
 	})
 
 	_, err := handler.RemoveSandbox(context.Background(), connect.NewRequest(&agentcomposev2.RemoveSandboxRequest{SandboxId: sandboxID}))
+	err = translateError(agentcomposev2connect.SandboxServiceRemoveSandboxProcedure, err)
 	if connect.CodeOf(err) != connect.CodeInternal || !errors.Is(err, removeErr) {
 		t.Fatalf("RemoveSandbox runtime error = %v, code=%v", err, connect.CodeOf(err))
 	}
@@ -421,8 +423,8 @@ func TestV2SandboxRemoveValidationAndStoreErrors(t *testing.T) {
 		Remover:   &characterizationSandboxRemover{},
 		Dashboard: nil,
 	})
-	if _, err := failing.RemoveSandbox(context.Background(), connect.NewRequest(&agentcomposev2.RemoveSandboxRequest{SandboxId: removeID})); connect.CodeOf(err) != connect.CodeInternal {
-		t.Fatalf("RemoveSandbox remove error code = %v, want internal (err=%v)", connect.CodeOf(err), err)
+	if _, err := failing.RemoveSandbox(context.Background(), connect.NewRequest(&agentcomposev2.RemoveSandboxRequest{SandboxId: removeID})); connect.CodeOf(translateError(agentcomposev2connect.SandboxServiceRemoveSandboxProcedure, err)) != connect.CodeInternal {
+		t.Fatalf("RemoveSandbox remove error code = %v, want internal (err=%v)", connect.CodeOf(translateError(agentcomposev2connect.SandboxServiceRemoveSandboxProcedure, err)), err)
 	}
 }
 
@@ -438,6 +440,7 @@ func TestV2SandboxRemoveReportsWriteEffect(t *testing.T) {
 		Dashboard: nil,
 	})
 	_, err := prewrite.RemoveSandbox(context.Background(), connect.NewRequest(&agentcomposev2.RemoveSandboxRequest{SandboxId: prewriteID}))
+	err = translateError(agentcomposev2connect.SandboxServiceRemoveSandboxProcedure, err)
 	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("prewrite code = %v, want failed_precondition (err=%v)", connect.CodeOf(err), err)
 	}
@@ -457,6 +460,7 @@ func TestV2SandboxRemoveReportsWriteEffect(t *testing.T) {
 		Dashboard: nil,
 	})
 	_, err = inflight.RemoveSandbox(context.Background(), connect.NewRequest(&agentcomposev2.RemoveSandboxRequest{SandboxId: inflightID}))
+	err = translateError(agentcomposev2connect.SandboxServiceRemoveSandboxProcedure, err)
 	if connect.CodeOf(err) != connect.CodeInternal {
 		t.Fatalf("inflight code = %v, want internal (err=%v)", connect.CodeOf(err), err)
 	}
@@ -478,6 +482,7 @@ func TestV2SandboxRemoveReportsUnknownForSubStepFailure(t *testing.T) {
 		Dashboard: nil,
 	})
 	_, err := stopFail.RemoveSandbox(context.Background(), connect.NewRequest(&agentcomposev2.RemoveSandboxRequest{SandboxId: stopID, Force: true}))
+	err = translateError(agentcomposev2connect.SandboxServiceRemoveSandboxProcedure, err)
 	if detail, ok := errdetail.From(err); !ok || detail.Effect != EffectToProto(apierror.EffectUnknown) {
 		t.Fatalf("stop-fail detail = %#v, %v; want unknown (err=%v)", detail, ok, err)
 	}
@@ -494,6 +499,7 @@ func TestV2SandboxRemoveReportsUnknownForSubStepFailure(t *testing.T) {
 		Dashboard: nil,
 	})
 	_, err = reconcileFail.RemoveSandbox(context.Background(), connect.NewRequest(&agentcomposev2.RemoveSandboxRequest{SandboxId: reconcileID}))
+	err = translateError(agentcomposev2connect.SandboxServiceRemoveSandboxProcedure, err)
 	if detail, ok := errdetail.From(err); !ok || detail.Effect != EffectToProto(apierror.EffectUnknown) {
 		t.Fatalf("reconcile-fail detail = %#v, %v; want unknown (err=%v)", detail, ok, err)
 	}

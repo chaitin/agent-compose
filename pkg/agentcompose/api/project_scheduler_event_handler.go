@@ -21,7 +21,7 @@ type ProjectSchedulerEventStore interface {
 func (h *ProjectHandler) ListProjectSchedulerEvents(ctx context.Context, req *connect.Request[agentcomposev2.ListProjectSchedulerEventsRequest]) (*connect.Response[agentcomposev2.ListProjectSchedulerEventsResponse], error) {
 	_, schedulerRecords, err := h.resolveProjectSchedulerRunTargets(ctx, req.Msg.GetProject(), req.Msg.GetAgentName())
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	agentName := strings.TrimSpace(req.Msg.GetAgentName())
 	triggerID := strings.TrimSpace(req.Msg.GetTriggerId())
@@ -29,7 +29,7 @@ func (h *ProjectHandler) ListProjectSchedulerEvents(ctx context.Context, req *co
 	if runID != "" {
 		_, runScheduler, run, resolveErr := h.resolveProjectSchedulerRun(ctx, req.Msg.GetProject(), runID)
 		if resolveErr != nil {
-			return nil, ConnectErrorForDomain(resolveErr)
+			return nil, resolveErr
 		}
 		if agentName != "" && agentName != runScheduler.AgentName {
 			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("scheduler run does not belong to scheduler %q", agentName))
@@ -57,7 +57,7 @@ func (h *ProjectHandler) ListProjectSchedulerEvents(ctx context.Context, req *co
 	}
 	store, ok := h.store.(ProjectSchedulerEventStore)
 	if !ok {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("scheduler event store is required"))
+		return nil, fmt.Errorf("scheduler event store is required")
 	}
 	sandboxID := strings.TrimSpace(req.Msg.GetSandboxId())
 	events, err := store.ListSchedulerEventsPage(ctx, schedulers.SchedulerEventPageFilter{
@@ -70,13 +70,13 @@ func (h *ProjectHandler) ListProjectSchedulerEvents(ctx context.Context, req *co
 		Limit:           limit,
 	})
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	total, err := store.CountSchedulerEventsPage(ctx, schedulers.SchedulerEventPageFilter{
 		SchedulerIDs: schedulerIDs, RequireTrigger: true, TriggerID: triggerID, RunID: runID, LinkedSandboxID: sandboxID,
 	})
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	response := &agentcomposev2.ListProjectSchedulerEventsResponse{Events: make([]*agentcomposev2.SchedulerEvent, 0, len(events)), Total: uint32(total)}
 	matched := make([]domain.SchedulerEvent, 0, len(events))

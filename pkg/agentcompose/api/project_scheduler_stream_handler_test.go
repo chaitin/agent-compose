@@ -229,7 +229,7 @@ func TestStreamProjectSchedulerEventsSanitizesInvalidUTF8Artifact(t *testing.T) 
 func schedulerStreamTestClient(t *testing.T, handler *ProjectHandler) (agentcomposev2connect.ProjectServiceClient, func()) {
 	t.Helper()
 	mux := http.NewServeMux()
-	path, connectHandler := agentcomposev2connect.NewProjectServiceHandler(handler)
+	path, connectHandler := agentcomposev2connect.NewProjectServiceHandler(handler, ErrorContractHandlerOptions()...)
 	mux.Handle(path, connectHandler)
 	server := httptest.NewServer(mux)
 	return agentcomposev2connect.NewProjectServiceClient(server.Client(), server.URL), server.Close

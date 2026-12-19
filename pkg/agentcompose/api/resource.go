@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -42,10 +41,7 @@ func (h *ResourceHandler) ResolveID(ctx context.Context, req *connect.Request[ag
 	}
 	targets, warnings, err := h.locator.ResolveID(ctx, resources.ResolveOptions{ID: id, Kinds: kinds})
 	if err != nil {
-		if errors.Is(err, resources.ErrInvalidID) || errors.Is(err, resources.ErrUnsupportedKind) {
-			return nil, connect.NewError(connect.CodeInvalidArgument, err)
-		}
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, err
 	}
 	response := &agentcomposev2.ResolveResourceIDResponse{Warnings: append([]string(nil), warnings...)}
 	for _, item := range targets {

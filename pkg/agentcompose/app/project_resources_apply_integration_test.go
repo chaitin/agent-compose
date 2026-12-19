@@ -155,7 +155,7 @@ func newResourcesApplyHarness(t *testing.T) (resourcesApplyStore, agentcomposev2
 		Volumes: volumes.NewManager(store),
 	})
 	handler := api.NewProjectHandler(projectControllerDelegate{controller: controller, config: config}, store, nil, nil)
-	_, connectHandler := agentcomposev2connect.NewProjectServiceHandler(handler)
+	_, connectHandler := agentcomposev2connect.NewProjectServiceHandler(handler, api.ErrorContractHandlerOptions()...)
 	server := httptest.NewServer(connectHandler)
 	t.Cleanup(server.Close)
 	return store, agentcomposev2connect.NewProjectServiceClient(server.Client(), server.URL)

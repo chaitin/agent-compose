@@ -26,7 +26,7 @@ func eventStreamTestConfig() eventstream.Config {
 func newEventStreamTestClient(t *testing.T, handler *EventStreamHandler) (agentcomposev2connect.EventServiceClient, func()) {
 	t.Helper()
 	mux := http.NewServeMux()
-	path, serviceHandler := agentcomposev2connect.NewEventServiceHandler(handler)
+	path, serviceHandler := agentcomposev2connect.NewEventServiceHandler(handler, ErrorContractHandlerOptions()...)
 	mux.Handle(path, serviceHandler)
 	server := httptest.NewServer(mux)
 	return agentcomposev2connect.NewEventServiceClient(server.Client(), server.URL), server.Close

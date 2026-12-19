@@ -111,6 +111,7 @@ func TestRemoveSandboxRemoveRaceRemainsInternal(t *testing.T) {
 		Dashboard: nil,
 	})
 	_, err := handler.RemoveSandbox(context.Background(), connect.NewRequest(&agentcomposev2.RemoveSandboxRequest{SandboxId: sandboxID}))
+	err = translateError(agentcomposev2connect.SandboxServiceRemoveSandboxProcedure, err)
 	if connect.CodeOf(err) != connect.CodeInternal {
 		t.Fatalf("RemoveSandbox error code = %v, want %v; err=%v", connect.CodeOf(err), connect.CodeInternal, err)
 	}
@@ -353,7 +354,7 @@ func (b *testImageBackend) BuildImage(_ context.Context, req images.BuildRequest
 func newImageHandlerTestClient(t *testing.T, handler *ImageHandler) (agentcomposev2connect.ImageServiceClient, func()) {
 	t.Helper()
 	mux := http.NewServeMux()
-	path, serviceHandler := agentcomposev2connect.NewImageServiceHandler(handler)
+	path, serviceHandler := agentcomposev2connect.NewImageServiceHandler(handler, ErrorContractHandlerOptions()...)
 	mux.Handle(path, serviceHandler)
 	server := httptest.NewServer(mux)
 	return agentcomposev2connect.NewImageServiceClient(server.Client(), server.URL), server.Close
@@ -403,6 +404,7 @@ func TestExecHandlerSandboxTargetWorkflow(t *testing.T) {
 		Command: &agentcomposev2.ExecCommand{Command: "echo", Args: []string{"secret"}},
 		Env:     []*agentcomposev2.EnvVarSpec{{Name: "REQUEST_TOKEN", Value: "do-not-leak", Secret: true}},
 	}))
+	err = translateError(agentcomposev2connect.ExecServiceExecProcedure, err)
 	if connect.CodeOf(err) != connect.CodeInvalidArgument || strings.Contains(err.Error(), "do-not-leak") {
 		t.Fatalf("secret exec env error = %v, want invalid argument without value", err)
 	}
@@ -427,6 +429,7 @@ func TestPrepareExecAttachRejectsSecretEnv(t *testing.T) {
 			Env:     []*agentcomposev2.EnvVarSpec{{Name: "REQUEST_TOKEN", Value: "do-not-leak", Secret: true}},
 		},
 	})
+	err = translateError(agentcomposev2connect.ExecServiceAttachExecProcedure, err)
 	if connect.CodeOf(err) != connect.CodeInvalidArgument || strings.Contains(err.Error(), "do-not-leak") {
 		t.Fatalf("secret attach env error = %v, want invalid argument without value", err)
 	}
@@ -597,12 +600,12 @@ func TestExecHandlerSelectorErrors(t *testing.T) {
 	if _, err := handler.Exec(context.Background(), connect.NewRequest(&agentcomposev2.ExecRequest{})); connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Fatalf("expected target error, got %v", err)
 	}
-	if _, err := handler.Exec(context.Background(), connect.NewRequest(&agentcomposev2.ExecRequest{Target: &agentcomposev2.ExecRequest_RunId{RunId: "missing"}, Command: &agentcomposev2.ExecCommand{Command: "echo"}})); connect.CodeOf(err) != connect.CodeNotFound {
+	if _, err := handler.Exec(context.Background(), connect.NewRequest(&agentcomposev2.ExecRequest{Target: &agentcomposev2.ExecRequest_RunId{RunId: "missing"}, Command: &agentcomposev2.ExecCommand{Command: "echo"}})); connect.CodeOf(translateError(agentcomposev2connect.ExecServiceExecProcedure, err)) != connect.CodeNotFound {
 		t.Fatalf("expected run not found, got %v", err)
 	}
 	if _, err := handler.Exec(context.Background(), connect.NewRequest(&agentcomposev2.ExecRequest{
 		Target: &agentcomposev2.ExecRequest_Selector{Selector: &agentcomposev2.ExecSandboxSelector{Project: &agentcomposev2.ExecSandboxSelector_ProjectId{}}},
-	})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+	})); connect.CodeOf(translateError(agentcomposev2connect.ExecServiceExecProcedure, err)) != connect.CodeInvalidArgument {
 		t.Fatalf("expected empty project selector error, got %v", err)
 	}
 }
@@ -754,10 +757,10 @@ func TestExecAttachPromptDelegatesToRunAttach(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExecAttach prompt returned error: %v", err)
 	}
-	if delegate.start.GetRequest().GetProjectId() != "project-1" || delegate.start.GetRequest().GetAgentName() != "worker" || delegate.start.GetRequest().GetPrompt() != "hi" || delegate.start.GetRequest().GetSandboxId() != "session-attach" {
+	if delegate.start.Request.ProjectID != "project-1" || delegate.start.Request.AgentName != "worker" || delegate.start.Request.Prompt != "hi" || delegate.start.Request.SandboxID != "session-attach" {
 		t.Fatalf("delegated run start = %#v", delegate.start)
 	}
-	if delegate.human.GetText() != "next" {
+	if delegate.human.Text != "next" {
 		t.Fatalf("delegated human message = %#v", delegate.human)
 	}
 	if len(sent) != 2 || sent[0].GetAgentEvent().GetText() != "agent says hi" || !sent[1].GetResult().GetSuccess() {
@@ -919,11 +922,11 @@ func TestProjectAndRunHandlersStoreBackedWorkflows(t *testing.T) {
 	}
 	store.schedulerDefinitions["scheduler-2"] = domain.Scheduler{Summary: domain.SchedulerSummary{ID: "scheduler-2", Enabled: true}}
 	store.projects = append(store.projects, domain.ProjectRecord{ID: "project-2", Name: "Project"})
-	if _, err := projectHandler.GetProject(ctx, connect.NewRequest(&agentcomposev2.GetProjectRequest{Project: &agentcomposev2.ProjectRef{Selector: &agentcomposev2.ProjectRef_Name{Name: "Project"}}})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+	if _, err := projectHandler.GetProject(ctx, connect.NewRequest(&agentcomposev2.GetProjectRequest{Project: &agentcomposev2.ProjectRef{Selector: &agentcomposev2.ProjectRef_Name{Name: "Project"}}})); connect.CodeOf(translateError(agentcomposev2connect.ProjectServiceGetProjectProcedure, err)) != connect.CodeInvalidArgument {
 		t.Fatalf("expected ambiguous project error, got %v", err)
 	}
 	store.projects = store.projects[:1]
-	if _, err := projectHandler.GetProject(ctx, connect.NewRequest(&agentcomposev2.GetProjectRequest{})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+	if _, err := projectHandler.GetProject(ctx, connect.NewRequest(&agentcomposev2.GetProjectRequest{})); connect.CodeOf(translateError(agentcomposev2connect.ProjectServiceGetProjectProcedure, err)) != connect.CodeInvalidArgument {
 		t.Fatalf("expected missing project ref error, got %v", err)
 	}
 
@@ -1142,7 +1145,7 @@ func receiveRunLogChunk(t *testing.T, stream *connect.ServerStreamForClient[agen
 func newRunHandlerTestClient(t *testing.T, handler *RunHandler) (agentcomposev2connect.RunServiceClient, func()) {
 	t.Helper()
 	mux := http.NewServeMux()
-	path, serviceHandler := agentcomposev2connect.NewRunServiceHandler(handler)
+	path, serviceHandler := agentcomposev2connect.NewRunServiceHandler(handler, ErrorContractHandlerOptions()...)
 	mux.Handle(path, serviceHandler)
 	server := httptest.NewServer(mux)
 	return agentcomposev2connect.NewRunServiceClient(server.Client(), server.URL), server.Close
@@ -1350,21 +1353,21 @@ func sliceExecAttachReceiver(items ...*agentcomposev2.AttachExecRequest) execAtt
 }
 
 type apiExecPromptRunAttachDelegate struct {
-	start *agentcomposev2.AttachAgentRunStart
-	human *agentcomposev2.AttachHumanMessage
+	start runs.RunAttachInput
+	human runs.RunAttachInput
 }
 
-func (d *apiExecPromptRunAttachDelegate) RunProjectCommandAttach(_ context.Context, receive func() (*agentcomposev2.AttachAgentRunRequest, error), send runs.RunAttachSender) error {
+func (d *apiExecPromptRunAttachDelegate) Attach(_ context.Context, receive runs.RunAttachReceiver, send runs.RunAttachSender) error {
 	first, err := receive()
 	if err != nil {
 		return err
 	}
-	d.start = first.GetStart()
+	d.start = first
 	second, err := receive()
 	if err != nil {
 		return err
 	}
-	d.human = second.GetHumanMessage()
+	d.human = second
 	if err := send(runs.RunAttachOutput{Kind: runs.RunAttachOutputAgentEvent, Text: "agent says hi"}); err != nil {
 		return err
 	}

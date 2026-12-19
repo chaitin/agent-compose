@@ -1,17 +1,16 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
 
-	"connectrpc.com/connect"
-
+	"github.com/chaitin/agent-compose/internal/projects"
 	"github.com/chaitin/agent-compose/pkg/apierror"
 	"github.com/chaitin/agent-compose/pkg/compose"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	"github.com/chaitin/agent-compose/pkg/egress"
-	"github.com/chaitin/agent-compose/proto/agentcompose/v2/errdetail"
 )
 
 type staticMediation struct {
@@ -236,46 +235,73 @@ func TestAgentNetworkPolicyReportsCarryPolicyProvenance(t *testing.T) {
 }
 
 // TestNetworkPolicyConnectErrorClassifiesTheDeclaration pins that a report the
-// daemon cannot derive is answered as a declaration problem. The project has
-// already been applied when the report is built, so CodeInternal would both
-// misclassify the cause and suggest a retry.
+// daemon cannot derive is returned as a typed ReasonNetworkPolicyRejected
+// failure, which the errorContractInterceptor renders as InvalidArgument.
 func TestNetworkPolicyConnectErrorClassifiesTheDeclaration(t *testing.T) {
-	err := networkPolicyConnectError(errors.New(`agent "worker": allowance api.example.com:443 is outside the daemon-wide policy`))
-	if code := connect.CodeOf(err); code != connect.CodeInvalidArgument {
-		t.Fatalf("connect code = %v, want %v", code, connect.CodeInvalidArgument)
+	badDaemonPolicy := &appconfig.Config{
+		GlobalNetworkPolicy: &egress.NetworkDeclaration{
+			Default: egress.Deny,
+			Allow:   []egress.AllowEntry{{Host: "allowed.example.com", Port: 443, Protocol: egress.ProtocolAny}},
+		},
 	}
-	if !strings.Contains(err.Error(), "outside the daemon-wide policy") {
-		t.Fatalf("error = %v, want the declaration failure preserved", err)
+	spec := &compose.NormalizedProjectSpec{Agents: []compose.NormalizedAgentSpec{
+		normalizedAgentWithNetwork("worker", "docker", &compose.NormalizedSandboxNetworkSpec{
+			Default: compose.SandboxNetworkDefaultDenyAll,
+			Allow:   []compose.NormalizedSandboxNetworkAllowSpec{{Host: "outside.example.com", Port: 443}},
+		}),
+	}}
+	delegate := projectControllerDelegate{
+		controller: projects.NewController(projects.ControllerDependencies{}),
+		config:     badDaemonPolicy,
+	}
+	_, err := delegate.ValidateProject(context.Background(), projects.NormalizedProject{Spec: spec}, nil)
+	var failure *apierror.Failure
+	if !errors.As(err, &failure) {
+		t.Fatalf("ValidateProject() error = %v, want *apierror.Failure", err)
+	}
+	if failure.Reason != apierror.ReasonNetworkPolicyRejected {
+		t.Fatalf("reason = %d, want network_policy_rejected", failure.Reason)
 	}
 }
 
-// TestNetworkPolicyApplyErrorClassifiesTheDeclaration pins that the apply path
-// keeps the declaration code (InvalidArgument) like the read path and only
-// varies the effect with the apply result.
+// TestNetworkPolicyApplyErrorClassifiesTheDeclaration pins that a report
+// derivation failure on apply returns a typed ReasonNetworkPolicyRejected
+// failure whose effect tracks the apply result.
 func TestNetworkPolicyApplyErrorClassifiesTheDeclaration(t *testing.T) {
-	cause := errors.New(`agent "worker": allowance api.example.com:443 is outside the daemon-wide policy`)
+	badDaemonPolicy := &appconfig.Config{
+		GlobalNetworkPolicy: &egress.NetworkDeclaration{
+			Default: egress.Deny,
+			Allow:   []egress.AllowEntry{{Host: "allowed.example.com", Port: 443, Protocol: egress.ProtocolAny}},
+		},
+	}
+	spec := &compose.NormalizedProjectSpec{Agents: []compose.NormalizedAgentSpec{
+		normalizedAgentWithNetwork("worker", "docker", &compose.NormalizedSandboxNetworkSpec{
+			Default: compose.SandboxNetworkDefaultDenyAll,
+			Allow:   []compose.NormalizedSandboxNetworkAllowSpec{{Host: "outside.example.com", Port: 443}},
+		}),
+	}}
+	delegate := projectControllerDelegate{config: badDaemonPolicy}
 	tests := []struct {
-		name   string
-		effect apierror.Effect
+		name       string
+		effect     apierror.Effect
+		wantEffect apierror.Effect
 	}{
-		{name: "dry run not applied", effect: apierror.EffectNotApplied},
-		{name: "applied unknown", effect: apierror.EffectUnknown},
+		{name: "dry run not applied", effect: apierror.EffectNotApplied, wantEffect: apierror.EffectNotApplied},
+		{name: "applied unknown", effect: apierror.EffectUnknown, wantEffect: apierror.EffectUnknown},
+		{name: "unspecified defaults to unknown", effect: apierror.EffectUnspecified, wantEffect: apierror.EffectUnknown},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := networkPolicyApplyError(cause, tc.effect)
-			if code := connect.CodeOf(err); code != connect.CodeInvalidArgument {
-				t.Fatalf("connect code = %v, want %v", code, connect.CodeInvalidArgument)
+			_, err := delegate.withApplyReports(projects.ApplyResult{RevisionSpec: spec, Effect: tc.effect})
+			var failure *apierror.Failure
+			if !errors.As(err, &failure) {
+				t.Fatalf("withApplyReports() error = %v, want *apierror.Failure", err)
 			}
-			detail, ok := errdetail.From(err)
-			if !ok {
-				t.Fatal("apply error carries no detail")
+			if failure.Reason != apierror.ReasonNetworkPolicyRejected {
+				t.Fatalf("reason = %d, want network_policy_rejected", failure.Reason)
 			}
-			if apierror.Reason(detail.Reason) != apierror.ReasonNetworkPolicyRejected {
-				t.Fatalf("reason = %d, want network_policy_rejected", detail.Reason)
-			}
-			if apierror.Effect(detail.Effect) != tc.effect {
-				t.Fatalf("effect = %d, want %d", detail.Effect, tc.effect)
+			if failure.Effect != tc.wantEffect {
+				t.Fatalf("effect = %d, want %d", failure.Effect, tc.wantEffect)
 			}
 		})
 	}

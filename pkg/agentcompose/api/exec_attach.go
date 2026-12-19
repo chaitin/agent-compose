@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/chaitin/agent-compose/pkg/apierror"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	"github.com/chaitin/agent-compose/pkg/execution"
 	domain "github.com/chaitin/agent-compose/pkg/model"
@@ -27,21 +28,21 @@ type execAttachSender func(*agentcomposev2.AttachExecResponse) error
 
 func (h *ExecHandler) execAttach(ctx context.Context, receive execAttachReceiver, send execAttachSender) error {
 	if h.store == nil || h.projects == nil || h.runtime == nil {
-		return connect.NewError(connect.CodeInternal, fmt.Errorf("exec runtime dependencies are required"))
+		return fmt.Errorf("exec runtime dependencies are required")
 	}
 	if receive == nil || send == nil {
-		return connect.NewError(connect.CodeInternal, fmt.Errorf("exec attach stream is required"))
+		return fmt.Errorf("exec attach stream is required")
 	}
 	first, err := receive()
 	if err != nil {
 		if errors.Is(err, io.EOF) {
-			return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("exec attach start frame is required"))
+			return apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("exec attach start frame is required")))
 		}
 		return connect.NewError(connect.CodeUnknown, err)
 	}
 	start := first.GetStart()
 	if start == nil {
-		return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("first exec attach frame must be start"))
+		return apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("first exec attach frame must be start")))
 	}
 	mode := start.GetMode()
 	if mode == agentcomposev2.AttachRunMode_ATTACH_RUN_MODE_PROMPT || strings.TrimSpace(start.GetPrompt()) != "" {
@@ -74,14 +75,14 @@ type execAttachRunner struct {
 func (r execAttachRunner) run(ctx context.Context) error {
 	interactionRuntime, ok := r.state.runtime.(ExecInteractionRuntime)
 	if !ok {
-		return connect.NewError(connect.CodeUnimplemented, fmt.Errorf("exec attach is unsupported by this runtime driver"))
+		return apierror.NotApplied(connect.NewError(connect.CodeUnimplemented, fmt.Errorf("exec attach is unsupported by this runtime driver")))
 	}
 	interaction, err := interactionRuntime.OpenInteraction(ctx, r.state.sandbox, r.state.vmState, r.state.spec)
 	if err != nil {
 		if errors.Is(err, driverpkg.ErrRuntimeInteractionUnsupported) {
-			return connect.NewError(connect.CodeUnimplemented, err)
+			return apierror.NotApplied(connect.NewError(connect.CodeUnimplemented, err))
 		}
-		return connect.NewError(connect.CodeInternal, err)
+		return err
 	}
 	interaction = driverpkg.GuardRuntimeInteractionInput(interaction)
 	defer func() { _ = interaction.CloseSend() }()

@@ -114,12 +114,12 @@ func providerToV2(provider llms.Provider, bindings []llms.ProviderModelBinding, 
 func (h *LLMHandler) providerResponse(ctx context.Context, provider llms.Provider) (*agentcomposev2.LLMProvider, error) {
 	bindings, err := h.providers.ListLLMProviderModelConfigs(ctx)
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	target, _ := h.probeTarget(ctx, provider, bindings)
 	converted, err := providerToV2(provider, bindings, h.cachedCapabilities(target))
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	return converted, nil
 }

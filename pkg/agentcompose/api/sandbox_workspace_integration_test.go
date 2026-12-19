@@ -61,7 +61,7 @@ func newSandboxWorkspaceTestClientWithStore(t *testing.T, reader workspaces.Sand
 		Delegate: &characterizationSessionDelegate{},
 		Store:    store,
 	}).WithWorkspaceFiles(reader)
-	path, serviceHandler := agentcomposev2connect.NewSandboxServiceHandler(handler)
+	path, serviceHandler := agentcomposev2connect.NewSandboxServiceHandler(handler, ErrorContractHandlerOptions()...)
 	mux := http.NewServeMux()
 	mux.Handle(path, serviceHandler)
 	server := httptest.NewServer(mux)

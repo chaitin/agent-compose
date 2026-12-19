@@ -31,7 +31,7 @@ func NewEngineCapabilitiesV2Handler(snapshot capmatrix.Snapshot, config *appconf
 // composition root already rejects such a snapshot at startup.
 func (h *EngineCapabilitiesV2Handler) GetCapabilities(_ context.Context, _ *connect.Request[agentcomposev2.GetEngineCapabilitiesRequest]) (*connect.Response[agentcomposev2.GetEngineCapabilitiesResponse], error) {
 	if err := h.snapshot.Validate(); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("engine capability snapshot is invalid: %w", err))
+		return nil, fmt.Errorf("engine capability snapshot is invalid: %w", err)
 	}
 	response := &agentcomposev2.GetEngineCapabilitiesResponse{
 		CompiledDrivers:     h.snapshot.CompiledDrivers(),

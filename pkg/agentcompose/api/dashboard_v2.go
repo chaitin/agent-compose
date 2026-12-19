@@ -18,7 +18,7 @@ func NewDashboardV2Handler(hub *dashboard.Hub) *DashboardV2Handler {
 func (h *DashboardV2Handler) GetDashboardOverview(ctx context.Context, _ *connect.Request[agentcomposev2.GetDashboardOverviewRequest]) (*connect.Response[agentcomposev2.GetDashboardOverviewResponse], error) {
 	overview, err := h.hub.Current(ctx)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, err
 	}
 	return connect.NewResponse(&agentcomposev2.GetDashboardOverviewResponse{Overview: dashboardOverviewV2(overview)}), nil
 }
@@ -26,7 +26,7 @@ func (h *DashboardV2Handler) WatchDashboardOverview(ctx context.Context, _ *conn
 	PrepareStreamingHeaders(stream.ResponseHeader())
 	overview, err := h.hub.Current(ctx)
 	if err != nil {
-		return connect.NewError(connect.CodeInternal, err)
+		return err
 	}
 	if err := stream.Send(&agentcomposev2.WatchDashboardOverviewResponse{Overview: dashboardOverviewV2(overview), Reason: "initial"}); err != nil {
 		return connect.NewError(connect.CodeUnknown, err)

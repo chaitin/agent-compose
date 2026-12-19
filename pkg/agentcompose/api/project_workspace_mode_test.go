@@ -6,7 +6,6 @@ import (
 
 	"github.com/chaitin/agent-compose/pkg/compose"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
-	"gopkg.in/yaml.v3"
 )
 
 func TestWorkspaceAPICompleteFieldRoundTrip(t *testing.T) {
@@ -17,17 +16,9 @@ func TestWorkspaceAPICompleteFieldRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shape, issues := ProjectSpecYAMLShape(wire)
+	parsed, issues := ProjectSpecFromProto(wire)
 	if len(issues) != 0 {
-		t.Fatalf("YAML shape issues = %v", issues)
-	}
-	data, err := yaml.Marshal(shape)
-	if err != nil {
-		t.Fatal(err)
-	}
-	parsed, err := compose.Parse(data)
-	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("ProjectSpecFromProto issues = %v", issues)
 	}
 	if !reflect.DeepEqual(*parsed.Agents["worker"].Workspace, workspace) {
 		t.Fatalf("inline round-trip = %#v, want %#v", parsed.Agents["worker"].Workspace, workspace)
@@ -49,17 +40,9 @@ func TestWorkspaceAPICompleteFieldRoundTrip(t *testing.T) {
 
 func TestWorkspaceAPIUnspecifiedPreservesNamedReference(t *testing.T) {
 	wire := &agentcomposev2.ProjectSpec{Name: "demo", Workspaces: []*agentcomposev2.NamedWorkspaceSpec{{Name: "repo", Workspace: &agentcomposev2.WorkspaceSpec{Provider: "file", Path: ".", Mode: agentcomposev2.WorkspaceMode_WORKSPACE_MODE_MOUNT}}}, Agents: []*agentcomposev2.AgentSpec{{Name: "worker", Workspace: &agentcomposev2.WorkspaceSpec{Name: "repo"}}}}
-	shape, issues := ProjectSpecYAMLShape(wire)
+	parsed, issues := ProjectSpecFromProto(wire)
 	if len(issues) != 0 {
 		t.Fatal(issues)
-	}
-	data, err := yaml.Marshal(shape)
-	if err != nil {
-		t.Fatal(err)
-	}
-	parsed, err := compose.Parse(data)
-	if err != nil {
-		t.Fatal(err)
 	}
 	normalized, err := compose.Normalize(parsed, compose.NormalizeOptions{})
 	if err != nil {
@@ -69,17 +52,9 @@ func TestWorkspaceAPIUnspecifiedPreservesNamedReference(t *testing.T) {
 		t.Fatalf("named mode lost: %#v", normalized)
 	}
 	wire.Agents[0].Workspace.Mode = agentcomposev2.WorkspaceMode_WORKSPACE_MODE_COPY
-	shape, issues = ProjectSpecYAMLShape(wire)
+	parsed, issues = ProjectSpecFromProto(wire)
 	if len(issues) != 0 {
 		t.Fatal(issues)
-	}
-	data, err = yaml.Marshal(shape)
-	if err != nil {
-		t.Fatal(err)
-	}
-	parsed, err = compose.Parse(data)
-	if err != nil {
-		t.Fatal(err)
 	}
 	if _, err := compose.Normalize(parsed, compose.NormalizeOptions{}); err == nil {
 		t.Fatal("explicit copy on name-only reference was silently ignored")
@@ -99,7 +74,7 @@ func TestWorkspaceAPIUnknownModeRejectedAtBothBoundaries(t *testing.T) {
 				wire.Agents = []*agentcomposev2.AgentSpec{{Name: "worker", Workspace: workspace}}
 				normalized.Agents = []compose.NormalizedAgentSpec{{Name: "worker", Workspace: &compose.WorkspaceSpec{Provider: "file", Path: ".", Mode: "bogus"}}}
 			}
-			if _, issues := ProjectSpecYAMLShape(wire); len(issues) == 0 {
+			if _, issues := ProjectSpecFromProto(wire); len(issues) == 0 {
 				t.Fatal("unknown wire enum accepted")
 			}
 			if _, err := ProjectSpecToProtoChecked(normalized); err == nil {

@@ -3,15 +3,15 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/chaitin/agent-compose/pkg/agentcompose/api"
-	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
-	"github.com/chaitin/agent-compose/proto/agentcompose/v2/agentcomposev2connect"
 	"io"
 	"strings"
 	"text/tabwriter"
 
 	"connectrpc.com/connect"
 	"gopkg.in/yaml.v3"
+
+	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
+	"github.com/chaitin/agent-compose/proto/agentcompose/v2/agentcomposev2connect"
 )
 
 func setSchedulerTriggerInspectOutput(output *composeSchedulerInspectOutput, trigger composeSchedulerTriggerItem) {
@@ -20,9 +20,83 @@ func setSchedulerTriggerInspectOutput(output *composeSchedulerInspectOutput, tri
 	output.AgentName = trigger.AgentName
 	output.Trigger = &trigger
 	if trigger.Source == "declarative" && trigger.declarative != nil {
-		output.Definition = api.TriggerYAMLShape(trigger.declarative)
+		output.Definition = triggerInspectDefinition(trigger.declarative)
 	} else if trigger.registered != nil {
 		output.Registered = trigger.registered
+	}
+}
+
+func triggerInspectDefinition(trigger *agentcomposev2.TriggerSpec) map[string]any {
+	raw := map[string]any{}
+	if strings.TrimSpace(trigger.GetName()) != "" {
+		raw["name"] = trigger.GetName()
+	}
+	if trigger.GetPrompt() != "" {
+		raw["prompt"] = trigger.GetPrompt()
+	}
+	if strings.TrimSpace(trigger.GetTimezone()) != "" {
+		raw["timezone"] = trigger.GetTimezone()
+	}
+	if policy := schedulerSandboxPolicyInspectText(trigger.GetSandboxPolicy()); policy != "" {
+		raw["sandbox_policy"] = policy
+	}
+	kind := triggerKindInspectText(trigger.GetKind())
+	if kind == "" || kind == "cron" {
+		if kind == "cron" || strings.TrimSpace(trigger.GetCron()) != "" {
+			raw["cron"] = trigger.GetCron()
+		}
+	}
+	if kind == "" || kind == "interval" {
+		if kind == "interval" || strings.TrimSpace(trigger.GetInterval()) != "" {
+			raw["interval"] = trigger.GetInterval()
+		}
+	}
+	if kind == "" || kind == "timeout" {
+		if kind == "timeout" || strings.TrimSpace(trigger.GetTimeout()) != "" {
+			raw["timeout"] = trigger.GetTimeout()
+		}
+	}
+	if kind == "" || kind == "event" {
+		if kind == "event" || trigger.GetEvent() != nil {
+			raw["event"] = map[string]any{"topic": trigger.GetEvent().GetTopic()}
+		}
+	}
+	if trigger.IncludeEvent != nil {
+		raw["include_event"] = trigger.GetIncludeEvent()
+	}
+	if kind != "" && kind != "cron" && kind != "interval" && kind != "timeout" && kind != "event" {
+		raw[kind] = ""
+	}
+	return raw
+}
+
+func schedulerSandboxPolicyInspectText(policy agentcomposev2.SchedulerSandboxPolicy) string {
+	switch policy {
+	case agentcomposev2.SchedulerSandboxPolicy_SCHEDULER_SANDBOX_POLICY_UNSPECIFIED:
+		return ""
+	case agentcomposev2.SchedulerSandboxPolicy_SCHEDULER_SANDBOX_POLICY_NEW:
+		return "new"
+	case agentcomposev2.SchedulerSandboxPolicy_SCHEDULER_SANDBOX_POLICY_STICKY:
+		return "sticky"
+	default:
+		return fmt.Sprintf("unknown(%d)", int32(policy))
+	}
+}
+
+func triggerKindInspectText(kind agentcomposev2.TriggerKind) string {
+	switch kind {
+	case agentcomposev2.TriggerKind_TRIGGER_KIND_UNSPECIFIED:
+		return ""
+	case agentcomposev2.TriggerKind_TRIGGER_KIND_CRON:
+		return "cron"
+	case agentcomposev2.TriggerKind_TRIGGER_KIND_INTERVAL:
+		return "interval"
+	case agentcomposev2.TriggerKind_TRIGGER_KIND_TIMEOUT:
+		return "timeout"
+	case agentcomposev2.TriggerKind_TRIGGER_KIND_EVENT:
+		return "event"
+	default:
+		return fmt.Sprintf("unknown(%d)", int32(kind))
 	}
 }
 

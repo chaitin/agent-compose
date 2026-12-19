@@ -49,7 +49,7 @@ func TestIntegrationRedactedViewPatchesButDoesNotApply(t *testing.T) {
 		Config: config, Store: store, Volumes: volumes.NewManager(store),
 	})
 	handler := api.NewProjectHandler(projectControllerDelegate{controller: controller}, store, nil, nil)
-	_, connectHandler := agentcomposev2connect.NewProjectServiceHandler(handler)
+	_, connectHandler := agentcomposev2connect.NewProjectServiceHandler(handler, api.ErrorContractHandlerOptions()...)
 	server := httptest.NewServer(connectHandler)
 	t.Cleanup(server.Close)
 	client := agentcomposev2connect.NewProjectServiceClient(server.Client(), server.URL)

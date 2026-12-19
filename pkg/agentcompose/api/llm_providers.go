@@ -6,6 +6,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/chaitin/agent-compose/pkg/apierror"
 	"github.com/chaitin/agent-compose/pkg/llms"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 )
@@ -28,11 +29,11 @@ type LLMProviderStore interface {
 func (h *LLMHandler) CreateProvider(ctx context.Context, req *connect.Request[agentcomposev2.CreateProviderRequest]) (*connect.Response[agentcomposev2.CreateProviderResponse], error) {
 	input, err := providerReplacementFromV2(req.Msg.GetProvider())
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, apierror.NotApplied(err)
 	}
 	provider, err := h.providers.CreateLLMProvider(ctx, input)
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	response := h.writtenProviderResponse(ctx, provider)
 	return connect.NewResponse(&agentcomposev2.CreateProviderResponse{Provider: response}), nil
@@ -42,7 +43,7 @@ func (h *LLMHandler) CreateProvider(ctx context.Context, req *connect.Request[ag
 func (h *LLMHandler) GetProvider(ctx context.Context, req *connect.Request[agentcomposev2.GetProviderRequest]) (*connect.Response[agentcomposev2.GetProviderResponse], error) {
 	provider, err := h.providers.GetManagedLLMProvider(ctx, req.Msg.GetId())
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	response, err := h.providerResponse(ctx, provider)
 	if err != nil {
@@ -55,11 +56,11 @@ func (h *LLMHandler) GetProvider(ctx context.Context, req *connect.Request[agent
 func (h *LLMHandler) ListProviders(ctx context.Context, req *connect.Request[agentcomposev2.ListProvidersRequest]) (*connect.Response[agentcomposev2.ListProvidersResponse], error) {
 	providers, err := h.providers.ListManagedLLMProviders(ctx)
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	bindings, err := h.providers.ListLLMProviderModelConfigs(ctx)
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	page, total, err := paginateList(providers, req.Msg.GetOffset(), req.Msg.GetLimit())
 	if err != nil {
@@ -70,7 +71,7 @@ func (h *LLMHandler) ListProviders(ctx context.Context, req *connect.Request[age
 		target, _ := h.probeTarget(ctx, provider, bindings)
 		converted, err := providerToV2(provider, bindings, h.cachedCapabilities(target))
 		if err != nil {
-			return nil, ConnectErrorForDomain(err)
+			return nil, err
 		}
 		result = append(result, converted)
 	}
@@ -81,11 +82,11 @@ func (h *LLMHandler) ListProviders(ctx context.Context, req *connect.Request[age
 func (h *LLMHandler) UpdateProvider(ctx context.Context, req *connect.Request[agentcomposev2.UpdateProviderRequest]) (*connect.Response[agentcomposev2.UpdateProviderResponse], error) {
 	input, err := providerReplacementFromV2(req.Msg.GetProvider())
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, apierror.NotApplied(err)
 	}
 	provider, err := h.providers.UpdateLLMProvider(ctx, input)
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	response := h.writtenProviderResponse(ctx, provider)
 	return connect.NewResponse(&agentcomposev2.UpdateProviderResponse{Provider: response}), nil
@@ -181,7 +182,7 @@ func declaredProbeModel(bindings []llms.ProviderModelBinding, providerID string)
 // DeleteProvider removes API-owned configuration and its facade credentials.
 func (h *LLMHandler) DeleteProvider(ctx context.Context, req *connect.Request[agentcomposev2.DeleteProviderRequest]) (*connect.Response[agentcomposev2.DeleteProviderResponse], error) {
 	if err := h.providers.DeleteLLMProvider(ctx, req.Msg.GetId()); err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	return connect.NewResponse(&agentcomposev2.DeleteProviderResponse{}), nil
 }

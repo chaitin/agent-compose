@@ -11,6 +11,7 @@ import (
 	"github.com/chaitin/agent-compose/pkg/llms"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
+	"github.com/chaitin/agent-compose/proto/agentcompose/v2/agentcomposev2connect"
 	"github.com/chaitin/agent-compose/proto/agentcompose/v2/errdetail"
 )
 
@@ -52,7 +53,10 @@ func TestEnrichProjectAgentModelsMapsResolvedModelAndSource(t *testing.T) {
 func TestEnrichProjectAgentModelsReturnsInternalResolverError(t *testing.T) {
 	wantErr := errors.New("resolution failed")
 	handler := &ProjectHandler{agentModels: projectAgentModelResolverStub{err: wantErr}}
-	err := handler.enrichProjectAgentModels(context.Background(), domain.ProjectRecord{ID: "project"}, nil, &agentcomposev2.Project{})
+	err := translateError(
+		agentcomposev2connect.ProjectServiceGetProjectProcedure,
+		handler.enrichProjectAgentModels(context.Background(), domain.ProjectRecord{ID: "project"}, nil, &agentcomposev2.Project{}),
+	)
 	if connect.CodeOf(err) != connect.CodeInternal || !errors.Is(err, wantErr) {
 		t.Fatalf("error = %v, want internal wrapping %v", err, wantErr)
 	}

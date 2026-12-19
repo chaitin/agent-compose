@@ -11,6 +11,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/chaitin/agent-compose/pkg/apierror"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	"github.com/chaitin/agent-compose/pkg/execution"
 	domain "github.com/chaitin/agent-compose/pkg/model"
@@ -39,7 +40,7 @@ type execPreparation struct {
 
 func (h *ExecHandler) prepareExecCommand(ctx context.Context, sandbox *domain.Sandbox, req *agentcomposev2.ExecRequest, execID string) (prep execPreparation, err error) {
 	if err := runs.ValidateCommandEnv(req.GetEnv()); err != nil {
-		return execPreparation{}, ConnectErrorForDomain(err)
+		return execPreparation{}, apierror.NotApplied(err)
 	}
 	appconfig.ApplyDefaultGuestPaths(h.config)
 	cwd := strings.TrimSpace(req.GetCwd())
@@ -48,15 +49,15 @@ func (h *ExecHandler) prepareExecCommand(ctx context.Context, sandbox *domain.Sa
 	}
 	vmState, err := h.store.GetVMState(sandbox.Summary.ID)
 	if err != nil {
-		return execPreparation{}, connect.NewError(connect.CodeInternal, err)
+		return execPreparation{}, err
 	}
 	runtime, err := h.runtime(sandbox)
 	if err != nil {
-		return execPreparation{}, ConnectErrorForDomain(err)
+		return execPreparation{}, apierror.NotApplied(err)
 	}
 	hostExecDir := filepath.Join(execution.HostSandboxDir(sandbox), "state", "exec", execID)
 	if err := os.MkdirAll(hostExecDir, 0o755); err != nil {
-		return execPreparation{}, connect.NewError(connect.CodeInternal, fmt.Errorf("create exec artifact dir: %w", err))
+		return execPreparation{}, fmt.Errorf("create exec artifact dir: %w", err)
 	}
 	defer func() {
 		if err != nil {
@@ -75,7 +76,7 @@ func (h *ExecHandler) prepareExecCommand(ctx context.Context, sandbox *domain.Sa
 	}, guestExecDir)
 	hostRequestPath := filepath.Join(hostExecDir, "command-request.json")
 	if err := execution.WriteJSONArtifact(hostRequestPath, runtimeRequest); err != nil {
-		return execPreparation{}, connect.NewError(connect.CodeInternal, fmt.Errorf("write exec command request artifact: %w", err))
+		return execPreparation{}, fmt.Errorf("write exec command request artifact: %w", err)
 	}
 	// A daemon-local write is only visible inside sandboxes backed by a shared
 	// mount. Drivers without one (k8s) need the artifact pushed to the guest
@@ -88,7 +89,7 @@ func (h *ExecHandler) prepareExecCommand(ctx context.Context, sandbox *domain.Sa
 			return writer.WriteGuestFile(ctx, sandbox, vmState, guestPath, content)
 		}
 		if err := execution.SyncHostFileToGuest(ctx, hostRequestPath, filepath.Join(guestExecDir, "command-request.json"), writeGuestFile); err != nil {
-			return execPreparation{}, connect.NewError(connect.CodeInternal, fmt.Errorf("sync exec command request into sandbox: %w", err))
+			return execPreparation{}, fmt.Errorf("sync exec command request into sandbox: %w", err)
 		}
 	}
 	return execPreparation{Cwd: cwd, VMState: vmState, Runtime: runtime, HostExecDir: hostExecDir, GuestExecDir: guestExecDir}, nil
@@ -136,7 +137,7 @@ func newExecStreamWriter(req execStreamWriterRequest) (domain.ExecStreamWriter, 
 
 func (h *ExecHandler) executeProjectCommand(ctx context.Context, req *agentcomposev2.ExecRequest, execID string, send execStreamSender) (*agentcomposev2.ExecResult, error) {
 	if h.store == nil || h.projects == nil || h.runtime == nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("exec runtime dependencies are required"))
+		return nil, fmt.Errorf("exec runtime dependencies are required")
 	}
 	sandbox, _, err := h.resolveExecTargetSandbox(ctx, req)
 	if err != nil {
@@ -149,10 +150,10 @@ func (h *ExecHandler) executeProjectCommand(ctx context.Context, req *agentcompo
 		return nil, err
 	}
 	if strings.TrimSpace(req.GetCommand().GetCommand()) == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("exec command is required"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("exec command is required")))
 	}
 	if err := runs.ValidateCommandEnv(req.GetEnv()); err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, apierror.NotApplied(err)
 	}
 	if send != nil {
 		if err := send(&agentcomposev2.StreamExecResponse{
@@ -202,7 +203,7 @@ func (h *ExecHandler) executeProjectCommand(ctx context.Context, req *agentcompo
 	}
 	commandResult, err := execution.ParseCommandExecResult(result)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, err
 	}
 	return ExecResultToProto(ExecResultProtoRequest{
 		ExecID:    execID,

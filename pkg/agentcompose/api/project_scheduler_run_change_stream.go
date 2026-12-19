@@ -77,29 +77,29 @@ func (h *ProjectHandler) streamChangedSchedulerRuns(
 	req changedSchedulerRunStreamRequest,
 ) error {
 	if req.status != "" {
-		return ConnectErrorForDomain(domain.ClassifyError(domain.ErrInvalidArgument, "status cannot be combined with changed_after", nil))
+		return domain.ClassifyError(domain.ErrInvalidArgument, "status cannot be combined with changed_after", nil)
 	}
 	changeStore, err := h.schedulerRunChangeStore()
 	if err != nil {
-		return ConnectErrorForDomain(err)
+		return err
 	}
 	cursor, err := decodeSchedulerRunChangeCursor(req.changedAfter)
 	if err != nil {
-		return ConnectErrorForDomain(err)
+		return err
 	}
 	if err := validateSchedulerRunChangeCursorSelection(cursor, req.agentName, req.triggerID); err != nil {
-		return ConnectErrorForDomain(err)
+		return err
 	}
 	// Capture the upper bound before resolving current project schedulers so a
 	// concurrently added scheduler cannot commit a run at or below `current`
 	// while absent from `selection.schedulerIDs`.
 	current, err := changeStore.CurrentSchedulerRunChangeSeq(ctx)
 	if err != nil {
-		return ConnectErrorForDomain(err)
+		return err
 	}
 	project, schedulerRecords, err := h.resolveProjectSchedulerRunTargets(ctx, projectRef, req.agentName)
 	if err != nil {
-		return ConnectErrorForDomain(err)
+		return err
 	}
 	schedulerIDs, bySchedulerID := schedulerRecordIndex(schedulerRecords)
 	selection := schedulerRunStreamSelection{
@@ -108,7 +108,7 @@ func (h *ProjectHandler) streamChangedSchedulerRuns(
 		agentName: req.agentName, triggerID: req.triggerID, status: req.status, limit: req.limit, batchSize: req.batchSize,
 	}
 	if err := validateSchedulerRunChangeCursorState(cursor, selection.changeCursor(cursor.ChangeSeq), current); err != nil {
-		return ConnectErrorForDomain(err)
+		return err
 	}
 	PrepareStreamingHeaders(stream.ResponseHeader())
 	return h.sendChangedSchedulerRunPages(ctx, stream, changedSchedulerRunPageStream{
@@ -148,7 +148,7 @@ func (h *ProjectHandler) sendChangedSchedulerRunPages(
 			AfterChangeSeq: after, ThroughChangeSeq: current, Limit: pageSize + 1,
 		})
 		if err != nil {
-			return ConnectErrorForDomain(err)
+			return err
 		}
 		if len(runs) == 0 {
 			break

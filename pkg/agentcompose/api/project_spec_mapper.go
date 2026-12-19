@@ -1,6 +1,7 @@
 package api
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -177,8 +178,8 @@ func ProjectVolumeSpecsToProto(volumes map[string]compose.NormalizedVolumeSpec) 
 			Name:     volume.Name,
 			Driver:   volume.Driver,
 			External: volume.External,
-			Labels:   cloneProjectStringMap(volume.Labels),
-			Options:  cloneProjectStringMap(volume.Options),
+			Labels:   maps.Clone(volume.Labels),
+			Options:  maps.Clone(volume.Options),
 		})
 	}
 	return items
@@ -205,7 +206,7 @@ func BuildSpecToProto(build *compose.NormalizedBuildSpec) *agentcomposev2.BuildS
 		Context:    build.Context,
 		Dockerfile: build.Dockerfile,
 		Target:     build.Target,
-		Args:       cloneProjectStringMap(build.Args),
+		Args:       maps.Clone(build.Args),
 		Platforms:  append([]string(nil), build.Platforms...),
 		Tags:       append([]string(nil), build.Tags...),
 		NoCache:    build.NoCache,

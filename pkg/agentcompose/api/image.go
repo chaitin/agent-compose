@@ -28,7 +28,7 @@ func NewImageHandler(backends ImageBackendSelector) *ImageHandler {
 func (h *ImageHandler) ListImages(ctx context.Context, req *connect.Request[agentcomposev2.ListImagesRequest]) (*connect.Response[agentcomposev2.ListImagesResponse], error) {
 	backend, err := h.backends.ImageBackendForStore(req.Msg.GetStore())
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceImage)
+		return nil, err
 	}
 	result, err := backend.ListImages(ctx, images.ListRequest{
 		Query: strings.TrimSpace(req.Msg.GetQuery()),
@@ -51,11 +51,11 @@ func (h *ImageHandler) ListImages(ctx context.Context, req *connect.Request[agen
 func (h *ImageHandler) PullImage(ctx context.Context, req *connect.Request[agentcomposev2.PullImageRequest]) (*connect.Response[agentcomposev2.PullImageResponse], error) {
 	imageRef := strings.TrimSpace(req.Msg.GetImageRef())
 	if imageRef == "" {
-		return nil, WriteErrorNotAppliedForCode(connect.CodeInvalidArgument, ResourceImage, fmt.Errorf("image_ref is required"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("image_ref is required")))
 	}
 	backend, err := h.backends.ImageBackendForStore(req.Msg.GetStore())
 	if err != nil {
-		return nil, ConnectErrorForDomainWrite(apierror.NotApplied(err), ResourceImage)
+		return nil, apierror.NotApplied(err)
 	}
 	inspect, err := backend.InspectImage(ctx, images.InspectRequest{ImageRef: imageRef})
 	if err == nil {
@@ -97,11 +97,11 @@ func firstNonEmptyImageRef(values ...string) string {
 func (h *ImageHandler) InspectImage(ctx context.Context, req *connect.Request[agentcomposev2.InspectImageRequest]) (*connect.Response[agentcomposev2.InspectImageResponse], error) {
 	imageRef := strings.TrimSpace(req.Msg.GetImageRef())
 	if imageRef == "" {
-		return nil, NewOperationError(connect.CodeInvalidArgument, apierror.ReasonInvalidRequest, apierror.EffectUnspecified, fmt.Errorf("image_ref is required"))
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("image_ref is required"))
 	}
 	backend, err := h.backends.ImageBackendForStore(req.Msg.GetStore())
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceImage)
+		return nil, err
 	}
 	result, err := backend.InspectImage(ctx, images.InspectRequest{ImageRef: imageRef})
 	if err != nil {
@@ -116,11 +116,11 @@ func (h *ImageHandler) InspectImage(ctx context.Context, req *connect.Request[ag
 func (h *ImageHandler) RemoveImage(ctx context.Context, req *connect.Request[agentcomposev2.RemoveImageRequest]) (*connect.Response[agentcomposev2.RemoveImageResponse], error) {
 	imageRef := strings.TrimSpace(req.Msg.GetImageRef())
 	if imageRef == "" {
-		return nil, WriteErrorNotAppliedForCode(connect.CodeInvalidArgument, ResourceImage, fmt.Errorf("image_ref is required"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("image_ref is required")))
 	}
 	backend, err := h.backends.ImageBackendForStore(req.Msg.GetStore())
 	if err != nil {
-		return nil, ConnectErrorForDomainWrite(apierror.NotApplied(err), ResourceImage)
+		return nil, apierror.NotApplied(err)
 	}
 	result, err := backend.RemoveImage(ctx, images.RemoveRequest{
 		ImageRef:      imageRef,
@@ -141,16 +141,16 @@ func (h *ImageHandler) RemoveImage(ctx context.Context, req *connect.Request[age
 func (h *ImageHandler) BuildImage(ctx context.Context, req *connect.Request[agentcomposev2.BuildImageRequest], stream *connect.ServerStream[agentcomposev2.BuildImageEvent]) error {
 	tags := normalizeImageBuildStrings(req.Msg.GetTags())
 	if len(tags) == 0 {
-		return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("at least one tag is required"))
+		return apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("at least one tag is required")))
 	}
 	PrepareStreamingHeaders(stream.ResponseHeader())
 	backend, err := h.backends.ImageBackendForStore(req.Msg.GetStore())
 	if err != nil {
-		return err
+		return apierror.NotApplied(err)
 	}
 	buildBackend, ok := backend.(images.BuildBackend)
 	if !ok {
-		return connect.NewError(connect.CodeUnimplemented, fmt.Errorf("build image: %w", images.ErrBuildUnsupported))
+		return apierror.NotApplied(connect.NewError(connect.CodeUnimplemented, fmt.Errorf("build image: %w", images.ErrBuildUnsupported)))
 	}
 	_, err = buildBackend.BuildImage(ctx, images.BuildRequest{
 		ContextDir: strings.TrimSpace(req.Msg.GetContextDir()),
@@ -164,7 +164,7 @@ func (h *ImageHandler) BuildImage(ctx context.Context, req *connect.Request[agen
 	}, stream)
 	if err != nil {
 		if errors.Is(err, images.ErrBuildUnsupported) {
-			return connect.NewError(connect.CodeUnimplemented, fmt.Errorf("build image: %w", err))
+			return apierror.NotApplied(connect.NewError(connect.CodeUnimplemented, fmt.Errorf("build image: %w", err)))
 		}
 		return ConnectErrorForImageBackendWrite("build image", firstNonEmptyImageRef(tags...), apierror.ReasonImageBuildFailed, err)
 	}

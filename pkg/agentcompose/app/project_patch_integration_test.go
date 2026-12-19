@@ -41,7 +41,7 @@ func TestIntegrationPatchProjectReplacementAndConcurrency(t *testing.T) {
 		Config: config, Store: store, Volumes: volumes.NewManager(store),
 	})
 	handler := api.NewProjectHandler(projectControllerDelegate{controller: controller}, store, nil, nil)
-	_, connectHandler := agentcomposev2connect.NewProjectServiceHandler(handler)
+	_, connectHandler := agentcomposev2connect.NewProjectServiceHandler(handler, api.ErrorContractHandlerOptions()...)
 	server := httptest.NewServer(connectHandler)
 	t.Cleanup(server.Close)
 	client := agentcomposev2connect.NewProjectServiceClient(server.Client(), server.URL)
@@ -98,8 +98,8 @@ func TestIntegrationPatchProjectReplacementAndConcurrency(t *testing.T) {
 	_, err = client.PatchProject(ctx, connect.NewRequest(&agentcomposev2.PatchProjectRequest{
 		Project: projectRef, ExpectedCurrentSpecHash: "sha256:stale", Spec: candidate,
 	}))
-	if connect.CodeOf(err) != connect.CodeAborted {
-		t.Fatalf("PatchProject stale hash error = %v, want ABORTED", err)
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("PatchProject stale hash error = %v, want FAILED_PRECONDITION", err)
 	}
 
 	renamed := proto.Clone(candidate).(*agentcomposev2.ProjectSpec)

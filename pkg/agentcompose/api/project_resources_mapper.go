@@ -35,22 +35,18 @@ func sandboxMemoryQuantity(mib uint32) string {
 	return fmt.Sprintf("%dMi", mib)
 }
 
-// sandboxResourcesYAMLShape renders the wire block as the compose file's
-// policy.resources mapping. A nil block renders nothing, so a spec that does
-// not declare resources keeps its earlier YAML shape and hash.
-func sandboxResourcesYAMLShape(resources *agentcomposev2.SandboxResourcesSpec) map[string]any {
+// sandboxResourcesSpecFromProto decodes the wire block directly into the
+// compose policy.resources spec. A nil block stays nil so undeclared behavior
+// is preserved, while an empty non-nil block is kept so normalization reports
+// the same "declare cpus, memory, or both" error a compose file would.
+func sandboxResourcesSpecFromProto(resources *agentcomposev2.SandboxResourcesSpec) *compose.SandboxResourcesSpec {
 	if resources == nil {
 		return nil
 	}
-	shape := map[string]any{}
+	out := &compose.SandboxResourcesSpec{Memory: resources.GetMemory()}
 	if resources.Cpus != nil {
-		shape["cpus"] = resources.GetCpus()
+		cpus := resources.GetCpus()
+		out.CPUs = &cpus
 	}
-	if memory := resources.GetMemory(); memory != "" {
-		shape["memory"] = memory
-	}
-	// An empty block is kept so the daemon reports the same "declare cpus,
-	// memory, or both" error the compose file would, instead of silently
-	// dropping a block the client sent.
-	return shape
+	return out
 }

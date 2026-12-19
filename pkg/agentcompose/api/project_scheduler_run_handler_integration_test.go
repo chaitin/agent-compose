@@ -105,7 +105,7 @@ func TestIntegrationBatchGetLatestSchedulerRunsFindsRunBeyondFirstPage(t *testin
 
 	handler := NewProjectHandler(nil, store, nil)
 	mux := http.NewServeMux()
-	path, connectHandler := agentcomposev2connect.NewProjectServiceHandler(handler)
+	path, connectHandler := agentcomposev2connect.NewProjectServiceHandler(handler, ErrorContractHandlerOptions()...)
 	mux.Handle(path, connectHandler)
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)

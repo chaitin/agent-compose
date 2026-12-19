@@ -10,6 +10,7 @@ import (
 
 	"github.com/chaitin/agent-compose/pkg/cache"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
+	agentcomposev2connect "github.com/chaitin/agent-compose/proto/agentcompose/v2/agentcomposev2connect"
 )
 
 func TestCacheHandlerListCachesMapsFilterAndResponse(t *testing.T) {
@@ -103,6 +104,7 @@ func TestCacheHandlerInspectCacheAllowsIDPrefix(t *testing.T) {
 func TestCacheHandlerInspectCacheNotFound(t *testing.T) {
 	handler := NewCacheHandler(&fakeCacheController{})
 	_, err := handler.InspectCache(context.Background(), connect.NewRequest(&agentcomposev2.InspectCacheRequest{CacheId: testRuntimeCacheID(t, cache.StatusOrphaned)}))
+	err = translateError(agentcomposev2connect.CacheServiceInspectCacheProcedure, err)
 	if connect.CodeOf(err) != connect.CodeNotFound {
 		t.Fatalf("InspectCache code = %v, want NotFound (err=%v)", connect.CodeOf(err), err)
 	}
@@ -223,7 +225,8 @@ func TestCacheHandlerValidationErrors(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := tc.call(); connect.CodeOf(err) != tc.code {
+			err := translateError(agentcomposev2connect.CacheServiceInspectCacheProcedure, tc.call())
+			if connect.CodeOf(err) != tc.code {
 				t.Fatalf("code = %v, want %v (err=%v)", connect.CodeOf(err), tc.code, err)
 			}
 		})
@@ -242,8 +245,8 @@ func TestConnectErrorForRuntimeCache(t *testing.T) {
 		{cache.ErrRemoveUnavailable, connect.CodeUnavailable},
 		{errors.New("boom"), connect.CodeInternal},
 	} {
-		if got := connect.CodeOf(ConnectErrorForRuntimeCache(tc.err)); got != tc.code {
-			t.Fatalf("ConnectErrorForRuntimeCache(%v) = %v, want %v", tc.err, got, tc.code)
+		if got := connect.CodeOf(translateError(agentcomposev2connect.CacheServiceRemoveCacheProcedure, tc.err)); got != tc.code {
+			t.Fatalf("translateError(RemoveCache, %v) = %v, want %v", tc.err, got, tc.code)
 		}
 	}
 }

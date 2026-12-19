@@ -108,7 +108,7 @@ func TestTranslateError(t *testing.T) {
 			procedure:  "/agentcompose.v2.RunService/GetRun",
 			err:        domain.ErrNotFound,
 			wantCode:   connect.CodeNotFound,
-			wantReason: apierror.ReasonResourceNotFound,
+			wantReason: apierror.ReasonRunNotFound,
 			wantEffect: apierror.EffectUnspecified,
 		},
 		{
@@ -202,12 +202,12 @@ func TestErrorContractCoversEveryRPC(t *testing.T) {
 		for j := 0; j < methods.Len(); j++ {
 			procedure := "/" + string(service.FullName()) + "/" + string(methods.Get(j).Name())
 			seen[procedure] = true
-			if _, ok := rpcKinds[procedure]; !ok {
+			if _, ok := rpcContracts[procedure]; !ok {
 				t.Errorf("RPC %s has no read/write classification", procedure)
 			}
 		}
 	}
-	for procedure := range rpcKinds {
+	for procedure := range rpcContracts {
 		if !seen[procedure] {
 			t.Errorf("classification %s does not match any RPC in the proto", procedure)
 		}
@@ -237,14 +237,15 @@ var writeVerbPrefixes = []string{"Create", "Update", "Delete", "Remove", "Apply"
 // copy-paste or typo error in the exhaustive table and forces every ambiguous
 // method to state its rationale.
 func TestRPCKindMatchesVerb(t *testing.T) {
-	for procedure, kind := range rpcKinds {
+	for procedure, contract := range rpcContracts {
+		kind := contract.kind
 		name := procedure[strings.LastIndex(procedure, "/")+1:]
 		if override, ok := rpcKindOverrides[name]; ok {
 			if strings.TrimSpace(override.reason) == "" {
 				t.Errorf("override for %s has no rationale", name)
 			}
 			if kind != override.kind {
-				t.Errorf("RPC %s is %v in rpcKinds but %v in rpcKindOverrides", name, kind, override.kind)
+				t.Errorf("RPC %s is %v in rpcContracts but %v in rpcKindOverrides", name, kind, override.kind)
 			}
 			continue
 		}

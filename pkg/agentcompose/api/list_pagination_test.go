@@ -6,6 +6,7 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/chaitin/agent-compose/pkg/apierror"
+	"github.com/chaitin/agent-compose/proto/agentcompose/v2/agentcomposev2connect"
 	"github.com/chaitin/agent-compose/proto/agentcompose/v2/errdetail"
 )
 
@@ -54,6 +55,7 @@ func TestListPaginationCarriesInvalidRequestReason(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error for an oversized limit")
 	}
+	err = translateError(agentcomposev2connect.ProjectServiceListProjectsProcedure, err)
 	detail, ok := errdetail.From(err)
 	if !ok {
 		t.Fatal("pagination error carries no detail")

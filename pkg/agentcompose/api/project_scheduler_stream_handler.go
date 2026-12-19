@@ -33,7 +33,7 @@ func (h *ProjectHandler) StreamProjectSchedulerEvents(ctx context.Context, req *
 	}
 	batchSize, err := schedulerStreamBatchSize(req.Msg.GetBatchSize())
 	if err != nil {
-		return ConnectErrorForDomain(err)
+		return err
 	}
 	PrepareStreamingHeaders(stream.ResponseHeader())
 	baseFilter := schedulers.SchedulerEventPageFilter{
@@ -44,7 +44,7 @@ func (h *ProjectHandler) StreamProjectSchedulerEvents(ctx context.Context, req *
 	}
 	upper, err := selection.store.ListSchedulerEventsPage(ctx, schedulerEventPage(baseFilter, 1, 0, false))
 	if err != nil {
-		return ConnectErrorForDomain(err)
+		return err
 	}
 	if len(upper) == 0 {
 		return stream.Send(&agentcomposev2.StreamProjectSchedulerEventsResponse{Complete: true})
@@ -53,7 +53,7 @@ func (h *ProjectHandler) StreamProjectSchedulerEvents(ctx context.Context, req *
 	if tail := req.Msg.GetTail(); tail > 0 {
 		boundary, queryErr := selection.store.ListSchedulerEventsPage(ctx, schedulerEventPage(baseFilter, 1, int(tail-1), false))
 		if queryErr != nil {
-			return ConnectErrorForDomain(queryErr)
+			return queryErr
 		}
 		if len(boundary) > 0 {
 			lower = &boundary[0]
@@ -97,7 +97,7 @@ func (h *ProjectHandler) sendSchedulerEventPages(ctx context.Context, req schedu
 		}
 		events, err := selection.store.ListSchedulerEventsPage(ctx, filter)
 		if err != nil {
-			return ConnectErrorForDomain(err)
+			return err
 		}
 		if len(events) == 0 {
 			break
@@ -137,7 +137,7 @@ func (h *ProjectHandler) sendSchedulerEventPages(ctx context.Context, req schedu
 func (h *ProjectHandler) schedulerEventStreamSelection(ctx context.Context, req *agentcomposev2.StreamProjectSchedulerEventsRequest) (schedulerEventStreamSelection, error) {
 	project, schedulerRecords, err := h.resolveProjectSchedulerRunTargets(ctx, req.GetProject(), req.GetAgentName())
 	if err != nil {
-		return schedulerEventStreamSelection{}, ConnectErrorForDomain(err)
+		return schedulerEventStreamSelection{}, err
 	}
 	agentName := strings.TrimSpace(req.GetAgentName())
 	triggerID := strings.TrimSpace(req.GetTriggerId())
@@ -145,7 +145,7 @@ func (h *ProjectHandler) schedulerEventStreamSelection(ctx context.Context, req 
 	if runID != "" {
 		_, runScheduler, run, resolveErr := h.resolveProjectSchedulerRun(ctx, req.GetProject(), runID)
 		if resolveErr != nil {
-			return schedulerEventStreamSelection{}, ConnectErrorForDomain(resolveErr)
+			return schedulerEventStreamSelection{}, resolveErr
 		}
 		if agentName != "" && agentName != runScheduler.AgentName {
 			return schedulerEventStreamSelection{}, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("scheduler run does not belong to scheduler %q", agentName))
@@ -159,7 +159,7 @@ func (h *ProjectHandler) schedulerEventStreamSelection(ctx context.Context, req 
 	schedulerIDs, bySchedulerID := schedulerRecordIndex(schedulerRecords)
 	store, ok := h.store.(ProjectSchedulerEventStore)
 	if !ok {
-		return schedulerEventStreamSelection{}, connect.NewError(connect.CodeInternal, fmt.Errorf("scheduler event store is required"))
+		return schedulerEventStreamSelection{}, fmt.Errorf("scheduler event store is required")
 	}
 	return schedulerEventStreamSelection{project: project, schedulers: bySchedulerID, schedulerIDs: schedulerIDs, agentName: agentName, triggerID: triggerID, runID: runID, store: store}, nil
 }
@@ -169,11 +169,11 @@ func (h *ProjectHandler) schedulerEventStreamSelection(ctx context.Context, req 
 func (h *ProjectHandler) StreamSchedulerRuns(ctx context.Context, req *connect.Request[agentcomposev2.StreamSchedulerRunsRequest], stream *connect.ServerStream[agentcomposev2.StreamSchedulerRunsResponse]) error {
 	status, err := schedulerRunStatusFilter(req.Msg.GetStatus())
 	if err != nil {
-		return ConnectErrorForDomain(err)
+		return err
 	}
 	batchSize, err := schedulerStreamBatchSize(req.Msg.GetBatchSize())
 	if err != nil {
-		return ConnectErrorForDomain(err)
+		return err
 	}
 	agentName := strings.TrimSpace(req.Msg.GetAgentName())
 	triggerID := strings.TrimSpace(req.Msg.GetTriggerId())
@@ -185,18 +185,18 @@ func (h *ProjectHandler) StreamSchedulerRuns(ctx context.Context, req *connect.R
 	}
 	store, err := h.schedulerRunStore()
 	if err != nil {
-		return ConnectErrorForDomain(err)
+		return err
 	}
 	// Capture the change sequence before resolving current project schedulers so
 	// runs committed by a concurrently added scheduler always land above the
 	// full-scan cursor and are not skipped by the next incremental read.
 	fullScanChangeSeq, hasFullScanChangeSeq, err := h.captureFullScanSchedulerRunChangeSeq(ctx, status)
 	if err != nil {
-		return ConnectErrorForDomain(err)
+		return err
 	}
 	project, schedulerRecords, err := h.resolveProjectSchedulerRunTargets(ctx, req.Msg.GetProject(), agentName)
 	if err != nil {
-		return ConnectErrorForDomain(err)
+		return err
 	}
 	schedulerIDs, bySchedulerID := schedulerRecordIndex(schedulerRecords)
 	selection := schedulerRunStreamSelection{
@@ -245,7 +245,7 @@ func (h *ProjectHandler) sendSchedulerRunPages(ctx context.Context, stream *conn
 		}
 		runs, err := selection.store.ListSchedulerRunsPage(ctx, filter)
 		if err != nil {
-			return ConnectErrorForDomain(err)
+			return err
 		}
 		if len(runs) == 0 {
 			break
@@ -290,7 +290,7 @@ func (h *ProjectHandler) schedulerRunStreamItems(ctx context.Context, schedulerR
 		var err error
 		sandboxIDs, err = sandboxStore.ListSchedulerRunSandboxIDs(ctx, keys)
 		if err != nil {
-			return nil, ConnectErrorForDomain(err)
+			return nil, err
 		}
 	}
 	items := make([]*agentcomposev2.SchedulerRun, 0, len(runs))

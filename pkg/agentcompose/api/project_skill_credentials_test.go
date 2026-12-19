@@ -1,9 +1,8 @@
-package app
+package api
 
 import (
 	"testing"
 
-	"github.com/chaitin/agent-compose/pkg/agentcompose/api"
 	"github.com/chaitin/agent-compose/pkg/compose"
 )
 
@@ -35,7 +34,7 @@ agents:
 	if err != nil {
 		t.Fatalf("Hash returned error: %v", err)
 	}
-	wireSpec, err := api.ProjectSpecToProtoChecked(cliSpec)
+	wireSpec, err := ProjectSpecToProtoChecked(cliSpec)
 	if err != nil {
 		t.Fatalf("ProjectSpecToProtoChecked returned error: %v", err)
 	}
@@ -63,7 +62,7 @@ agents:
 }
 
 func TestNormalizeProjectRequestAcceptsLegacySkillCredentialReferences(t *testing.T) {
-	wireSpec, err := api.ProjectSpecToProtoChecked(&compose.NormalizedProjectSpec{
+	wireSpec, err := ProjectSpecToProtoChecked(&compose.NormalizedProjectSpec{
 		Name: "private-skills",
 		Agents: []compose.NormalizedAgentSpec{{
 			Name:    "worker",

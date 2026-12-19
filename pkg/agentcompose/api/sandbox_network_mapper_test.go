@@ -127,13 +127,11 @@ agents:
 		t.Fatalf("deny[1] = %+v, want 10.2.16.21:443", deny[1])
 	}
 
-	shape := policyYAMLShape(decoded)
-	network, ok := shape["network"].(map[string]any)
-	if !ok {
-		t.Fatalf("network shape = %#v, want a mapping", shape["network"])
+	policy := policySpecFromProto(decoded)
+	if policy == nil || policy.Network == nil {
+		t.Fatalf("policy = %#v, want a network block", policy)
 	}
-	rendered, ok := network["deny"].([]map[string]any)
-	if !ok || len(rendered) != 2 {
-		t.Fatalf("deny shape = %#v, want two entries", network["deny"])
+	if len(policy.Network.Deny) != 2 {
+		t.Fatalf("deny = %#v, want two entries", policy.Network.Deny)
 	}
 }

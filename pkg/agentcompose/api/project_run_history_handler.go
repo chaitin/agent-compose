@@ -2,10 +2,14 @@ package api
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 
 	"connectrpc.com/connect"
 
+	"github.com/chaitin/agent-compose/pkg/apierror"
+	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/runhistory"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 )
@@ -24,13 +28,17 @@ func (h *ProjectHandler) RemoveRunHistory(ctx context.Context, req *connect.Requ
 		id.Kind, kind = runhistory.SchedulerRun, ResourceSchedulerRun
 	}
 	if err := id.Validate(); err != nil {
-		return nil, WriteErrorNotAppliedForCode(connect.CodeInvalidArgument, kind, err)
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, err))
 	}
 	if h.runHistory == nil {
-		return nil, WriteErrorNotAppliedForCode(connect.CodeFailedPrecondition, kind, fmt.Errorf("run history remover is unavailable"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("run history remover is unavailable")))
 	}
 	if err := h.runHistory.RemoveRunHistory(ctx, id); err != nil {
-		return nil, ConnectErrorForDomainWrite(err, kind)
+		var failure *apierror.Failure
+		if !errors.As(err, &failure) && (errors.Is(err, domain.ErrNotFound) || errors.Is(err, sql.ErrNoRows)) {
+			return nil, apierror.NewFailure(notFoundReason(kind), err)
+		}
+		return nil, err
 	}
 	return connect.NewResponse(&agentcomposev2.RemoveRunHistoryResponse{}), nil
 }

@@ -173,7 +173,7 @@ func NewSandboxHandler(deps SandboxHandlerDeps, stats ...SandboxStatsRuntimeReso
 func (h *SandboxHandler) GetSandbox(ctx context.Context, req *connect.Request[agentcomposev2.GetSandboxRequest]) (*connect.Response[agentcomposev2.GetSandboxResponse], error) {
 	sandbox, err := h.loadSandbox(ctx, req.Msg.GetSandboxId())
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceSandbox)
+		return nil, err
 	}
 	result := h.sandboxToV2(ctx, sandbox)
 	h.populateSandboxNotebookURL(sandbox, result)
@@ -213,15 +213,15 @@ func (h *SandboxHandler) ListSandboxes(ctx context.Context, req *connect.Request
 	}
 	statusValues, err := sandboxStatusesFromProto(req.Msg.GetStatus())
 	if err != nil {
-		return nil, ErrorForCode(connect.CodeInvalidArgument, ResourceSandbox, err)
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	statuses, err := sandboxes.NormalizeVMStatuses(statusValues)
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceSandbox)
+		return nil, err
 	}
 	store, ok := h.store.(SandboxListStore)
 	if !ok {
-		return nil, ErrorForCode(connect.CodeInternal, ResourceSandbox, fmt.Errorf("sandbox list store is required"))
+		return nil, fmt.Errorf("sandbox list store is required")
 	}
 	result, err := store.ListSandboxes(ctx, domain.SandboxListOptions{
 		ProjectID:  strings.TrimSpace(req.Msg.GetProjectId()),
@@ -230,7 +230,7 @@ func (h *SandboxHandler) ListSandboxes(ctx context.Context, req *connect.Request
 		Limit:      limit,
 	})
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceSandbox)
+		return nil, err
 	}
 	response := &agentcomposev2.ListSandboxesResponse{Sandboxes: make([]*agentcomposev2.Sandbox, 0, len(result.Sandboxes)), Total: uint32(result.TotalCount)}
 	targets := h.resolveSandboxTargets(ctx, result.Sandboxes)
@@ -243,22 +243,22 @@ func (h *SandboxHandler) ListSandboxes(ctx context.Context, req *connect.Request
 func (h *SandboxHandler) ListSandboxHistory(ctx context.Context, req *connect.Request[agentcomposev2.ListSandboxHistoryRequest]) (*connect.Response[agentcomposev2.ListSandboxHistoryResponse], error) {
 	sandboxID := strings.TrimSpace(req.Msg.GetSandboxId())
 	if err := validateSandboxID(sandboxID); err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceSandbox)
+		return nil, err
 	}
 	if _, err := h.store.GetSandbox(ctx, sandboxID); err != nil {
-		return nil, ErrorForCode(connect.CodeNotFound, ResourceSandbox, err)
+		return nil, connect.NewError(connect.CodeNotFound, err)
 	}
 	store, ok := h.store.(SandboxHistoryStore)
 	if !ok {
-		return nil, ErrorForCode(connect.CodeInternal, ResourceSandbox, fmt.Errorf("sandbox history store is required"))
+		return nil, fmt.Errorf("sandbox history store is required")
 	}
 	cells, err := store.ListCells(ctx, sandboxID)
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceSandbox)
+		return nil, err
 	}
 	events, err := store.ListEvents(ctx, sandboxID)
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceSandbox)
+		return nil, err
 	}
 	// Frozen compatibility view: only data stored in the sandbox is returned.
 	// Agent Runs and scheduler cells are read through their own APIs.
@@ -276,7 +276,7 @@ func (h *SandboxHandler) WatchSandbox(ctx context.Context, req *connect.Request[
 	}
 	source, ok := h.delegate.(SandboxWatchSource)
 	if !ok {
-		return connect.NewError(connect.CodeInternal, fmt.Errorf("sandbox watch source is required"))
+		return fmt.Errorf("sandbox watch source is required")
 	}
 	events, unsubscribe := source.SubscribeSandbox(sandboxID)
 	defer unsubscribe()
@@ -367,11 +367,11 @@ func sandboxHistoryEventToV2(event *domain.SandboxEvent) *agentcomposev2.Sandbox
 func (h *SandboxHandler) StopSandbox(ctx context.Context, req *connect.Request[agentcomposev2.StopSandboxRequest]) (*connect.Response[agentcomposev2.StopSandboxResponse], error) {
 	options, err := sandboxStopOptions(req.Msg)
 	if err != nil {
-		return nil, ConnectErrorForDomainWrite(apierror.NotApplied(err), ResourceSandbox)
+		return nil, err
 	}
 	sandbox, err := h.loadSandbox(ctx, req.Msg.GetSandboxId())
 	if err != nil {
-		return nil, ConnectErrorForDomainWrite(err, ResourceSandbox)
+		return nil, err
 	}
 	policy := sandboxes.EffectiveStoppedRuntimePolicy(sandbox)
 	state := sandboxes.EffectiveStoppedRuntimeState(sandbox)
@@ -386,22 +386,22 @@ func (h *SandboxHandler) StopSandbox(ctx context.Context, req *connect.Request[a
 	retryRelease := sandbox.Summary.VMStatus == domain.VMStatusStopped &&
 		policy == domain.StoppedRuntimePolicyRemove && state == domain.StoppedRuntimeStateReleasePending
 	if sandbox.Summary.VMStatus != domain.VMStatusRunning && !retryRelease {
-		return nil, WriteErrorNotAppliedForCode(connect.CodeFailedPrecondition, ResourceSandbox, fmt.Errorf("sandbox %s cannot be stopped from state %s", sandbox.Summary.ID, sandbox.Summary.VMStatus))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("sandbox %s cannot be stopped from state %s", sandbox.Summary.ID, sandbox.Summary.VMStatus)))
 	}
 	if options.Mode != sandboxes.StopModeGraceful {
 		stopped, stopErr := h.delegate.StopSandbox(ctx, sandbox.Summary.ID)
 		if stopErr != nil {
-			return nil, ConnectErrorForDomainWrite(stopErr, ResourceSandbox)
+			return nil, stopErr
 		}
 		return connect.NewResponse(&agentcomposev2.StopSandboxResponse{Sandbox: h.sandboxToV2(ctx, stopped), Outcome: agentcomposev2.SandboxStopOutcome_SANDBOX_STOP_OUTCOME_FORCE}), nil
 	}
 	graceful, ok := h.delegate.(SandboxGracefulLifecycleDelegate)
 	if !ok {
-		return nil, WriteErrorNotAppliedForCode(connect.CodeUnimplemented, ResourceSandbox, fmt.Errorf("graceful sandbox stop is unsupported"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeUnimplemented, fmt.Errorf("graceful sandbox stop is unsupported")))
 	}
 	outcome, stopErr := graceful.StopSandboxWithOptions(ctx, sandbox.Summary.ID, options)
 	if stopErr != nil {
-		return nil, ConnectErrorForDomainWrite(stopErr, ResourceSandbox)
+		return nil, stopErr
 	}
 	return connect.NewResponse(&agentcomposev2.StopSandboxResponse{Sandbox: h.sandboxToV2(ctx, outcome.Sandbox), Outcome: sandboxStopOutcomeToProto(outcome)}), nil
 }
@@ -413,20 +413,20 @@ func sandboxStopOptions(request *agentcomposev2.StopSandboxRequest) (sandboxes.S
 	if request.GetMode() == agentcomposev2.SandboxStopMode_SANDBOX_STOP_MODE_GRACEFUL {
 		mode = sandboxes.StopModeGraceful
 	} else if request.GetMode() != agentcomposev2.SandboxStopMode_SANDBOX_STOP_MODE_UNSPECIFIED && request.GetMode() != agentcomposev2.SandboxStopMode_SANDBOX_STOP_MODE_FORCE {
-		return sandboxes.StopOptions{}, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("unsupported sandbox stop mode %s", request.GetMode()))
+		return sandboxes.StopOptions{}, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("unsupported sandbox stop mode %s", request.GetMode())))
 	}
 	gracePeriod := time.Duration(0)
 	if request.GetGracePeriod() != nil {
 		if err := request.GetGracePeriod().CheckValid(); err != nil {
-			return sandboxes.StopOptions{}, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid grace period: %w", err))
+			return sandboxes.StopOptions{}, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid grace period: %w", err)))
 		}
 		gracePeriod = request.GetGracePeriod().AsDuration()
 		if gracePeriod <= 0 || gracePeriod > maxSandboxGracePeriod {
-			return sandboxes.StopOptions{}, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("grace period must be greater than zero and at most %s", maxSandboxGracePeriod))
+			return sandboxes.StopOptions{}, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("grace period must be greater than zero and at most %s", maxSandboxGracePeriod)))
 		}
 	}
 	if gracePeriod > 0 && mode != sandboxes.StopModeGraceful {
-		return sandboxes.StopOptions{}, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("grace period requires graceful stop mode"))
+		return sandboxes.StopOptions{}, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("grace period requires graceful stop mode")))
 	}
 	return sandboxes.StopOptions{Mode: mode, GracePeriod: gracePeriod}, nil
 }
@@ -447,20 +447,20 @@ func sandboxStopOutcomeToProto(outcome sandboxes.StopOutcome) agentcomposev2.San
 func (h *SandboxHandler) ResumeSandbox(ctx context.Context, req *connect.Request[agentcomposev2.ResumeSandboxRequest]) (*connect.Response[agentcomposev2.ResumeSandboxResponse], error) {
 	sandbox, err := h.loadSandbox(ctx, req.Msg.GetSandboxId())
 	if err != nil {
-		return nil, ConnectErrorForDomainWrite(err, ResourceSandbox)
+		return nil, err
 	}
 	if sandbox.Summary.VMStatus == domain.VMStatusRunning {
 		return connect.NewResponse(&agentcomposev2.ResumeSandboxResponse{Sandbox: h.sandboxToV2(ctx, sandbox)}), nil
 	}
 	if sandbox.Summary.VMStatus != domain.VMStatusStopped {
-		return nil, WriteErrorNotAppliedForCode(connect.CodeFailedPrecondition, ResourceSandbox, fmt.Errorf("sandbox %s cannot be resumed from state %s", sandbox.Summary.ID, sandbox.Summary.VMStatus))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("sandbox %s cannot be resumed from state %s", sandbox.Summary.ID, sandbox.Summary.VMStatus)))
 	}
 	if domain.SandboxWorkspaceUnavailable(sandbox) {
-		return nil, WriteErrorNotAppliedForCode(connect.CodeFailedPrecondition, ResourceSandbox, fmt.Errorf("sandbox %s workspace was reclaimed and cannot be resumed", sandbox.Summary.ID))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("sandbox %s workspace was reclaimed and cannot be resumed", sandbox.Summary.ID)))
 	}
 	resumed, err := h.delegate.ResumeSandbox(ctx, sandbox.Summary.ID)
 	if err != nil {
-		return nil, ConnectErrorForDomainWrite(err, ResourceSandbox)
+		return nil, err
 	}
 	return connect.NewResponse(&agentcomposev2.ResumeSandboxResponse{Sandbox: h.sandboxToV2(ctx, resumed)}), nil
 }
@@ -479,7 +479,7 @@ func (h *SandboxHandler) loadSandbox(ctx context.Context, rawID string) (*domain
 	}
 	reconciled, err := h.reconciler.ReconcileRuntimeState(ctx, sandbox)
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceSandbox)
+		return nil, err
 	}
 	return reconciled, nil
 }
@@ -612,15 +612,15 @@ func (h *SandboxHandler) resolveSandboxTargets(ctx context.Context, sandboxes []
 func (h *SandboxHandler) RemoveSandbox(ctx context.Context, req *connect.Request[agentcomposev2.RemoveSandboxRequest]) (*connect.Response[agentcomposev2.RemoveSandboxResponse], error) {
 	sandboxID := strings.TrimSpace(req.Msg.GetSandboxId())
 	if err := validateSandboxID(sandboxID); err != nil {
-		return nil, ConnectErrorForDomainWrite(apierror.NotApplied(err), ResourceSandbox)
+		return nil, err
 	}
 	if h.removal != nil {
 		result, err := h.removal.Remove(ctx, sandboxID, req.Msg.GetForce())
 		if err != nil {
 			if errors.Is(err, sandboxes.ErrSandboxRunning) || errors.Is(err, sandboxes.ErrSandboxInUse) || errors.Is(err, sandboxes.ErrOwnershipUnknown) || errors.Is(err, sandboxes.ErrUnsafeResidue) {
-				return nil, WriteErrorNotAppliedForCode(connect.CodeFailedPrecondition, ResourceSandbox, err)
+				return nil, apierror.NotApplied(connect.NewError(connect.CodeFailedPrecondition, err))
 			}
-			return nil, ConnectErrorForDomainWrite(err, ResourceSandbox)
+			return nil, err
 		}
 		if h.dashboard != nil {
 			h.dashboard.Notify("sandbox_removed")
@@ -634,7 +634,7 @@ func (h *SandboxHandler) RemoveSandbox(ctx context.Context, req *connect.Request
 	}
 	session, err := h.store.GetSandbox(ctx, sandboxID)
 	if err != nil {
-		return nil, WriteErrorNotAppliedForCode(connect.CodeNotFound, ResourceSandbox, err)
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeNotFound, err))
 	}
 	if h.reconciler != nil {
 		reconciled, recErr := h.reconciler.ReconcileRuntimeState(ctx, session)
@@ -642,30 +642,30 @@ func (h *SandboxHandler) RemoveSandbox(ctx context.Context, req *connect.Request
 			slog.Warn("failed to reconcile sandbox runtime state before remove", "sandbox_id", sandboxID, "error", recErr)
 			// Reconcile may have partially mutated runtime state, so this is not
 			// proof that nothing happened: UNKNOWN, not NOT_APPLIED.
-			return nil, ConnectErrorForDomainWrite(recErr, ResourceSandbox)
+			return nil, recErr
 		}
 		session = reconciled
 	}
 	stopped := false
 	if session.Summary.VMStatus == domain.VMStatusRunning {
 		if !req.Msg.GetForce() {
-			return nil, WriteErrorNotAppliedForCode(connect.CodeFailedPrecondition, ResourceSandbox, fmt.Errorf("sandbox %s is running", sandboxID))
+			return nil, apierror.NotApplied(connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("sandbox %s is running", sandboxID)))
 		}
 		if _, err := h.delegate.StopSandbox(ctx, sandboxID); err != nil {
 			// A failed stop may still have transitioned the sandbox's runtime
 			// state, so this is not proof that nothing happened: UNKNOWN.
-			return nil, ConnectErrorForDomainWrite(err, ResourceSandbox)
+			return nil, err
 		}
 		stopped = true
 	}
 	if h.remover == nil {
-		return nil, WriteErrorNotAppliedForCode(connect.CodeInternal, ResourceSandbox, fmt.Errorf("sandbox runtime remover is required"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeInternal, fmt.Errorf("sandbox runtime remover is required")))
 	}
 	if err := h.remover.RemoveSandboxVM(ctx, session); err != nil {
-		return nil, ConnectErrorForDomainWrite(err, ResourceSandbox)
+		return nil, err
 	}
 	if err := h.store.RemoveSandbox(ctx, sandboxID); err != nil {
-		return nil, ConnectErrorForDomainWrite(err, ResourceSandbox)
+		return nil, err
 	}
 	if h.dashboard != nil {
 		h.dashboard.Notify("sandbox_removed")
@@ -679,15 +679,15 @@ func (h *SandboxHandler) RemoveSandbox(ctx context.Context, req *connect.Request
 
 func (h *SandboxHandler) PruneSandboxes(ctx context.Context, req *connect.Request[agentcomposev2.PruneSandboxesRequest]) (*connect.Response[agentcomposev2.PruneSandboxesResponse], error) {
 	if h.removal == nil {
-		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("sandbox removal coordinator is unavailable"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeUnavailable, fmt.Errorf("sandbox removal coordinator is unavailable")))
 	}
 	olderThan, err := RuntimeCacheOlderThanFromProto(req.Msg.GetOlderThanSeconds())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, err))
 	}
 	statuses, err := sandboxStatusesFromProto(req.Msg.GetStatus())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, err))
 	}
 	result, err := h.removal.Prune(ctx, sandboxes.PruneRequest{
 		ProjectID: strings.TrimSpace(req.Msg.GetProjectId()), Statuses: statuses,
@@ -726,41 +726,41 @@ func sandboxPruneCandidatesToProto(items []sandboxes.PruneCandidate) []*agentcom
 func (h *SandboxHandler) GetSandboxStats(ctx context.Context, req *connect.Request[agentcomposev2.GetSandboxStatsRequest]) (*connect.Response[agentcomposev2.GetSandboxStatsResponse], error) {
 	sandboxID := strings.TrimSpace(req.Msg.GetSandboxId())
 	if err := validateSandboxID(sandboxID); err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceSandbox)
+		return nil, err
 	}
 	session, err := h.store.GetSandbox(ctx, sandboxID)
 	if err != nil {
-		return nil, ErrorForCode(connect.CodeNotFound, ResourceSandbox, err)
+		return nil, connect.NewError(connect.CodeNotFound, err)
 	}
 	if h.reconciler != nil {
 		reconciled, recErr := h.reconciler.ReconcileRuntimeState(ctx, session)
 		if recErr != nil {
 			slog.Warn("failed to reconcile sandbox runtime state before stats", "sandbox_id", sandboxID, "error", recErr)
-			return nil, ErrorForCode(connect.CodeInternal, ResourceSandbox, recErr)
+			return nil, connect.NewError(connect.CodeInternal, recErr)
 		}
 		session = reconciled
 	}
 	if session.Summary.VMStatus != domain.VMStatusRunning {
-		return nil, ErrorForCode(connect.CodeFailedPrecondition, ResourceSandbox, fmt.Errorf("sandbox %s is not running", sandboxID))
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("sandbox %s is not running", sandboxID))
 	}
 	statsStore, ok := h.store.(SandboxStatsStore)
 	if !ok {
-		return nil, ErrorForCode(connect.CodeInternal, ResourceSandbox, fmt.Errorf("sandbox stats store is required"))
+		return nil, fmt.Errorf("sandbox stats store is required")
 	}
 	if h.stats == nil {
-		return nil, ConnectErrorForDomainKind(domain.ClassifyError(domain.ErrUnsupported, "sandbox stats are unsupported by this daemon", nil), ResourceSandbox)
+		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("sandbox stats are unsupported by this daemon"))
 	}
 	vmState, err := statsStore.GetVMState(sandboxID)
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceSandbox)
+		return nil, err
 	}
 	runtime, err := h.stats(session)
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceSandbox)
+		return nil, err
 	}
 	stats, err := runtime.Stats(ctx, session, vmState)
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceSandbox)
+		return nil, err
 	}
 	stats.SandboxID = firstNonEmpty(stats.SandboxID, sandboxID)
 	stats.Driver = firstNonEmpty(stats.Driver, session.Summary.Driver, vmState.Driver)
@@ -772,13 +772,13 @@ func (h *SandboxHandler) GetSandboxStats(ctx context.Context, req *connect.Reque
 
 func validateSandboxID(sandboxID string) error {
 	if sandboxID == "" {
-		return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("sandbox id is required"))
+		return apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("sandbox id is required")))
 	}
 	if !identity.IsID(sandboxID) && !isLegacySandboxID(sandboxID) {
-		return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid sandbox id %q", sandboxID))
+		return apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid sandbox id %q", sandboxID)))
 	}
 	if sandboxID == "." || sandboxID == ".." || filepath.Base(sandboxID) != sandboxID {
-		return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid sandbox id %q", sandboxID))
+		return apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid sandbox id %q", sandboxID)))
 	}
 	return nil
 }

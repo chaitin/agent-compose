@@ -14,6 +14,7 @@ import (
 	"github.com/chaitin/agent-compose/pkg/identity"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
+	"github.com/chaitin/agent-compose/proto/agentcompose/v2/agentcomposev2connect"
 )
 
 func TestRuntimeDriverNotCompiledConnectBoundaries(t *testing.T) {
@@ -37,6 +38,7 @@ func TestRuntimeDriverNotCompiledConnectBoundaries(t *testing.T) {
 		})
 
 		_, err := handler.RemoveSandbox(context.Background(), connect.NewRequest(&agentcomposev2.RemoveSandboxRequest{SandboxId: sandboxID}))
+		err = translateError(agentcomposev2connect.SandboxServiceRemoveSandboxProcedure, err)
 		if connect.CodeOf(err) != connect.CodeUnimplemented || !errors.Is(err, driverpkg.ErrRuntimeDriverNotCompiled) {
 			t.Fatalf("RemoveSandbox error = %v, code=%v; want unimplemented typed error", err, connect.CodeOf(err))
 		}
@@ -67,10 +69,12 @@ func TestRuntimeDriverNotCompiledConnectBoundaries(t *testing.T) {
 		}
 
 		_, err := handler.Exec(context.Background(), connect.NewRequest(req))
+		err = translateError(agentcomposev2connect.ExecServiceExecProcedure, err)
 		if connect.CodeOf(err) != connect.CodeUnimplemented || !errors.Is(err, driverpkg.ErrRuntimeDriverNotCompiled) {
 			t.Fatalf("Exec error = %v, code=%v; want unimplemented typed error", err, connect.CodeOf(err))
 		}
 		_, err = handler.prepareExecAttach(context.Background(), &agentcomposev2.AttachExecStart{Request: req})
+		err = translateError(agentcomposev2connect.ExecServiceAttachExecProcedure, err)
 		if connect.CodeOf(err) != connect.CodeUnimplemented || !errors.Is(err, driverpkg.ErrRuntimeDriverNotCompiled) {
 			t.Fatalf("prepareExecAttach error = %v, code=%v; want unimplemented typed error", err, connect.CodeOf(err))
 		}
