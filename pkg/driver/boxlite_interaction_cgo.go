@@ -198,10 +198,10 @@ func (r *cgoSandboxRuntime) openBoxliteInteraction(ctx context.Context, sandbox 
 		done:          make(chan struct{}),
 		startupDone:   make(chan struct{}),
 	}
-	// The filter is what observes lower-layer isolation failures on stderr, so a
-	// collector without one would report an interaction result that never carries
-	// the security facts the non-interactive path reports.
-	interaction.collector = &cgoExecCollector{stream: interaction.emitChunk, streamOnly: true, filter: newExecOutputFilter()}
+	// The securityObserver observes lower-layer isolation failures on stderr
+	// without delaying output emission, so interaction results carry the same
+	// security facts as the non-interactive path.
+	interaction.collector = &cgoExecCollector{stream: interaction.emitChunk, streamOnly: true, securityObserver: newSecurityFactsObserver()}
 	interaction.awaiter = &boxliteExecAwaiter{
 		collector: interaction.collector,
 		waitCh:    make(chan boxliteExecWaitResult, 1),
@@ -457,7 +457,7 @@ func (i *boxliteCommandInteraction) finish(exitCode int, err error) {
 		Success:       err == nil && exitCode == 0,
 		StartedAt:     i.startedAt,
 		CompletedAt:   time.Now(),
-		SecurityFacts: i.collector.filter.SecurityFacts().Pointer(),
+		SecurityFacts: i.collector.securityObserver.SecurityFacts().Pointer(),
 	}
 	if err != nil {
 		i.err = err

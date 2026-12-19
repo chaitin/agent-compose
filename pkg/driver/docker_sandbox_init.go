@@ -160,82 +160,11 @@ func (r *dockerRuntime) waitForSandboxInit(ctx context.Context, dockerClient *cl
 
 // initExecWithStream is the init-backed Exec/ExecStream implementation.
 func (r *dockerRuntime) initExecWithStream(ctx context.Context, sandbox *Sandbox, spec ExecSpec, stream ExecStreamWriter) (ExecResult, error) {
-	command := strings.TrimSpace(spec.Command)
-	if command == "" {
-		return ExecResult{}, fmt.Errorf("sandbox init exec command is required")
-	}
-	marker := strings.TrimSpace(spec.Marker)
-	if marker == "" {
-		marker = newDockerExecMarker()
-	}
-	client := r.sandboxInitClient(sandbox)
-	session, err := client.Exec(ctx, sandboxinit.Request{
-		Command: command,
-		Args:    append([]string(nil), spec.Args...),
-		Env:     spec.Env,
-		Cwd:     firstNonEmpty(spec.Cwd, r.config.GuestWorkspacePath),
-		Marker:  marker,
-	})
-	if err != nil {
-		return ExecResult{}, fmt.Errorf("start sandbox init exec for sandbox %s: %w", sandbox.Summary.ID, err)
-	}
-	defer func() { _ = session.Close() }()
-	// The driver Exec surface has no stdin input; close the child's stdin like
-	// docker exec does, otherwise a command that reads stdin waits forever.
-	_ = session.CloseStdin(ctx)
-
-	collector := &dockerExecCollector{stream: stream, filter: newExecOutputFilter()}
-	for {
-		frame, err := session.Next(ctx)
-		if err != nil {
-			collector.finish()
-			if ctx.Err() != nil {
-				r.killInitSession(sandbox, session.ID, !spec.KillOnlyOnCancel)
-				if !spec.KillOnlyOnCancel {
-					r.killInitTree(sandbox, marker)
-				}
-				return ExecResult{}, ctx.Err()
-			}
-			return ExecResult{}, fmt.Errorf("read sandbox init exec %s: %w", session.ID, err)
-		}
-		switch frame.Type {
-		case sandboxinit.FrameStdout:
-			collector.writeBytes(frame.Data, StdioStdout)
-		case sandboxinit.FrameStderr:
-			collector.writeBytes(frame.Data, StdioStderr)
-		case sandboxinit.FrameError:
-			collector.finish()
-			r.killInitSession(sandbox, session.ID, true)
-			r.killInitTree(sandbox, marker)
-			return ExecResult{}, fmt.Errorf("sandbox init exec %s: %s", session.ID, frame.Message)
-		case sandboxinit.FrameExit:
-			collector.finish()
-			result := ExecResult{
-				ExitCode:      frame.Code,
-				Stdout:        collector.stdout.String(),
-				Stderr:        collector.stderr.String(),
-				Output:        collector.output.String(),
-				SecurityFacts: collector.filter.SecurityFacts(),
-			}
-			result.Success = result.ExitCode == 0
-			return result, nil
-		}
-	}
-}
-
-func (r *dockerRuntime) killInitSession(sandbox *Sandbox, sessionID string, tree bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = r.sandboxInitClient(sandbox).Kill(ctx, sessionID, tree)
-}
-
-func (r *dockerRuntime) killInitTree(sandbox *Sandbox, marker string) {
-	if strings.TrimSpace(marker) == "" {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = r.sandboxInitClient(sandbox).KillTree(ctx, marker)
+	return runSandboxInitExec(ctx, sandboxInitExecTarget{
+		client:     r.sandboxInitClient(sandbox),
+		sandboxID:  sandbox.Summary.ID,
+		defaultCwd: r.config.GuestWorkspacePath,
+	}, spec, stream)
 }
 
 // initOpenInteraction creates a live init-backed interactive session.
@@ -310,16 +239,28 @@ func (i *initCommandInteraction) run() {
 	defer func() { _ = i.session.Close() }()
 
 	var stdoutDecoder, stderrDecoder utf8StreamDecoder
+	stderrObserver := newSecurityFactsObserver()
+	flushOutput := func() {
+		if text := stdoutDecoder.Finish(); text != "" {
+			i.emit(RuntimeOutputFrame{Type: RuntimeOutputStdout, Data: []byte(text)})
+		}
+		if text := stderrDecoder.Finish(); text != "" {
+			i.emit(RuntimeOutputFrame{Type: RuntimeOutputStderr, Data: []byte(text)})
+			stderrObserver.ObserveStderr(text)
+		}
+		stderrObserver.Finish()
+	}
 	for {
 		frame, err := i.session.Next(i.ctx)
 		if err != nil {
+			flushOutput()
 			if i.ctx.Err() != nil {
 				_ = i.session.Signal(context.Background(), "TERM")
 				killSandboxInitTree(i.client, i.marker)
-				i.fail(i.ctx.Err())
+				i.fail(i.ctx.Err(), stderrObserver.SecurityFacts().Pointer())
 				return
 			}
-			i.fail(fmt.Errorf("read sandbox init interaction: %w", err))
+			i.fail(fmt.Errorf("read sandbox init interaction: %w", err), stderrObserver.SecurityFacts().Pointer())
 			return
 		}
 		switch frame.Type {
@@ -330,24 +271,22 @@ func (i *initCommandInteraction) run() {
 		case sandboxinit.FrameStderr:
 			if text := stderrDecoder.Write(frame.Data); text != "" {
 				i.emit(RuntimeOutputFrame{Type: RuntimeOutputStderr, Data: []byte(text)})
+				stderrObserver.ObserveStderr(text)
 			}
 		case sandboxinit.FrameError:
-			i.fail(errors.New(frame.Message))
+			flushOutput()
+			i.fail(errors.New(frame.Message), stderrObserver.SecurityFacts().Pointer())
 			return
 		case sandboxinit.FrameExit:
-			if text := stdoutDecoder.Finish(); text != "" {
-				i.emit(RuntimeOutputFrame{Type: RuntimeOutputStdout, Data: []byte(text)})
-			}
-			if text := stderrDecoder.Finish(); text != "" {
-				i.emit(RuntimeOutputFrame{Type: RuntimeOutputStderr, Data: []byte(text)})
-			}
+			flushOutput()
 			completedAt := time.Now()
 			i.result = RuntimeResult{
-				OperationID: i.operationID,
-				ExitCode:    frame.Code,
-				Success:     frame.Code == 0,
-				StartedAt:   i.startedAt,
-				CompletedAt: completedAt,
+				OperationID:   i.operationID,
+				ExitCode:      frame.Code,
+				Success:       frame.Code == 0,
+				StartedAt:     i.startedAt,
+				CompletedAt:   completedAt,
+				SecurityFacts: stderrObserver.SecurityFacts().Pointer(),
 			}
 			i.emit(RuntimeOutputFrame{Type: RuntimeOutputResult, Result: &i.result})
 			return
@@ -355,15 +294,16 @@ func (i *initCommandInteraction) run() {
 	}
 }
 
-func (i *initCommandInteraction) fail(err error) {
+func (i *initCommandInteraction) fail(err error, securityFacts *ExecSecurityFacts) {
 	completedAt := time.Now()
 	i.err = err
 	i.result = RuntimeResult{
-		OperationID: i.operationID,
-		ExitCode:    -1,
-		Error:       err.Error(),
-		StartedAt:   i.startedAt,
-		CompletedAt: completedAt,
+		OperationID:   i.operationID,
+		ExitCode:      -1,
+		Error:         err.Error(),
+		StartedAt:     i.startedAt,
+		CompletedAt:   completedAt,
+		SecurityFacts: securityFacts,
 	}
 	i.emit(RuntimeOutputFrame{Type: RuntimeOutputError, Error: &RuntimeError{Message: err.Error()}})
 	i.emit(RuntimeOutputFrame{Type: RuntimeOutputResult, Result: &i.result})

@@ -286,7 +286,7 @@ func exportDockerImageFilesystem(ctx context.Context, dockerClient *client.Clien
 		return fmt.Errorf("export Docker image filesystem %s: %w", imageRef, err)
 	}
 	defer func() { _ = stream.Close() }()
-	if err := extractTarArchive(stream, destination); err != nil {
+	if err := extractOCITarStream(destination, stream); err != nil {
 		return fmt.Errorf("extract Docker image filesystem %s: %w", imageRef, err)
 	}
 	return nil
