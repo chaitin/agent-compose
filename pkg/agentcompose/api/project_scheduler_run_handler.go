@@ -40,40 +40,40 @@ const maxSchedulerRunBatchSandboxIDs = 500
 func (h *ProjectHandler) InvokeScheduler(ctx context.Context, req *connect.Request[agentcomposev2.InvokeSchedulerRequest]) (*connect.Response[agentcomposev2.InvokeSchedulerResponse], error) {
 	_, scheduler, err := h.resolveProjectScheduler(ctx, req.Msg.GetProject(), req.Msg.GetAgentName())
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, apierror.NotApplied(err)
 	}
 	spec, err := decodeProjectSchedulerSpec(scheduler.SpecJSON)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("decode scheduler spec: %w", err))
+		return nil, apierror.NotApplied(fmt.Errorf("decode scheduler spec: %w", err))
 	}
 	if strings.TrimSpace(spec.GetScript()) == "" {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("scheduler %q does not define a script; use scheduler trigger to execute one of its triggers", scheduler.AgentName))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("scheduler %q does not define a script; use scheduler trigger to execute one of its triggers", scheduler.AgentName)))
 	}
 	payloadJSON, err := normalizeSchedulerRunPayload(req.Msg.GetPayloadJson())
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, apierror.NotApplied(err)
 	}
 	if h.invocations == nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("scheduler invocation controller is required"))
+		return nil, fmt.Errorf("scheduler invocation controller is required")
 	}
 	result, err := h.invocations.InvokeScheduler(ctx, scheduler.ID, payloadJSON)
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	return connect.NewResponse(&agentcomposev2.InvokeSchedulerResponse{ResultJson: result.ResultJSON, DurationMs: result.DurationMs, Warnings: result.Warnings}), nil
 }
 
 func (h *ProjectHandler) RunScheduler(ctx context.Context, req *connect.Request[agentcomposev2.RunSchedulerRequest]) (*connect.Response[agentcomposev2.RunSchedulerResponse], error) {
 	if strings.TrimSpace(req.Msg.GetTriggerId()) == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("scheduler trigger id is required"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("scheduler trigger id is required")))
 	}
 	_, scheduler, err := h.resolveProjectScheduler(ctx, req.Msg.GetProject(), req.Msg.GetAgentName())
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, apierror.NotApplied(err)
 	}
 	payloadJSON, err := normalizeSchedulerRunPayload(req.Msg.GetPayloadJson())
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, apierror.NotApplied(err)
 	}
 	runtime, err := h.schedulerRunRuntime()
 	if err != nil {
@@ -85,26 +85,26 @@ func (h *ProjectHandler) RunScheduler(ctx context.Context, req *connect.Request[
 		PayloadJSON: payloadJSON,
 	})
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	return connect.NewResponse(&agentcomposev2.RunSchedulerResponse{Run: schedulerRunToProto(run, scheduler)}), nil
 }
 
 func (h *ProjectHandler) StartSchedulerRun(ctx context.Context, req *connect.Request[agentcomposev2.StartSchedulerRunRequest]) (*connect.Response[agentcomposev2.StartSchedulerRunResponse], error) {
 	if strings.TrimSpace(req.Msg.GetTriggerId()) == "" {
-		return nil, WriteErrorNotAppliedForCode(connect.CodeInvalidArgument, ResourceScheduler, fmt.Errorf("scheduler trigger id is required"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("scheduler trigger id is required")))
 	}
 	_, scheduler, err := h.resolveProjectScheduler(ctx, req.Msg.GetProject(), req.Msg.GetAgentName())
 	if err != nil {
-		return nil, ConnectErrorForDomainWrite(apierror.NotApplied(err), ResourceScheduler)
+		return nil, apierror.NotApplied(err)
 	}
 	payloadJSON, err := normalizeSchedulerRunPayload(req.Msg.GetPayloadJson())
 	if err != nil {
-		return nil, ConnectErrorForDomainWrite(apierror.NotApplied(err), ResourceScheduler)
+		return nil, apierror.NotApplied(err)
 	}
 	runtime, err := h.schedulerRunRuntime()
 	if err != nil {
-		return nil, ConnectErrorForDomainWrite(err, ResourceScheduler)
+		return nil, err
 	}
 	run, err := runtime.StartSchedulerRun(ctx, schedulers.SchedulerRunRequest{
 		SchedulerID:     scheduler.ID,
@@ -113,7 +113,7 @@ func (h *ProjectHandler) StartSchedulerRun(ctx context.Context, req *connect.Req
 		ClientRequestID: req.Msg.GetClientRequestId(),
 	})
 	if err != nil {
-		return nil, ConnectErrorForDomainWrite(err, ResourceScheduler)
+		return nil, err
 	}
 	return connect.NewResponse(&agentcomposev2.StartSchedulerRunResponse{Run: schedulerRunToProto(run, scheduler)}), nil
 }
@@ -121,13 +121,13 @@ func (h *ProjectHandler) StartSchedulerRun(ctx context.Context, req *connect.Req
 func (h *ProjectHandler) GetSchedulerRun(ctx context.Context, req *connect.Request[agentcomposev2.GetSchedulerRunRequest]) (*connect.Response[agentcomposev2.GetSchedulerRunResponse], error) {
 	_, scheduler, run, err := h.resolveProjectSchedulerRun(ctx, req.Msg.GetProject(), req.Msg.GetRunId())
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceSchedulerRun)
+		return nil, err
 	}
 	item := schedulerRunToProto(run, scheduler)
 	if sandboxStore, ok := h.store.(ProjectSchedulerRunSandboxStore); ok {
 		sandboxIDs, err := sandboxStore.ListSchedulerRunSandboxIDs(ctx, []schedulers.SchedulerRunKey{{SchedulerID: run.SchedulerID, RunID: run.ID}})
 		if err != nil {
-			return nil, ConnectErrorForDomainKind(err, ResourceSchedulerRun)
+			return nil, err
 		}
 		item.SandboxIds = sandboxIDs[schedulers.SchedulerRunKey{SchedulerID: run.SchedulerID, RunID: run.ID}]
 	}
@@ -137,7 +137,7 @@ func (h *ProjectHandler) GetSchedulerRun(ctx context.Context, req *connect.Reque
 func (h *ProjectHandler) ListSchedulerRuns(ctx context.Context, req *connect.Request[agentcomposev2.ListSchedulerRunsRequest]) (*connect.Response[agentcomposev2.ListSchedulerRunsResponse], error) {
 	_, schedulerRecords, err := h.resolveProjectSchedulerRunTargets(ctx, req.Msg.GetProject(), req.Msg.GetAgentName())
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceSchedulerRun)
+		return nil, err
 	}
 	offset, limit, err := listPagination(req.Msg.GetOffset(), req.Msg.GetLimit())
 	if err != nil {
@@ -145,7 +145,7 @@ func (h *ProjectHandler) ListSchedulerRuns(ctx context.Context, req *connect.Req
 	}
 	status, err := schedulerRunStatusFilter(req.Msg.GetStatus())
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceSchedulerRun)
+		return nil, err
 	}
 	triggerID := strings.TrimSpace(req.Msg.GetTriggerId())
 	schedulerIDs := make([]string, 0, len(schedulerRecords))
@@ -160,7 +160,7 @@ func (h *ProjectHandler) ListSchedulerRuns(ctx context.Context, req *connect.Req
 	}
 	store, err := h.schedulerRunStore()
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceSchedulerRun)
+		return nil, err
 	}
 	runs, err := store.ListSchedulerRunsPage(ctx, schedulers.SchedulerRunPageFilter{
 		SchedulerIDs:   schedulerIDs,
@@ -171,11 +171,11 @@ func (h *ProjectHandler) ListSchedulerRuns(ctx context.Context, req *connect.Req
 		Limit:          limit,
 	})
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceSchedulerRun)
+		return nil, err
 	}
 	total, err := store.CountSchedulerRunsPage(ctx, schedulers.SchedulerRunPageFilter{SchedulerIDs: schedulerIDs, RequireTrigger: true, TriggerID: triggerID, Status: status})
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceSchedulerRun)
+		return nil, err
 	}
 	response := &agentcomposev2.ListSchedulerRunsResponse{Runs: make([]*agentcomposev2.SchedulerRun, 0, len(runs)), Total: uint32(total)}
 	keys := make([]schedulers.SchedulerRunKey, 0, len(runs))
@@ -186,7 +186,7 @@ func (h *ProjectHandler) ListSchedulerRuns(ctx context.Context, req *connect.Req
 	if sandboxStore, ok := h.store.(ProjectSchedulerRunSandboxStore); ok {
 		sandboxIDs, err = sandboxStore.ListSchedulerRunSandboxIDs(ctx, keys)
 		if err != nil {
-			return nil, ConnectErrorForDomain(err)
+			return nil, err
 		}
 	}
 	for _, run := range runs {
@@ -207,7 +207,7 @@ func (h *ProjectHandler) BatchGetLatestSchedulerRuns(ctx context.Context, req *c
 	}
 	_, schedulerRecords, err := h.resolveProjectSchedulerRunTargets(ctx, req.Msg.GetProject(), "")
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	sandboxIDs := idset.Normalize(req.Msg.GetSandboxIds())
 	response := &agentcomposev2.BatchGetLatestSchedulerRunsResponse{Results: make([]*agentcomposev2.SandboxSchedulerRun, 0, len(sandboxIDs))}
@@ -216,12 +216,12 @@ func (h *ProjectHandler) BatchGetLatestSchedulerRuns(ctx context.Context, req *c
 	}
 	store, ok := h.store.(ProjectSchedulerRunSandboxLookupStore)
 	if !ok {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("scheduler run sandbox lookup store is required"))
+		return nil, fmt.Errorf("scheduler run sandbox lookup store is required")
 	}
 	schedulerIDs, schedulersBySchedulerID := schedulerRecordIndex(schedulerRecords)
 	runsBySandboxID, err := store.BatchGetLatestSchedulerRunsBySandboxIDs(ctx, schedulerIDs, sandboxIDs)
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	for _, sandboxID := range sandboxIDs {
 		run, found := runsBySandboxID[sandboxID]
@@ -231,7 +231,7 @@ func (h *ProjectHandler) BatchGetLatestSchedulerRuns(ctx context.Context, req *c
 		}
 		scheduler, found := schedulersBySchedulerID[run.SchedulerID]
 		if !found {
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("scheduler run sandbox lookup references an unknown project scheduler"))
+			return nil, fmt.Errorf("scheduler run sandbox lookup references an unknown project scheduler")
 		}
 		response.Results = append(response.Results, &agentcomposev2.SandboxSchedulerRun{SandboxId: sandboxID, Run: schedulerRunToProto(run, scheduler)})
 	}
@@ -241,15 +241,15 @@ func (h *ProjectHandler) BatchGetLatestSchedulerRuns(ctx context.Context, req *c
 func (h *ProjectHandler) StopSchedulerRun(ctx context.Context, req *connect.Request[agentcomposev2.StopSchedulerRunRequest]) (*connect.Response[agentcomposev2.StopSchedulerRunResponse], error) {
 	_, scheduler, resolved, err := h.resolveProjectSchedulerRun(ctx, req.Msg.GetProject(), req.Msg.GetRunId())
 	if err != nil {
-		return nil, ConnectErrorForDomainWrite(apierror.NotApplied(err), ResourceSchedulerRun)
+		return nil, apierror.NotApplied(err)
 	}
 	runtime, err := h.schedulerRunRuntime()
 	if err != nil {
-		return nil, ConnectErrorForDomainWrite(err, ResourceSchedulerRun)
+		return nil, err
 	}
 	run, requested, err := runtime.StopSchedulerRun(ctx, scheduler.ID, resolved.ID, req.Msg.GetReason())
 	if err != nil {
-		return nil, ConnectErrorForDomainWrite(err, ResourceSchedulerRun)
+		return nil, err
 	}
 	return connect.NewResponse(&agentcomposev2.StopSchedulerRunResponse{Run: schedulerRunToProto(run, scheduler), StopRequested: requested}), nil
 }

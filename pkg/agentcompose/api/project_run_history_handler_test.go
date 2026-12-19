@@ -64,6 +64,7 @@ func TestRunHistoryHandlerValidationAndWriteEffects(t *testing.T) {
 				code, effect = connect.CodeInternal, apierror.EffectUnknown
 			}
 			_, err := h.RemoveRunHistory(context.Background(), connect.NewRequest(request))
+			err = translateError(agentcomposev2connect.ProjectServiceRemoveRunHistoryProcedure, err)
 			detail, ok := errdetail.From(err)
 			if connect.CodeOf(err) != code || !ok || EffectFromProto(detail.Effect) != effect {
 				t.Fatalf("err=%v detail=%+v", err, detail)
@@ -120,7 +121,7 @@ func TestIntegrationRunHistoryConnectDeletesRealStoreAndArtifacts(t *testing.T) 
 		Store:      store,
 		RunHistory: &runhistory.Remover{Store: store, Schedulers: controller, Artifacts: runhistory.FSArtifacts{DataRoot: root}},
 	})
-	_, handler := agentcomposev2connect.NewProjectServiceHandler(h)
+	_, handler := agentcomposev2connect.NewProjectServiceHandler(h, ErrorContractHandlerOptions()...)
 	server := httptest.NewServer(handler)
 	defer server.Close()
 	client := agentcomposev2connect.NewProjectServiceClient(server.Client(), server.URL)

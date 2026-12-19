@@ -35,11 +35,11 @@ func TestDecodeProjectSchedulerSpecMapsPersistedValues(t *testing.T) {
 	if trigger.IncludeEvent == nil || trigger.GetIncludeEvent() {
 		t.Fatalf("trigger include_event = %v, want explicit false", trigger.IncludeEvent)
 	}
-	if shape := TriggerYAMLShape(trigger); shape["include_event"] != false {
-		t.Fatalf("trigger YAML shape = %#v, want include_event false", shape)
+	if decoded, issue := triggerSpecFromProto("trigger", trigger); issue != nil || decoded.IncludeEvent == nil || *decoded.IncludeEvent {
+		t.Fatalf("decoded trigger = %#v issue=%v, want include_event false", decoded, issue)
 	}
-	if shape := TriggerYAMLShape(&agentcomposev2.TriggerSpec{Kind: agentcomposev2.TriggerKind_TRIGGER_KIND_EVENT}); shape["include_event"] != nil {
-		t.Fatalf("default trigger YAML shape = %#v, want no include_event", shape)
+	if decoded, issue := triggerSpecFromProto("trigger", &agentcomposev2.TriggerSpec{Kind: agentcomposev2.TriggerKind_TRIGGER_KIND_EVENT}); issue != nil || decoded.IncludeEvent != nil {
+		t.Fatalf("default decoded trigger = %#v issue=%v, want no include_event", decoded, issue)
 	}
 }
 

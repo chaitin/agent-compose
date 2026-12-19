@@ -9,6 +9,7 @@ import (
 
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
+	"github.com/chaitin/agent-compose/proto/agentcompose/v2/agentcomposev2connect"
 )
 
 func TestGetSchedulerSupportsGlobalSchedulerID(t *testing.T) {
@@ -48,6 +49,7 @@ func TestGetSchedulerRejectsAmbiguousLookup(t *testing.T) {
 		AgentName:   "worker",
 		SchedulerId: "scheduler-1",
 	}))
+	err = translateError(agentcomposev2connect.ProjectServiceGetSchedulerProcedure, err)
 	if connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Fatalf("GetScheduler ambiguous lookup error = %v, want invalid_argument", err)
 	}

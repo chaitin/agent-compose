@@ -9,6 +9,7 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/chaitin/agent-compose/pkg/apierror"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/volumes"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
@@ -40,7 +41,7 @@ func (h *VolumeHandler) ListVolumes(ctx context.Context, req *connect.Request[ag
 		ProjectID: strings.TrimSpace(req.Msg.GetProjectId()),
 	})
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	page, total, err := paginateList(items, req.Msg.GetOffset(), req.Msg.GetLimit())
 	if err != nil {
@@ -51,11 +52,11 @@ func (h *VolumeHandler) ListVolumes(ctx context.Context, req *connect.Request[ag
 
 func (h *VolumeHandler) CreateVolume(ctx context.Context, req *connect.Request[agentcomposev2.CreateVolumeRequest]) (*connect.Response[agentcomposev2.CreateVolumeResponse], error) {
 	if h == nil || h.manager == nil {
-		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("volume manager is unavailable"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeUnavailable, fmt.Errorf("volume manager is unavailable")))
 	}
 	name := strings.TrimSpace(req.Msg.GetName())
 	if name == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("volume name is required"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("volume name is required")))
 	}
 	item, created, err := h.manager.Ensure(ctx, domain.VolumeRecord{
 		Name:    name,
@@ -64,7 +65,7 @@ func (h *VolumeHandler) CreateVolume(ctx context.Context, req *connect.Request[a
 		Options: cloneVolumeStringMap(req.Msg.GetOptions()),
 	})
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	return connect.NewResponse(&agentcomposev2.CreateVolumeResponse{Volume: VolumeToProto(item), Created: created}), nil
 }
@@ -79,28 +80,28 @@ func (h *VolumeHandler) InspectVolume(ctx context.Context, req *connect.Request[
 	}
 	item, err := h.manager.Inspect(ctx, name)
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	return connect.NewResponse(&agentcomposev2.InspectVolumeResponse{Volume: VolumeToProto(item)}), nil
 }
 
 func (h *VolumeHandler) RemoveVolume(ctx context.Context, req *connect.Request[agentcomposev2.RemoveVolumeRequest]) (*connect.Response[agentcomposev2.RemoveVolumeResponse], error) {
 	if h == nil || h.manager == nil {
-		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("volume manager is unavailable"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeUnavailable, fmt.Errorf("volume manager is unavailable")))
 	}
 	name := strings.TrimSpace(req.Msg.GetName())
 	if name == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("volume name is required"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("volume name is required")))
 	}
 	if err := h.manager.Remove(ctx, name, req.Msg.GetForce()); err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	return connect.NewResponse(&agentcomposev2.RemoveVolumeResponse{Name: name, Removed: true}), nil
 }
 
 func (h *VolumeHandler) PruneVolumes(ctx context.Context, req *connect.Request[agentcomposev2.PruneVolumesRequest]) (*connect.Response[agentcomposev2.PruneVolumesResponse], error) {
 	if h == nil || h.manager == nil {
-		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("volume manager is unavailable"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeUnavailable, fmt.Errorf("volume manager is unavailable")))
 	}
 	result, err := h.manager.Prune(ctx, domain.VolumeListOptions{
 		Query:     strings.TrimSpace(req.Msg.GetQuery()),
@@ -108,7 +109,7 @@ func (h *VolumeHandler) PruneVolumes(ctx context.Context, req *connect.Request[a
 		ProjectID: strings.TrimSpace(req.Msg.GetProjectId()),
 	}, req.Msg.GetForce())
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	return connect.NewResponse(&agentcomposev2.PruneVolumesResponse{
 		DryRun:  result.DryRun,

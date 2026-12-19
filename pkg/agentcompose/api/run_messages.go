@@ -2,15 +2,14 @@ package api
 
 import (
 	"context"
-	"database/sql"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"strings"
 
 	"connectrpc.com/connect"
+
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 )
@@ -30,14 +29,11 @@ type runMessagePageToken struct {
 func (h *RunHandler) ListRunMessages(ctx context.Context, req *connect.Request[agentcomposev2.ListRunMessagesRequest]) (*connect.Response[agentcomposev2.ListRunMessagesResponse], error) {
 	runID, sandboxID := strings.TrimSpace(req.Msg.GetRunId()), strings.TrimSpace(req.Msg.GetSandboxId())
 	if (runID == "") == (sandboxID == "") {
-		return nil, ErrorForCode(connect.CodeInvalidArgument, ResourceRun, fmt.Errorf("exactly one of run_id and sandbox_id is required"))
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("exactly one of run_id and sandbox_id is required"))
 	}
 	if runID != "" {
 		if _, err := h.store.GetProjectRun(ctx, runID); err != nil {
-			if errors.Is(err, sql.ErrNoRows) || errors.Is(err, domain.ErrNotFound) {
-				return nil, ErrorForCode(connect.CodeNotFound, ResourceRun, err)
-			}
-			return nil, ConnectErrorForDomainKind(err, ResourceRun)
+			return nil, err
 		}
 	} else if err := validateSandboxID(sandboxID); err != nil {
 		return nil, err
@@ -48,15 +44,15 @@ func (h *RunHandler) ListRunMessages(ctx context.Context, req *connect.Request[a
 	}
 	after, err := decodeRunMessagePageToken(req.Msg.GetPageToken(), runID, sandboxID)
 	if err != nil {
-		return nil, ErrorForCode(connect.CodeInvalidArgument, ResourceRun, err)
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	store, ok := h.store.(RunMessageStore)
 	if !ok {
-		return nil, ErrorForCode(connect.CodeInternal, ResourceRun, fmt.Errorf("run message store is required"))
+		return nil, fmt.Errorf("run message store is required")
 	}
 	messages, err := store.ListProjectRunMessagesPage(ctx, runID, sandboxID, after, limit+1)
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceRun)
+		return nil, err
 	}
 	response := &agentcomposev2.ListRunMessagesResponse{}
 	if len(messages) > limit {
@@ -65,7 +61,7 @@ func (h *RunHandler) ListRunMessages(ctx context.Context, req *connect.Request[a
 		payload, err := json.Marshal(runMessagePageToken{Version: 1, RunID: runID, SandboxID: sandboxID,
 			After: domain.RunMessagePosition{RunCreatedAt: last.RunCreatedAt, RunID: last.RunID, Sequence: last.Sequence}})
 		if err != nil {
-			return nil, ConnectErrorForDomainKind(err, ResourceRun)
+			return nil, err
 		}
 		response.NextPageToken = base64.RawURLEncoding.EncodeToString(payload)
 	}

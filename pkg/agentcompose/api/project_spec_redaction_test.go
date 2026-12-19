@@ -6,8 +6,6 @@ import (
 	"github.com/chaitin/agent-compose/internal/projects"
 	"github.com/chaitin/agent-compose/pkg/compose"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
-
-	"gopkg.in/yaml.v3"
 )
 
 // TestRedactProjectSpecSecretsHidesAbsorbedCredentials pins the display half of
@@ -171,17 +169,9 @@ agents:
 
 	// The client sends the view back through the same parse path the transport
 	// uses for PatchProject.
-	raw, shapeIssues := ProjectSpecYAMLShape(view)
+	submitted, shapeIssues := ProjectSpecFromProto(view)
 	if len(shapeIssues) > 0 {
-		t.Fatalf("redacted view is not a valid request shape: %#v", shapeIssues)
-	}
-	encoded, err := yaml.Marshal(raw)
-	if err != nil {
-		t.Fatalf("marshal view: %v", err)
-	}
-	submitted, err := compose.Parse(encoded)
-	if err != nil {
-		t.Fatalf("client re-parse view: %v", err)
+		t.Fatalf("redacted view is not a valid request spec: %#v", shapeIssues)
 	}
 
 	restored, issues, err := projects.RestoreProjectSecrets(persisted, submitted)

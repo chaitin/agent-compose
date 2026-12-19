@@ -27,7 +27,7 @@ func TestIntegrationLLMProviderAuthJSONRoundTrip(t *testing.T) {
 		}
 	})
 	store := configstore.FromDB(db.DB())
-	_, handler := agentcomposev2connect.NewLLMServiceHandler(NewLLMHandler(nil, store))
+	_, handler := agentcomposev2connect.NewLLMServiceHandler(NewLLMHandler(nil, store), ErrorContractHandlerOptions()...)
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	client := agentcomposev2connect.NewLLMServiceClient(server.Client(), server.URL, connect.WithProtoJSON())

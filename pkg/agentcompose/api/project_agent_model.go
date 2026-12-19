@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"connectrpc.com/connect"
-
 	"github.com/chaitin/agent-compose/pkg/llms"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
@@ -22,7 +20,7 @@ func (h *ProjectHandler) enrichProjectAgentModels(ctx context.Context, record do
 	}
 	resolutions, err := h.agentModels.ResolveProjectAgentModels(ctx, record, agents)
 	if err != nil {
-		return ErrorForCode(connect.CodeInternal, ResourceProject, fmt.Errorf("resolve project agent models: %w", err))
+		return fmt.Errorf("resolve project agent models: %w", err)
 	}
 	for _, agent := range project.GetAgents() {
 		resolution, ok := resolutions[agent.GetAgentName()]

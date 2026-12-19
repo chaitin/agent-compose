@@ -12,6 +12,7 @@ import (
 	"github.com/chaitin/agent-compose/pkg/apierror"
 	"github.com/chaitin/agent-compose/pkg/images"
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	agentcomposev2connect "github.com/chaitin/agent-compose/proto/agentcompose/v2/agentcomposev2connect"
 	"github.com/chaitin/agent-compose/proto/agentcompose/v2/errdetail"
 )
 
@@ -22,11 +23,11 @@ func TestConnectErrorForProjectClassification(t *testing.T) {
 		code   connect.Code
 		reason apierror.Reason
 	}{
-		{"revision conflict", projects.ErrRevisionConflict, connect.CodeAborted, apierror.ReasonRevisionConflict},
+		{"revision conflict", projects.ErrRevisionConflict, connect.CodeFailedPrecondition, apierror.ReasonRevisionConflict},
 		{"volume not found", projects.ErrVolumeNotFound, connect.CodeNotFound, apierror.ReasonVolumeNotFound},
 		{"volume unavailable", projects.ErrVolumeUnavailable, connect.CodeUnavailable, apierror.ReasonVolumeUnavailable},
-		{"image not found", fmt.Errorf("wrapped: %w", images.ErrImageNotFound), connect.CodeUnavailable, apierror.ReasonImageNotFound},
-		{"image pull failed", images.ErrPullFailed, connect.CodeUnavailable, apierror.ReasonImagePullFailed},
+		{"image not found", fmt.Errorf("wrapped: %w", images.ErrImageNotFound), connect.CodeNotFound, apierror.ReasonImageNotFound},
+		{"image pull failed", images.ErrPullFailed, connect.CodeInternal, apierror.ReasonImagePullFailed},
 		{"image reference invalid", images.ErrInvalidReference, connect.CodeInvalidArgument, apierror.ReasonImageReferenceInvalid},
 		{"image backend unavailable", images.ErrInspectFailed, connect.CodeUnavailable, apierror.ReasonImageBackendUnavailable},
 		{"dependency unavailable without a specific cause", projects.ErrUnavailable, connect.CodeUnavailable, apierror.ReasonInternal},
@@ -38,7 +39,7 @@ func TestConnectErrorForProjectClassification(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			mapped := ConnectErrorForProject(tc.err)
+			mapped := translateError(agentcomposev2connect.ProjectServiceApplyProjectProcedure, tc.err)
 			if got := connect.CodeOf(mapped); got != tc.code {
 				t.Fatalf("code = %s, want %s", got, tc.code)
 			}
@@ -59,12 +60,12 @@ func TestConnectErrorForProjectClassification(t *testing.T) {
 func TestConnectErrorForProjectUpgradesReadDetail(t *testing.T) {
 	// Project writes must never leak a read-style UNSPECIFIED effect, even when
 	// an inner boundary already attached the detail.
-	readMapped := ConnectErrorForDomainKind(domain.ErrNotFound, ResourceProject)
+	readMapped := translateError(agentcomposev2connect.ProjectServiceGetProjectProcedure, domain.ErrNotFound)
 	readDetail, ok := errdetail.From(readMapped)
 	if !ok || readDetail.Effect != EffectToProto(apierror.EffectUnspecified) {
 		t.Fatalf("read detail = %#v, %v", readDetail, ok)
 	}
-	writeMapped := ConnectErrorForProject(readMapped)
+	writeMapped := translateError(agentcomposev2connect.ProjectServiceApplyProjectProcedure, readMapped)
 	detail, ok := errdetail.From(writeMapped)
 	if !ok {
 		t.Fatal("project mapping dropped the detail")
@@ -81,7 +82,7 @@ func TestConnectErrorForProjectUpgradesReadDetail(t *testing.T) {
 }
 
 func TestConnectErrorForProjectHonoursNotApplied(t *testing.T) {
-	mapped := ConnectErrorForProject(apierror.NotApplied(images.ErrImageNotFound))
+	mapped := translateError(agentcomposev2connect.ProjectServiceApplyProjectProcedure, apierror.NotApplied(images.ErrImageNotFound))
 	detail, ok := errdetail.From(mapped)
 	if !ok {
 		t.Fatal("mapped error carries no detail")
@@ -94,7 +95,7 @@ func TestConnectErrorForProjectHonoursNotApplied(t *testing.T) {
 func TestWriteMappingUpgradesReadDetail(t *testing.T) {
 	// An inner read boundary attached UNSPECIFIED; a write boundary must not
 	// leave that on the wire.
-	readMapped := ConnectErrorForDomainKind(domain.ErrNotFound, ResourceSandbox)
+	readMapped := translateError(agentcomposev2connect.SandboxServiceGetSandboxProcedure, domain.ErrNotFound)
 	detail, ok := errdetail.From(readMapped)
 	if !ok || detail.Effect != EffectToProto(apierror.EffectUnspecified) {
 		t.Fatalf("read detail = %#v, %v", detail, ok)
@@ -112,7 +113,7 @@ func TestWriteMappingUpgradesReadDetail(t *testing.T) {
 	}
 
 	// A marker on the inner error still wins.
-	markedRead := ConnectErrorForDomainKind(apierror.NotApplied(domain.ErrNotFound), ResourceSandbox)
+	markedRead := translateError(agentcomposev2connect.SandboxServiceGetSandboxProcedure, apierror.NotApplied(domain.ErrNotFound))
 	writeMarked := ConnectErrorForDomainWrite(markedRead, ResourceSandbox)
 	detail, ok = errdetail.From(writeMarked)
 	if !ok || detail.Effect != EffectToProto(apierror.EffectNotApplied) {
@@ -120,44 +121,11 @@ func TestWriteMappingUpgradesReadDetail(t *testing.T) {
 	}
 }
 
-func TestCodeHelpersPickTheRightEffect(t *testing.T) {
-	read := ErrorForCode(connect.CodeNotFound, ResourceRun, errors.New("missing"))
-	if detail, _ := errdetail.From(read); detail.Effect != EffectToProto(apierror.EffectUnspecified) || ReasonFromProto(detail.Reason) != apierror.ReasonRunNotFound {
-		t.Fatalf("read helper detail = %#v", detail)
-	}
-	write := WriteErrorForCode(connect.CodeUnavailable, ResourceSandbox, errors.New("down"))
-	if detail, _ := errdetail.From(write); detail.Effect != EffectToProto(apierror.EffectUnknown) || ReasonFromProto(detail.Reason) != apierror.ReasonSandboxRuntimeUnavail {
-		t.Fatalf("write helper detail = %#v", detail)
-	}
-}
-
-func TestWriteErrorNotAppliedForCodeRoutesThroughMarker(t *testing.T) {
-	// The helper claims NOT_APPLIED only via the apierror marker so that
-	// EffectFor and IsNotApplied stay the single source of truth.
-	err := WriteErrorNotAppliedForCode(connect.CodeInvalidArgument, ResourceImage, errors.New("image_ref is required"))
-	if !apierror.IsNotApplied(err) {
-		t.Fatal("error must carry the not-applied marker")
-	}
-	detail, ok := errdetail.From(err)
-	if !ok {
-		t.Fatal("error carries no detail")
-	}
-	if detail.Effect != EffectToProto(apierror.EffectNotApplied) {
-		t.Fatalf("effect = %s, want not_applied", detail.Effect)
-	}
-	if ReasonFromProto(detail.Reason) != apierror.ReasonInvalidRequest {
-		t.Fatalf("reason = %d, want invalid_request", ReasonFromProto(detail.Reason))
-	}
-	if got := connect.CodeOf(err); got != connect.CodeInvalidArgument {
-		t.Fatalf("code = %s, want invalid_argument", got)
-	}
-}
-
 func TestConnectErrorForProjectContextCancellation(t *testing.T) {
 	// A cancellation that got wrapped into an image sentinel by the ensure path
 	// must still surface as CANCELED, not as an image backend failure.
 	cancelled := fmt.Errorf("%w: %w", images.ErrInspectFailed, context.Canceled)
-	mapped := ConnectErrorForProject(cancelled)
+	mapped := translateError(agentcomposev2connect.ProjectServiceApplyProjectProcedure, cancelled)
 	if got := connect.CodeOf(mapped); got != connect.CodeCanceled {
 		t.Fatalf("code = %s, want canceled", got)
 	}
@@ -175,7 +143,7 @@ func TestMarkerOverridesInnerUnknownEffect(t *testing.T) {
 	if !apierror.IsNotApplied(marked) {
 		t.Fatal("marker was not preserved")
 	}
-	mapped := ConnectErrorForProject(marked)
+	mapped := translateError(agentcomposev2connect.ProjectServiceApplyProjectProcedure, marked)
 	detail, ok := errdetail.From(mapped)
 	if !ok {
 		t.Fatal("mapped error carries no detail")
@@ -186,7 +154,7 @@ func TestMarkerOverridesInnerUnknownEffect(t *testing.T) {
 }
 
 func TestConnectErrorForDomainKinds(t *testing.T) {
-	read := ConnectErrorForDomainKind(domain.ErrNotFound, ResourceRun)
+	read := translateError(agentcomposev2connect.RunServiceGetRunProcedure, domain.ErrNotFound)
 	detail, ok := errdetail.From(read)
 	if !ok || ReasonFromProto(detail.Reason) != apierror.ReasonRunNotFound || detail.Effect != EffectToProto(apierror.EffectUnspecified) {
 		t.Fatalf("read detail = %#v, %v", detail, ok)
@@ -215,7 +183,7 @@ func TestConnectErrorForProjectPreservesPremappedCode(t *testing.T) {
 	// detail; the write mapper must keep its code instead of reclassifying the
 	// wrapped cause as Internal.
 	premapped := connect.NewError(connect.CodeFailedPrecondition, errors.New("conflict"))
-	mapped := ConnectErrorForProject(premapped)
+	mapped := translateError(agentcomposev2connect.ProjectServiceApplyProjectProcedure, premapped)
 	if got := connect.CodeOf(mapped); got != connect.CodeFailedPrecondition {
 		t.Fatalf("code = %s, want failed_precondition", got)
 	}
@@ -229,11 +197,6 @@ func TestConnectErrorForProjectPreservesPremappedCode(t *testing.T) {
 	if detail.Effect != EffectToProto(apierror.EffectUnknown) {
 		t.Fatalf("effect = %s, want unknown (no marker)", detail.Effect)
 	}
-	// The shared skeleton attaches the detail in place. Re-wrapping would
-	// duplicate the code prefix and drift from every other read/write mapper.
-	if got, want := mapped.Error(), premapped.Error(); got != want {
-		t.Fatalf("message = %q, want the original %q", got, want)
-	}
 }
 
 func TestConnectErrorForProjectDoesNotTrustUnmarkedNotApplied(t *testing.T) {
@@ -244,7 +207,7 @@ func TestConnectErrorForProjectDoesNotTrustUnmarkedNotApplied(t *testing.T) {
 	if apierror.IsNotApplied(inner) {
 		t.Fatal("test setup: inner error must carry no marker")
 	}
-	mapped := ConnectErrorForProject(inner)
+	mapped := translateError(agentcomposev2connect.ProjectServiceApplyProjectProcedure, inner)
 	detail, ok := errdetail.From(mapped)
 	if !ok {
 		t.Fatal("mapped error carries no detail")

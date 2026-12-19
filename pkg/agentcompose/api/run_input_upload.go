@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -52,12 +53,12 @@ func (h *RunHandler) WithRunInputUploads(store RunInputUploadStore) *RunHandler 
 // never leaves a referenceable object behind.
 func (h *RunHandler) UploadRunInput(ctx context.Context, stream *connect.ClientStream[agentcomposev2.UploadRunInputRequest]) (*connect.Response[agentcomposev2.UploadRunInputResponse], error) {
 	if h.uploads == nil {
-		return nil, WriteErrorNotAppliedForCode(connect.CodeUnimplemented, ResourceGeneric, fmt.Errorf("run input upload is not configured"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeUnimplemented, fmt.Errorf("run input upload is not configured")))
 	}
 	if !stream.Receive() {
 		if err := stream.Err(); err != nil {
 			// The info frame never arrived, so nothing was staged.
-			return nil, WriteErrorNotAppliedForCode(connect.CodeOf(err), ResourceGeneric, err)
+			return nil, apierror.NotApplied(err)
 		}
 		return nil, uploadInvalid(fmt.Errorf("upload requires an info frame"))
 	}
@@ -71,10 +72,10 @@ func (h *RunHandler) UploadRunInput(ctx context.Context, stream *connect.ClientS
 	}
 	project, err := h.store.GetProject(ctx, projectID)
 	if err != nil {
-		if errors.Is(err, domain.ErrNotFound) {
-			return nil, WriteErrorNotAppliedForCode(connect.CodeNotFound, ResourceProject, err)
+		if errors.Is(err, domain.ErrNotFound) || errors.Is(err, sql.ErrNoRows) {
+			return nil, apierror.NewNotAppliedFailure(apierror.ReasonProjectNotFound, err)
 		}
-		return nil, ConnectErrorForDomainWrite(err, ResourceProject)
+		return nil, err
 	}
 	size := info.GetSizeBytes()
 	if size > uint64(1<<62) {
@@ -106,7 +107,7 @@ func (h *RunHandler) UploadRunInput(ctx context.Context, stream *connect.ClientS
 	if err := stream.Err(); err != nil {
 		// The client went away mid-upload or the transport cut the stream; the
 		// deferred abort removes the partial file and releases its reservation.
-		return nil, WriteErrorNotAppliedForCode(connect.CodeOf(err), ResourceGeneric, err)
+		return nil, apierror.NotApplied(err)
 	}
 	object, deduplicated, err := upload.Commit()
 	if err != nil {
@@ -124,7 +125,7 @@ func uploadResponse(object runinputs.Object, deduplicated bool) *connect.Respons
 }
 
 func uploadInvalid(err error) error {
-	return WriteErrorNotAppliedForCode(connect.CodeInvalidArgument, ResourceGeneric, err)
+	return apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, err))
 }
 
 // uploadError maps a staging failure. Validation, capacity, and I/O failures
@@ -139,6 +140,6 @@ func uploadError(err error) error {
 		marked := apierror.NotApplied(err)
 		return NewOperationError(connect.CodeResourceExhausted, apierror.ReasonStorageUnavailable, apierror.EffectFor(marked), marked)
 	default:
-		return WriteErrorNotAppliedForCode(connect.CodeInternal, ResourceGeneric, err)
+		return apierror.NotApplied(connect.NewError(connect.CodeInternal, err))
 	}
 }

@@ -43,17 +43,16 @@ func TestProjectSpecOctoBusServersRoundTripAndRedaction(t *testing.T) {
 	if len(wire.GetOctobusServers()) != 2 || wire.GetOctobusServers()[0].GetName() != "internal" || wire.GetOctobusServers()[0].GetToken() != "secret-token" {
 		t.Fatalf("octobus proto = %#v", wire.GetOctobusServers())
 	}
-	shape, issues := ProjectSpecYAMLShape(wire)
+	parsed, issues := ProjectSpecFromProto(wire)
 	if len(issues) != 0 {
-		t.Fatalf("ProjectSpecYAMLShape issues = %#v", issues)
+		t.Fatalf("ProjectSpecFromProto issues = %#v", issues)
 	}
-	servers, ok := shape["octobus_servers"].(map[string]any)
-	if !ok || len(servers) != 2 {
-		t.Fatalf("octobus yaml shape = %#v", shape["octobus_servers"])
+	if len(parsed.OctoBusServers) != 2 {
+		t.Fatalf("octobus servers = %#v", parsed.OctoBusServers)
 	}
-	internal, ok := servers["internal"].(map[string]any)
-	if !ok || internal["url"] != "https://internal.example" || internal["token"] != "secret-token" {
-		t.Fatalf("internal yaml shape = %#v", servers["internal"])
+	internal, ok := parsed.OctoBusServers["internal"]
+	if !ok || internal.URL != "https://internal.example" || internal.Token != "secret-token" {
+		t.Fatalf("internal octobus server = %#v", parsed.OctoBusServers["internal"])
 	}
 
 	redacted := ProjectSpecToProtoRedacted(spec)

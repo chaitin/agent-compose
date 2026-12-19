@@ -11,7 +11,6 @@ import (
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/sources"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
-	"gopkg.in/yaml.v3"
 )
 
 func TestProjectToProtoOnlyIncludesCurrentRevisionArtifacts(t *testing.T) {
@@ -137,12 +136,18 @@ func TestProjectSpecToProtoIncludesSchedulerScript(t *testing.T) {
 	if scheduler.GetDisplayName() != "Hourly review" || scheduler.GetDescription() != "Reviews pending changes every hour" {
 		t.Fatalf("scheduler presentation = %#v", scheduler)
 	}
-	shape := SchedulerYAMLShape(scheduler)
+	decodedScheduler, issues := schedulerSpecFromProto("agents[0].scheduler", scheduler)
+	if len(issues) > 0 {
+		t.Fatalf("schedulerSpecFromProto issues = %#v", issues)
+	}
 	if scheduler.GetModel() != "baizhi/deepseek-review" {
 		t.Fatalf("scheduler model = %q", scheduler.GetModel())
 	}
-	if shape["sandbox_policy"] != "sticky" || shape["concurrency_policy"] != "parallel" || shape["display_name"] != "Hourly review" || shape["description"] != "Reviews pending changes every hour" || shape["model"] != "baizhi/deepseek-review" || shape["run_timeout"] != "2h" {
-		t.Fatalf("scheduler YAML shape = %#v", shape)
+	if decodedScheduler == nil || decodedScheduler.SandboxPolicy == nil || *decodedScheduler.SandboxPolicy != "sticky" ||
+		decodedScheduler.ConcurrencyPolicy == nil || *decodedScheduler.ConcurrencyPolicy != "parallel" ||
+		decodedScheduler.DisplayName != "Hourly review" || decodedScheduler.Description != "Reviews pending changes every hour" ||
+		decodedScheduler.Model != "baizhi/deepseek-review" || decodedScheduler.RunTimeout != "2h" {
+		t.Fatalf("decoded scheduler = %#v", decodedScheduler)
 	}
 	if got := len(scheduler.GetTriggers()); got != 0 {
 		t.Fatalf("scheduler triggers = %d, want 0", got)
@@ -213,15 +218,15 @@ func TestDriverYAMLShapeRequiresMatchingNameAndConfig(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			shape, issues := DriverYAMLShape("agents.worker.driver", test.driver)
+			decoded, issues := driverSpecFromProto("agents.worker.driver", test.driver)
 			if test.wantIssue {
-				if len(issues) != 1 || shape != nil {
-					t.Fatalf("shape=%#v issues=%#v", shape, issues)
+				if len(issues) != 1 || decoded != nil {
+					t.Fatalf("driver=%#v issues=%#v", decoded, issues)
 				}
 				return
 			}
-			if len(issues) != 0 || shape[test.wantConfig] == nil {
-				t.Fatalf("shape=%#v issues=%#v", shape, issues)
+			if len(issues) != 0 || decoded == nil || (test.wantConfig == compose.DriverDocker && decoded.Docker == nil) {
+				t.Fatalf("driver=%#v issues=%#v", decoded, issues)
 			}
 		})
 	}
@@ -241,47 +246,38 @@ func TestAgentEnablementRoundTripsThroughAPIShape(t *testing.T) {
 	if protoSpec == nil || len(protoSpec.GetAgents()) != 1 || protoSpec.GetAgents()[0].GetEnabled() {
 		t.Fatalf("ProjectSpecToProto enablement = %#v", protoSpec)
 	}
-	yamlAgents, issues := AgentYAMLMap(protoSpec.GetAgents())
+	decodedAgents, issues := agentsFromProto(protoSpec.GetAgents())
 	if len(issues) != 0 {
-		t.Fatalf("AgentYAMLMap issues = %#v", issues)
+		t.Fatalf("agentsFromProto issues = %#v", issues)
 	}
-	reviewer, ok := yamlAgents["reviewer"].(map[string]any)
-	if !ok || reviewer["enabled"] != false {
-		t.Fatalf("AgentYAMLMap = %#v", yamlAgents)
-	}
-	if _, exists := reviewer["status"]; exists {
-		t.Fatalf("AgentYAMLMap contains status = %#v", reviewer)
+	reviewer, ok := decodedAgents["reviewer"]
+	if !ok || reviewer.Enabled == nil || *reviewer.Enabled {
+		t.Fatalf("agentsFromProto = %#v", decodedAgents)
 	}
 }
 
 func TestAgentYAMLMapPreservesOmittedEnablement(t *testing.T) {
-	yamlAgents, issues := AgentYAMLMap([]*agentcomposev2.AgentSpec{{
-		Name:     "reviewer",
-		Provider: "codex",
-	}})
+	parsed, issues := ProjectSpecFromProto(&agentcomposev2.ProjectSpec{
+		Name: "enablement",
+		Agents: []*agentcomposev2.AgentSpec{{
+			Name:     "reviewer",
+			Provider: "codex",
+		}},
+	})
 	if len(issues) != 0 {
-		t.Fatalf("AgentYAMLMap issues = %#v", issues)
+		t.Fatalf("ProjectSpecFromProto issues = %#v", issues)
 	}
-	reviewer, ok := yamlAgents["reviewer"].(map[string]any)
+	reviewer, ok := parsed.Agents["reviewer"]
 	if !ok {
-		t.Fatalf("AgentYAMLMap = %#v", yamlAgents)
+		t.Fatalf("parsed agents = %#v", parsed.Agents)
 	}
-	if _, exists := reviewer["enabled"]; exists {
-		t.Fatalf("AgentYAMLMap materialized omitted enabled = %#v", reviewer)
+	if reviewer.Enabled != nil {
+		t.Fatalf("ProjectSpecFromProto materialized omitted enabled = %#v", reviewer.Enabled)
 	}
 
-	root := map[string]any{"name": "enablement", "agents": yamlAgents}
-	data, err := yaml.Marshal(root)
-	if err != nil {
-		t.Fatalf("marshal YAML shape: %v", err)
-	}
-	parsed, err := compose.Parse(data)
-	if err != nil {
-		t.Fatalf("parse YAML shape: %v", err)
-	}
 	normalized, err := compose.Normalize(parsed, compose.NormalizeOptions{})
 	if err != nil {
-		t.Fatalf("normalize YAML shape: %v", err)
+		t.Fatalf("normalize spec: %v", err)
 	}
 	if len(normalized.Agents) != 1 || !normalized.Agents[0].Enabled {
 		t.Fatalf("omitted API enablement normalized as disabled: %#v", normalized.Agents)
@@ -289,7 +285,7 @@ func TestAgentYAMLMapPreservesOmittedEnablement(t *testing.T) {
 }
 
 func TestIntegrationAgentPresentationMetadataRoundTripsThroughProtoAndCompose(t *testing.T) {
-	shape, issues := ProjectSpecYAMLShape(&agentcomposev2.ProjectSpec{
+	parsed, issues := ProjectSpecFromProto(&agentcomposev2.ProjectSpec{
 		Name: "presentation",
 		Agents: []*agentcomposev2.AgentSpec{{
 			Name:        "legacy-agent-bfe5286dc77f",
@@ -299,19 +295,11 @@ func TestIntegrationAgentPresentationMetadataRoundTripsThroughProtoAndCompose(t 
 		}},
 	})
 	if len(issues) != 0 {
-		t.Fatalf("ProjectSpecYAMLShape issues = %#v", issues)
-	}
-	data, err := yaml.Marshal(shape)
-	if err != nil {
-		t.Fatalf("marshal project shape: %v", err)
-	}
-	parsed, err := compose.Parse(data)
-	if err != nil {
-		t.Fatalf("parse project shape: %v", err)
+		t.Fatalf("ProjectSpecFromProto issues = %#v", issues)
 	}
 	normalized, err := compose.Normalize(parsed, compose.NormalizeOptions{})
 	if err != nil {
-		t.Fatalf("normalize project shape: %v", err)
+		t.Fatalf("normalize project spec: %v", err)
 	}
 	response := ProjectSpecToProto(normalized)
 	if response == nil || len(response.GetAgents()) != 1 {
@@ -374,25 +362,13 @@ agents:
 	if got := wireSpec.GetAgents()[0].GetScheduler().GetTriggers()[0].GetTimezone(); got != "Asia/Shanghai" {
 		t.Fatalf("protobuf cron timezone = %q", got)
 	}
-	shape, issues := ProjectSpecYAMLShape(wireSpec)
+	reparsed, issues := ProjectSpecFromProto(wireSpec)
 	if len(issues) != 0 {
-		t.Fatalf("convert protobuf project to YAML shape: %#v", issues)
-	}
-	data, err := yaml.Marshal(shape)
-	if err != nil {
-		t.Fatalf("marshal reconstructed YAML: %v", err)
-	}
-	if !strings.Contains(string(data), "concurrency_policy: parallel") || !strings.Contains(string(data), "timezone: Asia/Shanghai") {
-		t.Fatalf("reconstructed YAML lost scheduler fields:\n%s", data)
-	}
-
-	reparsed, err := compose.Parse(data)
-	if err != nil {
-		t.Fatalf("parse reconstructed YAML: %v", err)
+		t.Fatalf("decode protobuf project: %#v", issues)
 	}
 	roundTripped, err := compose.Normalize(reparsed, compose.NormalizeOptions{})
 	if err != nil {
-		t.Fatalf("normalize reconstructed YAML: %v", err)
+		t.Fatalf("normalize decoded spec: %v", err)
 	}
 	if len(roundTripped.Agents) != 1 || roundTripped.Agents[0].Scheduler == nil {
 		t.Fatalf("round-tripped agents = %#v", roundTripped.Agents)
@@ -531,21 +507,13 @@ agents:
 	if err != nil {
 		t.Fatalf("convert rich project to protobuf: %v", err)
 	}
-	shape, issues := ProjectSpecYAMLShape(wireSpec)
+	reparsed, issues := ProjectSpecFromProto(wireSpec)
 	if len(issues) != 0 {
-		t.Fatalf("convert rich project to YAML shape: %#v", issues)
-	}
-	data, err := yaml.Marshal(shape)
-	if err != nil {
-		t.Fatalf("marshal rich service shape: %v", err)
-	}
-	reparsed, err := compose.Parse(data)
-	if err != nil {
-		t.Fatalf("parse rich service shape: %v\n%s", err, data)
+		t.Fatalf("decode rich project: %#v", issues)
 	}
 	roundTripped, err := compose.Normalize(reparsed, normalizeOptions)
 	if err != nil {
-		t.Fatalf("normalize rich service shape: %v\n%s", err, data)
+		t.Fatalf("normalize rich service spec: %v", err)
 	}
 
 	if token := roundTripped.Variables["API_TOKEN"]; token.Value != "${API_TOKEN}" || !token.Secret {
@@ -615,7 +583,7 @@ func TestIntegrationProjectSpecToProtoIncludesWorkspaceRegistry(t *testing.T) {
 }
 
 func TestIntegrationProjectSpecYAMLShapeIncludesWorkspaceRegistry(t *testing.T) {
-	shape, issues := ProjectSpecYAMLShape(&agentcomposev2.ProjectSpec{
+	parsed, issues := ProjectSpecFromProto(&agentcomposev2.ProjectSpec{
 		Name: "workspace-shape",
 		Workspaces: []*agentcomposev2.NamedWorkspaceSpec{{
 			Name:      "repo",
@@ -627,27 +595,21 @@ func TestIntegrationProjectSpecYAMLShapeIncludesWorkspaceRegistry(t *testing.T) 
 		}},
 	})
 	if len(issues) != 0 {
-		t.Fatalf("ProjectSpecYAMLShape issues = %#v", issues)
+		t.Fatalf("ProjectSpecFromProto issues = %#v", issues)
 	}
-	workspaces, ok := shape["workspaces"].(map[string]any)
-	if !ok || len(workspaces) != 1 {
-		t.Fatalf("workspaces shape = %#v", shape["workspaces"])
+	if len(parsed.Workspaces) != 1 {
+		t.Fatalf("workspaces = %#v", parsed.Workspaces)
 	}
-	repo, ok := workspaces["repo"].(map[string]any)
-	if !ok || repo["ref"] != "abc123" || repo["target"] != "." {
-		t.Fatalf("repo workspace shape = %#v", workspaces["repo"])
+	repo, ok := parsed.Workspaces["repo"]
+	if !ok || repo.Ref != "abc123" || repo.Target != "." {
+		t.Fatalf("repo workspace = %#v", parsed.Workspaces["repo"])
 	}
-	agents, ok := shape["agents"].(map[string]any)
+	reviewer, ok := parsed.Agents["reviewer"]
 	if !ok {
-		t.Fatalf("agents shape = %#v", shape["agents"])
+		t.Fatalf("agents = %#v", parsed.Agents)
 	}
-	reviewer, ok := agents["reviewer"].(map[string]any)
-	if !ok {
-		t.Fatalf("reviewer shape = %#v", agents["reviewer"])
-	}
-	workspace, ok := reviewer["workspace"].(map[string]any)
-	if !ok || workspace["name"] != "repo" {
-		t.Fatalf("reviewer workspace = %#v", reviewer["workspace"])
+	if reviewer.Workspace == nil || reviewer.Workspace.Name != "repo" {
+		t.Fatalf("reviewer workspace = %#v", reviewer.Workspace)
 	}
 }
 
@@ -683,7 +645,7 @@ func TestProjectSpecToProtoIncludesMCPServers(t *testing.T) {
 }
 
 func TestProjectSpecYAMLShapeIncludesMCPServers(t *testing.T) {
-	raw, issues := ProjectSpecYAMLShape(ProjectSpecToProto(&compose.NormalizedProjectSpec{
+	parsed, issues := ProjectSpecFromProto(ProjectSpecToProto(&compose.NormalizedProjectSpec{
 		Name: "mcp",
 		MCPServers: map[string]compose.NormalizedMCPServerSpec{
 			"filesystem": {Type: "local", Command: "npx", Args: []string{"server"}},
@@ -703,20 +665,130 @@ func TestProjectSpecYAMLShapeIncludesMCPServers(t *testing.T) {
 	if len(issues) > 0 {
 		t.Fatalf("issues = %#v", issues)
 	}
-	projectMCPServers, ok := raw["mcp_servers"].(map[string]any)
-	if !ok || len(projectMCPServers) != 1 {
-		t.Fatalf("project mcp servers = %#v", raw["mcp_servers"])
+	if len(parsed.MCPServers) != 1 {
+		t.Fatalf("project mcp servers = %#v", parsed.MCPServers)
 	}
-	agents, ok := raw["agents"].(map[string]any)
+	reviewer, ok := parsed.Agents["reviewer"]
 	if !ok {
-		t.Fatalf("agents = %#v", raw["agents"])
+		t.Fatalf("agents = %#v", parsed.Agents)
 	}
-	reviewer, ok := agents["reviewer"].(map[string]any)
-	if !ok {
-		t.Fatalf("reviewer = %#v", agents["reviewer"])
+	if len(reviewer.MCPServers) != 1 || reviewer.MCPServers[0].Name != "filesystem" {
+		t.Fatalf("agent mcp servers = %#v", reviewer.MCPServers)
 	}
-	agentMCPServers, ok := reviewer["mcp_servers"].([]map[string]any)
-	if !ok || len(agentMCPServers) != 1 || agentMCPServers[0]["name"] != "filesystem" {
-		t.Fatalf("agent mcp servers = %#v", reviewer["mcp_servers"])
+}
+
+func TestProjectSpecFromProtoPreservesTriggerKindPresence(t *testing.T) {
+	tests := []struct {
+		name         string
+		trigger      *agentcomposev2.TriggerSpec
+		wantContains string
+	}{
+		{
+			name: "cron kind with empty expression reports cron validation",
+			trigger: &agentcomposev2.TriggerSpec{
+				Name:   "bad-cron",
+				Kind:   agentcomposev2.TriggerKind_TRIGGER_KIND_CRON,
+				Prompt: "tick",
+			},
+			wantContains: "cron",
+		},
+		{
+			name: "interval kind with empty duration reports interval validation",
+			trigger: &agentcomposev2.TriggerSpec{
+				Name:   "bad-interval",
+				Kind:   agentcomposev2.TriggerKind_TRIGGER_KIND_INTERVAL,
+				Prompt: "tick",
+			},
+			wantContains: "interval",
+		},
+		{
+			name: "timeout kind with empty duration reports timeout validation",
+			trigger: &agentcomposev2.TriggerSpec{
+				Name:   "bad-timeout",
+				Kind:   agentcomposev2.TriggerKind_TRIGGER_KIND_TIMEOUT,
+				Prompt: "tick",
+			},
+			wantContains: "timeout",
+		},
+		{
+			name: "event kind with nil event reports event validation",
+			trigger: &agentcomposev2.TriggerSpec{
+				Name:   "bad-event",
+				Kind:   agentcomposev2.TriggerKind_TRIGGER_KIND_EVENT,
+				Prompt: "tick",
+			},
+			wantContains: "event",
+		},
+		{
+			name: "unknown enum value is rejected",
+			trigger: &agentcomposev2.TriggerSpec{
+				Name:   "unknown-kind",
+				Kind:   agentcomposev2.TriggerKind(99),
+				Prompt: "tick",
+			},
+			wantContains: "trigger",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, issues := ProjectSpecFromProto(&agentcomposev2.ProjectSpec{
+				Name: "demo",
+				Agents: []*agentcomposev2.AgentSpec{
+					{
+						Name:  "worker",
+						Image: "alpine:latest",
+						Scheduler: &agentcomposev2.SchedulerSpec{
+							Enabled:  true,
+							Triggers: []*agentcomposev2.TriggerSpec{tc.trigger},
+						},
+					},
+				},
+			})
+			if len(issues) > 0 {
+				matched := false
+				for _, issue := range issues {
+					if strings.Contains(strings.ToLower(issue.GetPath()+" "+issue.GetMessage()), tc.wantContains) {
+						matched = true
+						break
+					}
+				}
+				if !matched {
+					t.Fatalf("proto issues = %#v, want match containing %q", issues, tc.wantContains)
+				}
+				return
+			}
+			_, err := compose.Normalize(raw, compose.NormalizeOptions{})
+			if err == nil {
+				t.Fatalf("expected compose.Normalize error for %s, got nil", tc.name)
+			}
+			if !strings.Contains(strings.ToLower(err.Error()), tc.wantContains) {
+				t.Fatalf("compose.Normalize error = %q, want substring %q", err.Error(), tc.wantContains)
+			}
+		})
+	}
+}
+
+func TestProjectSpecFromProtoPreservesEmptyResourcesStruct(t *testing.T) {
+	raw, issues := ProjectSpecFromProto(&agentcomposev2.ProjectSpec{
+		Name: "demo",
+		Agents: []*agentcomposev2.AgentSpec{
+			{
+				Name:  "worker",
+				Image: "alpine:latest",
+				Sandbox: &agentcomposev2.SandboxSpec{
+					Resources: &agentcomposev2.SandboxResourcesSpec{},
+				},
+			},
+		},
+	})
+	if len(issues) != 0 {
+		t.Fatalf("unexpected proto issues: %#v", issues)
+	}
+	if raw.Agents["worker"].Policy == nil || raw.Agents["worker"].Policy.Resources == nil {
+		t.Fatal("empty proto Sandbox.Resources message collapsed to nil; expected non-nil empty SandboxResourcesSpec")
+	}
+	if _, err := compose.Normalize(raw, compose.NormalizeOptions{}); err == nil || !strings.Contains(strings.ToLower(err.Error()), "resources") {
+		t.Fatalf("compose.Normalize(empty resources) = %v, want resources validation error", err)
 	}
 }

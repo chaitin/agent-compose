@@ -7,6 +7,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/chaitin/agent-compose/pkg/apierror"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
@@ -14,19 +15,19 @@ import (
 
 func (h *ProjectHandler) PruneSchedulerRuns(ctx context.Context, req *connect.Request[agentcomposev2.PruneSchedulerRunsRequest]) (*connect.Response[agentcomposev2.PruneSchedulerRunsResponse], error) {
 	if h.schedulerPrune == nil {
-		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("scheduler run prune controller is unavailable"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeUnavailable, fmt.Errorf("scheduler run prune controller is unavailable")))
 	}
 	_, schedulerRecords, err := h.resolveProjectSchedulerRunTargets(ctx, req.Msg.GetProject(), req.Msg.GetAgentName())
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, apierror.NotApplied(err)
 	}
 	statuses, err := schedulerRunPruneStatuses(req.Msg.GetStatus())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, err))
 	}
 	olderThan, err := RuntimeCacheOlderThanFromProto(req.Msg.GetOlderThanSeconds())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, err))
 	}
 	schedulerIDs := make([]string, 0, len(schedulerRecords))
 	for _, scheduler := range schedulerRecords {
@@ -42,7 +43,7 @@ func (h *ProjectHandler) PruneSchedulerRuns(ctx context.Context, req *connect.Re
 		Force:        req.Msg.GetForce(),
 	})
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	return connect.NewResponse(schedulerRunPruneResultToProto(result)), nil
 }

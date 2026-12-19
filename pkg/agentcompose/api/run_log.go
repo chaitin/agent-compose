@@ -13,6 +13,7 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/chaitin/agent-compose/pkg/apierror"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/runlog"
 	"github.com/chaitin/agent-compose/pkg/runs"
@@ -134,7 +135,7 @@ func runLogReadError(err error) error {
 	if errors.Is(err, runlog.ErrArchived) {
 		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%w; ListRunMessages and the run summary remain available", runlog.ErrArchived))
 	}
-	return connect.NewError(connect.CodeInternal, err)
+	return err
 }
 
 // runLogEntriesPerChunk bounds one structured chunk, and how many entries a
@@ -261,13 +262,13 @@ func (h *RunHandler) followSchedulerCellLog(ctx context.Context, req *connect.Re
 	schedulerRun, err := h.cells.runs.GetSchedulerRunByID(ctx, schedulerRunID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, domain.ErrNotFound) {
-			return connect.NewError(connect.CodeNotFound, fmt.Errorf("scheduler run %s not found", schedulerRunID))
+			return apierror.NewFailure(apierror.ReasonSchedulerRunNotFound, fmt.Errorf("scheduler run %s not found", schedulerRunID))
 		}
-		return ConnectErrorForDomainKind(err, ResourceRun)
+		return err
 	}
 	path, pathErr := runlog.SchedulerCellPath(h.cells.dataRoot, schedulerRun.SchedulerID, schedulerRunID, cellID)
 	if pathErr != nil {
-		return connect.NewError(connect.CodeInternal, pathErr)
+		return pathErr
 	}
 	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -277,7 +278,7 @@ func (h *RunHandler) followSchedulerCellLog(ctx context.Context, req *connect.Re
 			}
 			return connect.NewError(connect.CodeNotFound, fmt.Errorf("scheduler cell %s has no log", cellID))
 		}
-		return connect.NewError(connect.CodeInternal, err)
+		return err
 	}
 	final := &agentcomposev2.RunLogChunk{IsFinal: true, CreatedAt: FormatProjectTime(time.Now().UTC())}
 	if req.Msg.GetStructured() {
@@ -290,17 +291,17 @@ func (h *RunHandler) followSchedulerCellLog(ctx context.Context, req *connect.Re
 	}
 	offset, err := initialRunLogOffset(path, int(req.Msg.GetTailLines()), req.Msg.GetStartOffset(), req.Msg.GetTailSet() || req.Msg.GetTailLines() > 0)
 	if err != nil {
-		return connect.NewError(connect.CodeInternal, err)
+		return err
 	}
 	text, err := openRunLogText(path)
 	if err != nil {
-		return connect.NewError(connect.CodeInternal, err)
+		return err
 	}
 	defer func() { _ = text.close() }()
 	for {
 		data, next, atEnd, err := readRunLogChunk(text, offset)
 		if err != nil {
-			return connect.NewError(connect.CodeInternal, err)
+			return err
 		}
 		if data != "" {
 			if err := stream.Send(&agentcomposev2.RunLogChunk{Data: data, Offset: next, CreatedAt: FormatProjectTime(time.Now().UTC())}); err != nil {

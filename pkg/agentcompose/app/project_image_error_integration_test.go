@@ -76,7 +76,7 @@ func TestApplyProjectMissingImageReportsNotApplied(t *testing.T) {
 		Volumes: volumes.NewManager(store),
 	})
 	handler := api.NewProjectHandler(projectControllerDelegate{controller: controller, config: config}, store, nil, nil)
-	_, connectHandler := agentcomposev2connect.NewProjectServiceHandler(handler)
+	_, connectHandler := agentcomposev2connect.NewProjectServiceHandler(handler, api.ErrorContractHandlerOptions()...)
 	server := httptest.NewServer(connectHandler)
 	t.Cleanup(server.Close)
 	client := agentcomposev2connect.NewProjectServiceClient(server.Client(), server.URL)
@@ -95,8 +95,8 @@ func TestApplyProjectMissingImageReportsNotApplied(t *testing.T) {
 	if err == nil {
 		t.Fatal("ApplyProject accepted a missing image")
 	}
-	if code := connect.CodeOf(err); code != connect.CodeUnavailable {
-		t.Fatalf("ApplyProject code = %s, want unavailable (error: %v)", code, err)
+	if code := connect.CodeOf(err); code != connect.CodeNotFound {
+		t.Fatalf("ApplyProject code = %s, want not_found (error: %v)", code, err)
 	}
 	detail, ok := errdetail.From(err)
 	if !ok {

@@ -345,6 +345,16 @@ type TriggerSpec struct {
 	eventSet    bool
 }
 
+// MarkKindPresence records which trigger-kind fields were explicitly provided
+// by a structured caller (such as the Connect/Proto API) without going through
+// YAML unmarshaling.
+func (s *TriggerSpec) MarkKindPresence(cron, interval, timeout, event bool) {
+	s.cronSet = cron
+	s.intervalSet = interval
+	s.timeoutSet = timeout
+	s.eventSet = event
+}
+
 type EventTriggerSpec struct {
 	Topic string `yaml:"topic,omitempty" json:"topic,omitempty"`
 }

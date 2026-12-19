@@ -21,7 +21,7 @@ func TestIntegrationListSandboxesRejectsInvalidStatusOverConnect(t *testing.T) {
 		Remover:   &characterizationSandboxRemover{},
 		Dashboard: nil,
 	})
-	path, serviceHandler := agentcomposev2connect.NewSandboxServiceHandler(handler)
+	path, serviceHandler := agentcomposev2connect.NewSandboxServiceHandler(handler, ErrorContractHandlerOptions()...)
 	mux := http.NewServeMux()
 	mux.Handle(path, serviceHandler)
 	server := httptest.NewServer(mux)

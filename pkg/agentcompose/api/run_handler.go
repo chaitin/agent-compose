@@ -23,10 +23,9 @@ import (
 )
 
 type RunAgentDelegate interface {
-	RunAgent(context.Context, *connect.Request[agentcomposev2.RunAgentRequest]) (*connect.Response[agentcomposev2.RunAgentResponse], error)
-	StartAgentRun(context.Context, *connect.Request[agentcomposev2.StartAgentRunRequest]) (*connect.Response[agentcomposev2.StartAgentRunResponse], error)
-	StreamAgentRun(context.Context, *connect.Request[agentcomposev2.RunAgentRequest], *connect.ServerStream[agentcomposev2.StreamAgentRunResponse]) error
-	AttachAgentRun(context.Context, *connect.BidiStream[agentcomposev2.AttachAgentRunRequest, agentcomposev2.AttachAgentRunResponse]) error
+	Run(context.Context, runs.RunAgentRequest, *runs.StreamSink) (domain.ProjectRunRecord, error, error)
+	StartRun(context.Context, runs.RunAgentRequest) (domain.ProjectRunRecord, error)
+	Attach(context.Context, runs.RunAttachReceiver, runs.RunAttachSender) error
 }
 
 // ActiveRunStopper is what the handler needs from the app layer to end a run:
@@ -83,46 +82,79 @@ func NewRunHandlerWithRunLogHub(delegate RunAgentDelegate, store RunStore, hub *
 }
 
 func (h *RunHandler) RunAgent(ctx context.Context, req *connect.Request[agentcomposev2.RunAgentRequest]) (*connect.Response[agentcomposev2.RunAgentResponse], error) {
-	return h.delegate.RunAgent(ctx, req)
+	if h.delegate == nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("run delegate is required"))
+	}
+	run, _, err := h.delegate.Run(ctx, runAgentRequestFromProto(req.Msg), nil)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&agentcomposev2.RunAgentResponse{
+		Run:      ProjectRunDetailToProto(run),
+		Warnings: append([]string(nil), run.Warnings...),
+	}), nil
 }
 
 func (h *RunHandler) StartAgentRun(ctx context.Context, req *connect.Request[agentcomposev2.StartAgentRunRequest]) (*connect.Response[agentcomposev2.StartAgentRunResponse], error) {
 	if h.delegate == nil {
 		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("start run is not configured"))
 	}
-	return h.delegate.StartAgentRun(ctx, req)
+	runRequest := runAgentRequestFromProto(req.Msg.GetRun())
+	runRequest.Interactive = req.Msg.GetInteractive()
+	run, err := h.delegate.StartRun(ctx, runRequest)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&agentcomposev2.StartAgentRunResponse{
+		Run:      ProjectRunSummaryToProto(run),
+		Warnings: append([]string(nil), run.Warnings...),
+		Started:  !runs.StatusIsTerminal(run.Status),
+	}), nil
 }
 
 func (h *RunHandler) StreamAgentRun(ctx context.Context, req *connect.Request[agentcomposev2.RunAgentRequest], stream *connect.ServerStream[agentcomposev2.StreamAgentRunResponse]) error {
 	PrepareStreamingHeaders(stream.ResponseHeader())
-	return h.delegate.StreamAgentRun(ctx, req, stream)
+	if h.delegate == nil {
+		return connect.NewError(connect.CodeInternal, fmt.Errorf("run delegate is required"))
+	}
+	sink := runs.StreamSink{
+		SendStarted: func(run domain.ProjectRunRecord, createdAt time.Time) error {
+			return sendRunAgentStreamStarted(stream, run, createdAt)
+		},
+		SendChunk: func(runID string, chunk domain.ExecChunk, createdAt time.Time) error {
+			return sendRunAgentStreamChunk(stream, runID, chunk, createdAt)
+		},
+	}
+	run, execErr, err := h.delegate.Run(ctx, runAgentRequestFromProto(req.Msg), &sink)
+	if err != nil {
+		return err
+	}
+	if errors.Is(execErr, runs.ErrRunAgentStreamSend) {
+		return connect.NewError(connect.CodeUnknown, execErr)
+	}
+	if sendErr := stream.Send(runAgentStreamCompletedProjection(run, time.Now().UTC())); sendErr != nil {
+		return connect.NewError(connect.CodeUnknown, sendErr)
+	}
+	return nil
 }
 
 func (h *RunHandler) AttachAgentRun(ctx context.Context, stream *connect.BidiStream[agentcomposev2.AttachAgentRunRequest, agentcomposev2.AttachAgentRunResponse]) error {
 	if h.delegate == nil {
 		return connect.NewError(connect.CodeUnimplemented, fmt.Errorf("run attach is not configured"))
 	}
-	if err := h.delegate.AttachAgentRun(ctx, stream); err != nil {
-		var connectErr *connect.Error
-		if errors.As(err, &connectErr) {
-			return connectErr
-		}
-		return ConnectErrorForDomain(err)
-	}
-	return nil
+	return h.delegate.Attach(ctx, receiveRunAttachInput(stream.Receive), func(output runs.RunAttachOutput) error {
+		return stream.Send(RunAttachOutputToProto(output))
+	})
 }
 
 func (h *RunHandler) ListRunEvents(ctx context.Context, req *connect.Request[agentcomposev2.ListRunEventsRequest]) (*connect.Response[agentcomposev2.ListRunEventsResponse], error) {
 	runID := strings.TrimSpace(req.Msg.GetRunId())
 	if runID == "" {
-		return nil, ErrorForCode(connect.CodeInvalidArgument, ResourceRun, fmt.Errorf("run id is required"))
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("run id is required"))
 	}
 	_, err := h.store.GetProjectRun(ctx, runID)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, domain.ErrNotFound) {
-			return nil, ErrorForCode(connect.CodeNotFound, ResourceRun, err)
-		}
-		return nil, ConnectErrorForDomainKind(err, ResourceRun)
+		return nil, err
 	}
 	offset, limit, err := listPagination(req.Msg.GetOffset(), req.Msg.GetLimit())
 	if err != nil {
@@ -130,19 +162,19 @@ func (h *RunHandler) ListRunEvents(ctx context.Context, req *connect.Request[age
 	}
 	store, ok := h.store.(RunEventStore)
 	if !ok {
-		return nil, ErrorForCode(connect.CodeInternal, ResourceRun, fmt.Errorf("run event store is required"))
+		return nil, fmt.Errorf("run event store is required")
 	}
 	events, err := store.ListProjectRunEventsPage(ctx, runID, offset, limit)
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceRun)
+		return nil, err
 	}
 	historyAvailable, err := store.HasProjectRunEvents(ctx, runID)
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceRun)
+		return nil, err
 	}
 	total, err := store.CountProjectRunEvents(ctx, runID)
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceRun)
+		return nil, err
 	}
 	response := &agentcomposev2.ListRunEventsResponse{HistoryAvailable: historyAvailable, Total: uint32(total)}
 	for _, event := range events {
@@ -162,19 +194,19 @@ func (h *RunHandler) ListSandboxRunEvents(ctx context.Context, req *connect.Requ
 	}
 	store, ok := h.store.(RunEventStore)
 	if !ok {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("run event store is required"))
+		return nil, fmt.Errorf("run event store is required")
 	}
 	events, err := store.ListProjectRunEventsForSandboxPage(ctx, sandboxID, offset, limit)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, err
 	}
 	historyAvailableRunIDs, err := store.ListProjectRunEventRunIDsForSandbox(ctx, sandboxID)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, err
 	}
 	total, err := store.CountProjectRunEventsForSandbox(ctx, sandboxID)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, err
 	}
 	response := &agentcomposev2.ListSandboxRunEventsResponse{HistoryAvailableRunIds: historyAvailableRunIDs, Total: uint32(total)}
 	for _, event := range events {
@@ -200,28 +232,25 @@ func runEventToProto(event domain.ProjectRunEventRecord) *agentcomposev2.RunEven
 
 func (h *RunHandler) GetRun(ctx context.Context, req *connect.Request[agentcomposev2.GetRunRequest]) (*connect.Response[agentcomposev2.GetRunResponse], error) {
 	if h.store == nil {
-		return nil, ErrorForCode(connect.CodeInternal, ResourceRun, fmt.Errorf("config store is required"))
+		return nil, fmt.Errorf("config store is required")
 	}
 	runID := strings.TrimSpace(req.Msg.GetRunId())
 	if runID == "" {
-		return nil, ErrorForCode(connect.CodeInvalidArgument, ResourceRun, fmt.Errorf("run id is required"))
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("run id is required"))
 	}
 	run, err := h.store.GetProjectRun(ctx, runID)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrorForCode(connect.CodeNotFound, ResourceRun, err)
-		}
-		return nil, ConnectErrorForDomainKind(err, ResourceRun)
+		return nil, err
 	}
 	if projectID := strings.TrimSpace(req.Msg.GetProjectId()); projectID != "" && run.ProjectID != projectID {
-		return nil, ErrorForCode(connect.CodeNotFound, ResourceRun, fmt.Errorf("project run %s not found in project %s", runID, projectID))
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("project run %s not found in project %s", runID, projectID))
 	}
 	return connect.NewResponse(&agentcomposev2.GetRunResponse{Run: ProjectRunDetailToProto(run)}), nil
 }
 
 func (h *RunHandler) ListRuns(ctx context.Context, req *connect.Request[agentcomposev2.ListRunsRequest]) (*connect.Response[agentcomposev2.ListRunsResponse], error) {
 	if h.store == nil {
-		return nil, ErrorForCode(connect.CodeInternal, ResourceRun, fmt.Errorf("config store is required"))
+		return nil, fmt.Errorf("config store is required")
 	}
 	offset, limit, err := listPagination(req.Msg.GetOffset(), req.Msg.GetLimit())
 	if err != nil {
@@ -237,7 +266,7 @@ func (h *RunHandler) ListRuns(ctx context.Context, req *connect.Request[agentcom
 	// as an internal error.
 	labels, err := domain.NormalizeProjectRunLabels(req.Msg.GetLabels())
 	if err != nil {
-		return nil, ErrorForCode(connect.CodeInvalidArgument, ResourceRun, err)
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	options := domain.ProjectRunListOptions{
 		ProjectID:      req.Msg.GetProjectId(),
@@ -256,10 +285,7 @@ func (h *RunHandler) ListRuns(ctx context.Context, req *connect.Request[agentcom
 	}
 	result, err := h.store.ListProjectRunsByOptions(ctx, options)
 	if err != nil {
-		if errors.Is(err, domain.ErrNotFound) {
-			return nil, ErrorForCode(connect.CodeNotFound, ResourceRun, err)
-		}
-		return nil, ConnectErrorForDomainKind(err, ResourceRun)
+		return nil, err
 	}
 	items := make([]*agentcomposev2.RunSummary, 0, len(result.Runs))
 	for _, run := range result.Runs {
@@ -267,17 +293,14 @@ func (h *RunHandler) ListRuns(ctx context.Context, req *connect.Request[agentcom
 	}
 	total, eventScopeTruncated, err := h.store.CountProjectRuns(ctx, options)
 	if err != nil {
-		if errors.Is(err, domain.ErrNotFound) {
-			return nil, ErrorForCode(connect.CodeNotFound, ResourceRun, err)
-		}
-		return nil, ConnectErrorForDomainKind(err, ResourceRun)
+		return nil, err
 	}
 	return connect.NewResponse(&agentcomposev2.ListRunsResponse{Runs: items, Total: uint32(total), EventScopeTruncated: eventScopeTruncated}), nil
 }
 
 func (h *RunHandler) FollowRunLogs(ctx context.Context, req *connect.Request[agentcomposev2.FollowRunLogsRequest], stream *connect.ServerStream[agentcomposev2.RunLogChunk]) error {
 	if h.store == nil {
-		return connect.NewError(connect.CodeInternal, fmt.Errorf("config store is required"))
+		return fmt.Errorf("config store is required")
 	}
 	runID := strings.TrimSpace(req.Msg.GetRunId())
 	if req.Msg.GetSchedulerRunId() != "" || req.Msg.GetCellId() != "" {
@@ -430,12 +453,12 @@ func sendRunLogFileChunks(stream *connect.ServerStream[agentcomposev2.RunLogChun
 		if errors.Is(err, os.ErrNotExist) {
 			return text, nil
 		}
-		return text, connect.NewError(connect.CodeInternal, err)
+		return text, err
 	}
 	for {
 		data, nextOffset, atEnd, err := readRunLogChunk(text, *offset)
 		if err != nil {
-			return text, connect.NewError(connect.CodeInternal, err)
+			return text, err
 		}
 		*offset = nextOffset
 		if data != "" {
@@ -470,10 +493,7 @@ func sendRunLogFinal(stream *connect.ServerStream[agentcomposev2.RunLogChunk], r
 func (h *RunHandler) projectRunForLogRequest(ctx context.Context, projectID, runID string) (domain.ProjectRunRecord, error) {
 	run, err := h.store.GetProjectRun(ctx, runID)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return domain.ProjectRunRecord{}, connect.NewError(connect.CodeNotFound, err)
-		}
-		return domain.ProjectRunRecord{}, connect.NewError(connect.CodeInternal, err)
+		return domain.ProjectRunRecord{}, err
 	}
 	if projectID := strings.TrimSpace(projectID); projectID != "" && run.ProjectID != projectID {
 		return domain.ProjectRunRecord{}, connect.NewError(connect.CodeNotFound, fmt.Errorf("project run %s not found in project %s", runID, projectID))
@@ -643,28 +663,25 @@ func tailRunLogOffset(path string, lines int) (uint64, error) {
 
 func (h *RunHandler) StopRun(ctx context.Context, req *connect.Request[agentcomposev2.StopRunRequest]) (*connect.Response[agentcomposev2.StopRunResponse], error) {
 	if h.store == nil {
-		return nil, WriteErrorForCode(connect.CodeInternal, ResourceRun, fmt.Errorf("config store is required"))
+		return nil, fmt.Errorf("config store is required")
 	}
 	runID := strings.TrimSpace(req.Msg.GetRunId())
 	if runID == "" {
-		return nil, WriteErrorForCode(connect.CodeInvalidArgument, ResourceRun, fmt.Errorf("run id is required"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("run id is required")))
 	}
 	if h.stopper != nil {
 		// The reason is audit data. Prompt sessions derive succeeded/canceled
 		// from their own turn state; command sessions retain cancellation.
 		stopped, err := h.stopper.StopActiveRun(ctx, runID, req.Msg.GetReason())
 		if err != nil {
-			return nil, ConnectErrorForDomainWrite(err, ResourceRun)
+			return nil, err
 		}
 		if stopped {
 			run, err := h.store.GetProjectRun(ctx, runID)
 			if err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					// The stop already happened; this read-back failing says
-					// nothing about whether it did.
-					return nil, WriteErrorForCode(connect.CodeNotFound, ResourceRun, err)
-				}
-				return nil, ConnectErrorForDomainWrite(err, ResourceRun)
+				// The stop already happened; this read-back failing says
+				// nothing about whether it did, so it stays unmarked (UNKNOWN).
+				return nil, err
 			}
 			return connect.NewResponse(&agentcomposev2.StopRunResponse{
 				Run:           ProjectRunDetailToProto(run),
@@ -674,10 +691,10 @@ func (h *RunHandler) StopRun(ctx context.Context, req *connect.Request[agentcomp
 	}
 	current, err := h.store.GetProjectRun(ctx, runID)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ConnectErrorForDomainWrite(apierror.NotApplied(connect.NewError(connect.CodeNotFound, err)), ResourceRun)
+		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, domain.ErrNotFound) {
+			return nil, apierror.NotApplied(err)
 		}
-		return nil, ConnectErrorForDomainWrite(err, ResourceRun)
+		return nil, err
 	}
 	if runs.StatusIsTerminal(current.Status) {
 		return connect.NewResponse(&agentcomposev2.StopRunResponse{

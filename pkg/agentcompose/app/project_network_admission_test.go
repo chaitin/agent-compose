@@ -59,7 +59,7 @@ func TestIntegrationRejectedNetworkPolicyLeavesNoProject(t *testing.T) {
 		Admit:   networkPolicyAdmission(nil, config),
 	})
 	handler := api.NewProjectHandler(projectControllerDelegate{controller: controller, config: config}, store, nil, nil)
-	_, connectHandler := agentcomposev2connect.NewProjectServiceHandler(handler)
+	_, connectHandler := agentcomposev2connect.NewProjectServiceHandler(handler, api.ErrorContractHandlerOptions()...)
 	server := httptest.NewServer(connectHandler)
 	t.Cleanup(server.Close)
 	client := agentcomposev2connect.NewProjectServiceClient(server.Client(), server.URL)

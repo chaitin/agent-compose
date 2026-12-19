@@ -30,7 +30,7 @@ func TestIntegrationLLMProviderConnectLifecycle(t *testing.T) {
 		}
 	})
 	store := configstore.FromDB(db.DB())
-	path, handler := agentcomposev2connect.NewLLMServiceHandler(NewLLMHandler(nil, store))
+	path, handler := agentcomposev2connect.NewLLMServiceHandler(NewLLMHandler(nil, store), ErrorContractHandlerOptions()...)
 	mux := http.NewServeMux()
 	mux.Handle(path, handler)
 	server := httptest.NewServer(mux)
@@ -164,7 +164,7 @@ func newLLMProviderTestClient(t *testing.T) (agentcomposev2connect.LLMServiceCli
 		}
 	})
 	store := configstore.FromDB(db.DB())
-	path, handler := agentcomposev2connect.NewLLMServiceHandler(NewLLMHandler(nil, store))
+	path, handler := agentcomposev2connect.NewLLMServiceHandler(NewLLMHandler(nil, store), ErrorContractHandlerOptions()...)
 	mux := http.NewServeMux()
 	mux.Handle(path, handler)
 	server := httptest.NewServer(mux)

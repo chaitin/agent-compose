@@ -94,3 +94,23 @@ func TestLegacyNetworkProtocolIssuesIgnoresUndeclaredNetwork(t *testing.T) {
 		t.Fatalf("issues = %+v, want none for an agent without a network block", issues)
 	}
 }
+
+func TestParseProjectRequestRejectsLegacyNetworkProtocol(t *testing.T) {
+	spec := &agentcomposev2.ProjectSpec{
+		Name: "legacy-client",
+		Agents: []*agentcomposev2.AgentSpec{legacyAgent(&agentcomposev2.SandboxNetworkSpec{
+			Default: "deny-all",
+			Allow:   []*agentcomposev2.SandboxNetworkAllowSpec{legacyAllowEntry(t, "https")},
+		})},
+	}
+	parsed, issues, err := parseProjectRequest(spec)
+	if err != nil {
+		t.Fatalf("parseProjectRequest() error = %v", err)
+	}
+	if parsed != nil {
+		t.Fatalf("parseProjectRequest() returned a spec, want the legacy field refused")
+	}
+	if len(issues) != 1 || issues[0].Path != "agents[0].policy.network.allow[0].protocol" {
+		t.Fatalf("issues = %+v, want the legacy protocol path", issues)
+	}
+}

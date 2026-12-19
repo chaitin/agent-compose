@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -23,15 +22,10 @@ import (
 )
 
 type ProjectDelegate interface {
-	ValidateProject(context.Context, *connect.Request[agentcomposev2.ValidateProjectRequest]) (*connect.Response[agentcomposev2.ValidateProjectResponse], error)
-	ApplyProject(context.Context, *connect.Request[agentcomposev2.ApplyProjectRequest]) (*connect.Response[agentcomposev2.ApplyProjectResponse], error)
-	// PatchProject and RemoveProject receive an already-validated domain
-	// project reference: the API boundary (ProjectHandler, below) owns
-	// interpreting the transport ProjectRef oneof, so delegates never parse
-	// or import agentcomposev2.ProjectRef.
-	PatchProject(context.Context, *connect.Request[agentcomposev2.PatchProjectRequest], projects.ProjectRef) (*connect.Response[agentcomposev2.ApplyProjectResponse], error)
-	RemoveProject(context.Context, *connect.Request[agentcomposev2.RemoveProjectRequest], projects.ProjectRef) (*connect.Response[agentcomposev2.RemoveProjectResponse], error)
-	WatchProject(context.Context, *connect.Request[agentcomposev2.WatchProjectRequest], *connect.ServerStream[agentcomposev2.WatchProjectResponse]) error
+	ValidateProject(context.Context, projects.NormalizedProject, []projects.ValidationIssue) (ProjectValidationResult, error)
+	ApplyProject(context.Context, projects.ApplyRequest) (ProjectApplyResult, error)
+	PatchProject(context.Context, projects.PatchRequest) (ProjectApplyResult, error)
+	RemoveProject(context.Context, projects.RemoveRequest) (projects.RemoveResult, error)
 }
 
 type ProjectStore interface {
@@ -164,41 +158,104 @@ func newProjectHandler(deps ProjectHandlerDeps) *ProjectHandler {
 }
 
 func (h *ProjectHandler) ValidateProject(ctx context.Context, req *connect.Request[agentcomposev2.ValidateProjectRequest]) (*connect.Response[agentcomposev2.ValidateProjectResponse], error) {
-	return h.delegate.ValidateProject(ctx, req)
+	if h.delegate == nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("project delegate is required"))
+	}
+	normalized, issues, err := normalizeProjectRequest(req.Msg.GetSpec(), req.Msg.GetSource(), req.Msg.GetSubmittedSpecHash())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	validated, err := h.delegate.ValidateProject(ctx, normalized, issues)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&agentcomposev2.ValidateProjectResponse{
+		Valid:           validated.Result.Valid,
+		Issues:          validationIssuesToProto(validated.Result.Issues),
+		SpecHash:        validated.Result.SpecHash,
+		NetworkPolicies: NetworkPolicyReportsToProto(validated.NetworkPolicies),
+	}), nil
 }
 
 func (h *ProjectHandler) ApplyProject(ctx context.Context, req *connect.Request[agentcomposev2.ApplyProjectRequest]) (*connect.Response[agentcomposev2.ApplyProjectResponse], error) {
-	return h.delegate.ApplyProject(ctx, req)
+	if h.delegate == nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("project delegate is required"))
+	}
+	normalized, issues, err := normalizeProjectRequest(req.Msg.GetSpec(), req.Msg.GetSource(), req.Msg.GetSubmittedSpecHash())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	applied, err := h.delegate.ApplyProject(ctx, projects.ApplyRequest{
+		Normalized: normalized,
+		Issues:     issues,
+		DryRun:     req.Msg.GetDryRun(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(applyProjectResponse(applied)), nil
 }
 
 func (h *ProjectHandler) PatchProject(ctx context.Context, req *connect.Request[agentcomposev2.PatchProjectRequest]) (*connect.Response[agentcomposev2.ApplyProjectResponse], error) {
 	projectRef, err := projectReferenceFromProto(req.Msg.GetProject())
 	if err != nil {
-		return nil, ConnectErrorForProject(apierror.NotApplied(err))
+		return nil, apierror.NotApplied(err)
 	}
-	return h.delegate.PatchProject(ctx, req, projectRef)
+	if h.delegate == nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("project delegate is required"))
+	}
+	raw, issues, err := parseProjectRequest(req.Msg.GetSpec())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	applied, err := h.delegate.PatchProject(ctx, projects.PatchRequest{
+		Project:                 projectRef,
+		ExpectedCurrentSpecHash: req.Msg.GetExpectedCurrentSpecHash(),
+		Spec:                    raw,
+		Issues:                  issues,
+		DryRun:                  req.Msg.GetDryRun(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(applyProjectResponse(applied)), nil
 }
 
 func (h *ProjectHandler) RemoveProject(ctx context.Context, req *connect.Request[agentcomposev2.RemoveProjectRequest]) (*connect.Response[agentcomposev2.RemoveProjectResponse], error) {
 	projectRef, err := projectReferenceFromProto(req.Msg.GetProject())
 	if err != nil {
-		return nil, ConnectErrorForProject(apierror.NotApplied(err))
+		return nil, apierror.NotApplied(err)
 	}
-	return h.delegate.RemoveProject(ctx, req, projectRef)
+	if h.delegate == nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("project delegate is required"))
+	}
+	result, err := h.delegate.RemoveProject(ctx, projects.RemoveRequest{
+		Project:       projectRef,
+		RemoveHistory: req.Msg.GetRemoveHistory(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&agentcomposev2.RemoveProjectResponse{
+		Project: ProjectToProto(result.Project, nil, result.Agents, result.Schedulers),
+		Changes: projectChangesToProto(result.Changes),
+		Effect:  EffectToProto(result.Effect),
+		Reason:  ReasonToProto(result.Reason),
+	}), nil
 }
 
-func (h *ProjectHandler) WatchProject(ctx context.Context, req *connect.Request[agentcomposev2.WatchProjectRequest], stream *connect.ServerStream[agentcomposev2.WatchProjectResponse]) error {
-	return h.delegate.WatchProject(ctx, req, stream)
+func (h *ProjectHandler) WatchProject(_ context.Context, _ *connect.Request[agentcomposev2.WatchProjectRequest], _ *connect.ServerStream[agentcomposev2.WatchProjectResponse]) error {
+	return connect.NewError(connect.CodeUnimplemented, fmt.Errorf("project watch is not implemented"))
 }
 
 func (h *ProjectHandler) GetScheduler(ctx context.Context, req *connect.Request[agentcomposev2.GetSchedulerRequest]) (*connect.Response[agentcomposev2.GetSchedulerResponse], error) {
 	scheduler, err := h.resolveGetScheduler(ctx, req.Msg)
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceScheduler)
+		return nil, err
 	}
 	response, err := h.schedulerResponse(ctx, scheduler)
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceScheduler)
+		return nil, err
 	}
 	return connect.NewResponse(response), nil
 }
@@ -211,15 +268,15 @@ func (h *ProjectHandler) ListSchedulers(ctx context.Context, req *connect.Reques
 	query := strings.TrimSpace(req.Msg.GetQuery())
 	pageStore, ok := h.store.(ProjectSchedulerPageStore)
 	if !ok {
-		return nil, ErrorForCode(connect.CodeInternal, ResourceScheduler, fmt.Errorf("scheduler page store is required"))
+		return nil, fmt.Errorf("scheduler page store is required")
 	}
 	schedulers, err := pageStore.ListProjectSchedulersPage(ctx, query, offset, limit)
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceScheduler)
+		return nil, err
 	}
 	total, err := pageStore.CountProjectSchedulers(ctx, query)
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceScheduler)
+		return nil, err
 	}
 	summaries := make([]*agentcomposev2.SchedulerSummary, 0, len(schedulers))
 	for _, scheduler := range schedulers {
@@ -244,7 +301,7 @@ func (h *ProjectHandler) ListSchedulers(ctx context.Context, req *connect.Reques
 func (h *ProjectHandler) ListSchedulerEvents(ctx context.Context, req *connect.Request[agentcomposev2.ListSchedulerEventsRequest]) (*connect.Response[agentcomposev2.ListSchedulerEventsResponse], error) {
 	_, scheduler, err := h.resolveProjectScheduler(ctx, req.Msg.GetProject(), req.Msg.GetAgentName())
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceScheduler)
+		return nil, err
 	}
 	offset, limit, err := listPagination(req.Msg.GetOffset(), req.Msg.GetLimit())
 	if err != nil {
@@ -252,16 +309,16 @@ func (h *ProjectHandler) ListSchedulerEvents(ctx context.Context, req *connect.R
 	}
 	store, ok := h.store.(ProjectSchedulerEventStore)
 	if !ok {
-		return nil, ErrorForCode(connect.CodeInternal, ResourceScheduler, fmt.Errorf("scheduler runtime store is required"))
+		return nil, fmt.Errorf("scheduler runtime store is required")
 	}
 	filter := schedulers.SchedulerEventPageFilter{SchedulerIDs: []string{scheduler.ID}, Offset: offset, Limit: limit}
 	events, err := store.ListSchedulerEventsPage(ctx, filter)
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceScheduler)
+		return nil, err
 	}
 	total, err := store.CountSchedulerEventsPage(ctx, filter)
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceScheduler)
+		return nil, err
 	}
 	response := &agentcomposev2.ListSchedulerEventsResponse{Total: uint32(total)}
 	for _, event := range events {
@@ -274,14 +331,14 @@ func (h *ProjectHandler) ListSchedulerEvents(ctx context.Context, req *connect.R
 func (h *ProjectHandler) SetSchedulerEnabled(ctx context.Context, req *connect.Request[agentcomposev2.SetSchedulerEnabledRequest]) (*connect.Response[agentcomposev2.SetSchedulerEnabledResponse], error) {
 	_, scheduler, err := h.resolveProjectScheduler(ctx, req.Msg.GetProject(), req.Msg.GetAgentName())
 	if err != nil {
-		return nil, ConnectErrorForDomainWrite(apierror.NotApplied(err), ResourceScheduler)
+		return nil, apierror.NotApplied(err)
 	}
 	if h.schedulerRuntime == nil {
-		return nil, NewOperationError(connect.CodeInternal, apierror.ReasonInternal, apierror.EffectUnknown, fmt.Errorf("scheduler runtime controller is required"))
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("scheduler runtime controller is required"))
 	}
 	definition, err := h.schedulerRuntime.SetSchedulerEnabled(ctx, scheduler.ID, req.Msg.GetEnabled())
 	if err != nil {
-		return nil, ConnectErrorForDomainWrite(err, ResourceScheduler)
+		return nil, err
 	}
 	scheduler.Enabled = definition.Summary.Enabled
 	return connect.NewResponse(&agentcomposev2.SetSchedulerEnabledResponse{Scheduler: ProjectSchedulersToProto([]domain.ProjectSchedulerRecord{scheduler})[0], Overridden: true}), nil
@@ -290,18 +347,18 @@ func (h *ProjectHandler) SetSchedulerEnabled(ctx context.Context, req *connect.R
 func (h *ProjectHandler) SetSchedulerTriggerEnabled(ctx context.Context, req *connect.Request[agentcomposev2.SetSchedulerTriggerEnabledRequest]) (*connect.Response[agentcomposev2.SetSchedulerTriggerEnabledResponse], error) {
 	_, scheduler, err := h.resolveProjectScheduler(ctx, req.Msg.GetProject(), req.Msg.GetAgentName())
 	if err != nil {
-		return nil, ConnectErrorForDomainWrite(apierror.NotApplied(err), ResourceScheduler)
+		return nil, apierror.NotApplied(err)
 	}
 	if h.schedulerRuntime == nil {
-		return nil, NewOperationError(connect.CodeInternal, apierror.ReasonInternal, apierror.EffectUnknown, fmt.Errorf("scheduler runtime controller is required"))
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("scheduler runtime controller is required"))
 	}
 	triggerID := strings.TrimSpace(req.Msg.GetTriggerId())
 	if triggerID == "" {
-		return nil, WriteErrorNotAppliedForCode(connect.CodeInvalidArgument, ResourceScheduler, fmt.Errorf("trigger id is required"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("trigger id is required")))
 	}
 	definition, err := h.schedulerRuntime.SetSchedulerTriggerEnabled(ctx, scheduler.ID, triggerID, req.Msg.GetEnabled())
 	if err != nil {
-		return nil, ConnectErrorForDomainWrite(err, ResourceScheduler)
+		return nil, err
 	}
 	for _, trigger := range definition.Triggers {
 		if trigger.ID == triggerID {
@@ -313,7 +370,7 @@ func (h *ProjectHandler) SetSchedulerTriggerEnabled(ctx context.Context, req *co
 	// Reaching here means the write was accepted but the returned definition no
 	// longer contains the trigger: that is an internal read-back inconsistency,
 	// not a missing resource.
-	return nil, NewOperationError(connect.CodeInternal, apierror.ReasonInternal, apierror.EffectUnknown, fmt.Errorf("trigger %s not found in the updated scheduler definition", triggerID))
+	return nil, fmt.Errorf("trigger %s not found in the updated scheduler definition", triggerID)
 }
 
 func resolvedTriggerToProto(trigger domain.SchedulerTrigger, declared *agentcomposev2.TriggerSpec) *agentcomposev2.ResolvedTrigger {
@@ -383,7 +440,7 @@ func (h *ProjectHandler) resolveProjectScheduler(ctx context.Context, ref *agent
 func (h *ProjectHandler) schedulerResponse(ctx context.Context, scheduler domain.ProjectSchedulerRecord) (*agentcomposev2.GetSchedulerResponse, error) {
 	spec, err := decodeProjectSchedulerSpec(scheduler.SpecJSON)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("decode scheduler spec: %w", err))
+		return nil, fmt.Errorf("decode scheduler spec: %w", err)
 	}
 	response := &agentcomposev2.GetSchedulerResponse{Scheduler: ProjectSchedulersToProto([]domain.ProjectSchedulerRecord{scheduler})[0], Spec: spec}
 	schedulerStore, ok := h.store.(ProjectSchedulerStore)
@@ -411,35 +468,29 @@ func projectTimestamp(value time.Time) *timestamppb.Timestamp {
 
 func (h *ProjectHandler) GetProject(ctx context.Context, req *connect.Request[agentcomposev2.GetProjectRequest]) (*connect.Response[agentcomposev2.GetProjectResponse], error) {
 	if h.store == nil {
-		return nil, ErrorForCode(connect.CodeInternal, ResourceProject, fmt.Errorf("config store is required"))
+		return nil, fmt.Errorf("config store is required")
 	}
 	project, err := h.resolveProjectRef(ctx, req.Msg.GetProject())
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrorForCode(connect.CodeNotFound, ResourceProject, err)
-		}
-		if errors.Is(err, domain.ErrRequired) || errors.Is(err, domain.ErrAmbiguous) {
-			return nil, ErrorForCode(connect.CodeInvalidArgument, ResourceProject, err)
-		}
-		return nil, ConnectErrorForDomainKind(err, ResourceProject)
+		return nil, err
 	}
 	agents, err := h.store.ListProjectAgents(ctx, project.ID)
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceProject)
+		return nil, err
 	}
 	schedulers, err := h.store.ListProjectSchedulers(ctx, project.ID)
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceProject)
+		return nil, err
 	}
 	var spec *agentcomposev2.ProjectSpec
 	if req.Msg.GetIncludeSpec() && project.CurrentRevision > 0 {
 		revision, err := h.store.GetProjectRevision(ctx, project.ID, project.CurrentRevision)
 		if err != nil {
-			return nil, ConnectErrorForDomainKind(err, ResourceProject)
+			return nil, err
 		}
 		spec, err = runs.DecodeRevisionSpec(revision.SpecJSON)
 		if err != nil {
-			return nil, ErrorForCode(connect.CodeInternal, ResourceProject, fmt.Errorf("decode project %s revision %d: %w", project.Name, project.CurrentRevision, err))
+			return nil, fmt.Errorf("decode project %s revision %d: %w", project.Name, project.CurrentRevision, err)
 		}
 		spec = RedactProjectSpecSecrets(spec)
 	}
@@ -460,7 +511,7 @@ func (h *ProjectHandler) enrichProjectAgentRuns(ctx context.Context, project *ag
 	}
 	states, err := store.ListProjectAgentRunStates(ctx, project.GetSummary().GetProjectId())
 	if err != nil {
-		return ConnectErrorForDomainKind(err, ResourceProject)
+		return err
 	}
 	statesByAgent := make(map[string]domain.ProjectAgentRunState, len(states))
 	for _, state := range states {
@@ -486,7 +537,7 @@ func (h *ProjectHandler) enrichProjectAgentRuns(ctx context.Context, project *ag
 
 func (h *ProjectHandler) ListProjects(ctx context.Context, req *connect.Request[agentcomposev2.ListProjectsRequest]) (*connect.Response[agentcomposev2.ListProjectsResponse], error) {
 	if h.store == nil {
-		return nil, ErrorForCode(connect.CodeInternal, ResourceProject, fmt.Errorf("config store is required"))
+		return nil, fmt.Errorf("config store is required")
 	}
 	offset, limit, err := listPagination(req.Msg.GetOffset(), req.Msg.GetLimit())
 	if err != nil {
@@ -499,7 +550,7 @@ func (h *ProjectHandler) ListProjects(ctx context.Context, req *connect.Request[
 		Limit:          limit,
 	})
 	if err != nil {
-		return nil, ConnectErrorForDomainKind(err, ResourceProject)
+		return nil, err
 	}
 	resp := &agentcomposev2.ListProjectsResponse{
 		Total: uint32(result.TotalCount),

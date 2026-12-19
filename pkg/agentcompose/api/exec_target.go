@@ -11,6 +11,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
 
+	"github.com/chaitin/agent-compose/pkg/apierror"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	domain "github.com/chaitin/agent-compose/pkg/model"
@@ -33,7 +34,7 @@ type execAttachState struct {
 func (h *ExecHandler) prepareExecAttach(ctx context.Context, start *agentcomposev2.AttachExecStart) (*execAttachState, error) {
 	req := start.GetRequest()
 	if req == nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("exec attach request is required"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("exec attach request is required")))
 	}
 	sandbox, runID, err := h.resolveExecTargetSandbox(ctx, req)
 	if err != nil {
@@ -41,10 +42,10 @@ func (h *ExecHandler) prepareExecAttach(ctx context.Context, start *agentcompose
 	}
 	command := strings.TrimSpace(req.GetCommand().GetCommand())
 	if command == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("exec command is required"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("exec command is required")))
 	}
 	if err := runs.ValidateCommandEnv(req.GetEnv()); err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, apierror.NotApplied(err)
 	}
 	appconfig.ApplyDefaultGuestPaths(h.config)
 	cwd := strings.TrimSpace(req.GetCwd())
@@ -53,11 +54,11 @@ func (h *ExecHandler) prepareExecAttach(ctx context.Context, start *agentcompose
 	}
 	vmState, err := h.store.GetVMState(sandbox.Summary.ID)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, err
 	}
 	runtime, err := h.runtime(sandbox)
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, apierror.NotApplied(err)
 	}
 	env := ExecEnvMap(req.GetEnv())
 	execID := uuid.NewString()
@@ -95,25 +96,25 @@ func (h *ExecHandler) prepareExecAttach(ctx context.Context, start *agentcompose
 
 func (h *ExecHandler) resolveExecTargetSandbox(ctx context.Context, req *agentcomposev2.ExecRequest) (*domain.Sandbox, string, error) {
 	if req == nil {
-		return nil, "", connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("exec request is required"))
+		return nil, "", apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("exec request is required")))
 	}
 	if sandboxID := strings.TrimSpace(req.GetSandboxId()); sandboxID != "" {
 		sandbox, err := h.store.GetSandbox(ctx, sandboxID)
 		if err != nil {
-			return nil, "", connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox %s not found: %w", sandboxID, err))
+			return nil, "", apierror.NotApplied(connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox %s not found: %w", sandboxID, err)))
 		}
 		if sandbox.Summary.VMStatus != domain.VMStatusRunning {
-			return nil, "", connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("sandbox %s is not running", sandboxID))
+			return nil, "", apierror.NotApplied(connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("sandbox %s is not running", sandboxID)))
 		}
 		return sandbox, "", nil
 	}
 	if runID := strings.TrimSpace(req.GetRunId()); runID != "" {
 		run, err := h.projects.GetProjectRun(ctx, runID)
 		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil, "", connect.NewError(connect.CodeNotFound, fmt.Errorf("run %s not found: %w", runID, err))
+			if errors.Is(err, sql.ErrNoRows) || errors.Is(err, domain.ErrNotFound) {
+				return nil, "", apierror.NewNotAppliedFailure(apierror.ReasonRunNotFound, fmt.Errorf("run %s not found: %w", runID, err))
 			}
-			return nil, "", connect.NewError(connect.CodeInternal, err)
+			return nil, "", err
 		}
 		sandbox, err := h.sandboxForProjectRun(ctx, run)
 		if err != nil {
@@ -123,7 +124,7 @@ func (h *ExecHandler) resolveExecTargetSandbox(ctx context.Context, req *agentco
 	}
 	selector := req.GetSelector()
 	if selector == nil {
-		return nil, "", connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("exec target is required"))
+		return nil, "", apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("exec target is required")))
 	}
 	return h.resolveExecTargetBySelector(ctx, selector)
 }
@@ -141,20 +142,17 @@ func (h *ExecHandler) resolveExecTargetBySelector(ctx context.Context, selector 
 	}
 	project, err := h.resolveProjectRef(ctx, projectRef)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, "", connect.NewError(connect.CodeNotFound, err)
+		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, domain.ErrNotFound) {
+			return nil, "", apierror.NewNotAppliedFailure(apierror.ReasonProjectNotFound, err)
 		}
-		if errors.Is(err, domain.ErrRequired) || errors.Is(err, domain.ErrAmbiguous) {
-			return nil, "", connect.NewError(connect.CodeInvalidArgument, err)
-		}
-		return nil, "", connect.NewError(connect.CodeInternal, err)
+		return nil, "", apierror.NotApplied(err)
 	}
 	projectRuns, err := h.projects.ListProjectSandboxRuns(ctx, domain.ProjectSandboxRelationFilter{
 		ProjectID: project.ID,
 		AgentName: selector.GetAgentName(),
 	})
 	if err != nil {
-		return nil, "", connect.NewError(connect.CodeInternal, err)
+		return nil, "", err
 	}
 	type candidate struct {
 		sandboxID string
@@ -175,7 +173,7 @@ func (h *ExecHandler) resolveExecTargetBySelector(ctx context.Context, selector 
 	}
 	summaries, err := h.store.ListSandboxSummaries(ctx, sandboxIDs)
 	if err != nil {
-		return nil, "", connect.NewError(connect.CodeInternal, err)
+		return nil, "", err
 	}
 	var candidates []candidate
 	for _, sandboxID := range sandboxIDs {
@@ -190,7 +188,7 @@ func (h *ExecHandler) resolveExecTargetBySelector(ctx context.Context, selector 
 	}
 	contextText := strings.Join(contextParts, " ")
 	if len(candidates) == 0 {
-		return nil, "", connect.NewError(connect.CodeNotFound, fmt.Errorf("no running sandbox found for %s", contextText))
+		return nil, "", apierror.NotApplied(connect.NewError(connect.CodeNotFound, fmt.Errorf("no running sandbox found for %s", contextText)))
 	}
 	if len(candidates) > 1 {
 		ids := make([]string, 0, len(candidates))
@@ -198,14 +196,14 @@ func (h *ExecHandler) resolveExecTargetBySelector(ctx context.Context, selector 
 			ids = append(ids, item.sandboxID)
 		}
 		slices.Sort(ids)
-		return nil, "", connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("multiple runningsandboxs found for %s: %s", contextText, strings.Join(ids, ", ")))
+		return nil, "", apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("multiple runningsandboxs found for %s: %s", contextText, strings.Join(ids, ", "))))
 	}
 	sandbox, err := h.store.GetSandbox(ctx, candidates[0].sandboxID)
 	if err != nil {
-		return nil, "", connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox %s not found: %w", candidates[0].sandboxID, err))
+		return nil, "", apierror.NotApplied(connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox %s not found: %w", candidates[0].sandboxID, err)))
 	}
 	if sandbox.Summary.VMStatus != domain.VMStatusRunning {
-		return nil, "", connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("sandbox %s is not running", candidates[0].sandboxID))
+		return nil, "", apierror.NotApplied(connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("sandbox %s is not running", candidates[0].sandboxID)))
 	}
 	return sandbox, candidates[0].run.RunID, nil
 }
@@ -213,17 +211,14 @@ func (h *ExecHandler) resolveExecTargetBySelector(ctx context.Context, selector 
 func (h *ExecHandler) sandboxForProjectRun(ctx context.Context, run domain.ProjectRunRecord) (*domain.Sandbox, error) {
 	sandboxID := strings.TrimSpace(run.SandboxID)
 	if sandboxID == "" {
-		sandboxID = strings.TrimSpace(run.SandboxID)
-	}
-	if sandboxID == "" {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("run %s has no sandbox", run.RunID))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("run %s has no sandbox", run.RunID)))
 	}
 	sandbox, err := h.store.GetSandbox(ctx, sandboxID)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox %s for run %s not found: %w", sandboxID, run.RunID, err))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox %s for run %s not found: %w", sandboxID, run.RunID, err)))
 	}
 	if sandbox.Summary.VMStatus != domain.VMStatusRunning {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("sandbox %s for run %s is not running", sandboxID, run.RunID))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("sandbox %s for run %s is not running", sandboxID, run.RunID)))
 	}
 	return sandbox, nil
 }

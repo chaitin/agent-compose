@@ -7,6 +7,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/chaitin/agent-compose/pkg/apierror"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/runs"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
@@ -14,11 +15,11 @@ import (
 
 func (h *ExecHandler) execPromptAttach(ctx context.Context, start *agentcomposev2.AttachExecStart, receive execAttachReceiver, send execAttachSender) error {
 	if h.runAttach == nil {
-		return connect.NewError(connect.CodeUnimplemented, fmt.Errorf("exec prompt attach is unsupported"))
+		return apierror.NotApplied(connect.NewError(connect.CodeUnimplemented, fmt.Errorf("exec prompt attach is unsupported")))
 	}
 	req := start.GetRequest()
 	if req == nil {
-		return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("exec attach request is required"))
+		return apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("exec attach request is required")))
 	}
 	sandbox, runID, err := h.resolveExecTargetSandbox(ctx, req)
 	if err != nil {
@@ -28,7 +29,7 @@ func (h *ExecHandler) execPromptAttach(ctx context.Context, start *agentcomposev
 	if strings.TrimSpace(runID) != "" {
 		run, err = h.projects.GetProjectRun(ctx, runID)
 		if err != nil {
-			return connect.NewError(connect.CodeInternal, err)
+			return err
 		}
 	} else {
 		run, err = h.latestSandboxRun(ctx, sandbox.Summary.ID)
@@ -39,7 +40,7 @@ func (h *ExecHandler) execPromptAttach(ctx context.Context, start *agentcomposev
 	projectID := strings.TrimSpace(run.ProjectID)
 	agentName := strings.TrimSpace(run.AgentName)
 	if projectID == "" || agentName == "" {
-		return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("exec prompt target must be associated with a project agent"))
+		return apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("exec prompt target must be associated with a project agent")))
 	}
 	initial := &agentcomposev2.AttachAgentRunRequest{
 		Frame: &agentcomposev2.AttachAgentRunRequest_Start{Start: &agentcomposev2.AttachAgentRunStart{
@@ -57,7 +58,7 @@ func (h *ExecHandler) execPromptAttach(ctx context.Context, start *agentcomposev
 		}},
 	}
 	receiver := newExecPromptRunAttachReceiver(initial, receive)
-	return h.runAttach.RunProjectCommandAttach(ctx, receiver.Receive, func(output runs.RunAttachOutput) error {
+	return h.runAttach.Attach(ctx, receiveRunAttachInput(receiver.Receive), func(output runs.RunAttachOutput) error {
 		return send(execAttachResponseFromRunAttach(RunAttachOutputToProto(output)))
 	})
 }
@@ -91,7 +92,7 @@ func (r *execPromptRunAttachReceiver) Receive() (*agentcomposev2.AttachAgentRunR
 	case *agentcomposev2.AttachExecRequest_HumanMessage:
 		return &agentcomposev2.AttachAgentRunRequest{ClientFrameId: req.GetClientFrameId(), Frame: &agentcomposev2.AttachAgentRunRequest_HumanMessage{HumanMessage: frame.HumanMessage}}, nil
 	default:
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid exec prompt attach frame"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid exec prompt attach frame")))
 	}
 }
 
@@ -120,10 +121,10 @@ func execAttachResponseFromRunAttach(resp *agentcomposev2.AttachAgentRunResponse
 func (h *ExecHandler) latestSandboxRun(ctx context.Context, sandboxID string) (domain.ProjectRunRecord, error) {
 	runsForSandbox, err := h.projects.ListProjectSandboxRuns(ctx, domain.ProjectSandboxRelationFilter{SandboxID: sandboxID, Limit: 1})
 	if err != nil {
-		return domain.ProjectRunRecord{}, connect.NewError(connect.CodeInternal, err)
+		return domain.ProjectRunRecord{}, err
 	}
 	if len(runsForSandbox) == 0 {
-		return domain.ProjectRunRecord{}, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("exec prompt target must be associated with a project run"))
+		return domain.ProjectRunRecord{}, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("exec prompt target must be associated with a project run")))
 	}
 	return runsForSandbox[0], nil
 }

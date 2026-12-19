@@ -11,6 +11,7 @@ import (
 	"github.com/chaitin/agent-compose/pkg/imagecache"
 	"github.com/chaitin/agent-compose/pkg/images"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
+	"github.com/chaitin/agent-compose/proto/agentcompose/v2/agentcomposev2connect"
 	"github.com/chaitin/agent-compose/proto/agentcompose/v2/errdetail"
 )
 
@@ -81,12 +82,14 @@ func TestConnectErrorForImageBackendWritePullFailureIsUnknown(t *testing.T) {
 func TestImageHandlersReportReasonForMissingRef(t *testing.T) {
 	handler := NewImageHandler(fakeImageSelector{})
 	tests := []struct {
-		name   string
-		call   func() error
-		effect apierror.Effect
+		name      string
+		procedure string
+		call      func() error
+		effect    apierror.Effect
 	}{
 		{
-			name: "inspect reads unspecified effect",
+			name:      "inspect reads unspecified effect",
+			procedure: agentcomposev2connect.ImageServiceInspectImageProcedure,
 			call: func() error {
 				_, err := handler.InspectImage(context.Background(), connect.NewRequest(&agentcomposev2.InspectImageRequest{}))
 				return err
@@ -94,7 +97,8 @@ func TestImageHandlersReportReasonForMissingRef(t *testing.T) {
 			effect: apierror.EffectUnspecified,
 		},
 		{
-			name: "pull reports not applied",
+			name:      "pull reports not applied",
+			procedure: agentcomposev2connect.ImageServicePullImageProcedure,
 			call: func() error {
 				_, err := handler.PullImage(context.Background(), connect.NewRequest(&agentcomposev2.PullImageRequest{}))
 				return err
@@ -102,7 +106,8 @@ func TestImageHandlersReportReasonForMissingRef(t *testing.T) {
 			effect: apierror.EffectNotApplied,
 		},
 		{
-			name: "remove reports not applied",
+			name:      "remove reports not applied",
+			procedure: agentcomposev2connect.ImageServiceRemoveImageProcedure,
 			call: func() error {
 				_, err := handler.RemoveImage(context.Background(), connect.NewRequest(&agentcomposev2.RemoveImageRequest{}))
 				return err
@@ -112,7 +117,7 @@ func TestImageHandlersReportReasonForMissingRef(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := tc.call()
+			err := translateError(tc.procedure, tc.call())
 			if connect.CodeOf(err) != connect.CodeInvalidArgument {
 				t.Fatalf("code = %s, want invalid argument (err=%v)", connect.CodeOf(err), err)
 			}
@@ -132,12 +137,14 @@ func TestImageHandlersReportReasonForMissingRef(t *testing.T) {
 
 func TestImageHandlersReportReasonForSelectorFailure(t *testing.T) {
 	tests := []struct {
-		name   string
-		call   func(*ImageHandler) error
-		effect apierror.Effect
+		name      string
+		procedure string
+		call      func(*ImageHandler) error
+		effect    apierror.Effect
 	}{
 		{
-			name: "list reads unspecified effect",
+			name:      "list reads unspecified effect",
+			procedure: agentcomposev2connect.ImageServiceListImagesProcedure,
 			call: func(h *ImageHandler) error {
 				_, err := h.ListImages(context.Background(), connect.NewRequest(&agentcomposev2.ListImagesRequest{}))
 				return err
@@ -145,7 +152,8 @@ func TestImageHandlersReportReasonForSelectorFailure(t *testing.T) {
 			effect: apierror.EffectUnspecified,
 		},
 		{
-			name: "inspect reads unspecified effect",
+			name:      "inspect reads unspecified effect",
+			procedure: agentcomposev2connect.ImageServiceInspectImageProcedure,
 			call: func(h *ImageHandler) error {
 				_, err := h.InspectImage(context.Background(), connect.NewRequest(&agentcomposev2.InspectImageRequest{ImageRef: "guest:latest"}))
 				return err
@@ -153,7 +161,8 @@ func TestImageHandlersReportReasonForSelectorFailure(t *testing.T) {
 			effect: apierror.EffectUnspecified,
 		},
 		{
-			name: "pull reports not applied",
+			name:      "pull reports not applied",
+			procedure: agentcomposev2connect.ImageServicePullImageProcedure,
 			call: func(h *ImageHandler) error {
 				_, err := h.PullImage(context.Background(), connect.NewRequest(&agentcomposev2.PullImageRequest{ImageRef: "guest:latest"}))
 				return err
@@ -161,7 +170,8 @@ func TestImageHandlersReportReasonForSelectorFailure(t *testing.T) {
 			effect: apierror.EffectNotApplied,
 		},
 		{
-			name: "remove reports not applied",
+			name:      "remove reports not applied",
+			procedure: agentcomposev2connect.ImageServiceRemoveImageProcedure,
 			call: func(h *ImageHandler) error {
 				_, err := h.RemoveImage(context.Background(), connect.NewRequest(&agentcomposev2.RemoveImageRequest{ImageRef: "guest:latest"}))
 				return err
@@ -172,7 +182,7 @@ func TestImageHandlersReportReasonForSelectorFailure(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			handler := NewImageHandler(failingImageSelector{err: connect.NewError(connect.CodeInvalidArgument, errors.New("unsupported image store"))})
-			err := tc.call(handler)
+			err := translateError(tc.procedure, tc.call(handler))
 			if connect.CodeOf(err) != connect.CodeInvalidArgument {
 				t.Fatalf("code = %s, want invalid argument (err=%v)", connect.CodeOf(err), err)
 			}

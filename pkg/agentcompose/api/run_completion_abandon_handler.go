@@ -7,6 +7,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/chaitin/agent-compose/pkg/apierror"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 )
 
@@ -17,15 +18,15 @@ import (
 // codes so a refusal is a precondition failure rather than an internal error.
 func (h *RunHandler) AbandonRunCompletion(ctx context.Context, req *connect.Request[agentcomposev2.AbandonRunCompletionRequest]) (*connect.Response[agentcomposev2.AbandonRunCompletionResponse], error) {
 	if h.stopper == nil {
-		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("run completion abandonment is not supported by this daemon"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeUnimplemented, fmt.Errorf("run completion abandonment is not supported by this daemon")))
 	}
 	runID := strings.TrimSpace(req.Msg.GetRunId())
 	if runID == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("run id is required"))
+		return nil, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("run id is required")))
 	}
 	run, abandoned, err := h.stopper.AbandonRunCompletion(ctx, runID, req.Msg.GetReason())
 	if err != nil {
-		return nil, ConnectErrorForDomain(err)
+		return nil, err
 	}
 	return connect.NewResponse(&agentcomposev2.AbandonRunCompletionResponse{
 		Run:       ProjectRunDetailToProto(run),

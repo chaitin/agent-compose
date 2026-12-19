@@ -9,6 +9,7 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/chaitin/agent-compose/pkg/apierror"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
@@ -31,7 +32,7 @@ func NewSettingsV2Handler(config *appconfig.Config, store ConfigStore) *Settings
 func (h *SettingsV2Handler) GetGlobalEnv(ctx context.Context, _ *connect.Request[agentcomposev2.GetGlobalEnvRequest]) (*connect.Response[agentcomposev2.GetGlobalEnvResponse], error) {
 	items, err := h.store.ListGlobalEnv(ctx)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, err
 	}
 	return connect.NewResponse(&agentcomposev2.GetGlobalEnvResponse{Env: envToV2(items)}), nil
 }
@@ -42,7 +43,7 @@ func (h *SettingsV2Handler) UpdateGlobalEnv(ctx context.Context, req *connect.Re
 	}
 	saved, err := h.store.ReplaceGlobalEnv(ctx, items)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, err
 	}
 	return connect.NewResponse(&agentcomposev2.UpdateGlobalEnvResponse{Env: envToV2(saved)}), nil
 }
@@ -50,7 +51,7 @@ func (h *SettingsV2Handler) UpdateGlobalEnv(ctx context.Context, req *connect.Re
 func (h *SettingsV2Handler) globalEnvUpdates(ctx context.Context, updates []*agentcomposev2.EnvVarUpdateSpec) ([]domain.SandboxEnvVar, error) {
 	existing, err := h.store.ListGlobalEnv(ctx)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, err
 	}
 	existingByName := make(map[string]domain.SandboxEnvVar, len(existing))
 	for _, item := range existing {
@@ -65,7 +66,7 @@ func (h *SettingsV2Handler) globalEnvUpdates(ctx context.Context, updates []*age
 		} else if item.Secret {
 			current, ok := existingByName[name]
 			if !ok || !current.Secret || current.Value == "" {
-				return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("secret env %s requires a value", name))
+				return nil, apierror.NotApplied(connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("secret env %s requires a value", name)))
 			}
 			item.Value = current.Value
 		}
@@ -76,14 +77,14 @@ func (h *SettingsV2Handler) globalEnvUpdates(ctx context.Context, updates []*age
 func (h *SettingsV2Handler) GetCapabilityGatewayConfig(ctx context.Context, _ *connect.Request[agentcomposev2.GetCapabilityGatewayConfigRequest]) (*connect.Response[agentcomposev2.GetCapabilityGatewayConfigResponse], error) {
 	settings, err := h.store.GetCapabilityGateway(ctx)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, err
 	}
 	return connect.NewResponse(&agentcomposev2.GetCapabilityGatewayConfigResponse{Config: &agentcomposev2.CapabilityGatewayConfig{Addr: settings.Addr, TokenSet: strings.TrimSpace(settings.Token) != ""}}), nil
 }
 func (h *SettingsV2Handler) UpdateCapabilityGatewayConfig(ctx context.Context, req *connect.Request[agentcomposev2.UpdateCapabilityGatewayConfigRequest]) (*connect.Response[agentcomposev2.UpdateCapabilityGatewayConfigResponse], error) {
 	current, err := h.store.GetCapabilityGateway(ctx)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, err
 	}
 	if req.Msg.Addr != nil {
 		current.Addr = req.Msg.GetAddr()
@@ -93,14 +94,14 @@ func (h *SettingsV2Handler) UpdateCapabilityGatewayConfig(ctx context.Context, r
 	}
 	saved, err := h.store.SaveCapabilityGateway(ctx, current)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, err
 	}
 	return connect.NewResponse(&agentcomposev2.UpdateCapabilityGatewayConfigResponse{Config: &agentcomposev2.CapabilityGatewayConfig{Addr: saved.Addr, TokenSet: strings.TrimSpace(saved.Token) != ""}}), nil
 }
 func (h *SettingsV2Handler) ListWorkspacePresets(ctx context.Context, req *connect.Request[agentcomposev2.ListWorkspacePresetsRequest]) (*connect.Response[agentcomposev2.ListWorkspacePresetsResponse], error) {
 	items, err := h.store.ListWorkspaceConfigs(ctx)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, err
 	}
 	page, total, err := paginateList(items, req.Msg.GetOffset(), req.Msg.GetLimit())
 	if err != nil {

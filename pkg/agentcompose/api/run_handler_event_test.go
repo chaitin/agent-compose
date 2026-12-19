@@ -7,6 +7,7 @@ import (
 	"connectrpc.com/connect"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
+	"github.com/chaitin/agent-compose/proto/agentcompose/v2/agentcomposev2connect"
 )
 
 // eventNotFoundRunStore embeds the shared store stub and reports unknown-event
@@ -40,6 +41,7 @@ func TestListRunsEventNotFoundMapsToCodeNotFound(t *testing.T) {
 	if err == nil {
 		t.Fatalf("ListRuns with unknown event returned nil error")
 	}
+	err = translateError(agentcomposev2connect.RunServiceListRunsProcedure, err)
 	if connect.CodeOf(err) != connect.CodeNotFound {
 		t.Fatalf("ListRuns unknown event code = %s, want not_found", connect.CodeOf(err))
 	}
