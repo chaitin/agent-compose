@@ -200,6 +200,14 @@ func TestInitCommandInteractionEmitsNewlineLessStderrImmediately(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Recv() error = %v", err)
 	}
+	if frame.Type != RuntimeOutputStarted {
+		t.Fatalf("frame = %+v, want started frame first", frame)
+	}
+
+	frame, err = interaction.Recv()
+	if err != nil {
+		t.Fatalf("Recv() error = %v", err)
+	}
 	if frame.Type != RuntimeOutputStderr || string(frame.Data) != "Password: " {
 		t.Fatalf("frame = %+v, want immediate newline-less stderr prompt", frame)
 	}
