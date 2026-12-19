@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
@@ -39,6 +40,42 @@ type Provisioner struct {
 	materializer WorkspaceMaterializer
 	filesystem   provisioningFileSystem
 	group        singleflight.Group
+	fileLocks    fileWorkspaceLockTable
+}
+
+type fileWorkspaceLockEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
+type fileWorkspaceLockTable struct {
+	mu      sync.Mutex
+	entries map[string]*fileWorkspaceLockEntry
+}
+
+func (t *fileWorkspaceLockTable) lock(id string) func() {
+	t.mu.Lock()
+	if t.entries == nil {
+		t.entries = make(map[string]*fileWorkspaceLockEntry)
+	}
+	entry := t.entries[id]
+	if entry == nil {
+		entry = &fileWorkspaceLockEntry{}
+		t.entries[id] = entry
+	}
+	entry.refs++
+	t.mu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		t.mu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(t.entries, id)
+		}
+		t.mu.Unlock()
+	}
 }
 
 var _ WorkspaceEnsurer = (*Provisioner)(nil)
@@ -117,6 +154,14 @@ func (p *Provisioner) ensureLoaded(ctx context.Context, sandbox *domain.Sandbox)
 	}
 	if strings.TrimSpace(sandbox.Summary.WorkspacePath) == "" {
 		return fmt.Errorf("%w: sandbox %s workspace path is required", domain.ErrRequired, sandbox.Summary.ID)
+	}
+	// Serialize legacy preset file workspace reads. Inline preparations use
+	// separate immutable generations and do not share a content directory.
+	if sandbox.Workspace != nil && sandbox.Workspace.Type == "file" && sandbox.Workspace.SnapshotID == "" {
+		if id := strings.TrimSpace(sandbox.Workspace.ID); id != "" {
+			unlock := p.fileLocks.lock(id)
+			defer unlock()
+		}
 	}
 	if sandbox.Workspace != nil {
 		mount, err := DecodeFileWorkspaceMount(sandbox.Workspace.ConfigJSON)

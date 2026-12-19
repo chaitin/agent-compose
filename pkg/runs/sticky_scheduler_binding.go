@@ -147,7 +147,7 @@ func (c *Controller) resolveStickySchedulerBinding(ctx context.Context, store st
 			}
 		}
 
-		lifecycle, err := c.stopLifecycle()
+		lifecycle, err := c.resolveLifecycle()
 		if err != nil {
 			return "", &retiringBinding, nil, err
 		}

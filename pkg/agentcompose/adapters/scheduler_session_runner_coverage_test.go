@@ -42,7 +42,7 @@ func TestSchedulerSandboxRunnerLoadResumeAndShutdownCoverage(t *testing.T) {
 		AgentExecutor:    bridge.agentExecutor,
 	})
 
-	running, err := bridge.store.CreateSandbox(ctx, "running", "", driverpkg.RuntimeDriverBoxlite, "", "", "scheduler", nil, nil, nil)
+	running, err := bridge.store.CreateSandbox(ctx, "running", "", driverpkg.RuntimeDriverDocker, "", "", "scheduler", nil, nil, nil)
 	if err != nil {
 		t.Fatalf("CreateSession running returned error: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestSchedulerSandboxRunnerLoadResumeAndShutdownCoverage(t *testing.T) {
 		t.Fatalf("LoadOrResume running resumed=%#v event=%q err=%v starts=%#v", resumed, eventType, err, driver.startCalls)
 	}
 
-	stopped, err := bridge.store.CreateSandbox(ctx, "stopped", "", driverpkg.RuntimeDriverBoxlite, "", "", "scheduler", nil, nil, nil)
+	stopped, err := bridge.store.CreateSandbox(ctx, "stopped", "", driverpkg.RuntimeDriverDocker, "", "", "scheduler", nil, nil, nil)
 	if err != nil {
 		t.Fatalf("CreateSession stopped returned error: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestSchedulerSandboxRunnerReleasedRuntimeResumePreparesAgentEnvironment(t *
 		AgentExecutor:    bridge.agentExecutor,
 	})
 
-	released, err := bridge.store.CreateSandbox(ctx, "released", "", driverpkg.RuntimeDriverBoxlite, "", "", "scheduler", nil, nil, []domain.SandboxTag{
+	released, err := bridge.store.CreateSandbox(ctx, "released", "", driverpkg.RuntimeDriverDocker, "", "", "scheduler", nil, nil, []domain.SandboxTag{
 		{Name: domain.AgentSandboxTagProvider, Value: "codex"},
 	})
 	if err != nil {
@@ -148,7 +148,7 @@ func TestSchedulerSandboxRunnerReleasedRuntimeResumePreparesAgentEnvironment(t *
 		t.Fatalf("UpdateSandbox returned error: %v", err)
 	}
 	if err := bridge.store.SaveVMState(released.Summary.ID, domain.VMState{
-		Driver:    driverpkg.RuntimeDriverBoxlite,
+		Driver:    driverpkg.RuntimeDriverDocker,
 		StartedAt: time.Now().Add(-time.Minute).UTC(),
 	}); err != nil {
 		t.Fatalf("SaveVMState returned error: %v", err)

@@ -133,7 +133,7 @@ func TestLifecycleSerializesRuntimeReleaseAgainstResume(t *testing.T) {
 	}
 	resumeDone := make(chan error, 1)
 	go func() {
-		_, err := lifecycle.ResumeLoaded(context.Background(), sandbox, nil)
+		_, err := lifecycle.Resume(context.Background(), sandbox.Summary.ID, sandboxes.ResumeOptions{RunningPolicy: sandboxes.RunningRestartAndNotify})
 		resumeDone <- err
 	}()
 	select {
@@ -146,7 +146,7 @@ func TestLifecycleSerializesRuntimeReleaseAgainstResume(t *testing.T) {
 		t.Fatalf("StopLoaded returned error: %v", err)
 	}
 	if err := <-resumeDone; err != nil {
-		t.Fatalf("ResumeLoaded returned error: %v", err)
+		t.Fatalf("Resume returned error: %v", err)
 	}
 	if driver.started.Load() != 1 || driver.released.Load() != 1 {
 		t.Fatalf("start/release calls = %d/%d", driver.started.Load(), driver.released.Load())

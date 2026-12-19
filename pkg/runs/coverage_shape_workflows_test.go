@@ -2171,11 +2171,11 @@ func testProjectRunStickyReplacement(t *testing.T, inUse bool) {
 			t.Fatalf("old sandbox stopped during replacement: %q", oldSandbox.Summary.VMStatus)
 		}
 		sandboxes.ReleaseExecution(oldExec)
-		lifecycle, err := fixture.controller.stopLifecycle()
+		lifecycle, err := fixture.controller.resolveLifecycle()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if result, err := (sandboxes.StickyRetirementCleaner{Lifecycle: lifecycle}).Clean(fixture.ctx, time.Time{}); err != nil || result.Removed != 1 || !fixture.driver.stopped {
+		if result, err := (sandboxes.StickyRetirementCleaner{Lifecycle: *lifecycle}).Clean(fixture.ctx, time.Time{}); err != nil || result.Removed != 1 || !fixture.driver.stopped {
 			t.Fatalf("retire idle sandbox: result=%+v, stopped=%v, err=%v", result, fixture.driver.stopped, err)
 		}
 	} else if oldSandbox.Summary.VMStatus != domain.VMStatusStopped {
@@ -2547,8 +2547,6 @@ func TestRunsControllerHelperEdgeWorkflows(t *testing.T) {
 	default:
 		t.Fatalf("missing guide warning stream event")
 	}
-	recordCapabilityGuideWarning(context.Background(), CapabilityGuideDeps{Streams: streams}, session.Summary.ID, "ignored")
-	recordCapabilityGuideWarning(context.Background(), CapabilityGuideDeps{Store: guideStore, Streams: streams}, " ", "ignored")
 }
 
 func TestIntegrationRunsControllerHelperEdgeWorkflows(t *testing.T) {

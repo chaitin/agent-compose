@@ -48,7 +48,7 @@ func (c *Controller) cleanupProjectRunSandboxByPolicy(ctx context.Context, sandb
 }
 
 func (c *Controller) stopProjectRunSandbox(ctx context.Context, sandbox *domain.Sandbox) error {
-	lifecycle, err := c.stopLifecycle()
+	lifecycle, err := c.resolveLifecycle()
 	if err != nil {
 		return err
 	}
@@ -59,7 +59,7 @@ func (c *Controller) stopProjectRunSandbox(ctx context.Context, sandbox *domain.
 // stopProjectRunSandboxLocked stops a project-run sandbox while the caller
 // owns its lifecycle lock for runtime removal.
 func (c *Controller) stopProjectRunSandboxLocked(ctx context.Context, sandbox *domain.Sandbox) error {
-	lifecycle, err := c.stopLifecycle()
+	lifecycle, err := c.resolveLifecycle()
 	if err != nil {
 		return err
 	}
@@ -67,28 +67,44 @@ func (c *Controller) stopProjectRunSandboxLocked(ctx context.Context, sandbox *d
 	return err
 }
 
-func (c *Controller) stopLifecycle() (sandboxes.Lifecycle, error) {
+func (c *Controller) resolveLifecycle() (*sandboxes.Lifecycle, error) {
+	if c.lifecycle != nil {
+		return c.lifecycle, nil
+	}
 	if c.store == nil {
-		return sandboxes.Lifecycle{}, fmt.Errorf("sandbox store is required")
+		return nil, fmt.Errorf("sandbox store is required")
 	}
 	lifecycleStore, ok := c.store.(sandboxes.LifecycleStore)
 	if !ok {
-		return sandboxes.Lifecycle{}, fmt.Errorf("sandbox lifecycle store is required")
+		return nil, fmt.Errorf("sandbox lifecycle store is required")
 	}
 	if c.driver == nil {
-		return sandboxes.Lifecycle{}, fmt.Errorf("sandbox driver is required")
+		return nil, fmt.Errorf("sandbox driver is required")
 	}
 	detached, _ := c.configDB.(sandboxes.DetachedRunReader)
-	return sandboxes.Lifecycle{
-		Config:        c.config,
-		Store:         lifecycleStore,
-		Driver:        c.driver,
-		AccessRevoker: c.capTokens,
+	return &sandboxes.Lifecycle{
+		Config:           c.config,
+		Store:            lifecycleStore,
+		WorkspaceEnsurer: c.workspaceEnsurer,
+		Driver:           c.driver,
+		AccessRevoker:    c.capTokens,
+		AccessIndexer:    c.capTokens,
 		Notifier: runSandboxLifecycleNotifier{
 			streams:   c.streams,
 			dashboard: c.dashboard,
 		},
-		Locks: c.lifecycleLocks, DetachedRuns: detached,
+		GuideWriter: func(ctx context.Context, sandbox *domain.Sandbox, capsetIDs []string) {
+			WriteCapabilityGuide(domain.NewContextWithRequestMetadata(ctx, domain.RequestMetadata{}), CapabilityGuideDeps{
+				Provider:       c.cap,
+				Store:          c.store,
+				Streams:        c.streams,
+				Config:         c.config,
+				WriteGuestFile: c.sandboxGuestFileWriter(sandbox),
+			}, sandbox, capsetIDs)
+		},
+		AgentPreparer: c.executor,
+		Locks:         c.lifecycleLocks,
+		DetachedRuns:  detached,
 	}, nil
 }
 

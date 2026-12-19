@@ -156,10 +156,11 @@ func TestIntegrationLegacyWorkspaceMigrationPreservesStateWithoutMaterialization
 		WorkspaceEnsurer: provisioner,
 		Driver:           driver,
 	}
-	resumed, err := lifecycle.ResumeLoaded(ctx, legacySandbox, nil)
+	resumedResult, err := lifecycle.Resume(ctx, legacySandbox.Summary.ID, sandboxes.ResumeOptions{RunningPolicy: sandboxes.RunningRestartAndNotify})
 	if err != nil {
 		t.Fatalf("resume legacy sandbox: %v", err)
 	}
+	resumed := resumedResult.Sandbox
 
 	if got := driver.startCalls.Load(); got != 1 {
 		t.Fatalf("driver start calls = %d, want 1", got)

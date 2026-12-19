@@ -75,10 +75,11 @@ func TestIntegrationStoreProvisionerReconstructionPersistencePreservesReadyWorks
 		WorkspaceEnsurer: provisioner,
 		Driver:           driver,
 	}
-	resumed, err := lifecycle.ResumeLoaded(ctx, reconstructed, nil)
+	resumedResult, err := lifecycle.Resume(ctx, reconstructed.Summary.ID, sandboxes.ResumeOptions{RunningPolicy: sandboxes.RunningRestartAndNotify})
 	if err != nil {
 		t.Fatalf("resume through reconstructed lifecycle: %v", err)
 	}
+	resumed := resumedResult.Sandbox
 
 	if configGuard.calls != 0 {
 		t.Fatalf("workspace config lookups during ready resume = %d, want 0", configGuard.calls)
@@ -187,10 +188,11 @@ func seedPersistenceWorkspace(t *testing.T, ctx context.Context, root string) pe
 		WorkspaceEnsurer: workspaces.NewProvisioner(config, configDB, sandboxStore),
 		Driver:           initialDriver,
 	}
-	running, err := lifecycle.ResumeLoaded(ctx, sandbox, nil)
+	runningResult, err := lifecycle.Resume(ctx, sandbox.Summary.ID, sandboxes.ResumeOptions{RunningPolicy: sandboxes.RunningRestartAndNotify})
 	if err != nil {
 		t.Fatalf("provision and start initial sandbox: %v", err)
 	}
+	running := runningResult.Sandbox
 	if initialDriver.startCalls != 1 {
 		t.Fatalf("initial driver start calls = %d, want 1", initialDriver.startCalls)
 	}
