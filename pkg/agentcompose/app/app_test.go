@@ -430,7 +430,7 @@ func TestStopProjectSandboxUsesInternalStopSemantics(t *testing.T) {
 	driver := &projectStopSandboxDriver{}
 	streams := &projectStopSandboxStreams{}
 
-	if err := stopProjectSandbox(context.Background(), stopProjectSandboxDeps{Store: store, Driver: driver, Streams: streams}, store.session); err != nil {
+	if err := stopProjectSandbox(context.Background(), &sandboxes.Lifecycle{Store: store, Driver: driver, Notifier: streams}, store.session); err != nil {
 		t.Fatalf("stopProjectSandbox returned error: %v", err)
 	}
 	if driver.stopCount != 1 {
@@ -458,7 +458,7 @@ func TestStopProjectSandboxRuntimeReleaseFailureFinalizesConfirmedStop(t *testin
 	driver := &projectStopSandboxDriver{releaseErr: releaseErr}
 	streams := &projectStopSandboxStreams{}
 
-	if err := stopProjectSandbox(context.Background(), stopProjectSandboxDeps{SandboxRoot: t.TempDir(), Store: store, Driver: driver, Streams: streams}, store.session); !errors.Is(err, releaseErr) {
+	if err := stopProjectSandbox(context.Background(), &sandboxes.Lifecycle{Config: &appconfig.Config{SandboxRoot: t.TempDir()}, Store: store, Driver: driver, Notifier: streams}, store.session); !errors.Is(err, releaseErr) {
 		t.Fatalf("stopProjectSandbox error = %v, want %v", err, releaseErr)
 	}
 	if driver.stopCount != 1 || driver.releaseCount != 1 {
@@ -544,6 +544,8 @@ func (s *projectStopSandboxStreams) PublishSandboxUpdated(*domain.SandboxSummary
 func (s *projectStopSandboxStreams) PublishEventAdded(string, domain.SandboxEvent) {
 	s.eventCount++
 }
+
+func (*projectStopSandboxStreams) NotifyDashboard(string) {}
 
 func hasEchoRoute(app *echo.Echo, method string, path string) bool {
 	for _, route := range app.Routes() {

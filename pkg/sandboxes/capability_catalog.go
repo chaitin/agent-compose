@@ -1,4 +1,4 @@
-package runs
+package sandboxes
 
 import (
 	"context"
@@ -24,8 +24,9 @@ func writeCapabilityCatalog(ctx context.Context, deps CapabilityGuideDeps, sandb
 		err = publishCapabilityFile(filePath, content)
 	}
 	if err == nil && deps.WriteGuestFile != nil && deps.Config != nil {
-		appconfig.ApplyDefaultGuestPaths(deps.Config)
-		err = deps.WriteGuestFile(ctx, filepath.Join(deps.Config.GuestRuntimeRoot, "mpi", "capabilities.json"), content)
+		cfg := *deps.Config
+		appconfig.ApplyDefaultGuestPaths(&cfg)
+		err = deps.WriteGuestFile(ctx, filepath.Join(cfg.GuestRuntimeRoot, "mpi", "capabilities.json"), content)
 	}
 	if err != nil {
 		recordCapabilityGuideWarning(ctx, deps, sandbox.Summary.ID, "structured capability catalog write failed")

@@ -1,19 +1,19 @@
-package runs
+package sandboxes
 
 import (
 	"context"
 	"fmt"
-	"github.com/chaitin/agent-compose/pkg/capabilities"
-	appconfig "github.com/chaitin/agent-compose/pkg/config"
-	"github.com/chaitin/agent-compose/pkg/execution"
-	domain "github.com/chaitin/agent-compose/pkg/model"
-	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"log/slog"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/chaitin/agent-compose/pkg/capabilities"
+	appconfig "github.com/chaitin/agent-compose/pkg/config"
+	"github.com/chaitin/agent-compose/pkg/execution"
+	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
 // trustedUsernameHeader is the trusted-ingress form of the user identity that
@@ -22,14 +22,18 @@ import (
 // scope empty, so the upstream gateway falls back to the project owner.
 const trustedUsernameHeader = "x-mpi-username"
 
+// CapabilityGuideEventStore is the narrow store contract needed to persist
+// best-effort capability guide warning events.
+type CapabilityGuideEventStore interface {
+	AddEvent(context.Context, string, domain.SandboxEvent) error
+}
+
 // CapabilityGuideDeps groups the dependencies WriteCapabilityGuide and
 // recordCapabilityGuideWarning need to render a guide and report failures.
-// Exported so drivers outside this package (pkg/agentcompose/adapters) can
-// call WriteCapabilityGuide too, rather than keeping their own copy.
 type CapabilityGuideDeps struct {
 	Provider capabilities.Provider
-	Store    SandboxRuntimeStore
-	Streams  *sandboxes.StreamBroker
+	Store    CapabilityGuideEventStore
+	Streams  *StreamBroker
 	// Config resolves the guest-side path the guide is pushed to. Only
 	// needed when WriteGuestFile is set.
 	Config *appconfig.Config
@@ -80,8 +84,9 @@ func WriteCapabilityGuide(ctx context.Context, deps CapabilityGuideDeps, sandbox
 		return
 	}
 	if deps.WriteGuestFile != nil && deps.Config != nil {
-		appconfig.ApplyDefaultGuestPaths(deps.Config)
-		guestPath := filepath.Join(deps.Config.GuestRuntimeRoot, "mpi", "catalog.md")
+		cfg := *deps.Config
+		appconfig.ApplyDefaultGuestPaths(&cfg)
+		guestPath := filepath.Join(cfg.GuestRuntimeRoot, "mpi", "catalog.md")
 		if err := deps.WriteGuestFile(ctx, guestPath, []byte(content)); err != nil {
 			slog.Warn("capability guide guest push failed", "sandbox_id", sandbox.Summary.ID, "error", err)
 			recordCapabilityGuideWarning(ctx, deps, sandbox.Summary.ID, "capability guide guest push failed")

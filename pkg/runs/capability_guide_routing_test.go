@@ -13,6 +13,7 @@ import (
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/chaitin/agent-compose/pkg/storage/sandboxstore"
 )
 
@@ -50,7 +51,7 @@ func TestProjectRunCapabilityGuideRoutesManagedScopeAndMergesBestEffort(t *testi
 		},
 	}}
 
-	WriteCapabilityGuide(context.Background(), CapabilityGuideDeps{Provider: provider}, sandbox, []string{"legacy", "internal/dev", "public/fail"})
+	sandboxes.WriteCapabilityGuide(context.Background(), sandboxes.CapabilityGuideDeps{Provider: provider}, sandbox, []string{"legacy", "internal/dev", "public/fail"})
 	guide, err := os.ReadFile(capabilities.SandboxGuidePath(sandbox))
 	if err != nil {
 		t.Fatalf("read merged guide: %v", err)
@@ -75,7 +76,7 @@ func TestWriteCapabilityGuideCarriesTrustedUsername(t *testing.T) {
 		{Name: "x-mpi-username", Value: "alice"},
 	})
 
-	WriteCapabilityGuide(ctx, CapabilityGuideDeps{Provider: provider}, sandbox, []string{"dev"})
+	sandboxes.WriteCapabilityGuide(ctx, sandboxes.CapabilityGuideDeps{Provider: provider}, sandbox, []string{"dev"})
 	if provider.scope != (capabilities.GuideScope{ProjectID: "project-1", Username: "alice"}) {
 		t.Fatalf("scope = %#v", provider.scope)
 	}
@@ -110,7 +111,7 @@ func TestWriteCapabilityGuidePushesToGuestWhenDriverHasNoSharedMount(t *testing.
 	runtime := &guestFileControllerRuntime{}
 	controller := &Controller{config: config, store: store, runtime: func(*domain.Sandbox) (Runtime, error) { return runtime, nil }}
 
-	WriteCapabilityGuide(context.Background(), CapabilityGuideDeps{
+	sandboxes.WriteCapabilityGuide(context.Background(), sandboxes.CapabilityGuideDeps{
 		Provider:       provider,
 		Config:         config,
 		WriteGuestFile: controller.sandboxGuestFileWriter(sandbox),

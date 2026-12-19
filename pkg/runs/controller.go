@@ -137,6 +137,7 @@ type Controller struct {
 	recorder            *telemetry.Recorder
 	detachCache         *detachCapabilityCache
 	uploads             UploadResolver
+	lifecycle           *sandboxes.Lifecycle
 }
 
 type llmFacadeTokenDeleter interface {
@@ -173,6 +174,9 @@ type ControllerDependencies struct {
 	Recorder *telemetry.Recorder
 	// Uploads is optional: nil makes the upload input source unavailable.
 	Uploads UploadResolver
+	// Lifecycle is optional for unit tests; production wires the daemon-wide
+	// singleton.
+	Lifecycle *sandboxes.Lifecycle
 }
 
 type SandboxRemoval interface {
@@ -214,6 +218,7 @@ func NewController(deps ControllerDependencies) *Controller {
 		recorder:            deps.Recorder,
 		detachCache:         &detachCapabilityCache{},
 		uploads:             deps.Uploads,
+		lifecycle:           deps.Lifecycle,
 	}
 }
 

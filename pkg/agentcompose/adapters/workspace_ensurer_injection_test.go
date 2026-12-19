@@ -51,7 +51,7 @@ func TestWorkspaceEnsurerConstructorDependencies(t *testing.T) {
 	if bridge.workspaceEnsurer != ensurer {
 		t.Fatalf("SandboxRPCBridge workspace ensurer = %p, want %p", bridge.workspaceEnsurer, ensurer)
 	}
-	if got := bridge.sessionLifecycle().WorkspaceEnsurer; got != ensurer {
+	if got := bridge.resolveLifecycle().WorkspaceEnsurer; got != ensurer {
 		t.Fatalf("Lifecycle workspace ensurer = %p, want %p", got, ensurer)
 	}
 	if runner.workspaceEnsurer != ensurer {

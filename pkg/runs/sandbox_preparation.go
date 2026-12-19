@@ -179,18 +179,15 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 			} else if pending && pendingRunID != run.RunID {
 				return SandboxResult{}, domain.ClassifyError(domain.ErrFailedPrecondition, fmt.Sprintf("sandbox %s has pending completion for run %s", sandboxID, pendingRunID), nil)
 			}
+			lifecycle, err := c.resolveLifecycle()
+			if err != nil {
+				return SandboxResult{Sandbox: sandbox}, err
+			}
 			// The journal is written before the DELETING status, so a crash in
 			// between leaves a sandbox whose metadata still looks usable while
 			// its removal is pending. Reject it before binding the run, or
 			// recovery would later remove the runtime under this run (#918).
-			if sandboxes.DeletionPending(c.config.SandboxRoot, sandboxID) || sandbox.Summary.VMStatus == domain.VMStatusDeleting {
-				return SandboxResult{Sandbox: sandbox}, fmt.Errorf("sandbox %s is being deleted", sandboxID)
-			}
-			driver, err := driverpkg.ResolveSandboxRuntimeDriver(sandbox.Summary.Driver, c.config.RuntimeDriver)
-			if err != nil {
-				return SandboxResult{}, err
-			}
-			if err := c.validateSandboxRuntimeDriver(driver); err != nil {
+			if err := lifecycle.CheckResumable(sandbox); err != nil {
 				return SandboxResult{Sandbox: sandbox}, err
 			}
 			if _, err := c.newCoordinator().BindSandbox(ctx, run.RunID, sandboxID, false); err != nil {
@@ -199,6 +196,10 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 			if sandbox.Summary.VMStatus != domain.VMStatusRunning {
 				if err := c.applyJupyterOptionsToSandbox(sandbox, jupyterOptions); err != nil {
 					return SandboxResult{Sandbox: sandbox}, err
+				}
+				driver, err := driverpkg.ResolveSandboxRuntimeDriver(sandbox.Summary.Driver, c.config.RuntimeDriver)
+				if err != nil {
+					return SandboxResult{}, err
 				}
 				guestImage := driverpkg.ResolveSandboxGuestImage(sandbox.Summary.GuestImage, driverpkg.DefaultGuestImageForDriver(c.config, driver))
 				if err := images.EnsureDriverImage(ctx, c.config, c.images, images.EnsureRequest{
@@ -212,10 +213,21 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 			}
 			sandbox.EnvItems = domain.MergeEnvItems(sandbox.EnvItems, capabilityVars)
 			sandbox.Summary.Tags = MergeSandboxTags(sandbox.Summary.Tags, tags)
-			if err := c.startProjectRunSandbox(ctx, sandbox, sandboxStartEvent{Type: "sandbox.resumed", Message: "sandbox resumed for project run", ProjectID: run.ProjectID}, trustedHeaders); err != nil {
+			// Persist merged env/tags before ResumeLocked so Provisioner.Ensure's
+			// post-ensure reload cannot silently overwrite the in-memory merge.
+			if err := c.store.UpdateSandbox(ctx, sandbox); err != nil {
 				return SandboxResult{Sandbox: sandbox}, err
 			}
-			return SandboxResult{Sandbox: sandbox, Warnings: warnings}, nil
+			resumed, err := lifecycle.ResumeLocked(ctx, sandbox, sandboxes.ResumeOptions{
+				RunningPolicy:  sandboxes.RunningRefreshOnly,
+				EventMessage:   "sandbox resumed for project run",
+				TrustedHeaders: trustedHeaders,
+			})
+			if err != nil {
+				return SandboxResult{Sandbox: sandbox}, err
+			}
+			c.publishProjectRunSandboxTopic(run.ProjectID, "agent-compose.sandbox.resumed", resumed.Sandbox)
+			return SandboxResult{Sandbox: resumed.Sandbox, Warnings: warnings}, nil
 		}
 	}
 
@@ -278,22 +290,21 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 		return SandboxResult{Sandbox: sandbox, Created: true, Warnings: volumeWarnings}, errors.Join(bindErr, removeErr)
 	}
 	sandbox.SetProviderEnvItems(prepared.ProviderEnvItems)
-	if err := c.ensureProjectRunSandboxWorkspace(ctx, sandbox); err != nil {
+	lifecycle, err := c.resolveLifecycle()
+	if err != nil {
 		return SandboxResult{Sandbox: sandbox, Created: true, Warnings: volumeWarnings}, err
 	}
-	if c.executor == nil {
-		sandbox.Summary.VMStatus = domain.VMStatusFailed
-		_ = c.store.UpdateSandbox(ctx, sandbox)
-		return SandboxResult{Sandbox: sandbox, Created: true, Warnings: volumeWarnings}, fmt.Errorf("agent executor is required")
-	}
-	if err := c.executor.PrepareSandboxAgentEnvironment(ctx, sandbox, agentConfig, prepared.AgentDefinition); err != nil {
-		sandbox.Summary.VMStatus = domain.VMStatusFailed
-		_ = c.store.UpdateSandbox(ctx, sandbox)
+	loaded, err := lifecycle.StartCreated(ctx, sandbox, sandboxes.StartOptions{
+		AgentConfig:      agentConfig,
+		AgentDefinition:  prepared.AgentDefinition,
+		EventMessage:     "sandbox started for project run",
+		TrustedHeaders:   trustedHeaders,
+		DeferAccessIndex: stickySchedulerID != "",
+	})
+	if err != nil {
 		return SandboxResult{Sandbox: sandbox, Created: true, Warnings: volumeWarnings}, err
 	}
-	if err := c.startProjectRunSandboxRuntime(ctx, sandbox, sandboxStartEvent{Type: "sandbox.created", Message: "sandbox started for project run", ProjectID: run.ProjectID}, trustedHeaders); err != nil {
-		return SandboxResult{Sandbox: sandbox, Created: true, Warnings: volumeWarnings}, err
-	}
+	sandbox = loaded
 	if stickySchedulerID != "" {
 		if !hasBindingStore {
 			return SandboxResult{Sandbox: sandbox, Created: true, Warnings: volumeWarnings}, fmt.Errorf("sticky sandbox binding store is required")
@@ -329,7 +340,9 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 			}
 			return SandboxResult{Sandbox: sandbox, Created: true, Warnings: volumeWarnings}, fmt.Errorf("sticky sandbox binding changed concurrently")
 		}
+		lifecycle.IndexSandboxAccess(sandbox, trustedHeaders)
 	}
+	c.publishProjectRunSandboxTopic(run.ProjectID, "agent-compose.sandbox.created", sandbox)
 	volumeWarnings = append(warnings, volumeWarnings...)
 	return SandboxResult{Sandbox: sandbox, Created: true, Warnings: volumeWarnings}, nil
 }
@@ -419,122 +432,14 @@ func (c *Controller) applyJupyterOptionsToSandbox(sandbox *domain.Sandbox, optio
 	return c.store.SaveProxyState(sandbox.Summary.ID, proxyState)
 }
 
-// sandboxStartEvent is the sandbox-start event recorded when a project run's
-// sandbox transitions to running, either freshly created or resumed.
-type sandboxStartEvent struct {
-	Type    string
-	Message string
-	// ProjectID is the run's Project. The sandbox lifecycle topic is
-	// published within its delivery scope.
-	ProjectID string
-}
-
-func (c *Controller) startProjectRunSandbox(ctx context.Context, sandbox *domain.Sandbox, event sandboxStartEvent, trustedHeaders []domain.TrustedHeader) error {
-	if sandbox == nil {
-		return fmt.Errorf("sandbox is required")
+func (c *Controller) publishProjectRunSandboxTopic(projectID, topic string, sandbox *domain.Sandbox) {
+	if c.bus == nil || sandbox == nil {
+		return
 	}
-	if sandbox.Summary.VMStatus == domain.VMStatusDeleting {
-		return fmt.Errorf("sandbox %s is being deleted", sandbox.Summary.ID)
-	}
-	if err := c.ensureProjectRunSandboxWorkspace(ctx, sandbox); err != nil {
-		return err
-	}
-	if err := c.prepareFreshStartAgentEnvironment(ctx, sandbox); err != nil {
-		sandbox.Summary.VMStatus = domain.VMStatusFailed
-		_ = c.store.UpdateSandbox(ctx, sandbox)
-		return err
-	}
-	return c.startProjectRunSandboxRuntime(ctx, sandbox, event, trustedHeaders)
-}
-
-func (c *Controller) ensureProjectRunSandboxWorkspace(ctx context.Context, sandbox *domain.Sandbox) error {
-	if err := c.workspaceEnsurer.Ensure(ctx, sandbox); err != nil {
-		sandbox.Summary.VMStatus = domain.VMStatusFailed
-		_ = c.store.UpdateSandbox(ctx, sandbox)
-		return err
-	}
-	return nil
-}
-
-func (c *Controller) prepareFreshStartAgentEnvironment(ctx context.Context, sandbox *domain.Sandbox) error {
-	if sandbox.Summary.VMStatus == domain.VMStatusRunning {
-		return nil
-	}
-	vmState, err := c.store.GetVMState(sandbox.Summary.ID)
-	if err != nil {
-		return err
-	}
-	if !vmState.StartedAt.IsZero() && !sandboxes.RuntimeReleaseIntentional(sandbox) {
-		return nil
-	}
-	if c.executor == nil {
-		return fmt.Errorf("agent executor is required")
-	}
-	return c.executor.PrepareSandboxAgentEnvironmentFromTags(ctx, sandbox)
-}
-
-func (c *Controller) startProjectRunSandboxRuntime(ctx context.Context, sandbox *domain.Sandbox, event sandboxStartEvent, trustedHeaders []domain.TrustedHeader) error {
-	WriteCapabilityGuide(ctx, CapabilityGuideDeps{
-		Provider:       c.cap,
-		Store:          c.store,
-		Streams:        c.streams,
-		Config:         c.config,
-		WriteGuestFile: c.sandboxGuestFileWriter(sandbox),
-	}, sandbox, capabilities.SandboxCapsets(sandbox))
-	if sandbox.Summary.VMStatus != domain.VMStatusRunning {
-		if err := c.driver.StartSandboxVM(ctx, sandbox); err != nil {
-			sandbox.Summary.VMStatus = domain.VMStatusFailed
-			_ = c.store.UpdateSandbox(ctx, sandbox)
-			return err
-		}
-	}
-	sandbox.StoppedRuntime = nil
-	sandbox.Summary.VMStatus = domain.VMStatusRunning
-	if err := c.store.UpdateSandbox(ctx, sandbox); err != nil {
-		return err
-	}
-	c.publishProjectRunSandboxStarted(ctx, sandbox, event)
-	loaded, err := c.store.GetSandbox(ctx, sandbox.Summary.ID)
-	if err != nil {
-		return err
-	}
-	domain.RestoreSandboxTransientFields(loaded, sandbox)
-	*sandbox = *loaded
-	if c.capTokens != nil {
-		c.capTokens.IndexSandbox(loaded, trustedHeaders)
-	}
-	return nil
-}
-
-func (c *Controller) publishProjectRunSandboxStarted(ctx context.Context, sandbox *domain.Sandbox, start sandboxStartEvent) {
-	eventType, message := start.Type, start.Message
-	if c.streams != nil {
-		c.streams.PublishSandboxUpdated(&sandbox.Summary)
-	}
-	if c.dashboard != nil {
-		c.dashboard.Notify("sandbox_updated")
-	}
-	event := domain.SandboxEvent{
-		ID:        uuid.NewString(),
-		Type:      eventType,
-		Level:     "info",
-		Message:   message,
-		CreatedAt: time.Now().UTC(),
-	}
-	_ = c.store.AddEvent(ctx, sandbox.Summary.ID, event)
-	if c.streams != nil {
-		c.streams.PublishEventAdded(sandbox.Summary.ID, event)
-	}
-	if c.bus != nil {
-		topic := "agent-compose.sandbox.created"
-		if eventType == "sandbox.resumed" {
-			topic = "agent-compose.sandbox.resumed"
-		}
-		c.bus.Publish(domain.SchedulerTopicEvent{
-			Topic:              topic,
-			PublisherProjectID: strings.TrimSpace(start.ProjectID),
-			Payload:            schedulers.SessionTopicPayload(sandbox, "project-run"),
-			CreatedAt:          time.Now().UTC(),
-		})
-	}
+	c.bus.Publish(domain.SchedulerTopicEvent{
+		Topic:              topic,
+		PublisherProjectID: strings.TrimSpace(projectID),
+		Payload:            schedulers.SessionTopicPayload(sandbox, "project-run"),
+		CreatedAt:          time.Now().UTC(),
+	})
 }
