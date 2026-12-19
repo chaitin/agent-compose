@@ -29,8 +29,7 @@ import (
 func NewProjectController(di do.Injector) (*projects.Controller, error) {
 	imageBackends := do.MustInvoke[*adapters.ImageBackends](di)
 	sessionStore := do.MustInvoke[*sandboxstore.Store](di)
-	sandboxDriver := do.MustInvoke[*adapters.SandboxDriver](di)
-	streams := do.MustInvoke[*sessionstream.StreamBroker](di)
+	lifecycle := do.MustInvoke[*sessionstream.Lifecycle](di)
 	config := do.MustInvoke[*appconfig.Config](di)
 	return projects.NewController(projects.ControllerDependencies{
 		Config:     config,
@@ -42,71 +41,20 @@ func NewProjectController(di do.Injector) (*projects.Controller, error) {
 		Volumes:    do.MustInvoke[*volumes.Manager](di),
 		Gateway:    do.MustInvoke[*configstore.ConfigStore](di),
 		StopSandbox: func(ctx context.Context, session *domain.Sandbox) error {
-			return stopProjectSandbox(ctx, stopProjectSandboxDeps{
-				SandboxRoot:   do.MustInvoke[*appconfig.Config](di).SandboxRoot,
-				Locks:         do.MustInvoke[*sessionstream.LifecycleLocks](di),
-				Store:         sessionStore,
-				Driver:        sandboxDriver,
-				Streams:       streams,
-				AccessRevoker: do.MustInvoke[*adapters.CapabilitySandboxResolver](di),
-			}, session)
+			return stopProjectSandbox(ctx, lifecycle, session)
 		},
 	}), nil
 }
 
-type projectSandboxStreams interface {
-	PublishSandboxUpdated(*domain.SandboxSummary)
-	PublishEventAdded(string, domain.SandboxEvent)
-}
-
-// stopProjectSandboxDeps bundles the lifecycle dependencies stopProjectSandbox
-// needs, as opposed to session, the sandbox actually being stopped.
-type stopProjectSandboxDeps struct {
-	SandboxRoot   string
-	Locks         *sessionstream.LifecycleLocks
-	Store         sessionstream.LifecycleStore
-	Driver        sessionstream.SandboxDriver
-	Streams       projectSandboxStreams
-	AccessRevoker sessionstream.SandboxAccessRevoker
-}
-
-func stopProjectSandbox(ctx context.Context, deps stopProjectSandboxDeps, session *domain.Sandbox) error {
+func stopProjectSandbox(ctx context.Context, lifecycle *sessionstream.Lifecycle, session *domain.Sandbox) error {
 	if session == nil {
 		return nil
 	}
-	if deps.Store == nil {
+	if lifecycle == nil || lifecycle.Store == nil {
 		return fmt.Errorf("sandbox store is required")
 	}
-	_, err := (sessionstream.Lifecycle{
-		Config:        &appconfig.Config{SandboxRoot: deps.SandboxRoot},
-		Store:         deps.Store,
-		Driver:        deps.Driver,
-		AccessRevoker: deps.AccessRevoker,
-		Notifier: projectSandboxLifecycleNotifier{
-			streams: deps.Streams,
-		},
-		Locks: deps.Locks,
-	}).StopLoaded(ctx, session)
+	_, err := lifecycle.StopLoaded(ctx, session)
 	return err
-}
-
-type projectSandboxLifecycleNotifier struct {
-	streams projectSandboxStreams
-}
-
-func (n projectSandboxLifecycleNotifier) PublishSandboxUpdated(summary *domain.SandboxSummary) {
-	if n.streams != nil {
-		n.streams.PublishSandboxUpdated(summary)
-	}
-}
-
-func (n projectSandboxLifecycleNotifier) PublishEventAdded(sandboxID string, event domain.SandboxEvent) {
-	if n.streams != nil {
-		n.streams.PublishEventAdded(sandboxID, event)
-	}
-}
-
-func (projectSandboxLifecycleNotifier) NotifyDashboard(string) {
 }
 
 type projectControllerDelegate struct {

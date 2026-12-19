@@ -7,10 +7,8 @@ import (
 	"log/slog"
 	"net/url"
 	"strings"
-	"time"
 
 	"connectrpc.com/connect"
-	"github.com/google/uuid"
 
 	"github.com/chaitin/agent-compose/pkg/agentcompose/api"
 	"github.com/chaitin/agent-compose/pkg/apierror"
@@ -21,7 +19,6 @@ import (
 	"github.com/chaitin/agent-compose/pkg/execution"
 	"github.com/chaitin/agent-compose/pkg/llms"
 	domain "github.com/chaitin/agent-compose/pkg/model"
-	"github.com/chaitin/agent-compose/pkg/runs"
 	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
 	"github.com/chaitin/agent-compose/pkg/storage/configstore"
@@ -43,6 +40,7 @@ type SandboxRPCBridge struct {
 	dashboard        *dashboard.Hub
 	agentExecutor    *AgentExecutor
 	lifecycleLocks   *sandboxes.LifecycleLocks
+	lifecycle        *sandboxes.Lifecycle
 }
 
 // SandboxRPCBridgeDeps bundles NewSandboxRPCBridge's required dependencies.
@@ -59,6 +57,7 @@ type SandboxRPCBridgeDeps struct {
 	CapTokens        *CapabilitySandboxResolver
 	Dashboard        *dashboard.Hub
 	AgentExecutor    *AgentExecutor
+	Lifecycle        *sandboxes.Lifecycle
 }
 
 func NewSandboxRPCBridge(deps SandboxRPCBridgeDeps, locks ...*sandboxes.LifecycleLocks) *SandboxRPCBridge {
@@ -75,6 +74,7 @@ func NewSandboxRPCBridge(deps SandboxRPCBridgeDeps, locks ...*sandboxes.Lifecycl
 		capTokens:        deps.CapTokens,
 		dashboard:        deps.Dashboard,
 		agentExecutor:    deps.AgentExecutor,
+		lifecycle:        deps.Lifecycle,
 	}
 	if len(locks) > 0 {
 		bridge.lifecycleLocks = locks[0]
@@ -260,64 +260,21 @@ func (b *SandboxRPCBridge) createSandboxWithAgent(ctx context.Context, req sandb
 	if err != nil {
 		return nil, err
 	}
-	agentConfig, agentDefinition, providerEnvItems := cfg.AgentConfig, cfg.AgentDefinition, cfg.ProviderEnvItems
 	session, err := b.store.CreateSandboxWithOptions(ctx, req.Title, req.BaseWorkspace, cfg.Driver, cfg.GuestImage, cfg.WorkspaceID, source, cfg.WorkspaceSnapshot, cfg.EnvItems, cfg.Tags, sandboxstore.CreateSandboxOptions{
-		StoppedRuntimePolicy: stoppedRuntimePolicyFromAgentDefinition(agentDefinition),
+		StoppedRuntimePolicy: stoppedRuntimePolicyFromAgentDefinition(cfg.AgentDefinition),
 	})
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	session.SetProviderEnvItems(providerEnvItems)
-	if err := b.workspaceEnsurer.Ensure(ctx, session); err != nil {
-		session.Summary.VMStatus = domain.VMStatusFailed
-		_ = b.store.UpdateSandbox(ctx, session)
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-	runs.WriteCapabilityGuide(ctx, runs.CapabilityGuideDeps{
-		Provider:       b.cap,
-		Store:          b.store,
-		Streams:        b.streams,
-		Config:         b.config,
-		WriteGuestFile: b.agentExecutor.GuestFileWriterFor(session),
-	}, session, req.CapsetIDs)
-	if b.agentExecutor == nil {
-		session.Summary.VMStatus = domain.VMStatusFailed
-		_ = b.store.UpdateSandbox(ctx, session)
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("agent executor is required"))
-	}
-	if err := b.agentExecutor.PrepareSandboxAgentEnvironment(ctx, session, agentConfig, agentDefinition); err != nil {
-		session.Summary.VMStatus = domain.VMStatusFailed
-		_ = b.store.UpdateSandbox(ctx, session)
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-	if err := b.driver.StartSandboxVM(ctx, session); err != nil {
-		session.Summary.VMStatus = domain.VMStatusFailed
-		_ = b.store.UpdateSandbox(ctx, session)
+	session.SetProviderEnvItems(cfg.ProviderEnvItems)
+	loaded, err := b.resolveLifecycle().StartCreated(ctx, session, sandboxes.StartOptions{
+		AgentConfig:     cfg.AgentConfig,
+		AgentDefinition: cfg.AgentDefinition,
+		CapsetIDs:       req.CapsetIDs,
+	})
+	if err != nil {
 		return nil, api.ConnectErrorForDomainWrite(err, api.ResourceSandbox)
 	}
-	session.Summary.VMStatus = domain.VMStatusRunning
-	if err := b.store.UpdateSandbox(ctx, session); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-	b.streams.PublishSandboxUpdated(&session.Summary)
-	if b.dashboard != nil {
-		b.dashboard.Notify("sandbox_updated")
-	}
-	event := domain.SandboxEvent{
-		ID:        uuid.NewString(),
-		Type:      "sandbox.created",
-		Level:     "info",
-		Message:   fmt.Sprintf("sandbox started with %s driver using guest image %s", session.Summary.Driver, session.Summary.GuestImage),
-		CreatedAt: time.Now().UTC(),
-	}
-	_ = b.store.AddEvent(ctx, session.Summary.ID, event)
-	b.streams.PublishEventAdded(session.Summary.ID, event)
-	loaded, err := b.store.GetSandbox(ctx, session.Summary.ID)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-	domain.RestoreSandboxTransientFields(loaded, session)
-	b.indexCapabilitySandbox(loaded)
 	b.publishSandboxLifecycle(ctx, "agent-compose.session.created", loaded, source)
 	return loaded, nil
 }
@@ -344,21 +301,24 @@ func (b *SandboxRPCBridge) resumeSandbox(ctx context.Context, sandboxID, source 
 	if err != nil {
 		return nil, api.ConnectErrorForDomainWrite(apierror.NotApplied(connect.NewError(connect.CodeNotFound, err)), api.ResourceSandbox)
 	}
-	loaded, err := b.sessionLifecycle().ResumeLoaded(ctx, session, capabilities.SandboxCapsets(session))
+	resumed, err := b.resolveLifecycle().Resume(ctx, session.Summary.ID, sandboxes.ResumeOptions{
+		RunningPolicy: sandboxes.RunningRestartAndNotify,
+		CapsetIDs:     capabilities.SandboxCapsets(session),
+	})
 	if err != nil {
 		return nil, api.ConnectErrorForDomainWrite(err, api.ResourceSandbox)
 	}
-	b.indexCapabilitySandbox(loaded)
+	loaded := resumed.Sandbox
 	b.publishSandboxLifecycle(ctx, "agent-compose.session.resumed", loaded, source)
 	return loaded, nil
 }
 
 func (b *SandboxRPCBridge) ReconcileRuntimeState(ctx context.Context, session *domain.Sandbox) (*domain.Sandbox, error) {
-	return b.sessionLifecycle().ReconcileRuntimeState(ctx, session)
+	return b.resolveLifecycle().ReconcileRuntimeState(ctx, session)
 }
 
 func (b *SandboxRPCBridge) RecoverStoppedRuntimeReleases(ctx context.Context) []string {
-	return b.sessionLifecycle().RecoverStoppedRuntimeReleases(ctx)
+	return b.resolveLifecycle().RecoverStoppedRuntimeReleases(ctx)
 }
 
 func (b *SandboxRPCBridge) StopSandbox(ctx context.Context, sandboxID string) (*domain.Sandbox, error) {
@@ -387,7 +347,7 @@ func (b *SandboxRPCBridge) stopSandboxWithOptions(ctx context.Context, sandboxID
 	} else {
 		session = reconciled
 	}
-	outcome, stopErr := b.sessionLifecycle().StopLoadedWithOptions(ctx, session, options)
+	outcome, stopErr := b.resolveLifecycle().StopLoadedWithOptions(ctx, session, options)
 	if outcome.Preparation.Error != nil {
 		slog.Warn("graceful sandbox stop escalated to force", "sandbox_id", session.Summary.ID, "outcome", outcome.Preparation.Outcome, "error", outcome.Preparation.Error)
 	}
@@ -398,12 +358,6 @@ func (b *SandboxRPCBridge) stopSandboxWithOptions(ctx context.Context, sandboxID
 		return outcome, api.ConnectErrorForDomainWrite(stopErr, api.ResourceSandbox)
 	}
 	return outcome, nil
-}
-
-func (b *SandboxRPCBridge) indexCapabilitySandbox(session *domain.Sandbox) {
-	if b != nil && b.capTokens != nil {
-		b.capTokens.IndexSandbox(session, nil)
-	}
 }
 
 func (b *SandboxRPCBridge) getSandbox(ctx context.Context, sandboxID string) (*domain.Sandbox, error) {
@@ -435,12 +389,12 @@ func (b *SandboxRPCBridge) listSandboxes(ctx context.Context, options domain.San
 }
 
 func (b *SandboxRPCBridge) EnsureSessionProxyReady(ctx context.Context, sessionID string) (domain.ProxyState, error) {
-	_, proxyState, err := b.sessionLifecycle().EnsureProxyReady(ctx, sessionID)
+	_, proxyState, err := b.resolveLifecycle().EnsureProxyReady(ctx, sessionID)
 	return proxyState, err
 }
 
 func (b *SandboxRPCBridge) getSandboxProxy(ctx context.Context, sandboxID string) (*domain.Sandbox, api.SandboxProxy, error) {
-	session, proxyState, err := b.sessionLifecycle().EnsureProxyReady(ctx, sandboxID)
+	session, proxyState, err := b.resolveLifecycle().EnsureProxyReady(ctx, sandboxID)
 	if err != nil {
 		// EnsureProxyReady reports a sandbox that does not exist as a domain
 		// not-found, which ConnectErrorForDomain turns into CodeNotFound. An
@@ -464,22 +418,22 @@ func (b *SandboxRPCBridge) GetSandboxProxy(ctx context.Context, sandboxID string
 	return proxy, nil
 }
 
-func (b *SandboxRPCBridge) sessionLifecycle() sandboxes.Lifecycle {
-	return sandboxes.Lifecycle{
+func (b *SandboxRPCBridge) resolveLifecycle() *sandboxes.Lifecycle {
+	if b.lifecycle != nil {
+		return b.lifecycle
+	}
+	return &sandboxes.Lifecycle{
 		Config:           b.config,
 		Store:            b.store,
-		Workspace:        b.configDB,
 		WorkspaceEnsurer: b.workspaceEnsurer,
 		Driver:           b.driver,
-		Liveness:         sandboxRuntimeLiveness{runtimes: b.runtimes},
+		Liveness:         NewSandboxRuntimeLiveness(b.runtimes),
 		TokenRevoker:     b.configDB,
 		AccessRevoker:    b.capTokens,
-		Notifier: sandboxLifecycleNotifier{
-			streams:   b.streams,
-			dashboard: b.dashboard,
-		},
+		AccessIndexer:    b.capTokens,
+		Notifier:         NewSandboxLifecycleNotifier(b.streams, b.dashboard),
 		GuideWriter: func(ctx context.Context, session *domain.Sandbox, capsetIDs []string) {
-			runs.WriteCapabilityGuide(ctx, runs.CapabilityGuideDeps{
+			sandboxes.WriteCapabilityGuide(ctx, sandboxes.CapabilityGuideDeps{
 				Provider:       b.cap,
 				Store:          b.store,
 				Streams:        b.streams,
@@ -487,9 +441,13 @@ func (b *SandboxRPCBridge) sessionLifecycle() sandboxes.Lifecycle {
 				WriteGuestFile: b.agentExecutor.GuestFileWriterFor(session),
 			}, session, capsetIDs)
 		},
-		PrepareAgentEnvironment: b.agentExecutor.PrepareSandboxAgentEnvironmentFromTags,
-		Locks:                   b.lifecycleLocks,
+		AgentPreparer: b.agentExecutor,
+		Locks:         b.lifecycleLocks,
 	}
+}
+
+func NewSandboxRuntimeLiveness(runtimes RuntimeProvider) sandboxes.RuntimeLivenessProvider {
+	return sandboxRuntimeLiveness{runtimes: runtimes}
 }
 
 type sandboxRuntimeLiveness struct {
@@ -515,6 +473,10 @@ func (p sandboxRuntimeLiveness) IsSandboxAlive(ctx context.Context, driver strin
 		return false, false, nil
 	}
 	return alive, true, err
+}
+
+func NewSandboxLifecycleNotifier(streams *sandboxes.StreamBroker, hub *dashboard.Hub) sandboxes.LifecycleNotifier {
+	return sandboxLifecycleNotifier{streams: streams, dashboard: hub}
 }
 
 type sandboxLifecycleNotifier struct {

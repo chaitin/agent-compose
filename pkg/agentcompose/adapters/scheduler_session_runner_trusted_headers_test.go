@@ -28,7 +28,7 @@ func newTrustedHeaderSchedulerRunner(t *testing.T, status string) (*SchedulerSan
 	})
 
 	const token = "capability-token"
-	sandbox, err := bridge.store.CreateSandbox(ctx, "headers", "", driverpkg.RuntimeDriverBoxlite, "", "", "scheduler", nil,
+	sandbox, err := bridge.store.CreateSandbox(ctx, "headers", "", driverpkg.RuntimeDriverDocker, "", "", "scheduler", nil,
 		[]domain.SandboxEnvVar{{Name: capabilities.SandboxTokenEnvName, Value: token, Secret: true}},
 		[]domain.SandboxTag{{Name: capabilities.CapsetTagName, Value: "dev"}},
 	)
@@ -40,7 +40,7 @@ func newTrustedHeaderSchedulerRunner(t *testing.T, status string) (*SchedulerSan
 		t.Fatalf("UpdateSandbox returned error: %v", err)
 	}
 	if err := bridge.store.SaveVMState(sandbox.Summary.ID, domain.VMState{
-		Driver:    driverpkg.RuntimeDriverBoxlite,
+		Driver:    driverpkg.RuntimeDriverDocker,
 		StartedAt: time.Now().Add(-time.Minute).UTC(),
 	}); err != nil {
 		t.Fatalf("SaveVMState returned error: %v", err)

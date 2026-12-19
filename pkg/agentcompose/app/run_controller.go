@@ -62,6 +62,7 @@ func NewRunController(di do.Injector) (*runs.Controller, error) {
 		Completion:      do.MustInvoke[*runs.CompletionManager](di),
 		Recorder:        do.MustInvoke[*telemetry.Recorder](di),
 		Uploads:         runUploadResolver(do.MustInvoke[runInputStore](di).Store),
+		Lifecycle:       do.MustInvoke[*sandboxes.Lifecycle](di),
 	}), nil
 }
 
@@ -75,30 +76,16 @@ func runUploadResolver(store *runinputs.Store) runs.UploadResolver {
 }
 
 type runCompletionStopper struct {
-	config    *appconfig.Config
-	store     *sandboxstore.Store
-	driver    *adapters.SandboxDriver
-	streams   *sandboxes.StreamBroker
-	locks     *sandboxes.LifecycleLocks
-	capTokens *adapters.CapabilitySandboxResolver
+	lifecycle *sandboxes.Lifecycle
 }
 
 func (s runCompletionStopper) Stop(ctx context.Context, sandbox *domain.Sandbox) error {
-	return stopProjectSandbox(ctx, stopProjectSandboxDeps{
-		SandboxRoot:   s.config.SandboxRoot,
-		Locks:         s.locks,
-		Store:         s.store,
-		Driver:        s.driver,
-		Streams:       s.streams,
-		AccessRevoker: s.capTokens,
-	}, sandbox)
+	return stopProjectSandbox(ctx, s.lifecycle, sandbox)
 }
 
 func NewRunCompletionManager(di do.Injector) (*runs.CompletionManager, error) {
 	stopper := runCompletionStopper{
-		config: do.MustInvoke[*appconfig.Config](di), store: do.MustInvoke[*sandboxstore.Store](di),
-		driver: do.MustInvoke[*adapters.SandboxDriver](di), streams: do.MustInvoke[*sandboxes.StreamBroker](di),
-		locks: do.MustInvoke[*sandboxes.LifecycleLocks](di), capTokens: do.MustInvoke[*adapters.CapabilitySandboxResolver](di),
+		lifecycle: do.MustInvoke[*sandboxes.Lifecycle](di),
 	}
 	return runs.NewCompletionManager(runs.CompletionManagerDeps{
 		Store:     do.MustInvoke[*configstore.ConfigStore](di),

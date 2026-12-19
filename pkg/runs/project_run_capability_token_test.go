@@ -49,8 +49,12 @@ func TestProjectRunCapabilityTokenLifecycle(t *testing.T) {
 		fixture.controller.capTokens = indexer
 		sandbox := newProjectRunCapabilitySandbox(t, fixture, domain.VMStatusStopped)
 
-		if err := fixture.controller.startProjectRunSandbox(fixture.ctx, sandbox, sandboxStartEvent{Type: "sandbox.resumed", Message: "resumed"}, nil); err != nil {
-			t.Fatalf("startProjectRunSandbox: %v", err)
+		lifecycle, err := fixture.controller.resolveLifecycle()
+		if err != nil {
+			t.Fatalf("resolveLifecycle: %v", err)
+		}
+		if _, err := lifecycle.ResumeLocked(fixture.ctx, sandbox, sandboxes.ResumeOptions{RunningPolicy: sandboxes.RunningRefreshOnly, EventMessage: "resumed"}); err != nil {
+			t.Fatalf("ResumeLocked: %v", err)
 		}
 		if len(indexer.indexed) != 1 {
 			t.Fatalf("indexed count = %d, want 1", len(indexer.indexed))
@@ -75,8 +79,12 @@ func TestProjectRunCapabilityTokenLifecycle(t *testing.T) {
 		fixture.driver.startErr = errors.New("start failed")
 		sandbox := newProjectRunCapabilitySandbox(t, fixture, domain.VMStatusStopped)
 
-		if err := fixture.controller.startProjectRunSandbox(fixture.ctx, sandbox, sandboxStartEvent{Type: "sandbox.resumed", Message: "resumed"}, nil); !errors.Is(err, fixture.driver.startErr) {
-			t.Fatalf("startProjectRunSandbox error = %v", err)
+		lifecycle, err := fixture.controller.resolveLifecycle()
+		if err != nil {
+			t.Fatalf("resolveLifecycle: %v", err)
+		}
+		if _, err := lifecycle.ResumeLocked(fixture.ctx, sandbox, sandboxes.ResumeOptions{RunningPolicy: sandboxes.RunningRefreshOnly, EventMessage: "resumed"}); !errors.Is(err, fixture.driver.startErr) {
+			t.Fatalf("ResumeLocked error = %v", err)
 		}
 		if len(indexer.indexed) != 0 || len(indexer.revoked) != 0 {
 			t.Fatalf("index changes = indexed %d revoked %v", len(indexer.indexed), indexer.revoked)

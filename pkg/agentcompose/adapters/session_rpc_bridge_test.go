@@ -22,7 +22,6 @@ import (
 	"github.com/chaitin/agent-compose/pkg/internal/testutil"
 	"github.com/chaitin/agent-compose/pkg/llms"
 	domain "github.com/chaitin/agent-compose/pkg/model"
-	"github.com/chaitin/agent-compose/pkg/runs"
 	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
 	"github.com/chaitin/agent-compose/pkg/workspaces"
@@ -559,7 +558,7 @@ func TestSandboxRPCBridgeCapabilityGuideRoutesManagedScopeAndMergesBestEffort(t 
 			{Name: domain.AgentSandboxTagID, Value: "agent-1"},
 		},
 	}}
-	runs.WriteCapabilityGuide(ctx, runs.CapabilityGuideDeps{Provider: bridge.cap}, sandbox, []string{"legacy", "internal/dev", "broken/fail"})
+	sandboxes.WriteCapabilityGuide(ctx, sandboxes.CapabilityGuideDeps{Provider: bridge.cap}, sandbox, []string{"legacy", "internal/dev", "broken/fail"})
 
 	guide, err := os.ReadFile(capabilities.SandboxGuidePath(sandbox))
 	if err != nil {
