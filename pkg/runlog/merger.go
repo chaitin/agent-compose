@@ -287,8 +287,7 @@ func (m *Merger) Event(raw []byte) ([]Pending, error) {
 		return m.toolResult(event), nil
 	case "todo":
 		return append(m.FlushText(), Pending{
-			Entry:     Entry{Type: EntryTodo, Step: cloneInt(event.Step), Todo: &Todo{Items: append([]TodoItem(nil), event.Items...)}},
-			Essential: true,
+			Entry: Entry{Type: EntryTodo, Step: cloneInt(event.Step), Todo: &Todo{Items: append([]TodoItem(nil), event.Items...)}},
 		}), nil
 	case "usage":
 		usage := &Usage{Scope: event.Scope, Model: event.Model, LegacyTokenUsage: LegacyTokenUsage{
@@ -329,7 +328,6 @@ func (m *Merger) Event(raw []byte) ([]Pending, error) {
 				Step:     cloneInt(event.Step),
 				RawEvent: &RawEvent{Name: event.Kind, Text: event.Text, PayloadJSON: strings.TrimSpace(string(raw))},
 			},
-			Essential: true,
 		}), nil
 	}
 }

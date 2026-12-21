@@ -138,6 +138,47 @@ func TestReadEntryBatchFilteredByTurnAndSeqBounds(t *testing.T) {
 	}
 }
 
+func TestCappedLogDropsTodoAndRawEventsButKeepsEssentialEntries(t *testing.T) {
+	w, path := openTest(t, Options{MaxBytes: 600})
+	if _, err := w.AppendInitialPrompt("go"); err != nil {
+		t.Fatal(err)
+	}
+	line := strings.Repeat("x", 40) + "\n"
+	for range 10 {
+		if err := w.AppendOutput("stdout", line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !w.truncated {
+		t.Fatal("cap not reached")
+	}
+	bulk := strings.Repeat("y", 1<<10)
+	for range 20 {
+		mustEvent(t, w, `{"kind":"provider.custom","text":"`+bulk+`"}`)
+		mustEvent(t, w, `{"kind":"todo","items":[{"text":"`+bulk+`","completed":false}]}`)
+	}
+	mustEvent(t, w, `{"kind":"retry","reason":"rate_limit","attempt":1}`)
+	mustEvent(t, w, `{"kind":"compaction","phase":"start"}`)
+	if _, err := w.EndTurn("stop", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := ReadEntries(path, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := types(entries)
+	if strings.Contains(got, string(EntryRawEvent)) || strings.Contains(got, string(EntryTodo)) {
+		t.Fatalf("capped log kept non-essential entries: %s", got)
+	}
+	if !strings.HasSuffix(got, "retry,compaction,turn_end") {
+		t.Fatalf("capped log lost essential entries: %s", got)
+	}
+}
+
 func TestFitLineShrinksOversizedRawEventAndTodo(t *testing.T) {
 	w, path := openTest(t, Options{})
 	hugeText := strings.Repeat("x", int(maxLogLineBytes))

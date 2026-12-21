@@ -47,6 +47,48 @@ func TestReplyWaitPopulatesTurnAndLogSeqBounds(t *testing.T) {
 	}
 }
 
+func TestReplyFinishedByResultLeavesTurnBoundsUnknown(t *testing.T) {
+	daemon := newFakeDaemon(t)
+	daemon.attach = func(s *fakeStream) {
+		if _, ok := s.recv(); !ok {
+			return
+		}
+		s.send(started("run-7", "sb-1"))
+		s.agentEvent("text_delta", map[string]any{"text": "partial"})
+		// The run ends on turn 3 without an AgentTurnCompleted. Its summary
+		// describes the whole log, not the bounds of the pending turn.
+		s.send(&agentcomposev2.AttachAgentRunResponse{
+			Frame: &agentcomposev2.AttachAgentRunResponse_Result{
+				Result: &agentcomposev2.AttachResult{
+					Success: false, Error: "canceled",
+					Run: &agentcomposev2.RunSummary{
+						RunId:      "run-7",
+						LogSummary: &agentcomposev2.RunLogSummary{Turns: 3, LastSeq: 29},
+					},
+				},
+			},
+		})
+		<-s.hold
+	}
+
+	client := daemon.client(t)
+	conv := client.Agent("proj-1", "assistant").Start()
+	t.Cleanup(func() { _ = conv.Close(context.Background()) })
+
+	reply, err := conv.Send(context.Background(), "hi")
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	msg, err := reply.Wait(context.Background())
+	if err == nil {
+		t.Fatal("Wait: want the run's failure")
+	}
+	if msg.RunID != "run-7" || msg.Turn != 0 || msg.StartLogSeq != 0 || msg.LogSeq != 0 {
+		t.Fatalf("msg bounds = run:%q turn:%d start:%d end:%d, want run-7 with unknown bounds",
+			msg.RunID, msg.Turn, msg.StartLogSeq, msg.LogSeq)
+	}
+}
+
 func TestRunLogMapsUnifiedEntriesAndPassesRangeFilters(t *testing.T) {
 	daemon := newFakeDaemon(t)
 	step := uint32(2)

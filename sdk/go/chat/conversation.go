@@ -644,18 +644,10 @@ func (c *Conversation) handle(stream *attachStream, frame *agentcomposev2.Attach
 		if !body.Result.GetSuccess() {
 			err = &Error{Op: "Send", Message: cmp.Or(strings.TrimSpace(body.Result.GetError()), "the agent run failed")}
 		}
-		var bounds turnBounds
-		if summary := body.Result.GetRun(); summary != nil {
-			bounds.runID = summary.GetRunId()
-			if logSummary := summary.GetLogSummary(); logSummary != nil {
-				bounds.turn = logSummary.GetTurns()
-				bounds.endLogSeq = logSummary.GetLastSeq()
-				if bounds.turn == 1 && bounds.endLogSeq > 0 {
-					bounds.startLogSeq = 1
-				}
-			}
-		}
-		c.finishSession(stream, err, body.Result.GetResultJson(), c.eventTime(frame), bounds)
+		// A result does not report the pending turn's log bounds, so they stay
+		// zero (unknown) rather than being guessed from the run's log summary.
+		c.finishSession(stream, err, body.Result.GetResultJson(), c.eventTime(frame),
+			turnBounds{runID: body.Result.GetRun().GetRunId()})
 
 	case *agentcomposev2.AttachAgentRunResponse_Error:
 		failure := &Error{Op: "Send", Code: body.Error.GetCode(), Message: body.Error.GetMessage()}

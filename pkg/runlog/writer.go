@@ -63,10 +63,11 @@ type Options struct {
 //
 // Once a capped log reaches its cap, later entries are dropped, except the
 // small ones the run's state depends on: user input, turn ends, tool calls and
-// results, usage and errors. Each stretch of dropped entries is closed by one
-// truncated marker counting the rendered bytes it dropped, written before the
-// next kept entry or when the writer closes. Reasoning is held to its own
-// budget instead; see Options.MaxReasoningBytes.
+// results, usage, retries, compaction markers and errors. Todo lists and raw
+// provider events are dropped like text. Each stretch of dropped entries is
+// closed by one truncated marker counting the rendered bytes it dropped,
+// written before the next kept entry or when the writer closes. Reasoning is
+// held to its own budget instead; see Options.MaxReasoningBytes.
 type Writer struct {
 	mu               sync.Mutex
 	opts             Options
