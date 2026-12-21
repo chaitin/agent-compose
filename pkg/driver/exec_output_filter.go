@@ -66,56 +66,58 @@ func (f ExecSecurityFacts) Pointer() *ExecSecurityFacts {
 	return &copy
 }
 
-// execOutputFilter reduces exec stderr noise while never hiding the security
-// facts it observes. It reassembles lines split across chunks, emits every
-// line, and counts the lower-layer isolation failures.
-//
-// Framing note: the previous filter fast-pathed stderr verbatim after the head
-// line, so it buffered only the start of the stream. This filter reassembles
-// every stderr chunk by newline (bounded by maxInitialExecStderrBuffer for a
-// newline-less run), which is what makes the split-warning count exact but also
-// means a long stderr run without newlines is held up to that bound before it
-// is emitted.
-type execOutputFilter struct {
+// securityFactsObserver is a side-channel scanner that observes streamed exec
+// stderr and counts lower-layer isolation failures without buffering or
+// delaying output emission. It reassembles stderr lines split across chunks
+// (bounded by maxInitialExecStderrBuffer for a newline-less run) so split
+// warnings are counted accurately while callers emit every chunk immediately.
+type securityFactsObserver struct {
 	pendingStderr strings.Builder
 	facts         ExecSecurityFacts
 }
 
-func newExecOutputFilter() *execOutputFilter {
-	return &execOutputFilter{}
+func newSecurityFactsObserver() *securityFactsObserver {
+	return &securityFactsObserver{}
 }
 
 // SecurityFacts returns the isolation failures observed so far. The value is a
-// snapshot; later writes do not mutate it.
-func (f *execOutputFilter) SecurityFacts() ExecSecurityFacts {
-	if f == nil {
+// snapshot; later observations do not mutate it.
+func (o *securityFactsObserver) SecurityFacts() ExecSecurityFacts {
+	if o == nil {
 		return ExecSecurityFacts{}
 	}
-	return f.facts
+	return o.facts
 }
 
-func (f *execOutputFilter) Write(chunk ExecChunk, emit func(ExecChunk)) {
-	if emit == nil {
+// Observe inspects a streamed chunk. Only stderr chunks are scanned; stdout
+// chunks are ignored because lower-layer isolation failures are reported on
+// stderr.
+func (o *securityFactsObserver) Observe(chunk ExecChunk) {
+	if o == nil || chunk.Text == "" || NormalizeStdioStream(chunk.Stream) != StdioStderr {
 		return
 	}
-	if NormalizeStdioStream(chunk.Stream) != StdioStderr {
-		f.flushPending(true, emit)
-		emit(chunk)
-		return
-	}
-	_, _ = f.pendingStderr.WriteString(chunk.Text)
-	f.flushPending(false, emit)
+	o.ObserveStderr(chunk.Text)
 }
 
-func (f *execOutputFilter) Finish(emit func(ExecChunk)) {
-	if emit == nil {
+// ObserveStderr scans streamed stderr text without affecting output delivery.
+func (o *securityFactsObserver) ObserveStderr(text string) {
+	if o == nil || text == "" {
 		return
 	}
-	f.flushPending(true, emit)
+	_, _ = o.pendingStderr.WriteString(text)
+	o.scanPending(false)
 }
 
-func (f *execOutputFilter) flushPending(final bool, emit func(ExecChunk)) {
-	pending := f.pendingStderr.String()
+// Finish scans any trailing newline-less stderr buffered in the observer.
+func (o *securityFactsObserver) Finish() {
+	if o == nil {
+		return
+	}
+	o.scanPending(true)
+}
+
+func (o *securityFactsObserver) scanPending(final bool) {
+	pending := o.pendingStderr.String()
 	if pending == "" {
 		return
 	}
@@ -127,25 +129,23 @@ func (f *execOutputFilter) flushPending(final bool, emit func(ExecChunk)) {
 		}
 		line := pending[:newlineIndex+1]
 		pending = pending[newlineIndex+1:]
-		f.recordSecurityFact(line)
-		emit(ExecChunk{Text: line, Stream: StdioStderr})
+		o.recordSecurityFact(line)
 	}
 
 	if pending != "" && (final || len(pending) >= maxInitialExecStderrBuffer) {
-		f.recordSecurityFact(pending)
-		emit(ExecChunk{Text: pending, Stream: StdioStderr})
+		o.recordSecurityFact(pending)
 		pending = ""
 	}
 
-	f.pendingStderr.Reset()
-	_, _ = f.pendingStderr.WriteString(pending)
+	o.pendingStderr.Reset()
+	_, _ = o.pendingStderr.WriteString(pending)
 }
 
 // recordSecurityFact counts a completed stderr line that reports a lower-layer
 // isolation failure. It matches on the message text alone: the exact phrases
 // are unambiguous, and requiring a logger prefix could drop a real report.
-func (f *execOutputFilter) recordSecurityFact(line string) {
-	f.facts = f.facts.Merge(countExecSecurityFacts(line))
+func (o *securityFactsObserver) recordSecurityFact(line string) {
+	o.facts = o.facts.Merge(countExecSecurityFacts(line))
 }
 
 // countExecSecurityFacts counts isolation failure reports in an already

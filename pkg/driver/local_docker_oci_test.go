@@ -236,14 +236,34 @@ func TestExtractOCILayoutRootfsHonorsWhiteouts(t *testing.T) {
 	}
 }
 
+func TestExtractOCILayoutRootfsRejectsSymlinkEscape(t *testing.T) {
+	layoutDir := t.TempDir()
+	outsideDir := t.TempDir()
+	makeTestOCILayout(t, layoutDir, "agent-compose-guest:latest", []testLayerSpec{
+		{entries: []testTarEntry{
+			{name: "escape", linkname: "../../../../" + strings.TrimPrefix(outsideDir, "/")},
+			{name: "escape/pwned.txt", body: "escaped\n"},
+		}},
+	})
+
+	rootfsDir := t.TempDir()
+	if err := extractOCILayoutRootfs(layoutDir, rootfsDir, "agent-compose-guest:latest"); err == nil {
+		t.Fatalf("extractOCILayoutRootfs succeeded on symlink escape, want error")
+	}
+	if _, err := os.Stat(filepath.Join(outsideDir, "pwned.txt")); !os.IsNotExist(err) {
+		t.Fatalf("symlink escape wrote outside rootfs: stat err = %v", err)
+	}
+}
+
 type testLayerSpec struct {
 	entries []testTarEntry
 }
 
 type testTarEntry struct {
-	name string
-	body string
-	mode os.FileMode
+	name     string
+	body     string
+	linkname string
+	mode     os.FileMode
 }
 
 func makeTestOCILayout(t *testing.T, layoutDir, imageRef string, layers []testLayerSpec) {
@@ -310,10 +330,15 @@ func makeLayerTar(t *testing.T, entries []testTarEntry) []byte {
 			mode = 0o644
 		}
 		header := &tar.Header{Name: entry.name, Mode: int64(mode), Size: int64(len(entry.body))}
-		if strings.HasSuffix(entry.name, "/") {
+		switch {
+		case entry.linkname != "":
+			header.Typeflag = tar.TypeSymlink
+			header.Linkname = entry.linkname
+			header.Size = 0
+		case strings.HasSuffix(entry.name, "/"):
 			header.Typeflag = tar.TypeDir
 			header.Size = 0
-		} else {
+		default:
 			header.Typeflag = tar.TypeReg
 		}
 		if err := tw.WriteHeader(header); err != nil {

@@ -17,7 +17,11 @@ func (r *cgoSandboxRuntime) SignalGuestRuntime(ctx context.Context, sandbox *San
 		return err
 	}
 	if r.sandboxInitConfigured(sandbox, vmState) {
-		result, err := runSandboxInitExec(ctx, r.sandboxInitClient(sandbox), sandbox.Summary.ID, "/", ExecSpec{Command: command[0], Args: command[1:]}, nil)
+		result, err := runSandboxInitExec(ctx, sandboxInitExecTarget{
+			client:     r.sandboxInitClient(sandbox),
+			sandboxID:  sandbox.Summary.ID,
+			defaultCwd: "/",
+		}, ExecSpec{Command: command[0], Args: command[1:]}, nil)
 		if err != nil {
 			return err
 		}

@@ -114,7 +114,7 @@ func TestMicrosandboxExecStreamReturnsAfterExitWithoutDone(t *testing.T) {
 		closeCalls++
 		return nil
 	}
-	collector := &microsandboxExecCollector{filter: newExecOutputFilter()}
+	collector := &microsandboxExecCollector{securityObserver: newSecurityFactsObserver()}
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	grace := 25 * time.Millisecond
@@ -311,7 +311,7 @@ func TestMicrosandboxExecStreamStopsWhenProcessIsGoneWithoutExit(t *testing.T) {
 		probedPID = pid
 		return probe(ctx, pid)
 	}
-	collector := &microsandboxExecCollector{filter: newExecOutputFilter()}
+	collector := &microsandboxExecCollector{securityObserver: newSecurityFactsObserver()}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -420,7 +420,7 @@ func TestMicrosandboxExecStreamKeepsWaitingWhileProcessLives(t *testing.T) {
 		}
 		return true, nil
 	}
-	collector := &microsandboxExecCollector{filter: newExecOutputFilter()}
+	collector := &microsandboxExecCollector{securityObserver: newSecurityFactsObserver()}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -455,7 +455,7 @@ func TestMicrosandboxExecStreamKeepsWaitingWhenProbeFails(t *testing.T) {
 		}
 		return false, errors.New("guest agent did not answer")
 	}
-	collector := &microsandboxExecCollector{filter: newExecOutputFilter()}
+	collector := &microsandboxExecCollector{securityObserver: newSecurityFactsObserver()}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -484,7 +484,7 @@ func TestMicrosandboxExecStreamRejectsDoneWithoutExit(t *testing.T) {
 		events = events[1:]
 		return event, nil
 	}
-	collector := &microsandboxExecCollector{filter: newExecOutputFilter()}
+	collector := &microsandboxExecCollector{securityObserver: newSecurityFactsObserver()}
 
 	result, err := consumeMicrosandboxExecStream(context.Background(), recv, func() error { return nil }, nil, collector, 25*time.Millisecond, nil, 0)
 	if err == nil || !strings.Contains(err.Error(), "without reporting a process exit status") {
