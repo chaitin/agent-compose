@@ -369,7 +369,7 @@ func (c *Conversation) Close(ctx context.Context) error {
 	c.mu.Unlock()
 
 	if current != nil {
-		current.finish(nil, time.Time{}, ErrClosed)
+		current.finish(nil, time.Time{}, turnBounds{}, ErrClosed)
 	}
 	if cancel != nil {
 		cancel()
@@ -624,7 +624,19 @@ func (c *Conversation) handle(stream *attachStream, frame *agentcomposev2.Attach
 
 	case *agentcomposev2.AttachAgentRunResponse_AgentTurnCompleted:
 		if reply := c.takeReply(); reply != nil {
-			reply.finish(json.RawMessage(body.AgentTurnCompleted.GetResultJson()), c.eventTime(frame), nil)
+			completed := body.AgentTurnCompleted
+			runID := completed.GetRunId()
+			if runID == "" {
+				c.mu.Lock()
+				runID = c.runID
+				c.mu.Unlock()
+			}
+			reply.finish(json.RawMessage(completed.GetResultJson()), c.eventTime(frame), turnBounds{
+				runID:       runID,
+				turn:        completed.GetTurn(),
+				startLogSeq: completed.GetStartLogSeq(),
+				endLogSeq:   completed.GetEndLogSeq(),
+			}, nil)
 		}
 
 	case *agentcomposev2.AttachAgentRunResponse_Result:
@@ -632,7 +644,18 @@ func (c *Conversation) handle(stream *attachStream, frame *agentcomposev2.Attach
 		if !body.Result.GetSuccess() {
 			err = &Error{Op: "Send", Message: cmp.Or(strings.TrimSpace(body.Result.GetError()), "the agent run failed")}
 		}
-		c.finishSession(stream, err, body.Result.GetResultJson(), c.eventTime(frame))
+		var bounds turnBounds
+		if summary := body.Result.GetRun(); summary != nil {
+			bounds.runID = summary.GetRunId()
+			if logSummary := summary.GetLogSummary(); logSummary != nil {
+				bounds.turn = logSummary.GetTurns()
+				bounds.endLogSeq = logSummary.GetLastSeq()
+				if bounds.turn == 1 && bounds.endLogSeq > 0 {
+					bounds.startLogSeq = 1
+				}
+			}
+		}
+		c.finishSession(stream, err, body.Result.GetResultJson(), c.eventTime(frame), bounds)
 
 	case *agentcomposev2.AttachAgentRunResponse_Error:
 		failure := &Error{Op: "Send", Code: body.Error.GetCode(), Message: body.Error.GetMessage()}
@@ -682,13 +705,16 @@ func (c *Conversation) takeReply() *Reply {
 // the next attach asks to resume it — so Continuity is left as it was here;
 // handle's Started case sets it once that next attach reports whether the
 // resume actually happened.
-func (c *Conversation) finishSession(stream *attachStream, err error, resultJSON string, at time.Time) {
+func (c *Conversation) finishSession(stream *attachStream, err error, resultJSON string, at time.Time, bounds turnBounds) {
 	c.mu.Lock()
 	if c.stream != stream {
 		// A later attach already replaced this one. Its turn is not this
 		// loop's to end.
 		c.mu.Unlock()
 		return
+	}
+	if bounds.runID == "" {
+		bounds.runID = c.runID
 	}
 	reply, cancel := c.current, c.cancel
 	c.current, c.stream, c.cancel, c.runID = nil, nil, nil, ""
@@ -700,7 +726,7 @@ func (c *Conversation) finishSession(stream *attachStream, err error, resultJSON
 		cancel()
 	}
 	if reply != nil {
-		reply.finish(json.RawMessage(resultJSON), at, err)
+		reply.finish(json.RawMessage(resultJSON), at, bounds, err)
 	}
 }
 
@@ -731,7 +757,7 @@ func (c *Conversation) dropStream(stream *attachStream, err error) {
 		cancel()
 	}
 	if reply != nil {
-		reply.finish(nil, time.Time{}, err)
+		reply.finish(nil, time.Time{}, turnBounds{}, err)
 	}
 }
 

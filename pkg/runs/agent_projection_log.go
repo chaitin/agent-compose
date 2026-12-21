@@ -68,6 +68,7 @@ func (p *agentRunProjector) appendHumanMessageFrame(message, clientFrameID strin
 	}
 	p.itemTexts = map[string]string{}
 	p.turnEnded, p.turnEndSeq = false, 0
+	p.turnStartSeq = 0
 	p.turnNotified = false
 	p.turnMessages, p.messageProjected = nil, false
 	p.humanIndex++
@@ -75,14 +76,26 @@ func (p *agentRunProjector) appendHumanMessageFrame(message, clientFrameID strin
 	separator := p.hasLoggedText && !p.logEndsWithNewline
 	p.mu.Unlock()
 	var logSeq uint64
+	var logTurn uint32
 	if usesRunLog(p.run) {
 		p.writeLog(func(w *runlog.Writer) error {
 			entry, err := w.AppendUser(message)
 			if err == nil {
 				logSeq = entry.Seq
+				logTurn = entry.Turn
 			}
 			return err
 		})
+		if logSeq > 0 || logTurn > 0 {
+			p.mu.Lock()
+			if logSeq > 0 {
+				p.turnStartSeq = logSeq
+			}
+			if logTurn > 0 {
+				p.turn = logTurn
+			}
+			p.mu.Unlock()
+		}
 	} else {
 		text := promptAttachHumanLogText(message)
 		if separator {

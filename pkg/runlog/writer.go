@@ -572,6 +572,26 @@ func shrinkEntry(entry Entry, budget int) Entry {
 		usage.Model = clampText(usage.Model, budget)
 		entry.Usage = &usage
 	}
+	if entry.Todo != nil {
+		keep := min(len(entry.Todo.Items), max(budget/64, 0))
+		items := make([]TodoItem, keep)
+		for i, item := range entry.Todo.Items[:keep] {
+			items[i] = TodoItem{Text: clampText(item.Text, budget), Completed: item.Completed}
+		}
+		entry.Todo = &Todo{Items: items}
+	}
+	if entry.Retry != nil {
+		retry := *entry.Retry
+		retry.Message = clampText(retry.Message, budget)
+		entry.Retry = &retry
+	}
+	if entry.RawEvent != nil {
+		raw := *entry.RawEvent
+		raw.Name = clampText(raw.Name, budget)
+		raw.Text = clampText(raw.Text, budget)
+		raw.PayloadJSON = clampText(raw.PayloadJSON, budget)
+		entry.RawEvent = &raw
+	}
 	return entry
 }
 

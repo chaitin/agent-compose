@@ -1537,6 +1537,10 @@ message FollowRunLogsRequest {
   // follow is ignored.
   string scheduler_run_id = 10;
   string cell_id = 11;
+  // With structured, stop once seq reaches end_seq (inclusive). 0 means unbounded.
+  uint64 end_seq = 12;
+  // With structured, return only entries of this 1-based turn. 0 means all turns.
+  uint32 turn = 13;
 }
 
 message RunLogChunk {
@@ -1567,6 +1571,8 @@ message RunLogEntry {
   uint64 text_offset = 4;
   // SDK agent invocation inside a shell/exec cell; empty for Agent Runs.
   string invocation_id = 14;
+  // Provider-reported step within the turn, when present.
+  optional uint32 step = 16;
 
   oneof entry {
     RunLogUserInput user_input = 5;
@@ -1579,6 +1585,10 @@ message RunLogEntry {
     RunLogTurnEnd turn_end = 12;
     RunLogTruncated truncated = 13;
     RunLogReasoning reasoning = 15;
+    RunLogTodo todo = 17;
+    RunLogRetry retry = 18;
+    RunLogCompaction compaction = 19;
+    RunLogRawEvent raw_event = 20;
   }
 }
 
@@ -1661,6 +1671,36 @@ message RunLogError {
   // warning, error or fatal.
   string severity = 2;
   string code = 3;
+  optional bool retryable = 4;
+}
+
+message RunLogTodo {
+  repeated RunLogTodoItem items = 1;
+}
+
+message RunLogTodoItem {
+  string text = 1;
+  bool completed = 2;
+}
+
+message RunLogRetry {
+  string reason = 1;
+  uint32 attempt = 2;
+  optional uint32 max_attempts = 3;
+  string message = 4;
+}
+
+message RunLogCompaction {
+  // start or end.
+  string phase = 1;
+}
+
+// Provider-defined event preserved verbatim when its kind is not part of the
+// typed RunLogEntry schema.
+message RunLogRawEvent {
+  string name = 1;
+  string text = 2;
+  string payload_json = 3;
 }
 
 // Process output, byte for byte.
@@ -2217,6 +2257,11 @@ message AttachAgentTurnCompleted {
   string run_id = 1;
   string result_json = 2;
   repeated string warnings = 3;
+  // 1-based turn number in the run's log when run logs are enabled.
+  uint32 turn = 4;
+  // Inclusive RunLogEntry.seq bounds of this turn; zero when unavailable.
+  uint64 start_log_seq = 5;
+  uint64 end_log_seq = 6;
 }
 
 message AttachResult {

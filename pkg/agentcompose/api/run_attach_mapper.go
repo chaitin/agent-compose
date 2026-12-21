@@ -24,7 +24,10 @@ func RunAttachOutputToProto(output runs.RunAttachOutput) *agentcomposev2.AttachA
 	case runs.RunAttachOutputAgentEvent:
 		response.Frame = &agentcomposev2.AttachAgentRunResponse_AgentEvent{AgentEvent: &agentcomposev2.AttachAgentEvent{Name: output.Name, Text: output.Text, PayloadJson: output.PayloadJSON, CreatedAt: response.CreatedAt}}
 	case runs.RunAttachOutputAgentTurnCompleted:
-		response.Frame = &agentcomposev2.AttachAgentRunResponse_AgentTurnCompleted{AgentTurnCompleted: &agentcomposev2.AttachAgentTurnCompleted{RunId: output.Run.RunID, ResultJson: output.ResultJSON, Warnings: append([]string(nil), output.Warnings...)}}
+		response.Frame = &agentcomposev2.AttachAgentRunResponse_AgentTurnCompleted{AgentTurnCompleted: &agentcomposev2.AttachAgentTurnCompleted{
+			RunId: output.Run.RunID, ResultJson: output.ResultJSON, Warnings: append([]string(nil), output.Warnings...),
+			Turn: output.Turn, StartLogSeq: output.StartLogSeq, EndLogSeq: output.EndLogSeq,
+		}}
 	case runs.RunAttachOutputResult:
 		response.Frame = &agentcomposev2.AttachAgentRunResponse_Result{Result: &agentcomposev2.AttachResult{ExitCode: int32(output.ExitCode), Success: output.Success, Run: ProjectRunSummaryToProto(output.Run), Output: output.Output, ResultJson: output.ResultJSON, Error: output.Error}}
 	case runs.RunAttachOutputError:

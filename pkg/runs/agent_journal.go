@@ -99,6 +99,9 @@ func (p *agentRunProjector) RestoreJournal() (*execution.AgentJournalResume, err
 func (p *agentRunProjector) rebuildFromLog() error {
 	var (
 		humanIndex        uint64
+		turn              uint32
+		turnStartSeq      uint64
+		prevTurnEndSeq    uint64
 		turnEnded         bool
 		turnEndSeq        uint64
 		prose, transcript strings.Builder
@@ -109,6 +112,8 @@ func (p *agentRunProjector) rebuildFromLog() error {
 	err := runlog.ScanEntries(strings.TrimSpace(p.run.LogsPath), func(entry runlog.Entry) bool {
 		switch entry.Type {
 		case runlog.EntryUser:
+			turn = entry.Turn
+			turnStartSeq = entry.Seq
 			if entry.Initial {
 				return true
 			}
@@ -119,7 +124,13 @@ func (p *agentRunProjector) rebuildFromLog() error {
 			}
 			turnEnded, turnEndSeq, turnMessages = false, 0, nil
 		case runlog.EntryTurnEnd:
-			turnEnded, turnEndSeq, turnMessages = true, entry.Seq, nil
+			turnEnded, turnEndSeq, prevTurnEndSeq, turnMessages = true, entry.Seq, entry.Seq, nil
+			if entry.Turn > 0 {
+				turn = entry.Turn
+			}
+			if turnStartSeq == 0 && entry.Seq > 0 {
+				turnStartSeq = entry.Seq
+			}
 			if len(entry.Control) == 0 {
 				return true
 			}
@@ -136,9 +147,21 @@ func (p *agentRunProjector) rebuildFromLog() error {
 				}
 			}
 		case runlog.EntryText:
+			if turnStartSeq == 0 && entry.Seq > 0 {
+				turnStartSeq = entry.Seq
+			}
+			if turn == 0 && entry.Turn > 0 {
+				turn = entry.Turn
+			}
 			prose.WriteString(entry.Text)
 			transcript.WriteString(entry.Text)
 		default:
+			if turnStartSeq == 0 && entry.Seq > 0 {
+				turnStartSeq = entry.Seq
+			}
+			if turn == 0 && entry.Turn > 0 {
+				turn = entry.Turn
+			}
 			transcript.WriteString(runlog.Render(entry))
 		}
 		return true
@@ -152,6 +175,7 @@ func (p *agentRunProjector) rebuildFromLog() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.humanIndex, p.turnEnded, p.turnEndSeq = humanIndex, turnEnded, turnEndSeq
+	p.turn, p.turnStartSeq, p.prevTurnEndSeq = turn, turnStartSeq, prevTurnEndSeq
 	// A committed turn end follows its messages' persistence, and a duplicate
 	// completion of a closed turn is ignored as before the restart.
 	p.turnNotified, p.messageProjected = turnEnded, turnEnded

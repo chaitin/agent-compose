@@ -10,3 +10,5 @@ require (
 )
 
 require golang.org/x/text v0.23.0 // indirect
+
+replace github.com/chaitin/agent-compose/proto => ../../proto

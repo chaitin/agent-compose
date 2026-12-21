@@ -24,6 +24,14 @@ func ReadEntries(path string, afterSeq uint64) ([]Entry, error) {
 	return entries, err
 }
 
+// EntryFilter bounds ReadEntryBatchFiltered to a slice of one run's log. Zero
+// values leave the corresponding bound unset.
+type EntryFilter struct {
+	AfterSeq uint64
+	EndSeq   uint64
+	Turn     uint32
+}
+
 // ReadEntryBatch reads the run log at path from byte offset from, which must
 // be on a line boundary, keeping entries with Seq > afterSeq and stopping
 // after limit of them (no limit when limit <= 0). It returns the offset just
@@ -31,30 +39,61 @@ func ReadEntries(path string, afterSeq uint64) ([]Entry, error) {
 // walking a large one a batch at a time, resumes there without re-reading.
 // A torn trailing line is not consumed; the next call reads it once complete.
 func ReadEntryBatch(path string, from int64, afterSeq uint64, limit int) ([]Entry, int64, error) {
+	entries, next, _, err := ReadEntryBatchFiltered(path, from, EntryFilter{AfterSeq: afterSeq}, limit)
+	return entries, next, err
+}
+
+// ReadEntryBatchFiltered reads a batch of entries matching filter from byte
+// offset from. done reports that the log has reached or passed the requested
+// upper bound (EndSeq or Turn), so a follower can stop without waiting for the
+// run itself to finish.
+func ReadEntryBatchFiltered(path string, from int64, filter EntryFilter, limit int) ([]Entry, int64, bool, error) {
 	file, err := openLog(path)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, false, err
 	}
 	defer func() { _ = file.Close() }()
 	if _, err := file.Seek(from, io.SeekStart); err != nil {
-		return nil, 0, err
+		return nil, 0, false, err
 	}
 	reader, err := committedLogReader(file, from)
 	if err != nil {
-		return nil, from, err
+		return nil, from, false, err
 	}
 	var entries []Entry
+	done := false
 	next, err := scanEntries(reader, from, func(entry Entry) bool {
-		if entry.Seq <= afterSeq {
+		if entry.Seq <= filter.AfterSeq {
 			return true
 		}
+		if filter.EndSeq > 0 && entry.Seq > filter.EndSeq {
+			done = true
+			return false
+		}
+		if filter.Turn > 0 {
+			if entry.Turn < filter.Turn {
+				return true
+			}
+			if entry.Turn > filter.Turn {
+				done = true
+				return false
+			}
+		}
 		entries = append(entries, entry)
+		if filter.EndSeq > 0 && entry.Seq >= filter.EndSeq {
+			done = true
+			return false
+		}
+		if filter.Turn > 0 && entry.Type == EntryTurnEnd && entry.Turn == filter.Turn && entry.InvocationID == "" {
+			done = true
+			return false
+		}
 		return limit <= 0 || len(entries) < limit
 	})
 	if err != nil {
-		return nil, next, err
+		return nil, next, false, err
 	}
-	return entries, next, nil
+	return entries, next, done, nil
 }
 
 // ScanEntries calls fn with each entry of the run log at path, in order,

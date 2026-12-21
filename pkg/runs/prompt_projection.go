@@ -47,7 +47,11 @@ func (p *promptAttachProjector) ProjectChunk(chunk domain.ExecChunk) ([]RunAttac
 		case effect.FrameType == "error":
 			responses = append(responses, runAttachErrorResponse(firstNonEmpty(effect.Code, "runtime_stream_error"), effect.Text, true))
 		case effect.TurnCompleted:
-			responses = append(responses, runAttachAgentTurnCompletedResponse(p.projection.run, string(effect.Payload), warningsFromRun(p.projection.run)))
+			responses = append(responses, runAttachAgentTurnCompletedResponse(p.projection.run, string(effect.Payload), warningsFromRun(p.projection.run), turnLogBounds{
+				Turn:        effect.Turn,
+				StartLogSeq: effect.StartLogSeq,
+				EndLogSeq:   effect.EndLogSeq,
+			}))
 		default:
 			responses = append(responses, runAttachAgentEventResponse(firstNonEmpty(effect.Name, "agent_event"), effect.Text, string(effect.Payload)))
 		}

@@ -38,6 +38,10 @@ const (
 	EntryOutput     EntryType = "output"
 	EntryTurnEnd    EntryType = "turn_end"
 	EntryTruncated  EntryType = "truncated"
+	EntryTodo       EntryType = "todo"
+	EntryRetry      EntryType = "retry"
+	EntryCompaction EntryType = "compaction"
+	EntryRawEvent   EntryType = "raw_event"
 )
 
 // Control records are log lines without a sequence number. Every reader
@@ -60,6 +64,7 @@ type Entry struct {
 	Seq          uint64    `json:"seq"`
 	Time         time.Time `json:"ts"`
 	Turn         uint32    `json:"turn,omitempty"`
+	Step         *int      `json:"step,omitempty"`
 	TextOffset   uint64    `json:"text_offset"`
 	Type         EntryType `json:"type"`
 	// SourceOffset is the end of the guest journal record that produced this
@@ -87,8 +92,15 @@ type Entry struct {
 	Usage *Usage `json:"usage,omitempty"`
 
 	// error
-	Severity string `json:"severity,omitempty"`
-	Code     string `json:"code,omitempty"`
+	Severity  string `json:"severity,omitempty"`
+	Code      string `json:"code,omitempty"`
+	Retryable *bool  `json:"retryable,omitempty"`
+
+	// todo, retry, compaction, raw_event
+	Todo       *Todo       `json:"todo,omitempty"`
+	Retry      *Retry      `json:"retry,omitempty"`
+	Compaction *Compaction `json:"compaction,omitempty"`
+	RawEvent   *RawEvent   `json:"raw_event,omitempty"`
 
 	// turn_end
 	StopReason string `json:"stop_reason,omitempty"`
@@ -134,6 +146,37 @@ type Tool struct {
 type FileChange struct {
 	Path string `json:"path"`
 	Kind string `json:"kind"`
+}
+
+// Todo records the agent's current plan.
+type Todo struct {
+	Items []TodoItem `json:"items,omitempty"`
+}
+
+// TodoItem is one entry of an agent's plan.
+type TodoItem struct {
+	Text      string `json:"text"`
+	Completed bool   `json:"completed"`
+}
+
+// Retry records a provider request retry.
+type Retry struct {
+	Reason      string `json:"reason,omitempty"`
+	Attempt     int    `json:"attempt,omitempty"`
+	MaxAttempts *int   `json:"max_attempts,omitempty"`
+	Message     string `json:"message,omitempty"`
+}
+
+// Compaction records a context compaction boundary.
+type Compaction struct {
+	Phase string `json:"phase,omitempty"`
+}
+
+// RawEvent preserves an unrecognized provider-defined agent event verbatim.
+type RawEvent struct {
+	Name        string `json:"name,omitempty"`
+	Text        string `json:"text,omitempty"`
+	PayloadJSON string `json:"payload_json,omitempty"`
 }
 
 type Usage struct {
