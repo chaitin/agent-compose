@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"github.com/chaitin/agent-compose/pkg/events"
-	"github.com/chaitin/agent-compose/pkg/events/webhooks"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"log/slog"
 	"os"
@@ -108,7 +107,7 @@ type ControllerDependencies struct {
 	Artifacts    ControllerArtifacts
 	Wake         chan struct{}
 	RunTimeout   func(time.Duration) time.Duration
-	ReserveSlots func(event domain.SchedulerTopicEvent, count int) ([]*webhooks.Reservation, bool)
+	ReserveSlots func(event domain.SchedulerTopicEvent, count int) ([]*events.Reservation, bool)
 	// EventDeliveryScope bounds which Projects receive a published event. An
 	// empty value selects the Project scope.
 	EventDeliveryScope domain.EventDeliveryScope

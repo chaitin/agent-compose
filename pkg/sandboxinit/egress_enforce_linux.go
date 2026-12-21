@@ -358,65 +358,25 @@ func (p *egressProxyTarget) handshake(fd int, destination EgressAuditEvent, time
 	if err != nil {
 		return fmt.Errorf("read CONNECT response: %w", err)
 	}
-	statusLine := header
-	if index := bytes.IndexByte(statusLine, '\n'); index >= 0 {
-		statusLine = statusLine[:index]
+	if err := egress.ClassifyConnectResponse(string(header)); err != nil {
+		if errors.Is(err, egress.ErrConnectDenied) {
+			return errEgressDenied
+		}
+		return err
 	}
-	fields := strings.Fields(string(statusLine))
-	if len(fields) < 2 {
-		return fmt.Errorf("malformed CONNECT response %q", statusLine)
-	}
-	switch fields[1] {
-	case "200":
-		return nil
-	case "403", "407":
-		return errEgressDenied
-	default:
-		return fmt.Errorf("sandbox egress proxy answered %s", fields[1])
-	}
+	return nil
 }
 
 func (p *egressProxyTarget) connectRequest(destination EgressAuditEvent) []byte {
-	authority := net.JoinHostPort(destination.Host, strconv.Itoa(destination.Port))
-	var builder strings.Builder
-	builder.WriteString("CONNECT ")
-	builder.WriteString(authority)
-	builder.WriteString(" HTTP/1.1\r\nHost: ")
-	builder.WriteString(authority)
-	builder.WriteString("\r\n")
-	if p.authHeader != "" {
-		builder.WriteString("Proxy-Authorization: ")
-		builder.WriteString(p.authHeader)
-		builder.WriteString("\r\n")
-	}
-	writeIdentityHeader(&builder, egress.IdentityHeaderSandbox, destination.SandboxID)
-	writeIdentityHeader(&builder, egress.IdentityHeaderSession, destination.SessionID)
-	writeIdentityHeader(&builder, egress.IdentityHeaderMarker, destination.Marker)
-	writeIdentityHeader(&builder, egress.IdentityHeaderPID, strconv.Itoa(destination.PID))
-	if destination.Binary != "" {
-		// Base64 keeps an arbitrary executable path from breaking the request
-		// line or injecting another header. The proxy validates the decoded
-		// value as an absolute executable path.
-		writeIdentityHeader(&builder, egress.IdentityHeaderBinary, base64.StdEncoding.EncodeToString([]byte(destination.Binary)))
-	}
-	builder.WriteString("\r\n")
-	return []byte(builder.String())
-}
-
-func writeIdentityHeader(builder *strings.Builder, name, value string) {
-	value = strings.Map(func(r rune) rune {
-		if r == '\r' || r == '\n' {
-			return -1
-		}
-		return r
-	}, value)
-	if value == "" {
-		return
-	}
-	builder.WriteString(name)
-	builder.WriteString(": ")
-	builder.WriteString(value)
-	builder.WriteString("\r\n")
+	return egress.BuildConnectRequest(egress.ConnectRequest{
+		Authority:  net.JoinHostPort(destination.Host, strconv.Itoa(destination.Port)),
+		AuthHeader: p.authHeader,
+		SandboxID:  destination.SandboxID,
+		SessionID:  destination.SessionID,
+		Marker:     destination.Marker,
+		PID:        destination.PID,
+		Binary:     destination.Binary,
+	})
 }
 
 // duplicateTargetFD duplicates the workload's socket with pidfd_getfd, which is

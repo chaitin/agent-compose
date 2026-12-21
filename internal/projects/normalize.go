@@ -6,8 +6,8 @@ import (
 	"github.com/chaitin/agent-compose/pkg/identity"
 	"strings"
 
+	"github.com/chaitin/agent-compose/pkg/compose"
 	domain "github.com/chaitin/agent-compose/pkg/model"
-	"github.com/chaitin/agent-compose/pkg/projectdef"
 )
 
 func NormalizeRecord(project domain.ProjectRecord) (domain.ProjectRecord, error) {
@@ -23,8 +23,8 @@ func NormalizeRecord(project domain.ProjectRecord) (domain.ProjectRecord, error)
 	if project.Name == "" {
 		return domain.ProjectRecord{}, fmt.Errorf("project name is required")
 	}
-	if !projectdef.IsProjectName(project.Name) {
-		return domain.ProjectRecord{}, fmt.Errorf("project name %q must match %s", project.Name, projectdef.ProjectNamePattern)
+	if !compose.IsProjectName(project.Name) {
+		return domain.ProjectRecord{}, fmt.Errorf("project name %q must match %s", project.Name, compose.ProjectNamePattern)
 	}
 	if project.ShortID == "" {
 		project.ShortID = identity.ShortID(project.ID)

@@ -12,7 +12,7 @@ import (
 	"github.com/chaitin/agent-compose/pkg/agentcompose/api"
 	"github.com/chaitin/agent-compose/pkg/apierror"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
-	"github.com/chaitin/agent-compose/pkg/events/webhooks"
+	"github.com/chaitin/agent-compose/pkg/events"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/runs"
 	"github.com/chaitin/agent-compose/pkg/sandboxes"
@@ -218,7 +218,7 @@ func TestStopProjectSandboxCoverage(t *testing.T) {
 
 func TestReserveSchedulerEventQueueSlotsCoverage(t *testing.T) {
 	config := &appconfig.Config{WebhookQueueDefaultWorkers: 1}
-	var queue *webhooks.RunQueue
+	var queue *events.RunQueue
 	if reservations, ok := reserveSchedulerEventQueueSlots(config, &queue, domain.SchedulerTopicEvent{Source: domain.TopicEventSourceWebhook}, 0); !ok || reservations != nil {
 		t.Fatalf("zero reservations = %#v ok=%v", reservations, ok)
 	}
@@ -235,7 +235,7 @@ func TestReserveSchedulerEventQueueSlotsCoverage(t *testing.T) {
 		t.Fatalf("saturated reservations = %#v ok=%v", reservations, ok)
 	}
 
-	var fallbackQueue *webhooks.RunQueue
+	var fallbackQueue *events.RunQueue
 	reservations, ok = reserveSchedulerEventQueueSlots(&appconfig.Config{WebhookQueueRulesJSON: `bad`}, &fallbackQueue, domain.SchedulerTopicEvent{Source: domain.TopicEventSourceWebhook}, 1)
 	if !ok || len(reservations) != 1 || fallbackQueue == nil {
 		t.Fatalf("fallback reservations = %#v ok=%v queue=%#v", reservations, ok, fallbackQueue)
