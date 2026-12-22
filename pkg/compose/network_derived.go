@@ -102,5 +102,12 @@ func remoteMCPEndpoint(rawURL string) (egress.Endpoint, error) {
 		}
 		port = parsedPort
 	}
-	return egress.NewEndpoint(host, port, egress.ProtocolAny)
+	endpoint, err := egress.NewEndpoint(host, port, egress.ProtocolAny)
+	if err != nil {
+		return egress.Endpoint{}, err
+	}
+	if strings.Contains(endpoint.Host, "*") || strings.Contains(endpoint.Host, "/") {
+		return egress.Endpoint{}, errors.New("url host must be an exact host name or IP address")
+	}
+	return endpoint, nil
 }

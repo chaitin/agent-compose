@@ -142,6 +142,10 @@ func TestDerivedRemoteMCPAllowancesRejectsUnparsableRemoteURL(t *testing.T) {
 		{name: "port out of range", url: "https://docs.example:70000/mcp"},
 		{name: "non-numeric port", url: "https://docs.example:notaport/mcp"},
 		{name: "control character", url: "https://docs.example/mcp\nnext"},
+		{name: "wildcard host", url: "https://*.*.*/mcp"},
+		{name: "partially wildcard host", url: "https://*.example.com/mcp"},
+		{name: "wildcard address label", url: "https://10.0.*.1/mcp"},
+		{name: "wildcard host with credentials", url: "https://user:supersecret@*.*.*/mcp"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

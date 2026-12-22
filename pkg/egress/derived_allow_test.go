@@ -197,11 +197,35 @@ func TestLayerNetworkDeclarationsCarriesDerivedAllowancesPastOuterBound(t *testi
 }
 
 func TestNetworkDeclarationValidateDerivedAllowances(t *testing.T) {
-	declaration := NetworkDeclaration{
-		Default:      Deny,
-		DerivedAllow: []AllowEntry{{Host: "", Port: 443, Protocol: ProtocolAny}},
+	tests := []struct {
+		name string
+		host string
+	}{
+		{name: "empty host", host: ""},
+		{name: "wildcard host", host: "*.*.*"},
+		{name: "partial wildcard host", host: "*.example.com"},
+		{name: "wildcard address label", host: "10.0.*.1"},
+		{name: "cidr host", host: "10.0.0.0/8"},
 	}
-	if err := declaration.Validate(); err == nil {
-		t.Fatal("Validate accepted an invalid derived allowance")
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			declaration := NetworkDeclaration{
+				Default:      Deny,
+				DerivedAllow: []AllowEntry{{Host: test.host, Port: 443, Protocol: ProtocolAny}},
+			}
+			if err := declaration.Validate(); err == nil {
+				t.Fatalf("Validate accepted derived allowance host %q", test.host)
+			}
+			if _, err := CompileNetworkPolicy(declaration, nil); err == nil {
+				t.Fatalf("CompileNetworkPolicy accepted derived allowance host %q", test.host)
+			}
+		})
+	}
+	exact := NetworkDeclaration{
+		Default:      Deny,
+		DerivedAllow: []AllowEntry{{Host: "mcp.example", Port: 443, Protocol: ProtocolAny}},
+	}
+	if err := exact.Validate(); err != nil {
+		t.Fatalf("Validate rejected an exact derived allowance: %v", err)
 	}
 }

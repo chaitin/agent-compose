@@ -1,6 +1,9 @@
 package egress
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // AllowEntry is one declared network allowance: a host (which may be a
 // label-wise pattern) with a concrete port and protocol.
@@ -98,6 +101,17 @@ func (d NetworkDeclaration) Validate() error {
 	for i, entry := range d.DerivedAllow {
 		if err := validateAllowEntry(entry); err != nil {
 			return fmt.Errorf("derived_allow[%d]: %w", i, err)
+		}
+		// Derived allowances are engine-side entries that are not checked
+		// against the daemon outer bound, so they must name one concrete
+		// destination. A pattern or CIDR range could otherwise widen the
+		// declaration past the daemon policy.
+		host, err := NormalizeHost(entry.Host)
+		if err != nil {
+			return fmt.Errorf("derived_allow[%d]: %w", i, err)
+		}
+		if strings.Contains(host, "*") || strings.Contains(host, "/") {
+			return fmt.Errorf("derived_allow[%d]: host %q must be an exact host name or IP address", i, host)
 		}
 	}
 	for i, entry := range d.Deny {
