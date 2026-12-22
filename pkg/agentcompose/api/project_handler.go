@@ -13,6 +13,7 @@ import (
 
 	"github.com/chaitin/agent-compose/internal/projects"
 	"github.com/chaitin/agent-compose/pkg/apierror"
+	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/runs"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
@@ -23,15 +24,10 @@ import (
 )
 
 type ProjectDelegate interface {
-	ValidateProject(context.Context, *connect.Request[agentcomposev2.ValidateProjectRequest]) (*connect.Response[agentcomposev2.ValidateProjectResponse], error)
-	ApplyProject(context.Context, *connect.Request[agentcomposev2.ApplyProjectRequest]) (*connect.Response[agentcomposev2.ApplyProjectResponse], error)
-	// PatchProject and RemoveProject receive an already-validated domain
-	// project reference: the API boundary (ProjectHandler, below) owns
-	// interpreting the transport ProjectRef oneof, so delegates never parse
-	// or import agentcomposev2.ProjectRef.
-	PatchProject(context.Context, *connect.Request[agentcomposev2.PatchProjectRequest], projects.ProjectRef) (*connect.Response[agentcomposev2.ApplyProjectResponse], error)
-	RemoveProject(context.Context, *connect.Request[agentcomposev2.RemoveProjectRequest], projects.ProjectRef) (*connect.Response[agentcomposev2.RemoveProjectResponse], error)
-	WatchProject(context.Context, *connect.Request[agentcomposev2.WatchProjectRequest], *connect.ServerStream[agentcomposev2.WatchProjectResponse]) error
+	ValidateProject(context.Context, projects.NormalizedProject, []projects.ValidationIssue) (projects.ValidateResult, []driverpkg.AgentNetworkPolicyReport, error)
+	ApplyProject(context.Context, projects.ApplyRequest) (projects.ApplyResult, []driverpkg.AgentNetworkPolicyReport, error)
+	PatchProject(context.Context, projects.PatchRequest) (projects.ApplyResult, []driverpkg.AgentNetworkPolicyReport, error)
+	RemoveProject(context.Context, projects.RemoveRequest) (projects.RemoveResult, error)
 }
 
 type ProjectStore interface {
@@ -164,11 +160,42 @@ func newProjectHandler(deps ProjectHandlerDeps) *ProjectHandler {
 }
 
 func (h *ProjectHandler) ValidateProject(ctx context.Context, req *connect.Request[agentcomposev2.ValidateProjectRequest]) (*connect.Response[agentcomposev2.ValidateProjectResponse], error) {
-	return h.delegate.ValidateProject(ctx, req)
+	if h.delegate == nil {
+		return nil, ErrorForCode(connect.CodeInternal, ResourceProject, fmt.Errorf("project delegate is required"))
+	}
+	normalized, issues, err := normalizeProjectRequest(req.Msg.GetSpec(), req.Msg.GetSource(), req.Msg.GetSubmittedSpecHash())
+	if err != nil {
+		return nil, ErrorForCode(connect.CodeInternal, ResourceProject, err)
+	}
+	result, networkPolicies, err := h.delegate.ValidateProject(ctx, normalized, issues)
+	if err != nil {
+		return nil, connectErrorForProjectRead(err)
+	}
+	return connect.NewResponse(&agentcomposev2.ValidateProjectResponse{
+		Valid:           result.Valid,
+		Issues:          validationIssuesToProto(result.Issues),
+		SpecHash:        result.SpecHash,
+		NetworkPolicies: NetworkPolicyReportsToProto(networkPolicies),
+	}), nil
 }
 
 func (h *ProjectHandler) ApplyProject(ctx context.Context, req *connect.Request[agentcomposev2.ApplyProjectRequest]) (*connect.Response[agentcomposev2.ApplyProjectResponse], error) {
-	return h.delegate.ApplyProject(ctx, req)
+	if h.delegate == nil {
+		return nil, WriteErrorForCode(connect.CodeInternal, ResourceProject, fmt.Errorf("project delegate is required"))
+	}
+	normalized, issues, err := normalizeProjectRequest(req.Msg.GetSpec(), req.Msg.GetSource(), req.Msg.GetSubmittedSpecHash())
+	if err != nil {
+		return nil, WriteErrorForCode(connect.CodeInternal, ResourceProject, err)
+	}
+	result, networkPolicies, err := h.delegate.ApplyProject(ctx, projects.ApplyRequest{
+		Normalized: normalized,
+		Issues:     issues,
+		DryRun:     req.Msg.GetDryRun(),
+	})
+	if err != nil {
+		return nil, ConnectErrorForProject(err)
+	}
+	return connect.NewResponse(applyProjectResponse(result, networkPolicies)), nil
 }
 
 func (h *ProjectHandler) PatchProject(ctx context.Context, req *connect.Request[agentcomposev2.PatchProjectRequest]) (*connect.Response[agentcomposev2.ApplyProjectResponse], error) {
@@ -176,7 +203,24 @@ func (h *ProjectHandler) PatchProject(ctx context.Context, req *connect.Request[
 	if err != nil {
 		return nil, ConnectErrorForProject(apierror.NotApplied(err))
 	}
-	return h.delegate.PatchProject(ctx, req, projectRef)
+	if h.delegate == nil {
+		return nil, WriteErrorForCode(connect.CodeInternal, ResourceProject, fmt.Errorf("project delegate is required"))
+	}
+	raw, issues, err := parseProjectRequest(req.Msg.GetSpec())
+	if err != nil {
+		return nil, WriteErrorForCode(connect.CodeInternal, ResourceProject, err)
+	}
+	result, networkPolicies, err := h.delegate.PatchProject(ctx, projects.PatchRequest{
+		Project:                 projectRef,
+		ExpectedCurrentSpecHash: req.Msg.GetExpectedCurrentSpecHash(),
+		Spec:                    raw,
+		Issues:                  issues,
+		DryRun:                  req.Msg.GetDryRun(),
+	})
+	if err != nil {
+		return nil, ConnectErrorForProject(err)
+	}
+	return connect.NewResponse(applyProjectResponse(result, networkPolicies)), nil
 }
 
 func (h *ProjectHandler) RemoveProject(ctx context.Context, req *connect.Request[agentcomposev2.RemoveProjectRequest]) (*connect.Response[agentcomposev2.RemoveProjectResponse], error) {
@@ -184,11 +228,26 @@ func (h *ProjectHandler) RemoveProject(ctx context.Context, req *connect.Request
 	if err != nil {
 		return nil, ConnectErrorForProject(apierror.NotApplied(err))
 	}
-	return h.delegate.RemoveProject(ctx, req, projectRef)
+	if h.delegate == nil {
+		return nil, WriteErrorForCode(connect.CodeInternal, ResourceProject, fmt.Errorf("project delegate is required"))
+	}
+	result, err := h.delegate.RemoveProject(ctx, projects.RemoveRequest{
+		Project:       projectRef,
+		RemoveHistory: req.Msg.GetRemoveHistory(),
+	})
+	if err != nil {
+		return nil, ConnectErrorForProject(err)
+	}
+	return connect.NewResponse(&agentcomposev2.RemoveProjectResponse{
+		Project: ProjectToProto(result.Project, nil, result.Agents, result.Schedulers),
+		Changes: projectChangesToProto(result.Changes),
+		Effect:  EffectToProto(result.Effect),
+		Reason:  ReasonToProto(result.Reason),
+	}), nil
 }
 
-func (h *ProjectHandler) WatchProject(ctx context.Context, req *connect.Request[agentcomposev2.WatchProjectRequest], stream *connect.ServerStream[agentcomposev2.WatchProjectResponse]) error {
-	return h.delegate.WatchProject(ctx, req, stream)
+func (h *ProjectHandler) WatchProject(_ context.Context, _ *connect.Request[agentcomposev2.WatchProjectRequest], _ *connect.ServerStream[agentcomposev2.WatchProjectResponse]) error {
+	return connect.NewError(connect.CodeUnimplemented, fmt.Errorf("project watch is not implemented"))
 }
 
 func (h *ProjectHandler) GetScheduler(ctx context.Context, req *connect.Request[agentcomposev2.GetSchedulerRequest]) (*connect.Response[agentcomposev2.GetSchedulerResponse], error) {

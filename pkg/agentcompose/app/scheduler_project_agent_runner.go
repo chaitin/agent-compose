@@ -6,7 +6,6 @@ import (
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/runs"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
-	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 )
 
 type schedulerProjectAgentRunner struct {
@@ -30,7 +29,7 @@ func (r schedulerProjectAgentRunner) RunProjectAgent(ctx context.Context, reques
 		OutputSchemaJSON: request.OutputSchemaJSON,
 		ClientRequestID:  request.ClientRequestID,
 		SandboxID:        request.SandboxID,
-		CleanupPolicy:    agentcomposev2.RunSandboxCleanupPolicy_RUN_SANDBOX_CLEANUP_POLICY_KEEP_RUNNING,
+		CleanupPolicy:    runs.CleanupPolicyKeepRunning,
 		Provider:         request.Provider,
 		Timeout:          request.Timeout,
 	})

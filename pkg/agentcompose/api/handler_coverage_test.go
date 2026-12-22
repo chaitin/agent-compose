@@ -754,10 +754,10 @@ func TestExecAttachPromptDelegatesToRunAttach(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExecAttach prompt returned error: %v", err)
 	}
-	if delegate.start.GetRequest().GetProjectId() != "project-1" || delegate.start.GetRequest().GetAgentName() != "worker" || delegate.start.GetRequest().GetPrompt() != "hi" || delegate.start.GetRequest().GetSandboxId() != "session-attach" {
+	if delegate.start.Kind != runs.RunAttachInputStart || delegate.start.Request.ProjectID != "project-1" || delegate.start.Request.AgentName != "worker" || delegate.start.Request.Prompt != "hi" || delegate.start.Request.SandboxID != "session-attach" {
 		t.Fatalf("delegated run start = %#v", delegate.start)
 	}
-	if delegate.human.GetText() != "next" {
+	if delegate.human.Kind != runs.RunAttachInputHumanMessage || delegate.human.Text != "next" {
 		t.Fatalf("delegated human message = %#v", delegate.human)
 	}
 	if len(sent) != 2 || sent[0].GetAgentEvent().GetText() != "agent says hi" || !sent[1].GetResult().GetSuccess() {
@@ -1350,21 +1350,21 @@ func sliceExecAttachReceiver(items ...*agentcomposev2.AttachExecRequest) execAtt
 }
 
 type apiExecPromptRunAttachDelegate struct {
-	start *agentcomposev2.AttachAgentRunStart
-	human *agentcomposev2.AttachHumanMessage
+	start runs.RunAttachInput
+	human runs.RunAttachInput
 }
 
-func (d *apiExecPromptRunAttachDelegate) RunProjectCommandAttach(_ context.Context, receive func() (*agentcomposev2.AttachAgentRunRequest, error), send runs.RunAttachSender) error {
+func (d *apiExecPromptRunAttachDelegate) Attach(_ context.Context, receive runs.RunAttachReceiver, send runs.RunAttachSender) error {
 	first, err := receive()
 	if err != nil {
 		return err
 	}
-	d.start = first.GetStart()
+	d.start = first
 	second, err := receive()
 	if err != nil {
 		return err
 	}
-	d.human = second.GetHumanMessage()
+	d.human = second
 	if err := send(runs.RunAttachOutput{Kind: runs.RunAttachOutputAgentEvent, Text: "agent says hi"}); err != nil {
 		return err
 	}
