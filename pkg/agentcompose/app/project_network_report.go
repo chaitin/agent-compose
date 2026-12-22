@@ -102,11 +102,13 @@ func driverForAgent(agent compose.NormalizedAgentSpec) string {
 }
 
 // projectSandboxUDPEnforcement derives how the selected driver path applies
-// declared UDP constraints. Docker and Kubernetes relay connected UDP only on
-// the sandbox-init path with egress enforcement and the daemon proxy; the
-// Docker supervisor/no-NIC mode refuses external UDP instead, and other
-// proxy-only paths (including BoxLite) do not carry UDP. Microsandbox maps UDP
-// rules in its own SDK network filter.
+// declared UDP constraints. Docker and Kubernetes relay UDP only on the
+// sandbox-init path with egress enforcement and the daemon proxy; the Docker
+// supervisor/no-NIC mode relays through the supervisor to that proxy, which
+// requires a supervisor pair that supports the UDP relay operation and fails
+// closed against an older supervisor, while other proxy-only paths (including
+// BoxLite) do not carry UDP. Microsandbox maps UDP rules in its own SDK
+// network filter.
 func projectSandboxUDPEnforcement(driver string, config *appconfig.Config, initMediated bool) driverpkg.SandboxUDPEnforcement {
 	switch driverpkg.ResolveRuntimeDriver(driver) {
 	case driverpkg.RuntimeDriverMicrosandbox:
@@ -114,9 +116,6 @@ func projectSandboxUDPEnforcement(driver string, config *appconfig.Config, initM
 	case driverpkg.RuntimeDriverDocker:
 		if !initMediated {
 			return driverpkg.SandboxUDPUnenforced
-		}
-		if driverpkg.SandboxSupervisorEnabled(config) {
-			return driverpkg.SandboxUDPRefused
 		}
 		return driverpkg.SandboxUDPProxyRelay
 	case driverpkg.RuntimeDriverK8s:

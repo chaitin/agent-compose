@@ -56,12 +56,25 @@ func (c *Client) Ping(ctx context.Context) error {
 // Connect authenticates one destination and returns the relayed stream. The
 // caller owns the returned connection and must close it.
 func (c *Client) Connect(ctx context.Context, destination string, identity Identity) (net.Conn, error) {
+	return c.connect(ctx, OpConnect, destination, identity)
+}
+
+// ConnectUDP authenticates one UDP-over-TCP tunnel to destination and returns
+// the relayed stream. The bytes carried by the returned connection are the
+// daemon proxy's framed UDP datagrams; the supervisor relays them transparently
+// and decides no policy itself. The caller owns the returned connection and
+// must close it.
+func (c *Client) ConnectUDP(ctx context.Context, destination string, identity Identity) (net.Conn, error) {
+	return c.connect(ctx, OpUDP, destination, identity)
+}
+
+func (c *Client) connect(ctx context.Context, op, destination string, identity Identity) (net.Conn, error) {
 	normalized, err := NormalizeEndpoint(destination)
 	if err != nil {
 		return nil, err
 	}
 	conn, reader, err := c.handshake(ctx, Request{
-		Op:          OpConnect,
+		Op:          op,
 		Destination: normalized,
 		SessionID:   identity.SessionID,
 		Marker:      identity.Marker,

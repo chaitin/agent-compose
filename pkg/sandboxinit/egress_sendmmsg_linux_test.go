@@ -25,6 +25,13 @@ type testSendmmsg struct {
 // 64-bit mmsghdr ABI. It lets the helper process reproduce the syscall shape
 // glibc's resolver uses on a connected UDP socket.
 func sendTestmmsg(fd int, messages []testSendmmsg) (int, error) {
+	sent, _, err := sendTestmmsgResults(fd, messages)
+	return sent, err
+}
+
+// sendTestmmsgResults also returns each mmsghdr.msg_len the kernel wrote, so
+// tests can verify mediated batches fill the ABI fields exactly.
+func sendTestmmsgResults(fd int, messages []testSendmmsg) (int, []uint32, error) {
 	headers := make([]rawMmsghdr, len(messages))
 	vectors := make([]unix.Iovec, len(messages))
 	for index := range messages {
@@ -41,30 +48,59 @@ func sendTestmmsg(fd int, messages []testSendmmsg) (int, error) {
 		}
 	}
 	sent, _, errno := unix.Syscall6(unix.SYS_SENDMMSG, uintptr(fd), uintptr(unsafe.Pointer(&headers[0])), uintptr(len(headers)), 0, 0, 0)
+	lengths := make([]uint32, len(messages))
+	for index := range headers {
+		lengths[index] = headers[index].Msglen
+	}
 	runtime.KeepAlive(messages)
 	runtime.KeepAlive(vectors)
 	runtime.KeepAlive(headers)
 	if errno != 0 {
-		return int(sent), errno
+		return int(sent), lengths, errno
 	}
-	return int(sent), nil
+	return int(sent), lengths, nil
 }
 
-// TestInitEgressEnforceDeniesUnconnectedSendmmsg is the regression test for
-// the UDP egress bypass: an unconnected sendmmsg naming an external destination
-// must be refused instead of reaching the network unmediated. The helper uses a
-// port other than 53 so the refusal is not confused with DNS mediation.
-func TestInitEgressEnforceDeniesUnconnectedSendmmsg(t *testing.T) {
+// TestInitEgressEnforceMediatesUnconnectedSendmmsg pins that an unconnected
+// sendmmsg naming an external destination no longer reaches the kernel directly
+// and is instead mediated through a UDP L4 tunnel with explicit framing. The
+// helper uses port 9999 so DNS special handling is not involved.
+func TestInitEgressEnforceMediatesUnconnectedSendmmsg(t *testing.T) {
 	requireEnforceSupport(t)
-	proxy := startFakeEgressProxy(t, "200 Connection Established", true)
-	t.Setenv("HTTP_PROXY", proxy.url("sandbox-1", "secret"))
-	events := make(chan EgressAuditEvent, 4)
-	_, socket := startTestInitWithOptions(t, Options{
-		SandboxID:       "sandbox-1",
-		MainShell:       "sleep 120",
-		EgressMode:      EgressModeEnforce,
-		EgressAuditSink: func(event EgressAuditEvent) { events <- event },
+	proxy := startFakeUDPTunnelProxy(t, "200 Connection Established")
+	socket, events := startUDPEnforceInit(t, proxy.url("sandbox-1", "secret"))
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	output, err := runEgressHelperUDP(ctx, socket, "udp-sendmmsg-external", "")
+	if err != nil {
+		t.Fatalf("run helper: %v", err)
+	}
+	if !strings.Contains(output, "sendmmsg-ok:1") {
+		t.Fatalf("helper output = %q, want the unconnected external sendmmsg mediated", output)
+	}
+	requests := proxy.receivedRequests()
+	if len(requests) != 1 {
+		t.Fatalf("proxy requests = %d, want 1:\n%s", len(requests), strings.Join(requests, "\n"))
+	}
+	assertRequestHeader(t, requests[0], "CONNECT 8.8.8.8:9999 HTTP/1.1\r\n", egressTransportHeaderLine())
+	if datagrams := proxy.receivedDatagrams(); len(datagrams) != 1 || string(datagrams[0]) != "probe" {
+		t.Fatalf("proxy datagrams = %q, want [probe]", datagrams)
+	}
+	event := waitForUDPAuditEvent(t, events, func(event EgressAuditEvent) bool {
+		return event.Decision == "allow" && event.Reason == "udp-l4-proxy"
 	})
+	if event.Host != "8.8.8.8" || event.Port != 9999 {
+		t.Fatalf("event = %+v, want an allowed 8.8.8.8:9999 sendmmsg", event)
+	}
+}
+
+// TestInitEgressEnforceDeniesUnconnectedSendmmsgWhenProxyRefuses verifies the
+// mediated sendmmsg path still fails closed when the daemon proxy denies the
+// destination, without sending the workload payload.
+func TestInitEgressEnforceDeniesUnconnectedSendmmsgWhenProxyRefuses(t *testing.T) {
+	requireEnforceSupport(t)
+	proxy := startFakeUDPTunnelProxy(t, "403 Forbidden")
+	socket, events := startUDPEnforceInit(t, proxy.url("sandbox-1", "secret"))
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	output, err := runEgressHelperUDP(ctx, socket, "udp-sendmmsg-external", "")
@@ -74,16 +110,18 @@ func TestInitEgressEnforceDeniesUnconnectedSendmmsg(t *testing.T) {
 	if !strings.Contains(output, "sendmmsg-error:connection refused") || strings.Contains(output, "sendmmsg-ok") {
 		t.Fatalf("helper output = %q, want the unconnected external sendmmsg refused", output)
 	}
-	select {
-	case event := <-events:
-		if event.Decision != "deny" || event.Host != "8.8.8.8" || event.Port != 9999 {
-			t.Fatalf("event = %+v, want a denied 8.8.8.8:9999 sendmmsg", event)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("no enforce event was reported for the refused sendmmsg")
+	requests := proxy.receivedRequests()
+	if len(requests) != 1 || !strings.Contains(requests[0], "CONNECT 8.8.8.8:9999 HTTP/1.1\r\n") {
+		t.Fatalf("proxy requests = %q, want the refused UDP CONNECT", requests)
 	}
-	if requests := proxy.received(); len(requests) != 0 {
-		t.Fatalf("proxy received %d requests for a datagram", len(requests))
+	if datagrams := proxy.receivedDatagrams(); len(datagrams) != 0 {
+		t.Fatalf("proxy received %d datagrams after refusal, want none", len(datagrams))
+	}
+	event := waitForUDPAuditEvent(t, events, func(event EgressAuditEvent) bool {
+		return event.Decision == "deny"
+	})
+	if event.Host != "8.8.8.8" || event.Port != 9999 || !strings.Contains(event.Reason, "denied the UDP destination") {
+		t.Fatalf("event = %+v, want a denied UDP destination for 8.8.8.8:9999", event)
 	}
 }
 

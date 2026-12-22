@@ -152,6 +152,7 @@ func installEgressFilter(notifySendmmsg bool) (int, error) {
 		Recvfrom:     uint32(unix.SYS_RECVFROM),
 		Getpeername:  uint32(unix.SYS_GETPEERNAME),
 		Recvmsg:      uint32(unix.SYS_RECVMSG),
+		Recvmmsg:     uint32(unix.SYS_RECVMMSG),
 	}
 	if notifySendmmsg {
 		syscalls.Sendmmsg = uint32(unix.SYS_SENDMMSG)
@@ -174,6 +175,9 @@ func installEgressFilter(notifySendmmsg bool) (int, error) {
 //	io_uring_setup   -> EPERM (io_uring bypasses seccomp connect checks)
 //	sendmsg          -> user notification (the name is only visible in memory)
 //	sendmmsg         -> user notification when syscalls.Sendmmsg is set
+//	recvfrom/recvmsg -> user notification
+//	recvmmsg         -> user notification
+//	getpeername      -> user notification
 //	sendto with a destination pointer -> user notification
 //	everything else  -> allow
 //
@@ -192,7 +196,8 @@ func installEgressFilter(notifySendmmsg bool) (int, error) {
 //
 // sendmmsg is deliberately not in this list: glibc's resolver sends DNS with it
 // on a connected socket, and the filter mediates sendmmsg instead when the
-// pidfd handoff is available. recvmmsg is receive-only and carries no egress.
+// pidfd handoff is available. recvmmsg is receive-only and carries no egress;
+// it is notified so mapped UDP sockets can restore reply source addresses.
 func hardeningSyscalls() []uint32 {
 	return []uint32{
 		uint32(unix.SYS_UNSHARE),
@@ -272,10 +277,11 @@ type egressFilterSyscalls struct {
 	Recvfrom    uint32
 	Getpeername uint32
 	Recvmsg     uint32
+	Recvmmsg    uint32
 }
 
 func buildEgressFilter(arch uint32, syscalls egressFilterSyscalls) []unix.SockFilter {
-	program := make([]unix.SockFilter, 0, 25)
+	program := make([]unix.SockFilter, 0, 27)
 	program = append(program,
 		// 0: A = seccomp_data.arch
 		unix.SockFilter{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: seccompDataArch},
@@ -308,6 +314,7 @@ func buildEgressFilter(arch uint32, syscalls egressFilterSyscalls) []unix.SockFi
 	notify(syscalls.Recvfrom)
 	notify(syscalls.Getpeername)
 	notify(syscalls.Recvmsg)
+	notify(syscalls.Recvmmsg)
 	program = append(program,
 		// sendto -> inspect args[4], otherwise skip its five instructions to
 		// reach the final allow.

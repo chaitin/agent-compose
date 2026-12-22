@@ -85,6 +85,11 @@ type NetworkPolicyReport struct {
 	Restricts bool
 	// Default is the action applied to traffic no entry matches.
 	Default Action
+	// UDPEnabled reports whether the declaration explicitly enables UDP by
+	// declaring at least one udp or any transport entry. Under an allow-all
+	// default, a declaration without one keeps UDP refused; under a deny-all
+	// default, UDP is denied regardless.
+	UDPEnabled bool
 	// Allow lists the effective allowances in evaluation order: declared
 	// allowances followed by any derived allowances that apply when the policy
 	// restricts. It mirrors the compiled allow rules.
@@ -111,7 +116,12 @@ func ReportNetworkPolicy(declaration *NetworkDeclaration, engine []EngineEndpoin
 	if _, err := CompileNetworkPolicy(*declaration, engine); err != nil {
 		return NetworkPolicyReport{}, err
 	}
-	report := NetworkPolicyReport{Declared: true, Restricts: declaration.Restricts(), Default: declaration.Default}
+	report := NetworkPolicyReport{
+		Declared:   true,
+		Restricts:  declaration.Restricts(),
+		Default:    declaration.Default,
+		UDPEnabled: declaration.UDPEnabled(),
+	}
 	// The report mirrors the compiled allow rules: declared allowances first,
 	// then the derived layer that only applies when the policy restricts. The
 	// Sources field stays empty here; admission annotates declaration layers so

@@ -51,7 +51,8 @@ type ServerOptions struct {
 	ProxyURL string
 	// DirectEndpoints are engine-owned "host:port" or "ip:port" destinations
 	// the supervisor connects to directly instead of through the proxy. They
-	// are fixed by the daemon at start, never by the guest.
+	// are fixed by the daemon at start, never by the guest, and apply to TCP
+	// only: UDP tunnels always go through the daemon proxy.
 	DirectEndpoints []string
 	// Logger receives connection outcomes. Nil uses slog.Default.
 	Logger *slog.Logger
@@ -321,6 +322,8 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 		_ = WriteResponse(conn, Response{OK: true})
 	case OpConnect:
 		s.handleConnect(ctx, conn, reader, request)
+	case OpUDP:
+		s.handleUDP(ctx, conn, reader, request)
 	default:
 		_ = WriteResponse(conn, Response{Reason: "unsupported operation"})
 	}

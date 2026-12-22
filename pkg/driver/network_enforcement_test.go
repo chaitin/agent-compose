@@ -266,7 +266,7 @@ func TestRequireSandboxNetworkEnforcementReportsAnUnappliedAddressConstraint(t *
 	if enforcement := SandboxEgressForwardProxyEnforcement(RuntimeDriverDocker); !enforcement.AppliesAllowedAddresses {
 		t.Fatalf("the forward proxy does not claim to apply allowed addresses: %+v", enforcement)
 	}
-	if err := RequireSandboxNetworkEnforcement(RuntimeDriverDocker, "sandbox-1", &mediated, config.EgressUnenforceableRefuse); err != nil {
+	if err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverDocker, "sandbox-1", &mediated, SandboxUDPProxyRelay, config.EgressUnenforceableRefuse); err != nil {
 		t.Fatalf("a mediated sandbox with an address-constrained allowance was refused: %v", err)
 	}
 
@@ -311,14 +311,14 @@ func TestRequireSandboxNetworkEnforcementReportsAnUnappliedDenyDomain(t *testing
 
 	// Docker's own mechanism applies nothing and the forward proxy does not
 	// consult deny domains, so a mediated docker sandbox leaves them unapplied.
-	err := RequireSandboxNetworkEnforcement(RuntimeDriverDocker, "sandbox-1", &mediated, config.EgressUnenforceableRefuse)
+	err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverDocker, "sandbox-1", &mediated, SandboxUDPProxyRelay, config.EgressUnenforceableRefuse)
 	if !errors.Is(err, ErrSandboxNetworkEnforcementUnavailable) {
 		t.Fatalf("refuse mode error = %v, want the enforcement-unavailable sentinel", err)
 	}
 	if !strings.Contains(err.Error(), "deny domain") {
 		t.Fatalf("refusal = %v, want it to name the unapplied deny domains", err)
 	}
-	if err := RequireSandboxNetworkEnforcement(RuntimeDriverDocker, "sandbox-1", &mediated, config.EgressUnenforceableWarn); err != nil {
+	if err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverDocker, "sandbox-1", &mediated, SandboxUDPProxyRelay, config.EgressUnenforceableWarn); err != nil {
 		t.Fatalf("warn mode refused instead of reporting: %v", err)
 	}
 
@@ -350,7 +350,7 @@ func TestRequireSandboxNetworkEnforcementReportsAnUnappliedUDPRule(t *testing.T)
 	}{
 		{name: "proxy-only UDP allowance is refused", policy: &mediatedAllow, udp: SandboxUDPUnenforced},
 		{name: "proxy-only UDP denial is refused", policy: &mediatedDeny, udp: SandboxUDPUnenforced},
-		{name: "supervisor UDP allowance is refused", policy: &mediatedAllow, udp: SandboxUDPRefused},
+		{name: "a refusing path cannot honor a UDP allowance", policy: &mediatedAllow, udp: SandboxUDPRefused},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverDocker, "sandbox-1", test.policy, test.udp, config.EgressUnenforceableWarn); err != nil {
@@ -366,14 +366,14 @@ func TestRequireSandboxNetworkEnforcementReportsAnUnappliedUDPRule(t *testing.T)
 		})
 	}
 
-	// A path that relays connected UDP applies both allowances and denials.
+	// A path that relays UDP applies both allowances and denials.
 	for _, policy := range []*SandboxNetworkPolicy{&mediatedAllow, &mediatedDeny} {
 		if err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverDocker, "sandbox-1", policy, SandboxUDPProxyRelay, config.EgressUnenforceableRefuse); err != nil {
 			t.Fatalf("refuse mode error = %v, want nil for a UDP-relaying path", err)
 		}
 	}
 
-	// The supervisor/no-NIC refusal satisfies a UDP denial even in refuse mode.
+	// A path that refuses external UDP satisfies a UDP denial even in refuse mode.
 	if err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverDocker, "sandbox-1", &mediatedDeny, SandboxUDPRefused, config.EgressUnenforceableRefuse); err != nil {
 		t.Fatalf("refuse mode error = %v, want nil when the refusal satisfies the UDP denial", err)
 	}
@@ -401,7 +401,7 @@ func TestSandboxInitUDPEnforcement(t *testing.T) {
 		want       SandboxUDPEnforcement
 	}{
 		{name: "init enforce relays UDP", config: enforce, want: SandboxUDPProxyRelay},
-		{name: "init enforce supervisor refuses UDP", config: enforce, supervisor: true, want: SandboxUDPRefused},
+		{name: "init enforce supervisor relays UDP", config: enforce, supervisor: true, want: SandboxUDPProxyRelay},
 		{name: "audit mode has no UDP relay", config: audit, want: SandboxUDPUnenforced},
 		{name: "init disabled has no UDP relay", config: disabled, want: SandboxUDPUnenforced},
 		{
@@ -417,5 +417,193 @@ func TestSandboxInitUDPEnforcement(t *testing.T) {
 				t.Fatalf("sandboxInitUDPEnforcement() = %q, want %q", got, test.want)
 			}
 		})
+	}
+}
+
+// TestDecideSandboxNetworkEgressUsesUDPOptInSemantics pins that the driver
+// boundary compiles through the same egress decision model as the daemon proxy:
+// an old default allow-all policy with no udp or any entry still refuses UDP,
+// an explicit udp entry opts UDP in under allow-all, and default deny covers
+// UDP even without an explicit UDP entry.
+func TestDecideSandboxNetworkEgressUsesUDPOptInSemantics(t *testing.T) {
+	allowAllTCPDeny := SandboxNetworkPolicy{
+		Default: egress.Allow,
+		Deny:    []egress.DenyEntry{{Host: "metadata.example.com", Port: 80, Protocol: egress.ProtocolTCP}},
+	}
+	allowAllUDPAllow := SandboxNetworkPolicy{
+		Default: egress.Allow,
+		Allow:   []egress.AllowEntry{{Host: "dns.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP}},
+	}
+	defaultDenyTCPAllow := SandboxNetworkPolicy{
+		Default: egress.Deny,
+		Allow:   []egress.AllowEntry{{Host: "api.example.com", Port: 443, Protocol: egress.ProtocolHTTPS}},
+	}
+	defaultDenyUDPAllow := SandboxNetworkPolicy{
+		Default: egress.Deny,
+		Allow:   []egress.AllowEntry{{Host: "dns.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP}},
+	}
+	tests := []struct {
+		name        string
+		policy      SandboxNetworkPolicy
+		endpoint    egress.Endpoint
+		wantAllowed bool
+		wantRule    string
+	}{
+		{
+			name: "old allow-all with a TCP deny refuses UDP", policy: allowAllTCPDeny,
+			endpoint:    mustEndpoint(t, "api.example.com", 443, egress.ProtocolUDP),
+			wantAllowed: false, wantRule: "network.udp-not-enabled",
+		},
+		{
+			name: "old allow-all with a TCP deny still allows TCP", policy: allowAllTCPDeny,
+			endpoint: mustEndpoint(t, "api.example.com", 443, egress.ProtocolHTTPS), wantAllowed: true,
+		},
+		{
+			name: "old allow-all with a TCP deny still denies its declared TCP rule", policy: allowAllTCPDeny,
+			endpoint:    mustEndpoint(t, "metadata.example.com", 80, egress.ProtocolTCP),
+			wantAllowed: false, wantRule: "network.deny",
+		},
+		{
+			name: "an explicit UDP allowance matches UDP under allow-all", policy: allowAllUDPAllow,
+			endpoint:    mustEndpoint(t, "dns.example.com", 53, egress.ProtocolUDP),
+			wantAllowed: true, wantRule: "network.allow",
+		},
+		{
+			name: "explicit UDP opt-in lets allow-all admit other UDP", policy: allowAllUDPAllow,
+			endpoint:    mustEndpoint(t, "other.example.com", 53, egress.ProtocolUDP),
+			wantAllowed: true,
+		},
+		{
+			name: "default deny refuses UDP with no UDP entry", policy: defaultDenyTCPAllow,
+			endpoint: mustEndpoint(t, "api.example.com", 443, egress.ProtocolUDP), wantAllowed: false,
+		},
+		{
+			name: "default deny allows its declared TCP entry", policy: defaultDenyTCPAllow,
+			endpoint:    mustEndpoint(t, "api.example.com", 443, egress.ProtocolHTTPS),
+			wantAllowed: true, wantRule: "network.allow",
+		},
+		{
+			name: "default deny allows an explicit UDP allowance", policy: defaultDenyUDPAllow,
+			endpoint:    mustEndpoint(t, "dns.example.com", 53, egress.ProtocolUDP),
+			wantAllowed: true, wantRule: "network.allow",
+		},
+		{
+			name: "default deny refuses undeclared UDP", policy: defaultDenyUDPAllow,
+			endpoint: mustEndpoint(t, "other.example.com", 53, egress.ProtocolUDP), wantAllowed: false,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			compiled, err := SandboxNetworkEgressPolicy(test.policy)
+			if err != nil {
+				t.Fatalf("SandboxNetworkEgressPolicy() error = %v", err)
+			}
+			result, err := DecideSandboxNetworkEgress(test.policy, test.endpoint)
+			if err != nil {
+				t.Fatalf("DecideSandboxNetworkEgress() error = %v", err)
+			}
+			if result.Allowed() != test.wantAllowed {
+				t.Fatalf("Result = %+v, want allowed=%v", result, test.wantAllowed)
+			}
+			if test.wantRule != "" && result.RuleID != test.wantRule {
+				t.Fatalf("RuleID = %q, want %q", result.RuleID, test.wantRule)
+			}
+			if got := compiled.UDPEnabled(); got != test.policy.UDPEnabled() {
+				t.Fatalf("compiled UDPEnabled = %v, policy UDPEnabled = %v", got, test.policy.UDPEnabled())
+			}
+		})
+	}
+}
+
+// TestRequireSandboxNetworkEnforcementOnPathTreatsImplicitUDPDefaultDenyAsGap
+// pins the fail-closed gate for the implicit default deny over UDP: a
+// default-deny declaration with no explicit UDP entry still denies UDP, so a
+// path that does not apply UDP is a partial gap and refuse mode refuses it. A
+// path that refuses external UDP satisfies the default deny, and the implicit
+// compatibility refusal under an old allow-all declaration is not a declared
+// gap.
+func TestRequireSandboxNetworkEnforcementOnPathTreatsImplicitUDPDefaultDenyAsGap(t *testing.T) {
+	deny := SandboxNetworkPolicy{
+		Default: egress.Deny,
+		Allow:   []egress.AllowEntry{{Host: "api.example.com", Port: 443, Protocol: egress.ProtocolHTTPS}},
+	}
+	mediatedDeny := deny
+	mediatedDeny.MediatedByForwardProxy = true
+	tests := []struct {
+		name       string
+		driver     string
+		policy     *SandboxNetworkPolicy
+		udp        SandboxUDPEnforcement
+		wantRefuse bool
+	}{
+		{
+			name:   "default deny with no UDP entries is a gap on a UDP-unenforced proxy-only path",
+			driver: RuntimeDriverDocker, policy: &mediatedDeny, udp: SandboxUDPUnenforced, wantRefuse: true,
+		},
+		{
+			name:   "default deny with no UDP entries is a gap on a driver filter that does not apply UDP",
+			driver: RuntimeDriverMicrosandbox, policy: &deny, udp: SandboxUDPUnenforced, wantRefuse: true,
+		},
+		{
+			name:   "a UDP relay applies the implicit default deny",
+			driver: RuntimeDriverDocker, policy: &mediatedDeny, udp: SandboxUDPProxyRelay,
+		},
+		{
+			name:   "a driver filter applies the implicit default deny",
+			driver: RuntimeDriverMicrosandbox, policy: &deny, udp: SandboxUDPDriverPolicy,
+		},
+		{
+			name:   "a refusing path satisfies the implicit default deny",
+			driver: RuntimeDriverDocker, policy: &mediatedDeny, udp: SandboxUDPRefused,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if err := RequireSandboxNetworkEnforcementOnPath(test.driver, "sandbox-1", test.policy, test.udp, config.EgressUnenforceableWarn); err != nil {
+				t.Fatalf("warn mode error = %v, want nil after reporting", err)
+			}
+			err := RequireSandboxNetworkEnforcementOnPath(test.driver, "sandbox-1", test.policy, test.udp, config.EgressUnenforceableRefuse)
+			if !test.wantRefuse {
+				if err != nil {
+					t.Fatalf("refuse mode error = %v, want nil", err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrSandboxNetworkEnforcementUnavailable) {
+				t.Fatalf("refuse mode error = %v, want ErrSandboxNetworkEnforcementUnavailable", err)
+			}
+			if !strings.Contains(err.Error(), "default deny over UDP") {
+				t.Fatalf("refusal = %v, want it to name the unapplied implicit default deny over UDP", err)
+			}
+			if strings.Contains(err.Error(), "unrestricted egress") {
+				t.Fatalf("refusal = %v, want the partial gap rather than claiming unrestricted egress", err)
+			}
+		})
+	}
+
+	// The compatibility refusal of an old allow-all declaration is not a
+	// declared restriction, so a proxy-only path must not newly refuse it.
+	allowAll := SandboxNetworkPolicy{
+		Default: egress.Allow,
+		Deny:    []egress.DenyEntry{{Host: "metadata.example.com", Port: 80, Protocol: egress.ProtocolTCP}},
+	}
+	allowAll.MediatedByForwardProxy = true
+	if err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverDocker, "sandbox-1", &allowAll, SandboxUDPUnenforced, config.EgressUnenforceableRefuse); err != nil {
+		t.Fatalf("old allow-all declaration was refused on a proxy-only path: %v", err)
+	}
+	if err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverDocker, "sandbox-1", &allowAll, SandboxUDPProxyRelay, config.EgressUnenforceableRefuse); err != nil {
+		t.Fatalf("old allow-all declaration was refused on a UDP-relaying path: %v", err)
+	}
+
+	// An explicit UDP entry in an old allow-all policy is a declared UDP
+	// constraint, so the same proxy-only path refuses it.
+	allowAllUDPDeny := SandboxNetworkPolicy{
+		Default: egress.Allow,
+		Deny:    []egress.DenyEntry{{Host: "blocked.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP}},
+	}
+	allowAllUDPDeny.MediatedByForwardProxy = true
+	err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverDocker, "sandbox-1", &allowAllUDPDeny, SandboxUDPUnenforced, config.EgressUnenforceableRefuse)
+	if !errors.Is(err, ErrSandboxNetworkEnforcementUnavailable) {
+		t.Fatalf("explicit UDP denial on a UDP-unenforced path error = %v, want refusal", err)
 	}
 }

@@ -1220,8 +1220,8 @@ func TestUDPRelayTunnelCloseStopsBothDirectionsImmediately(t *testing.T) {
 }
 
 func TestUDPRelayWithoutDaemonProxyFailsClosed(t *testing.T) {
-	// Supervisor/no-NIC mode has no daemon proxy credential in init and its
-	// relay protocol carries TCP only, so connected UDP must be refused before
+	// A supervisor with neither a direct daemon proxy nor a configured
+	// supervisor relay has no UDP path, so connected UDP must be refused before
 	// the workload socket is touched.
 	s := &egressSupervisor{}
 	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)

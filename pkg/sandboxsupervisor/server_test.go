@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/chaitin/agent-compose/pkg/egress"
 )
 
 const testToken = "0123456789abcdef0123456789abcdef"
@@ -86,6 +88,9 @@ func TestServerRelaysThroughTheDaemonProxyIntegration(t *testing.T) {
 	}
 
 	request := proxy.lastRequest()
+	if strings.Contains(request, egress.TransportHeader) {
+		t.Fatalf("TCP CONNECT request unexpectedly carries %s: %q", egress.TransportHeader, request)
+	}
 	for _, want := range []string{
 		"CONNECT allowed.example:443 HTTP/1.1",
 		"Proxy-Authorization: Basic ",

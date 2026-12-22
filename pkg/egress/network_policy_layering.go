@@ -43,9 +43,15 @@ func LayerNetworkDeclarations(outer, inner *NetworkDeclaration) (*NetworkDeclara
 		return layered, nil
 	}
 	if !inner.Restricts() {
-		layered := cloneNetworkDeclaration(outer)
-		layered.DerivedAllow = derived
-		return layered, nil
+		if outer.Default != Allow {
+			layered := cloneNetworkDeclaration(outer)
+			layered.DerivedAllow = derived
+			return layered, nil
+		}
+		// An inner allow-all cannot narrow an outer allowlist, but when the
+		// outer layer is also allow-all the inner allowances carry the UDP
+		// opt-in and must survive the intersection. The switch below merges
+		// both allowance lists for that case.
 	}
 
 	layered := &NetworkDeclaration{
@@ -57,10 +63,16 @@ func LayerNetworkDeclarations(outer, inner *NetworkDeclaration) (*NetworkDeclara
 	case outer.Default == Allow:
 		// The daemon layer is a denylist. The agent may choose either mode;
 		// its allowlist becomes the positive set and the daemon denials still
-		// subtract from it.
+		// subtract from it. An agent allow-all layer with an explicit udp or
+		// any entry keeps that entry even though an allowance cannot narrow an
+		// allow-all default, because the entry is what opts UDP into the
+		// effective declaration; any outer allow-all allowances are kept for
+		// the same opt-in reason.
 		layered.Default = inner.Default
 		if inner.Default == Deny {
 			layered.Allow = cloneAllowEntries(inner.Allow)
+		} else {
+			layered.Allow = mergeAllowEntries(outer.Allow, inner.Allow)
 		}
 	case inner.Default == Deny:
 		// Both layers are allowlists: the agent's allowances must be inside
@@ -362,6 +374,34 @@ func cloneAllowEntries(entries []AllowEntry) []AllowEntry {
 		cloned[i] = cloneAllowEntry(entry)
 	}
 	return cloned
+}
+
+// mergeAllowEntries keeps one entry per endpoint pattern and transport for a
+// layered allow-all declaration. Allowances in that mode do not restrict, so
+// their only effective role is opting UDP into the declaration; keeping both
+// layers' entries preserves that opt-in and provenance without producing
+// duplicates the driver boundary would reject.
+func mergeAllowEntries(outer, inner []AllowEntry) []AllowEntry {
+	if len(outer) == 0 && len(inner) == 0 {
+		return nil
+	}
+	merged := make([]AllowEntry, 0, len(outer)+len(inner))
+	seen := make(map[string]struct{}, len(outer)+len(inner))
+	for _, entries := range [][]AllowEntry{outer, inner} {
+		for _, entry := range entries {
+			transport, err := ParseTransport(string(entry.Transport))
+			if err != nil {
+				transport = Transport(strings.TrimSpace(string(entry.Transport)))
+			}
+			key := FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol) + "\x00" + string(transport)
+			if _, duplicate := seen[key]; duplicate {
+				continue
+			}
+			seen[key] = struct{}{}
+			merged = append(merged, cloneAllowEntry(entry))
+		}
+	}
+	return merged
 }
 
 func cloneAllowEntry(entry AllowEntry) AllowEntry {

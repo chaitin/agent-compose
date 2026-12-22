@@ -49,6 +49,38 @@ func ParseTransport(value string) (Transport, error) {
 	}
 }
 
+// TransportCoversUDP reports whether a declared transport applies to UDP.
+// Only an explicit "udp" or "any" does: an omitted value means TCP and does
+// not enable UDP. A value the engine cannot parse is treated as covering UDP
+// so a caller checking a malformed entry fails closed instead of mistaking it
+// for a TCP-only entry.
+func TransportCoversUDP(transport Transport) bool {
+	normalized, err := ParseTransport(string(transport))
+	if err != nil {
+		return true
+	}
+	return normalized == TransportUDP || normalized == TransportAny
+}
+
+// UDPEnabled reports whether a declaration with these allowances and denials
+// explicitly enables UDP by declaring at least one entry whose transport covers
+// UDP. Under a default of allow-all a declaration with no such entry keeps UDP
+// refused as it was before UDP forwarding existed; under a default of deny-all
+// UDP is denied regardless, while explicit UDP allowances can permit it.
+func UDPEnabled(allow []AllowEntry, deny []DenyEntry) bool {
+	for _, entry := range allow {
+		if TransportCoversUDP(entry.Transport) {
+			return true
+		}
+	}
+	for _, entry := range deny {
+		if TransportCoversUDP(entry.Transport) {
+			return true
+		}
+	}
+	return false
+}
+
 // TransportForProtocol maps an endpoint's application protocol to the L4
 // transport a request for it uses. HTTP, HTTPS, and opaque TCP count as TCP;
 // UDP counts as UDP. An unlabeled or any-protocol endpoint defaults to TCP,

@@ -143,7 +143,11 @@ type Config struct {
 	EgressAuditLog string
 	// EgressL7TLS is the opt-in TLS interception configuration. Its zero value
 	// keeps the proxy on its L4 behavior.
-	EgressL7TLS           EgressL7TLSConfig
+	EgressL7TLS EgressL7TLSConfig
+	// EgressUDP bounds the daemon's UDP tunnel resources: active tunnels per
+	// sandbox and per-tunnel datagram/byte rates. loadEgressUDPConfig always
+	// fills validated defaults.
+	EgressUDP             EgressUDPConfig
 	BoxliteHome           string
 	BoxliteRuntimeDir     string
 	DockerHome            string
@@ -198,8 +202,8 @@ type Config struct {
 	// SandboxInitEgress selects the init process's egress observer. "off" is
 	// the default; "audit" reports workload connect calls without changing
 	// them; "enforce" installs the seccomp mediation that redirects TCP connects
-	// and connected UDP sockets to the daemon forward proxy and refuses
-	// unconnected external UDP other than policy DNS.
+	// and UDP requests to the daemon forward proxy, while policy DNS stays on
+	// the sandbox-local resolver.
 	SandboxInitEgress string
 	// SandboxEgressProfile selects the unified experimental egress profile.
 	// "strict" turns on init, enforce, and the Docker supervisor so K8s CNI,
@@ -355,6 +359,7 @@ type configSources struct {
 	GlobalPolicyInfo GlobalNetworkPolicyInfo
 	EgressAuditLog   string
 	EgressL7TLS      EgressL7TLSConfig
+	EgressUDP        EgressUDPConfig
 }
 
 func loadConfigSources(logger *slog.Logger, dataRoot string) (configSources, error) {
@@ -433,6 +438,7 @@ func loadConfigSources(logger *slog.Logger, dataRoot string) (configSources, err
 	if err != nil {
 		return configSources{}, err
 	}
+	egressUDP := loadEgressUDPConfig(logger)
 	if egressL7TLS.MITM && !egressL7TLS.ConfiguredCA() {
 		logger.Warn("egress L7 TLS interception is enabled without a configured CA; an ephemeral CA will be generated, so a sandbox cannot trust it across a daemon restart")
 	}
@@ -467,6 +473,7 @@ func loadConfigSources(logger *slog.Logger, dataRoot string) (configSources, err
 		GlobalPolicyInfo: globalPolicyInfo,
 		EgressAuditLog:   egressAuditLog,
 		EgressL7TLS:      egressL7TLS,
+		EgressUDP:        egressUDP,
 	}, nil
 }
 
@@ -549,6 +556,7 @@ func buildConfig(sources configSources, normalized configPathsToNormalize) *Conf
 		GlobalNetworkPolicyInfo:         sources.GlobalPolicyInfo,
 		EgressAuditLog:                  sources.EgressAuditLog,
 		EgressL7TLS:                     sources.EgressL7TLS,
+		EgressUDP:                       sources.EgressUDP,
 		BoxliteHome:                     normalized.BoxliteHome,
 		BoxliteRuntimeDir:               normalized.BoxliteRuntimeDir,
 		DockerHome:                      normalized.DockerHome,

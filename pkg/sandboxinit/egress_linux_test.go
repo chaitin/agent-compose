@@ -59,12 +59,13 @@ func TestEgressFilterProgram(t *testing.T) {
 		Recvfrom:     46,
 		Getpeername:  47,
 		Recvmsg:      48,
+		Recvmmsg:     50,
 	}
 	notify := uint32(unix.SECCOMP_RET_USER_NOTIF)
 	allow := uint32(unix.SECCOMP_RET_ALLOW)
 	program := buildEgressFilter(arch, syscalls)
-	if len(program) != 25 {
-		t.Fatalf("filter length = %d, want 25", len(program))
+	if len(program) != 27 {
+		t.Fatalf("filter length = %d, want 27", len(program))
 	}
 	cases := []struct {
 		name string
@@ -79,6 +80,7 @@ func TestEgressFilterProgram(t *testing.T) {
 		{name: "recvfrom", nr: 46, want: notify},
 		{name: "getpeername", nr: 47, want: notify},
 		{name: "recvmsg", nr: 48, want: notify},
+		{name: "recvmmsg", nr: 50, want: notify},
 		{name: "sendto without destination", nr: 44, want: allow},
 		{name: "sendto with destination", nr: 44, args: [6]uint64{0, 0, 0, 0, 0x1000, 0}, want: notify},
 		{name: "sendto with high-word destination", nr: 44, args: [6]uint64{0, 0, 0, 0, 1 << 32, 0}, want: notify},
@@ -98,15 +100,18 @@ func TestEgressFilterProgram(t *testing.T) {
 
 	// The legacy SCM_RIGHTS handoff omits sendmmsg from the filter: notifying
 	// the handoff's own sendmmsg would deadlock before init has the listener.
-	legacy := buildEgressFilter(arch, egressFilterSyscalls{Connect: 42, IOUringSetup: 43, Sendto: 44, Sendmsg: 45, Recvfrom: 46, Getpeername: 47, Recvmsg: 48})
-	if len(legacy) != 23 {
-		t.Fatalf("legacy filter length = %d, want 23", len(legacy))
+	legacy := buildEgressFilter(arch, egressFilterSyscalls{Connect: 42, IOUringSetup: 43, Sendto: 44, Sendmsg: 45, Recvfrom: 46, Getpeername: 47, Recvmsg: 48, Recvmmsg: 50})
+	if len(legacy) != 25 {
+		t.Fatalf("legacy filter length = %d, want 25", len(legacy))
 	}
 	if action := seccompFilterAction(legacy, seccompData{NR: 49, Arch: arch}); action != allow {
 		t.Fatalf("legacy sendmmsg action = %#x, want allow", action)
 	}
 	if action := seccompFilterAction(legacy, seccompData{NR: 45, Arch: arch}); action != notify {
 		t.Fatalf("legacy sendmsg action = %#x, want user notification", action)
+	}
+	if action := seccompFilterAction(legacy, seccompData{NR: 50, Arch: arch}); action != notify {
+		t.Fatalf("legacy recvmmsg action = %#x, want user notification", action)
 	}
 }
 
@@ -406,6 +411,10 @@ func TestEgressHelperProcess(t *testing.T) {
 	if os.Getenv("GO_WANT_INIT_EGRESS_HELPER") != "1" {
 		return
 	}
+	fail := func(format string, args ...any) {
+		fmt.Printf(format+"\n", args...)
+		os.Exit(1)
+	}
 	status, err := os.ReadFile("/proc/self/status")
 	if err == nil {
 		for _, line := range strings.Split(string(status), "\n") {
@@ -589,6 +598,625 @@ func TestEgressHelperProcess(t *testing.T) {
 		fmt.Printf("sendmmsg-ok:%d\n", sent)
 		return
 	}
+	if mode == "udp-unconnected-sendto" || mode == "udp-unconnected-sendmsg" {
+		target := os.Getenv("INIT_EGRESS_HELPER_TARGET")
+		target2 := strings.TrimSpace(os.Getenv("INIT_EGRESS_UDP_TARGET2"))
+		if target2 == "" {
+			target2 = target
+		}
+		address1, _, family, err := udpHelperTarget(target)
+		if err != nil {
+			fail("target-error:%v", err)
+		}
+		address2, _, family2, err := udpHelperTarget(target2)
+		if err != nil {
+			fail("target2-error:%v", err)
+		}
+		if family != family2 {
+			fail("target-family-mismatch")
+		}
+		fd, err := unix.Socket(family, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			fail("socket-error:%v", err)
+		}
+		defer func() { _ = unix.Close(fd) }()
+		if err := udpHelperBind(fd, family, os.Getenv("INIT_EGRESS_UDP_BIND")); err != nil {
+			fail("bind-error:%v", err)
+		}
+		if local, err := unix.Getsockname(fd); err == nil {
+			fmt.Printf("local %s\n", udpHelperSockaddr(local))
+		}
+		if _, err := unix.Getpeername(fd); err != nil {
+			fmt.Printf("peer-error %v\n", err)
+		} else {
+			fmt.Println("peer-unexpected")
+		}
+		send := func(address unix.Sockaddr, payload []byte) error {
+			if mode == "udp-unconnected-sendmsg" {
+				_, err := unix.SendmsgN(fd, payload, nil, address, 0)
+				return err
+			}
+			return unix.Sendto(fd, payload, 0, address)
+		}
+		buffer := make([]byte, 2048)
+		if err := send(address1, []byte("to-one")); err != nil {
+			fail("send-one-error:%v", err)
+		}
+		read, from, err := unix.Recvfrom(fd, buffer, 0)
+		if err != nil {
+			fail("recv-one-error:%v", err)
+		}
+		fmt.Printf("one-from %s\none-payload %s\n", udpHelperSockaddr(from), buffer[:read])
+		if err := send(address2, []byte("to-two")); err != nil {
+			fail("send-two-error:%v", err)
+		}
+		read, _, _, from, err = unix.Recvmsg(fd, buffer, nil, 0)
+		if err != nil {
+			fail("recv-two-error:%v", err)
+		}
+		fmt.Printf("two-from %s\ntwo-payload %s\n", udpHelperSockaddr(from), buffer[:read])
+		return
+	}
+	if mode == "udp-unconnected-sendmmsg" {
+		target := os.Getenv("INIT_EGRESS_HELPER_TARGET")
+		target2 := strings.TrimSpace(os.Getenv("INIT_EGRESS_UDP_TARGET2"))
+		address1, raw1, family, err := udpHelperTarget(target)
+		if err != nil {
+			fail("target-error:%v", err)
+		}
+		_ = address1
+		messages := []testSendmmsg{{payload: []byte("m-one"), name: raw1}}
+		if target2 != "" {
+			_, raw2, family2, err := udpHelperTarget(target2)
+			if err != nil {
+				fail("target2-error:%v", err)
+			}
+			if family != family2 {
+				fail("target-family-mismatch")
+			}
+			messages = append(messages, testSendmmsg{payload: []byte("m-two"), name: raw2})
+		}
+		fd, err := unix.Socket(family, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			fail("socket-error:%v", err)
+		}
+		defer func() { _ = unix.Close(fd) }()
+		if err := udpHelperBind(fd, family, os.Getenv("INIT_EGRESS_UDP_BIND")); err != nil {
+			fail("bind-error:%v", err)
+		}
+		sent, lengths, err := sendTestmmsgResults(fd, messages)
+		if err != nil {
+			fmt.Printf("sendmmsg-error:%v\n", err)
+			return
+		}
+		fmt.Printf("sendmmsg-sent:%d\n", sent)
+		for index := 0; index < sent && index < len(lengths); index++ {
+			fmt.Printf("msg-len-%d:%d\n", index, lengths[index])
+		}
+		buffer := make([]byte, 2048)
+		for index := 0; index < sent; index++ {
+			read, from, err := unix.Recvfrom(fd, buffer, 0)
+			if err != nil {
+				fail("mmsg-recv-error:%v", err)
+			}
+			fmt.Printf("mmsg-from %s\nmmsg-payload %s\n", udpHelperSockaddr(from), buffer[:read])
+		}
+		return
+	}
+	if mode == "udp-sendmmsg-unnamed-external" {
+		rawDestination, err := sockaddrFromTCPAddr(&net.TCPAddr{IP: net.IPv4(8, 8, 8, 8), Port: 9999})
+		if err != nil {
+			fail("sockaddr-error:%v", err)
+		}
+		fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			fail("socket-error:%v", err)
+		}
+		defer func() { _ = unix.Close(fd) }()
+		sent, _, err := sendTestmmsgResults(fd, []testSendmmsg{
+			{payload: []byte("unnamed")},
+			{payload: []byte("external"), name: rawDestination},
+		})
+		if err != nil {
+			fmt.Printf("sendmmsg-error:%v\n", err)
+			return
+		}
+		fmt.Printf("sendmmsg-ok:%d\n", sent)
+		return
+	}
+	if mode == "udp-sendmmsg-dns-external" {
+		rawDestination, err := sockaddrFromTCPAddr(&net.TCPAddr{IP: net.IPv4(8, 8, 8, 8), Port: 53})
+		if err != nil {
+			fail("sockaddr-error:%v", err)
+		}
+		fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			fail("socket-error:%v", err)
+		}
+		defer func() { _ = unix.Close(fd) }()
+		sent, _, err := sendTestmmsgResults(fd, []testSendmmsg{
+			{payload: []byte("dns-probe"), name: rawDestination},
+		})
+		if err != nil {
+			fmt.Printf("sendmmsg-error:%v\n", err)
+			return
+		}
+		fmt.Printf("sendmmsg-ok:%d\n", sent)
+		return
+	}
+	if mode == "udp-tfo-bypass" {
+		fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			fail("socket-error:%v", err)
+		}
+		defer func() { _ = unix.Close(fd) }()
+		destination := &unix.SockaddrInet4{Addr: [4]byte{8, 8, 8, 8}, Port: 53}
+		if err := unix.Sendto(fd, []byte("tfo"), unix.MSG_FASTOPEN, destination); err != nil {
+			fmt.Printf("tfo-sendto-error:%v\n", err)
+		} else {
+			fmt.Println("tfo-sendto-ok")
+		}
+		if _, err := unix.SendmsgN(fd, []byte("tfo"), nil, destination, unix.MSG_FASTOPEN); err != nil {
+			fmt.Printf("tfo-sendmsg-error:%v\n", err)
+		} else {
+			fmt.Println("tfo-sendmsg-ok")
+		}
+		return
+	}
+	if mode == "udp-unconnected-flow-dns" {
+		target := os.Getenv("INIT_EGRESS_HELPER_TARGET")
+		address, _, family, err := udpHelperTarget(target)
+		if err != nil {
+			fail("target-error:%v", err)
+		}
+		fd, err := unix.Socket(family, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			fail("socket-error:%v", err)
+		}
+		defer func() { _ = unix.Close(fd) }()
+		buffer := make([]byte, 4096)
+		if err := unix.Sendto(fd, []byte("ext-one"), 0, address); err != nil {
+			fail("ext-send-error:%v", err)
+		}
+		read, from, err := unix.Recvfrom(fd, buffer, 0)
+		if err != nil {
+			fail("ext-recv-error:%v", err)
+		}
+		fmt.Printf("ext-from %s\next-payload %s\n", udpHelperSockaddr(from), buffer[:read])
+		query := buildDNSQuery(os.Getenv("INIT_EGRESS_HELPER_DNS_NAME"), dnsmessage.TypeA)
+		if err := unix.Sendto(fd, query, 0, &unix.SockaddrInet4{Addr: [4]byte{8, 8, 8, 8}, Port: 53}); err != nil {
+			fail("dns-send-error:%v", err)
+		}
+		read, from, err = unix.Recvfrom(fd, buffer, 0)
+		if err != nil {
+			fail("dns-recv-error:%v", err)
+		}
+		fmt.Printf("dns-from %s\n", udpHelperSockaddr(from))
+		ip, err := firstAAnswer(buffer[:read])
+		if err != nil {
+			fail("dns-parse-error:%v", err)
+		}
+		fmt.Printf("synthetic %s\n", ip)
+		return
+	}
+	if mode == "udp-unconnected-flow-local" {
+		target := os.Getenv("INIT_EGRESS_HELPER_TARGET")
+		address, _, family, err := udpHelperTarget(target)
+		if err != nil {
+			fail("target-error:%v", err)
+		}
+		server, err := unix.Socket(family, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			fail("server-socket-error:%v", err)
+		}
+		defer func() { _ = unix.Close(server) }()
+		if err := udpHelperBind(server, family, "loopback"); err != nil {
+			fail("server-bind-error:%v", err)
+		}
+		serverRaw, err := unix.Getsockname(server)
+		if err != nil {
+			fail("server-name-error:%v", err)
+		}
+		client, err := unix.Socket(family, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			fail("socket-error:%v", err)
+		}
+		defer func() { _ = unix.Close(client) }()
+		buffer := make([]byte, 2048)
+		if err := unix.Sendto(client, []byte("ext-one"), 0, address); err != nil {
+			fail("ext-send-error:%v", err)
+		}
+		read, from, err := unix.Recvfrom(client, buffer, 0)
+		if err != nil {
+			fail("ext-recv-error:%v", err)
+		}
+		fmt.Printf("ext-from %s\next-payload %s\n", udpHelperSockaddr(from), buffer[:read])
+		if err := unix.Sendto(client, []byte("local-req"), 0, serverRaw); err != nil {
+			fail("local-send-error:%v", err)
+		}
+		read, clientSource, err := unix.Recvfrom(server, buffer, 0)
+		if err != nil {
+			fail("local-server-recv-error:%v", err)
+		}
+		fmt.Printf("local-req %s\n", buffer[:read])
+		if err := unix.Sendto(server, []byte("local-reply"), 0, clientSource); err != nil {
+			fail("local-reply-error:%v", err)
+		}
+		read, from, err = unix.Recvfrom(client, buffer, 0)
+		if err != nil {
+			fail("local-client-recv-error:%v", err)
+		}
+		fmt.Printf("local-from %s\nlocal-payload %s\n", udpHelperSockaddr(from), buffer[:read])
+		return
+	}
+	if mode == "udp-connected-sendto-explicit" {
+		target := os.Getenv("INIT_EGRESS_HELPER_TARGET")
+		address, _, family, err := udpHelperTarget(target)
+		if err != nil {
+			fail("target-error:%v", err)
+		}
+		fd, err := unix.Socket(family, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			fail("socket-error:%v", err)
+		}
+		defer func() { _ = unix.Close(fd) }()
+		if err := unix.Connect(fd, address); err != nil {
+			fail("connect-error:%v", err)
+		}
+		peer, err := unix.Getpeername(fd)
+		if err != nil {
+			fail("peer-error:%v", err)
+		}
+		fmt.Printf("peer %s\n", udpHelperSockaddr(peer))
+		buffer := make([]byte, 2048)
+		if err := unix.Sendto(fd, []byte("explicit-one"), 0, address); err != nil {
+			fail("explicit-sendto-error:%v", err)
+		}
+		read, from, err := unix.Recvfrom(fd, buffer, 0)
+		if err != nil {
+			fail("explicit-recv-error:%v", err)
+		}
+		fmt.Printf("explicit-from %s\nexplicit-payload %s\n", udpHelperSockaddr(from), buffer[:read])
+		if _, err := unix.SendmsgN(fd, []byte("explicit-two"), nil, address, 0); err != nil {
+			fail("explicit-sendmsg-error:%v", err)
+		}
+		read, from, err = unix.Recvfrom(fd, buffer, 0)
+		if err != nil {
+			fail("explicit-recv-two-error:%v", err)
+		}
+		fmt.Printf("explicit-two-from %s\nexplicit-two-payload %s\n", udpHelperSockaddr(from), buffer[:read])
+		return
+	}
+	if mode == "udp-unconnected-ecn" {
+		target := os.Getenv("INIT_EGRESS_HELPER_TARGET")
+		address, _, family, err := udpHelperTarget(target)
+		if err != nil {
+			fail("target-error:%v", err)
+		}
+		fd, err := unix.Socket(family, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			fail("socket-error:%v", err)
+		}
+		defer func() { _ = unix.Close(fd) }()
+		if err := udpHelperBind(fd, family, os.Getenv("INIT_EGRESS_UDP_BIND")); err != nil {
+			fail("bind-error:%v", err)
+		}
+		if _, err := unix.SendmsgN(fd, []byte("ecn-ping"), testECNControl(family, os.Getenv("INIT_EGRESS_UDP_ECN_FORM")), address, 0); err != nil {
+			fail("ecn-send-error:%v", err)
+		}
+		buffer := make([]byte, 256)
+		read, from, err := unix.Recvfrom(fd, buffer, 0)
+		if err != nil {
+			fail("ecn-recv-error:%v", err)
+		}
+		fmt.Printf("ecn-from %s\necn-payload %s\n", udpHelperSockaddr(from), buffer[:read])
+		return
+	}
+	if mode == "udp-unconnected-gso" {
+		target := os.Getenv("INIT_EGRESS_HELPER_TARGET")
+		address, _, family, err := udpHelperTarget(target)
+		if err != nil {
+			fail("target-error:%v", err)
+		}
+		payload := []byte(os.Getenv("INIT_EGRESS_UDP_GSO_PAYLOAD"))
+		if len(payload) == 0 {
+			payload = []byte("abcdeFGHIJklmno")
+		}
+		gsoSize, _ := strconv.Atoi(os.Getenv("INIT_EGRESS_UDP_GSO_SIZE"))
+		if gsoSize <= 0 {
+			gsoSize = 5
+		}
+		fd, err := unix.Socket(family, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			fail("socket-error:%v", err)
+		}
+		defer func() { _ = unix.Close(fd) }()
+		if err := udpHelperBind(fd, family, os.Getenv("INIT_EGRESS_UDP_BIND")); err != nil {
+			fail("bind-error:%v", err)
+		}
+		oob := testGSOCmsg(uint16(gsoSize))
+		if os.Getenv("INIT_EGRESS_UDP_GSO_ECN") == "1" {
+			oob = append(oob, testECNControl(family, "")...)
+		}
+		sent, err := unix.SendmsgN(fd, payload, oob, address, 0)
+		if err != nil {
+			fail("gso-send-error:%v", err)
+		}
+		if sent != len(payload) {
+			fail("gso-sent-mismatch:%d/%d", sent, len(payload))
+		}
+		expected := 1
+		if len(payload) > 0 {
+			expected = (len(payload) + gsoSize - 1) / gsoSize
+		}
+		fmt.Printf("gso-sent:%d\n", sent)
+		buffer := make([]byte, 4096)
+		for index := 0; index < expected; index++ {
+			read, from, err := unix.Recvfrom(fd, buffer, 0)
+			if err != nil {
+				fail("gso-recv-error-%d:%v", index, err)
+			}
+			fmt.Printf("gso-from-%d %s\n", index, udpHelperSockaddr(from))
+			fmt.Printf("gso-len-%d:%d\n", index, read)
+			if len(payload) <= 64 {
+				fmt.Printf("gso-payload-%d %s\n", index, buffer[:read])
+			}
+		}
+		return
+	}
+	if mode == "udp-unconnected-ecn-gso-sendmmsg" {
+		target := os.Getenv("INIT_EGRESS_HELPER_TARGET")
+		address, rawDestination, family, err := udpHelperTarget(target)
+		if err != nil {
+			fail("target-error:%v", err)
+		}
+		_ = address
+		fd, err := unix.Socket(family, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			fail("socket-error:%v", err)
+		}
+		defer func() { _ = unix.Close(fd) }()
+		if err := udpHelperBind(fd, family, os.Getenv("INIT_EGRESS_UDP_BIND")); err != nil {
+			fail("bind-error:%v", err)
+		}
+		oob := append(testGSOCmsg(4), testECNControl(family, "")...)
+		messages := []testSendmmsg{
+			{payload: []byte("gso1gso2"), name: rawDestination, control: oob},
+			{payload: []byte("plain"), name: rawDestination},
+		}
+		sent, lengths, err := sendTestmmsgResults(fd, messages)
+		if err != nil {
+			fail("cmsg-mmsg-error:%v", err)
+		}
+		fmt.Printf("cmsg-mmsg-sent:%d\n", sent)
+		for index := 0; index < sent && index < len(lengths); index++ {
+			fmt.Printf("cmsg-mmsg-len-%d:%d\n", index, lengths[index])
+		}
+		buffer := make([]byte, 256)
+		for index := 0; index < 3; index++ {
+			read, from, err := unix.Recvfrom(fd, buffer, 0)
+			if err != nil {
+				fail("cmsg-mmsg-recv-error-%d:%v", index, err)
+			}
+			fmt.Printf("cmsg-mmsg-from-%d %s\n", index, udpHelperSockaddr(from))
+			fmt.Printf("cmsg-mmsg-payload-%d %s\n", index, buffer[:read])
+		}
+		return
+	}
+	if mode == "udp-connected-ecn-gso" {
+		target := os.Getenv("INIT_EGRESS_HELPER_TARGET")
+		address, _, family, err := udpHelperTarget(target)
+		if err != nil {
+			fail("target-error:%v", err)
+		}
+		fd, err := unix.Socket(family, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			fail("socket-error:%v", err)
+		}
+		defer func() { _ = unix.Close(fd) }()
+		if err := unix.Connect(fd, address); err != nil {
+			fail("connect-error:%v", err)
+		}
+		oob := append(testGSOCmsg(5), testECNControl(family, "")...)
+		sent, err := unix.SendmsgN(fd, []byte("abcdeFGHIJklmno"), oob, nil, 0)
+		if err != nil {
+			fail("connected-oob-send-error:%v", err)
+		}
+		fmt.Printf("connected-oob-sent:%d\n", sent)
+		buffer := make([]byte, 256)
+		for index := 0; index < 3; index++ {
+			read, from, err := unix.Recvfrom(fd, buffer, 0)
+			if err != nil {
+				fail("connected-oob-recv-error-%d:%v", index, err)
+			}
+			fmt.Printf("connected-oob-from-%d %s\n", index, udpHelperSockaddr(from))
+			fmt.Printf("connected-oob-payload-%d %s\n", index, buffer[:read])
+		}
+		return
+	}
+	if mode == "udp-sendmsg-bad-control" || mode == "udp-sendmmsg-bad-control" {
+		target := os.Getenv("INIT_EGRESS_HELPER_TARGET")
+		address, rawDestination, family, err := udpHelperTarget(target)
+		if err != nil {
+			fail("target-error:%v", err)
+		}
+		variant := os.Getenv("INIT_EGRESS_UDP_BAD_CMSG")
+		payload := []byte("bad-control")
+		if variant == "gso-too-many" {
+			payload = []byte(strings.Repeat("x", 100))
+		}
+		control, buildErr := badTestControl(variant)
+		if buildErr != nil {
+			fail("bad-control-build-error:%v", buildErr)
+		}
+		fd, err := unix.Socket(family, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			fail("socket-error:%v", err)
+		}
+		defer func() { _ = unix.Close(fd) }()
+		if mode == "udp-sendmsg-bad-control" {
+			if _, err := unix.SendmsgN(fd, payload, control, address, 0); err != nil {
+				fmt.Printf("bad-cmsg-error:%v\n", err)
+				return
+			}
+			fmt.Println("bad-cmsg-ok")
+			return
+		}
+		sent, _, err := sendTestmmsgResults(fd, []testSendmmsg{{
+			payload: payload,
+			name:    rawDestination,
+			control: control,
+		}})
+		if err != nil {
+			fmt.Printf("mmsg-bad-error:%v\n", err)
+			return
+		}
+		fmt.Printf("mmsg-bad-ok:%d\n", sent)
+		return
+	}
+	if mode == "udp-unconnected-dualstack-ecn" {
+		target := os.Getenv("INIT_EGRESS_HELPER_TARGET")
+		host, portText, err := net.SplitHostPort(target)
+		if err != nil {
+			fail("target-error:%v", err)
+		}
+		ip := net.ParseIP(host)
+		ip4 := ip.To4()
+		if ip4 == nil {
+			fail("target-error:not-ipv4")
+		}
+		port, err := strconv.Atoi(portText)
+		if err != nil {
+			fail("target-port-error:%v", err)
+		}
+		fd, err := unix.Socket(unix.AF_INET6, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			fail("socket-error:%v", err)
+		}
+		defer func() { _ = unix.Close(fd) }()
+		if err := unix.SetsockoptInt(fd, unix.IPPROTO_IPV6, unix.IPV6_V6ONLY, 0); err != nil {
+			fail("dualstack-option-error:%v", err)
+		}
+		var mapped [16]byte
+		mapped[10], mapped[11] = 0xff, 0xff
+		copy(mapped[12:], ip4)
+		destination := &unix.SockaddrInet6{Addr: mapped, Port: port}
+		if _, err := unix.SendmsgN(fd, []byte("dualstack-ecn"), testECNControl(unix.AF_INET, os.Getenv("INIT_EGRESS_UDP_ECN_FORM")), destination, 0); err != nil {
+			fail("dualstack-send-error:%v", err)
+		}
+		buffer := make([]byte, 256)
+		read, from, err := unix.Recvfrom(fd, buffer, 0)
+		if err != nil {
+			fail("dualstack-recv-error:%v", err)
+		}
+		fmt.Printf("dualstack-from %s\ndualstack-payload %s\n", udpHelperSockaddr(from), buffer[:read])
+		return
+	}
+	if mode == "udp-unconnected-recvmmsg" {
+		target := os.Getenv("INIT_EGRESS_HELPER_TARGET")
+		address, _, family, err := udpHelperTarget(target)
+		if err != nil {
+			fail("target-error:%v", err)
+		}
+		fd, err := unix.Socket(family, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			fail("socket-error:%v", err)
+		}
+		defer func() { _ = unix.Close(fd) }()
+		if err := udpHelperBind(fd, family, os.Getenv("INIT_EGRESS_UDP_BIND")); err != nil {
+			fail("bind-error:%v", err)
+		}
+		for _, payload := range []string{"r-one", "r-two"} {
+			if err := unix.Sendto(fd, []byte(payload), 0, address); err != nil {
+				fail("recvmmsg-send-error-%s:%v", payload, err)
+			}
+		}
+		timeout := unix.NsecToTimespec(int64(2 * time.Second))
+		count, results, err := recvTestmmsg(fd, 2, 0, &timeout)
+		if err != nil {
+			fail("recvmmsg-error-0:%v", err)
+		}
+		printRecvTestmmsg("0", count, results)
+		if err := unix.SetNonblock(fd, true); err != nil {
+			fail("setnonblock-error:%v", err)
+		}
+		if err := unix.Sendto(fd, []byte("r-three"), 0, address); err != nil {
+			fail("recvmmsg-send-error-r-three:%v", err)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		count, results = 0, nil
+		for time.Now().Before(deadline) {
+			polls := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+			if ready, _ := unix.Poll(polls, 100); ready > 0 {
+				count, results, err = recvTestmmsg(fd, 4, 0, nil)
+				if err == nil && count > 0 {
+					break
+				}
+				if err != nil && !errors.Is(err, unix.EAGAIN) {
+					fail("recvmmsg-error-1:%v", err)
+				}
+			}
+		}
+		if count == 0 {
+			fail("recvmmsg-timeout-1")
+		}
+		printRecvTestmmsg("1", count, results)
+		if err := unix.SetNonblock(fd, false); err != nil {
+			fail("setblocking-error:%v", err)
+		}
+		if err := unix.Sendto(fd, []byte("r-four"), 0, address); err != nil {
+			fail("recvmmsg-send-error-r-four:%v", err)
+		}
+		timeout = unix.NsecToTimespec(int64(2 * time.Second))
+		count, results, err = recvTestmmsg(fd, 4, unix.MSG_WAITFORONE, &timeout)
+		if err != nil {
+			fail("recvmmsg-error-2:%v", err)
+		}
+		printRecvTestmmsg("2", count, results)
+		shortTimeout := unix.NsecToTimespec(int64(100 * time.Millisecond))
+		_, _, err = recvTestmmsg(fd, 1, 0, &shortTimeout)
+		fmt.Printf("recvmmsg-timeout-eagain:%t\n", errors.Is(err, unix.EAGAIN))
+		return
+	}
+	if mode == "udp-local-recvmmsg" {
+		server, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			fail("server-socket-error:%v", err)
+		}
+		defer func() { _ = unix.Close(server) }()
+		if err := unix.Bind(server, &unix.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+			fail("server-bind-error:%v", err)
+		}
+		serverAddress, err := unix.Getsockname(server)
+		if err != nil {
+			fail("server-name-error:%v", err)
+		}
+		client, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			fail("client-socket-error:%v", err)
+		}
+		defer func() { _ = unix.Close(client) }()
+		if err := unix.Bind(client, &unix.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+			fail("client-bind-error:%v", err)
+		}
+		clientAddress, err := unix.Getsockname(client)
+		if err != nil {
+			fail("client-name-error:%v", err)
+		}
+		for _, payload := range []string{"local-one", "local-two"} {
+			if err := unix.Sendto(client, []byte(payload), 0, serverAddress); err != nil {
+				fail("local-send-error-%s:%v", payload, err)
+			}
+		}
+		timeout := unix.NsecToTimespec(int64(2 * time.Second))
+		count, results, err := recvTestmmsg(server, 2, 0, &timeout)
+		if err != nil {
+			fail("local-recvmmsg-error:%v", err)
+		}
+		printRecvTestmmsg("local", count, results)
+		fmt.Printf("local-client %s\n", udpHelperSockaddr(clientAddress))
+		return
+	}
 	target := os.Getenv("INIT_EGRESS_HELPER_TARGET")
 	if mode == "udp-connected-dns" {
 		query := buildDNSQuery(os.Getenv("INIT_EGRESS_HELPER_DNS_NAME"), dnsmessage.TypeA)
@@ -764,6 +1392,135 @@ func TestEgressHelperProcess(t *testing.T) {
 		return
 	}
 	fmt.Println("dial-ok")
+}
+
+// udpHelperTarget resolves a helper target string and returns the unix
+// sockaddr for Sendto/Sendmsg and the raw sockaddr bytes for sendmmsg.
+func udpHelperTarget(target string) (unix.Sockaddr, []byte, int, error) {
+	address, err := net.ResolveUDPAddr("udp", target)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	family := unix.AF_INET
+	if address.IP.To4() == nil {
+		family = unix.AF_INET6
+	}
+	sockaddr, err := unixSockaddrFromUDPAddr(address)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	raw, err := sockaddrFromTCPAddr(&net.TCPAddr{IP: address.IP, Port: address.Port})
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	return sockaddr, raw, family, nil
+}
+
+// udpHelperBind applies the requested test bind shape: unbound, wildcard
+// ephemeral, or loopback ephemeral.
+func udpHelperBind(fd, family int, mode string) error {
+	switch mode {
+	case "", "none":
+		return nil
+	case "wildcard":
+		if family == unix.AF_INET6 {
+			return unix.Bind(fd, &unix.SockaddrInet6{})
+		}
+		return unix.Bind(fd, &unix.SockaddrInet4{})
+	case "loopback":
+		if family == unix.AF_INET6 {
+			return unix.Bind(fd, &unix.SockaddrInet6{Addr: [16]byte{15: 1}})
+		}
+		return unix.Bind(fd, &unix.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}})
+	default:
+		if rawIP, ok := strings.CutPrefix(mode, "concrete:"); ok {
+			ip := net.ParseIP(rawIP)
+			if ip == nil {
+				return fmt.Errorf("invalid concrete bind address %q", rawIP)
+			}
+			if family == unix.AF_INET6 {
+				ip16 := ip.To16()
+				if ip16 == nil {
+					return fmt.Errorf("concrete bind address %q is not IPv6", ip)
+				}
+				var address [16]byte
+				copy(address[:], ip16)
+				return unix.Bind(fd, &unix.SockaddrInet6{Addr: address})
+			}
+			ip4 := ip.To4()
+			if ip4 == nil {
+				return fmt.Errorf("concrete bind address %q is not IPv4", ip)
+			}
+			var address [4]byte
+			copy(address[:], ip4)
+			return unix.Bind(fd, &unix.SockaddrInet4{Addr: address})
+		}
+		return fmt.Errorf("unknown bind mode %q", mode)
+	}
+}
+
+// testCmsgControl builds one native Linux control message with full alignment
+// padding, matching the buffers quic-go passes to sendmsg.
+func testCmsgControl(level, typ int32, data []byte) []byte {
+	control := make([]byte, unix.CmsgSpace(len(data)))
+	binary.NativeEndian.PutUint64(control[0:8], uint64(unix.CmsgLen(len(data))))
+	binary.NativeEndian.PutUint32(control[8:12], uint32(level))
+	binary.NativeEndian.PutUint32(control[12:16], uint32(typ))
+	copy(control[unix.CmsgLen(0):], data)
+	return control
+}
+
+func testGSOCmsg(size uint16) []byte {
+	var data [2]byte
+	binary.NativeEndian.PutUint16(data[:], size)
+	return testCmsgControl(unix.IPPROTO_UDP, unix.UDP_SEGMENT, data[:])
+}
+
+func testECNControl(family int, form string) []byte {
+	if family == unix.AF_INET6 {
+		var data [4]byte
+		binary.NativeEndian.PutUint32(data[:], 2)
+		return testCmsgControl(unix.IPPROTO_IPV6, unix.IPV6_TCLASS, data[:])
+	}
+	if form == "int" {
+		var data [4]byte
+		binary.NativeEndian.PutUint32(data[:], 2)
+		return testCmsgControl(unix.IPPROTO_IP, unix.IP_TOS, data[:])
+	}
+	return testCmsgControl(unix.IPPROTO_IP, unix.IP_TOS, []byte{2})
+}
+
+func badTestControl(variant string) ([]byte, error) {
+	switch variant {
+	case "pktinfo":
+		return unix.PktInfo4(&unix.Inet4Pktinfo{Spec_dst: [4]byte{127, 0, 0, 1}}), nil
+	case "rights":
+		return testCmsgControl(unix.SOL_SOCKET, unix.SCM_RIGHTS, []byte{0, 0, 0, 0}), nil
+	case "ip-options":
+		return testCmsgControl(unix.IPPROTO_IP, unix.IP_OPTIONS, []byte{1, 1, 1, 1}), nil
+	case "gso-zero":
+		return testGSOCmsg(0), nil
+	case "gso-bad-len":
+		return testCmsgControl(unix.IPPROTO_UDP, unix.UDP_SEGMENT, []byte{1}), nil
+	case "gso-too-large":
+		return testGSOCmsg(65535), nil
+	case "gso-too-many":
+		return testGSOCmsg(1), nil
+	case "ecn-mismatch":
+		return testECNControl(unix.AF_INET6, ""), nil
+	case "garbage-short":
+		return []byte{1, 2, 3}, nil
+	case "garbage-len":
+		control := make([]byte, 24)
+		binary.NativeEndian.PutUint64(control[0:8], 100)
+		binary.NativeEndian.PutUint32(control[8:12], uint32(unix.IPPROTO_IP))
+		binary.NativeEndian.PutUint32(control[12:16], uint32(unix.IP_TOS))
+		return control, nil
+	case "too-large":
+		return make([]byte, egressControlDataLimit+1), nil
+	default:
+		return nil, fmt.Errorf("unknown bad control variant %q", variant)
+	}
 }
 
 // buildDNSQuery builds one UDP DNS query for the helper process.

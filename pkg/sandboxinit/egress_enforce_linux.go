@@ -344,6 +344,7 @@ func (s *egressSupervisor) redirectToDNS(redirect dnsRedirect) {
 	// A socket reconnecting from a UDP relay to the policy resolver keeps the
 	// new DNS mapping but must stop its previous relay stream.
 	s.stopUDPStreamForFD(targetFD)
+	s.clearUDPFlowsForFD(targetFD)
 	event.Decision = "allow"
 	event.Reason = "dns-stub"
 	s.record(event)
@@ -666,10 +667,16 @@ type targetMsghdr struct {
 	_          int32
 }
 
-// handleEnforceDatagram mediates sendto/sendmsg. Connected sendmessages and
-// local destinations are continued unchanged; a datagram to port 53 is sent to
-// the policy DNS from the duplicated workload socket, whose response arrives in
-// the workload's own socket queue.
+// handleEnforceDatagram mediates sendto/sendmsg. Messages without a destination
+// and local destinations are continued unchanged; a datagram to port 53 is sent
+// to the policy DNS from the duplicated workload socket, whose response arrives
+// in the workload's own socket queue. An explicit external destination on a UDP
+// socket instead feeds a per-(socket, destination) unconnected L4 flow through
+// the daemon tunnel. Named sendmsg control data is limited to ECN (validated
+// and dropped) and UDP GSO (split into datagrams over that same flow); every
+// other ancillary message is refused fail-closed.
+//
+//nolint:funlen // syscall argument decoding is clearer in one dispatch
 func (s *egressSupervisor) handleEnforceDatagram(listenerFD int, request *seccompNotif, sessionID, marker string) {
 	event := EgressAuditEvent{
 		SandboxID: s.sandboxID,
@@ -687,13 +694,22 @@ func (s *egressSupervisor) handleEnforceDatagram(listenerFD int, request *seccom
 		destination    EgressAuditEvent
 		rawDestination []byte
 		payload        []byte
+		control        udpControl
+		flags          int
 		spoofLen       int
 	)
 	switch nr {
 	case int32(unix.SYS_SENDTO):
+		flags = int(request.Data.Args[3])
 		destPointer := request.Data.Args[4]
 		destLength := uint32(request.Data.Args[5])
 		if destPointer == 0 || destLength == 0 {
+			// MSG_FASTOPEN without a complete destination cannot initiate a
+			// stream connection, but refuse the ambiguous shape fail-closed.
+			if flags&unix.MSG_FASTOPEN != 0 && destPointer != 0 {
+				s.denyDatagram(listenerFD, request.ID, event, "MSG_FASTOPEN is not mediated")
+				return
+			}
 			replyContinue(listenerFD, request.ID)
 			return
 		}
@@ -708,6 +724,14 @@ func (s *egressSupervisor) handleEnforceDatagram(listenerFD int, request *seccom
 			s.denyDatagram(listenerFD, request.ID, event, "cannot decode the sendto destination")
 			return
 		}
+		event = withEgressAttribution(destination, event)
+		// MSG_FASTOPEN on a stream socket is a connect replacement: letting the
+		// kernel run it would bypass connect mediation (notably to TCP port 53,
+		// whose branch below would otherwise continue non-datagram sockets).
+		if flags&unix.MSG_FASTOPEN != 0 {
+			s.denyDatagram(listenerFD, request.ID, event, "MSG_FASTOPEN is not mediated")
+			return
+		}
 		payload, err = readTargetMemoryBytes(pid, request.Data.Args[1], int(request.Data.Args[2]))
 		if err != nil {
 			s.denyDatagram(listenerFD, request.ID, event, "cannot read the datagram payload")
@@ -715,15 +739,20 @@ func (s *egressSupervisor) handleEnforceDatagram(listenerFD int, request *seccom
 		}
 		spoofLen = len(payload)
 	case int32(unix.SYS_SENDMSG):
+		flags = int(request.Data.Args[2])
 		message, err := readTargetMsghdr(pid, request.Data.Args[1])
 		if err != nil {
 			s.denyDatagram(listenerFD, request.ID, event, "cannot read the sendmsg header")
 			return
 		}
 		if message.Name == 0 || message.Namelen == 0 {
-			// A connected sendmsg is already pointed at the policy DNS by its
-			// connect, and intercepting every stream sendmsg would add an
-			// upcall per write.
+			if message.Name != 0 && flags&unix.MSG_FASTOPEN != 0 {
+				s.denyDatagram(listenerFD, request.ID, event, "MSG_FASTOPEN is not mediated")
+				return
+			}
+			// A connected sendmsg is already pointed at the policy DNS or the
+			// mediated relay by its connect, and intercepting every stream
+			// sendmsg would add an upcall per write.
 			replyContinue(listenerFD, request.ID)
 			return
 		}
@@ -737,18 +766,22 @@ func (s *egressSupervisor) handleEnforceDatagram(listenerFD int, request *seccom
 			s.denyDatagram(listenerFD, request.ID, event, "cannot decode the sendmsg destination")
 			return
 		}
-		if message.Control != 0 && message.Controllen > 0 {
-			// Ancillary data (for example IP_PKTINFO) has no mediated
-			// representation. Continuing would let the kernel send the
-			// datagram to a destination the policy never inspected, so refuse
-			// it rather than forwarding an unmediated datagram.
-			destination.SandboxID = event.SandboxID
-			destination.SessionID = event.SessionID
-			destination.Marker = event.Marker
-			destination.PID = event.PID
-			destination.Binary = event.Binary
-			s.denyDatagram(listenerFD, request.ID, destination, "sendmsg with ancillary data is not mediated")
+		event = withEgressAttribution(destination, event)
+		if flags&unix.MSG_FASTOPEN != 0 {
+			s.denyDatagram(listenerFD, request.ID, event, "MSG_FASTOPEN is not mediated")
 			return
+		}
+		if message.Controllen > 0 {
+			controlBytes, err := readSendmsgControl(pid, message.Control, message.Controllen)
+			if err != nil {
+				s.denyDatagram(listenerFD, request.ID, event, controlDenialReason(err))
+				return
+			}
+			control, err = parseUDPControl(controlBytes)
+			if err != nil {
+				s.denyDatagram(listenerFD, request.ID, event, controlDenialReason(err))
+				return
+			}
 		}
 		payload, err = readTargetIovecs(pid, message.Iov, message.Iovlen)
 		if err != nil {
@@ -760,56 +793,288 @@ func (s *egressSupervisor) handleEnforceDatagram(listenerFD int, request *seccom
 		replyContinue(listenerFD, request.ID)
 		return
 	}
-	destination.SandboxID = event.SandboxID
-	destination.SessionID = event.SessionID
-	destination.Marker = event.Marker
-	destination.PID = event.PID
-	destination.Binary = event.Binary
-	event = destination
+	destination = event
 	if destination.Family == "unix" || s.isLocalDestination(destination) {
 		replyContinue(listenerFD, request.ID)
 		return
 	}
-	if destination.Port != 53 || s.dns == nil {
-		s.denyDatagram(listenerFD, request.ID, event, "unconnected UDP L4 egress is not mediated")
+	s.mediateUnconnectedDatagram(listenerFD, request.ID, pid, int(request.Data.Args[0]), destination, rawDestination, payload, control, spoofLen)
+}
+
+func withEgressAttribution(destination, base EgressAuditEvent) EgressAuditEvent {
+	destination.SandboxID = base.SandboxID
+	destination.SessionID = base.SessionID
+	destination.Marker = base.Marker
+	destination.PID = base.PID
+	destination.Binary = base.Binary
+	return destination
+}
+
+// mediateUnconnectedDatagram decides one explicit-destination UDP datagram:
+// port 53 keeps the policy DNS path, a bypassed endpoint stays refused, and
+// every other external destination uses a flow through the daemon tunnel.
+//
+//nolint:revive // the notification, destination and datagram payload are positional at the syscall boundary
+func (s *egressSupervisor) mediateUnconnectedDatagram(listenerFD int, id uint64, pid, workloadFD int, destination EgressAuditEvent, rawDestination, payload []byte, control udpControl, spoofLen int) {
+	if destination.Port == 53 {
+		if s.dns == nil {
+			s.denyDatagram(listenerFD, id, destination, "unconnected UDP DNS egress is not mediated")
+			return
+		}
+		s.mediateUnconnectedDNS(listenerFD, id, pid, workloadFD, destination, rawDestination, payload, control, spoofLen)
 		return
 	}
-	targetFD, err := duplicateTargetFD(pid, int(request.Data.Args[0]))
+	target := destination
+	if s.dns != nil {
+		if ip := net.ParseIP(destination.Host); ip != nil {
+			if hostname, ok := s.dns.hostnameForIP(ip); ok {
+				destination.Host = hostname
+			} else if s.dns.syntheticIP(ip) {
+				s.denyDatagram(listenerFD, id, destination, "synthetic DNS address is not mapped to a name")
+				return
+			}
+		}
+	}
+	if s.isBypassed(destination) {
+		s.denyDatagram(listenerFD, id, destination, "UDP L4 egress to a bypassed endpoint is not mediated")
+		return
+	}
+	targetFD, err := duplicateTargetFD(pid, workloadFD)
 	if err != nil {
-		s.denyDatagram(listenerFD, request.ID, event, "cannot duplicate the workload socket")
+		s.denyDatagram(listenerFD, id, destination, "cannot duplicate the workload socket")
 		return
 	}
 	defer func() { _ = unix.Close(targetFD) }()
 	socketType, err := unix.GetsockoptInt(targetFD, unix.SOL_SOCKET, unix.SO_TYPE)
 	if err != nil {
-		s.denyDatagram(listenerFD, request.ID, event, "cannot read the workload socket type")
+		s.denyDatagram(listenerFD, id, destination, "cannot read the workload socket type")
 		return
 	}
 	if socketType != unix.SOCK_DGRAM {
-		replyContinue(listenerFD, request.ID)
+		// MSG_FASTOPEN was already refused above. Any other socket type with an
+		// explicit external destination (raw sockets in particular) has no
+		// mediated representation, so refuse it fail-closed instead of handing
+		// the call to the kernel.
+		s.denyDatagram(listenerFD, id, destination, "unconnected UDP L4 egress requires a UDP datagram socket")
 		return
 	}
 	domain, err := unix.GetsockoptInt(targetFD, unix.SOL_SOCKET, unix.SO_DOMAIN)
 	if err != nil {
-		s.denyDatagram(listenerFD, request.ID, event, "cannot read the workload socket family")
+		s.denyDatagram(listenerFD, id, destination, "cannot read the workload socket family")
+		return
+	}
+	if domain != unix.AF_INET && domain != unix.AF_INET6 {
+		s.denyDatagram(listenerFD, id, destination, "unconnected UDP L4 egress requires an IPv4 or IPv6 socket")
+		return
+	}
+	if (target.Family == "inet") != (domain == unix.AF_INET) {
+		s.denyDatagram(listenerFD, id, destination, "UDP destination address family does not match the socket")
+		return
+	}
+	if err := validateUDPControlForDestination(control, domain, target); err != nil {
+		s.denyDatagram(listenerFD, id, destination, controlDenialReason(err))
+		return
+	}
+	if control.hasGSO() {
+		if _, err := udpGSOSegments(payload, control.gsoSize); err != nil {
+			s.denyDatagram(listenerFD, id, destination, controlDenialReason(err))
+			return
+		}
+	}
+	protocol, err := unix.GetsockoptInt(targetFD, unix.SOL_SOCKET, unix.SO_PROTOCOL)
+	if err != nil || protocol != unix.IPPROTO_UDP {
+		s.denyDatagram(listenerFD, id, destination, "unconnected UDP L4 egress requires a UDP socket")
+		return
+	}
+	if s.mediateConnectedDatagram(listenerFD, id, targetFD, destination, rawDestination, payload, control, spoofLen) {
+		return
+	}
+	keyDestination, ok := udpFlowDestinationKey(domain, target)
+	if !ok {
+		s.denyDatagram(listenerFD, id, destination, "UDP destination is not a usable IPv4 or IPv6 endpoint")
+		return
+	}
+	inode, cookie, err := dnsSocketIdentity(targetFD)
+	if err != nil {
+		s.denyDatagram(listenerFD, id, destination, "cannot identify the workload UDP socket")
+		return
+	}
+	key := udpFlowKey{inode: inode, destination: keyDestination}
+	flow, created, reason, err := s.acquireUDPFlow(targetFD, domain, rawDestination, destination, key, inode, cookie)
+	if flow == nil {
+		if err == nil {
+			err = errors.New("UDP flow setup failed")
+		}
+		if s.logger != nil {
+			s.logger.Debug("sandbox init unconnected UDP flow failed",
+				"sandbox_id", s.sandboxID, "host", destination.Host, "port", destination.Port, "reason", reason, "error", err)
+		}
+		s.denyDatagram(listenerFD, id, destination, reason)
+		return
+	}
+	if created {
+		allowed := destination
+		allowed.Decision = "allow"
+		allowed.Reason = "udp-l4-proxy"
+		s.record(allowed)
+	}
+	timeout := s.connectTimeout
+	if timeout <= 0 {
+		timeout = egressConnectTimeout
+	}
+	sent, err := sendUDPControlPayload(flow, payload, control, timeout)
+	if err != nil {
+		if errors.Is(err, errUDPControlInvalidGSO) {
+			s.denyDatagram(listenerFD, id, destination, controlDenialReason(err))
+			return
+		}
+		flow.stream.stop()
+		if sent == 0 {
+			s.denyDatagram(listenerFD, id, destination, "sandbox UDP relay tunnel send failed")
+			return
+		}
+		partial := destination
+		partial.Decision = "deny"
+		partial.Reason = "sandbox UDP relay tunnel send failed after partial delivery"
+		s.record(partial)
+		_ = ioctlNotifSend(listenerFD, &seccompNotifResp{ID: id, Val: int64(sent)})
+		return
+	}
+	_ = ioctlNotifSend(listenerFD, &seccompNotifResp{ID: id, Val: int64(spoofLen)})
+}
+
+// mediateConnectedDatagram handles sendto/sendmsg with an explicit destination
+// on a socket already connected to a mediated UDP relay. Sending to the same
+// original destination from a connected socket must still traverse the existing
+// tunnel; continuing the syscall would override the connection and reach the
+// external destination directly.
+//
+//nolint:revive // the notification, destination and datagram payload are positional at the syscall boundary
+func (s *egressSupervisor) mediateConnectedDatagram(listenerFD int, id uint64, targetFD int, destination EgressAuditEvent, rawDestination, payload []byte, control udpControl, spoofLen int) bool {
+	actualPeer, err := unix.Getpeername(targetFD)
+	if err != nil {
+		return false
+	}
+	original, expectedPeer, err := s.socketDestination(targetFD)
+	if err != nil || len(original) == 0 || len(expectedPeer) == 0 {
+		return false
+	}
+	if !matchesExpectedPeer(expectedPeer, rawDNSReplySource(actualPeer)) {
+		return false
+	}
+	if !sameUDPDestinationBytes(original, rawDestination) {
+		return false
+	}
+	timeout := s.connectTimeout
+	if timeout <= 0 {
+		timeout = egressConnectTimeout
+	}
+	sent, err := sendUDPControlToFD(targetFD, expectedPeer, payload, control, timeout)
+	if err != nil {
+		if errors.Is(err, errUDPControlInvalidGSO) {
+			s.denyDatagram(listenerFD, id, destination, controlDenialReason(err))
+			return true
+		}
+		if sent == 0 {
+			s.denyDatagram(listenerFD, id, destination, fmt.Sprintf("send through the sandbox UDP relay failed: %v", err))
+			return true
+		}
+		partial := destination
+		partial.Decision = "deny"
+		partial.Reason = "send through the sandbox UDP relay failed after partial delivery"
+		s.record(partial)
+		_ = ioctlNotifSend(listenerFD, &seccompNotifResp{ID: id, Val: int64(sent)})
+		return true
+	}
+	allowed := destination
+	allowed.Decision = "allow"
+	allowed.Reason = "udp-l4-proxy"
+	s.record(allowed)
+	_ = ioctlNotifSend(listenerFD, &seccompNotifResp{ID: id, Val: int64(spoofLen)})
+	return true
+}
+
+func controlDenialReason(err error) string {
+	switch {
+	case errors.Is(err, errUDPControlUnknown):
+		return "sendmsg with ancillary data is not mediated"
+	case errors.Is(err, errUDPControlTooLarge):
+		return "sendmsg control data is too large to mediate"
+	case errors.Is(err, errUDPControlECNFamily):
+		return "sendmsg ECN control data does not match the socket family"
+	case errors.Is(err, errUDPControlInvalidGSO), errors.Is(err, errUDPControlMalformed):
+		return "sendmsg control data is not mediated: " + err.Error()
+	default:
+		return "sendmsg control data is not mediated"
+	}
+}
+
+func sameUDPDestinationBytes(first, second []byte) bool {
+	firstAddress, firstErr := decodeConnectAddress(first)
+	secondAddress, secondErr := decodeConnectAddress(second)
+	if firstErr != nil || secondErr != nil {
+		return false
+	}
+	if firstAddress.Family != secondAddress.Family || firstAddress.Port != secondAddress.Port {
+		return false
+	}
+	firstIP := net.ParseIP(firstAddress.Host)
+	secondIP := net.ParseIP(secondAddress.Host)
+	return firstIP != nil && secondIP != nil && firstIP.Equal(secondIP)
+}
+
+// mediateUnconnectedDNS sends one unconnected DNS datagram from the duplicated
+// workload socket to the policy resolver and leaves the reply in the socket's
+// queue, where receive interception restores the original nameserver address.
+//
+//nolint:revive // the notification, destination and datagram payload are positional at the syscall boundary
+func (s *egressSupervisor) mediateUnconnectedDNS(listenerFD int, id uint64, pid, workloadFD int, event EgressAuditEvent, rawDestination, payload []byte, control udpControl, spoofLen int) {
+	targetFD, err := duplicateTargetFD(pid, workloadFD)
+	if err != nil {
+		s.denyDatagram(listenerFD, id, event, "cannot duplicate the workload socket")
+		return
+	}
+	defer func() { _ = unix.Close(targetFD) }()
+	socketType, err := unix.GetsockoptInt(targetFD, unix.SOL_SOCKET, unix.SO_TYPE)
+	if err != nil {
+		s.denyDatagram(listenerFD, id, event, "cannot read the workload socket type")
+		return
+	}
+	if socketType != unix.SOCK_DGRAM {
+		// MSG_FASTOPEN was already refused above. An explicit external
+		// destination on any other socket type has no mediated representation.
+		s.denyDatagram(listenerFD, id, event, "unconnected UDP DNS egress requires a UDP datagram socket")
+		return
+	}
+	domain, err := unix.GetsockoptInt(targetFD, unix.SOL_SOCKET, unix.SO_DOMAIN)
+	if err != nil {
+		s.denyDatagram(listenerFD, id, event, "cannot read the workload socket family")
+		return
+	}
+	if err := validateUDPControlForDestination(control, domain, event); err != nil {
+		s.denyDatagram(listenerFD, id, event, controlDenialReason(err))
+		return
+	}
+	if control.hasGSO() {
+		s.denyDatagram(listenerFD, id, event, "unconnected UDP GSO DNS egress is not mediated")
 		return
 	}
 	stubAddress := s.dns.rawAddrForDomain(domain)
-	if err := s.rememberDNSSocket(targetFD, rawDestination); err != nil {
-		s.denyDatagram(listenerFD, request.ID, event, fmt.Sprintf("cannot retain the DNS socket identity: %v", err))
+	if err := s.rememberDNSPacket(targetFD, rawDestination, domain); err != nil {
+		s.denyDatagram(listenerFD, id, event, fmt.Sprintf("cannot retain the DNS socket identity: %v", err))
 		return
 	}
 	if errno := sendDatagram(targetFD, payload, stubAddress, s.connectTimeout); errno != 0 {
 		event.Decision = "deny"
 		event.Reason = fmt.Sprintf("send to the sandbox DNS resolver failed: %v", errno)
 		s.record(event)
-		replyConnect(listenerFD, request.ID, errno)
+		replyConnect(listenerFD, id, errno)
 		return
 	}
 	event.Decision = "allow"
 	event.Reason = "dns-stub-datagram"
 	s.record(event)
-	_ = ioctlNotifSend(listenerFD, &seccompNotifResp{ID: request.ID, Val: int64(spoofLen)})
+	_ = ioctlNotifSend(listenerFD, &seccompNotifResp{ID: id, Val: int64(spoofLen)})
 }
 
 func (s *egressSupervisor) denyDatagram(listenerFD int, id uint64, event EgressAuditEvent, reason string) {
@@ -923,12 +1188,12 @@ func (s *egressSupervisor) handleEnforceRecvfrom(listenerFD int, request *seccom
 		return
 	}
 	defer func() { _ = unix.Close(duplicate) }()
-	original, peer, err := s.socketDestination(duplicate)
+	mapping, ok, err := s.socketReplyMapping(duplicate)
 	if err != nil {
 		replyConnect(listenerFD, request.ID, errnoFromError(err))
 		return
 	}
-	if original == nil {
+	if !ok || mapping.empty() {
 		replyContinue(listenerFD, request.ID)
 		return
 	}
@@ -972,8 +1237,12 @@ func (s *egressSupervisor) handleEnforceRecvfrom(listenerFD int, request *seccom
 		replyConnect(listenerFD, request.ID, unix.EIO)
 		return
 	}
-	original = restoreSocketReplySource(original, peer, rawDNSReplySource(from))
-	if err := writeDatagramSource(pid, request.Data.Args[4], request.Data.Args[5], original); err != nil {
+	actual := rawDNSReplySource(from)
+	restored := restoreReplySource(mapping.raw, mapping.peer, mapping.flows, actual)
+	if len(restored) == 0 {
+		restored = actual
+	}
+	if err := writeDatagramSource(pid, request.Data.Args[4], request.Data.Args[5], restored); err != nil {
 		event.Decision = "deny"
 		event.Reason = "cannot restore the datagram source address"
 		s.record(event)
@@ -981,12 +1250,21 @@ func (s *egressSupervisor) handleEnforceRecvfrom(listenerFD int, request *seccom
 		return
 	}
 	event.Decision = "allow"
-	event.Reason = "dns-stub-recvfrom"
-	if len(peer) > 0 {
-		event.Reason = "udp-l4-proxy-recvfrom"
-	}
+	event.Reason = replyRestoreReason(mapping, actual)
 	s.record(event)
 	_ = ioctlNotifSend(listenerFD, &seccompNotifResp{ID: request.ID, Val: int64(read)})
+}
+
+func replyRestoreReason(mapping socketReplyMapping, actual []byte) string {
+	if key, ok := replySourceAddrPort(actual); ok {
+		if _, ok := mapping.flows[key]; ok {
+			return "udp-l4-proxy-recvfrom"
+		}
+	}
+	if len(mapping.peer) > 0 && matchesExpectedPeer(mapping.peer, actual) {
+		return "udp-l4-proxy-recvfrom"
+	}
+	return "dns-stub-recvfrom"
 }
 
 // writeDatagramSource mirrors recvfrom's address output: the kernel copies

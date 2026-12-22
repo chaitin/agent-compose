@@ -132,6 +132,26 @@ func TestPlanMicrosandboxNetwork(t *testing.T) {
 				DefaultEgress: microsandboxPlanDefaultEgressAllow,
 				Rules: []microsandboxNetworkRule{
 					{Action: "deny", Destination: "metadata.example.com", Port: "80", Protocol: "tcp"},
+					// No udp or any transport entry opts UDP in: the compiled
+					// policy refuses UDP under the allow-all default, so the
+					// filter refuses it too instead of inheriting the open
+					// SDK default.
+					{Action: "deny", Destination: "*", Port: "1-65535", Protocol: "udp"},
+				},
+				RebindProtection: true,
+			},
+		},
+		{
+			name: "allow default with an explicit UDP opt-in does not add the implicit UDP denial",
+			policy: &SandboxNetworkPolicy{
+				Default: egress.Allow,
+				Allow:   []egress.AllowEntry{mustAllowTransport(t, "dns.example.com", 53, egress.ProtocolAny, egress.TransportUDP)},
+				Deny:    []egress.DenyEntry{{Host: "metadata.example.com", Port: 80, Protocol: egress.ProtocolTCP}},
+			},
+			want: microsandboxNetworkPlan{
+				DefaultEgress: microsandboxPlanDefaultEgressAllow,
+				Rules: []microsandboxNetworkRule{
+					{Action: "deny", Destination: "metadata.example.com", Port: "80", Protocol: "tcp"},
 				},
 				RebindProtection: true,
 			},

@@ -247,6 +247,26 @@ func normalizedAllowTransport(transport Transport) string {
 	return string(parsed)
 }
 
+// UDPEnabled reports whether the declaration explicitly enables UDP by naming
+// a udp or any transport on at least one allowance or denial. A default
+// allow-all declaration without such an entry keeps UDP refused; a default
+// deny-all declaration denies UDP regardless, while explicit UDP allowances can
+// permit it.
+func (d NetworkDeclaration) UDPEnabled() bool {
+	return UDPEnabled(d.Allow, d.Deny)
+}
+
+const (
+	// udpNotEnabledRuleID names the implicit denial compiled under a default
+	// allow-all declaration that declares no udp or any transport entry. It
+	// keeps UDP refused as it was before UDP forwarding existed, while an
+	// explicit udp or any entry opts UDP in.
+	udpNotEnabledRuleID = "network.udp-not-enabled"
+	// udpNotEnabledDenialReason explains that implicit denial in decision
+	// records.
+	udpNotEnabledDenialReason = "the declaration does not explicitly enable UDP: under the allow-all default, declare a udp or any transport entry to forward UDP"
+)
+
 // CompileNetworkPolicy compiles a declared network policy into the single
 // egress decision model. Engine-owned endpoints are emitted first whenever the
 // declaration restricts, so no declared denial or allowance can shadow them and
@@ -262,6 +282,7 @@ func CompileNetworkPolicy(declaration NetworkDeclaration, engine []EngineEndpoin
 	if err := declaration.Validate(); err != nil {
 		return Policy{}, err
 	}
+	udpEnabled := declaration.UDPEnabled()
 	rules := make([]Rule, 0, len(engine)+len(declaration.Allow)+len(declaration.DerivedAllow)+len(declaration.Deny))
 	if declaration.Restricts() {
 		// Engine-owned endpoints precede every declared rule, including a
@@ -308,7 +329,23 @@ func CompileNetworkPolicy(declaration NetworkDeclaration, engine []EngineEndpoin
 		}
 		rules = append(rules, rule)
 	}
-	return NewPolicy(declaration.Default, rules...), nil
+	if declaration.Default == Allow && !udpEnabled {
+		// UDP forwarding is newer than declarations that omit transport, and an
+		// allow-all declaration that never mentioned UDP must not start
+		// admitting relayed UDP merely because the relay exists. Compile the
+		// refusal into the policy itself so the proxy, the driver decision
+		// helper, and decision records all see the same rule and rule ID. A
+		// default deny-all already denies UDP by its default, and a declaration
+		// that names any udp or any transport is an explicit opt-in.
+		rules = append(rules, Rule{
+			ID:        udpNotEnabledRuleID,
+			Match:     MatchEndpoint,
+			Action:    Deny,
+			Transport: TransportUDP,
+			Reason:    udpNotEnabledDenialReason,
+		})
+	}
+	return buildPolicy(declaration.Default, rules, udpEnabled), nil
 }
 
 // compileAllowRule renders one declared or derived allowance as a rule so the

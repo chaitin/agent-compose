@@ -4,17 +4,20 @@ package sandboxinit
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/chaitin/agent-compose/pkg/egress"
+	"github.com/chaitin/agent-compose/pkg/sandboxsupervisor"
 	"golang.org/x/sys/unix"
 )
 
@@ -26,8 +29,9 @@ const (
 	// is not importable from the guest init binary.
 	egressUDPFrameHeaderSize = 4
 	egressUDPDatagramLimit   = 65507
-	// egressUDPStreamLimit bounds concurrently relayed connected UDP sockets.
-	// Each stream owns a loopback UDP socket, a daemon tunnel, and a watchdog.
+	// egressUDPStreamLimit bounds concurrent UDP relays: connected streams and
+	// unconnected per-destination flows share the budget. Each owns a local UDP
+	// socket, a daemon tunnel, and a watchdog.
 	egressUDPStreamLimit = 256
 	// egressUDPIdleTimeout closes a stream with no datagram activity in either
 	// direction. The daemon's UDP tunnel enforces its own idle bound as well;
@@ -45,22 +49,27 @@ var (
 // UDP datagrams. reader keeps any bytes buffered past the response header.
 type udpTunnel struct {
 	conn   net.Conn
-	reader *bufio.Reader
+	reader io.Reader
 }
 
 // udpRelayStream bridges one workload UDP socket, connected to a loopback
-// relay socket, and one daemon UDP tunnel. Its goroutines end when either side
-// fails, the tunnel/relay is closed, or idleTimeout passes without activity.
+// relay socket, and one daemon UDP tunnel. An unconnected flow uses the same
+// stream for its reply direction and feeds sends directly with send(); it sets
+// relayToTunnel=false because the workload socket is not connected to relay. Its
+// goroutines end when either side fails, the tunnel/relay is closed, or
+// idleTimeout passes without activity.
 type udpRelayStream struct {
-	inode        uint64
-	idleTimeout  time.Duration
-	tunnel       *udpTunnel
-	relay        *net.UDPConn
-	lastActivity atomic.Int64
-	stopOnce     sync.Once
-	stopped      chan struct{}
-	done         chan struct{}
-	onClose      func(*udpRelayStream)
+	inode         uint64
+	idleTimeout   time.Duration
+	tunnel        *udpTunnel
+	relay         *net.UDPConn
+	relayToTunnel bool
+	writeMu       sync.Mutex
+	lastActivity  atomic.Int64
+	stopOnce      sync.Once
+	stopped       chan struct{}
+	done          chan struct{}
+	onClose       func(*udpRelayStream)
 }
 
 // establishUDPRelay creates the daemon tunnel, redirects the duplicated
@@ -68,9 +77,6 @@ type udpRelayStream struct {
 // source restoration, and starts forwarding. It returns a reason suitable for
 // the audit record on failure; fail-closed callers reply with ECONNREFUSED.
 func (s *egressSupervisor) establishUDPRelay(targetFD, domain int, rawDestination []byte, destination EgressAuditEvent) (*udpRelayStream, string, error) {
-	if s.proxy == nil {
-		return nil, "UDP L4 egress requires the daemon egress proxy; the sandbox supervisor relay carries only TCP", errors.New("no daemon proxy for UDP")
-	}
 	if destination.Family != "inet" && destination.Family != "inet6" {
 		return nil, "UDP L4 egress supports only IPv4 and IPv6 destinations", nil
 	}
@@ -112,12 +118,12 @@ func (s *egressSupervisor) establishUDPRelay(targetFD, domain int, rawDestinatio
 	if timeout <= 0 {
 		timeout = egressConnectTimeout
 	}
-	tunnel, err := s.proxy.openUDPTunnel(destination, timeout)
-	if err != nil {
-		if errors.Is(err, errEgressDenied) {
-			return nil, "sandbox egress proxy denied the UDP destination", err
+	tunnel, reason, err := s.openUDPRelayTunnel(destination, timeout)
+	if tunnel == nil {
+		if err == nil {
+			err = errors.New("no UDP tunnel could be opened")
 		}
-		return nil, "sandbox egress proxy UDP tunnel handshake failed", err
+		return nil, reason, err
 	}
 	relay, err := listenLoopbackUDP(domain)
 	if err != nil {
@@ -167,11 +173,14 @@ func (s *egressSupervisor) establishUDPRelay(targetFD, domain int, rawDestinatio
 	if err := s.rememberSocketDestination(targetFD, rawDestination, rawRelay); err != nil {
 		return fail("cannot retain the UDP socket destination mapping", err)
 	}
+	// A connect replaces the unconnected flows the socket may have owned; stop
+	// them and drop their reply mappings while keeping the new primary one.
+	s.clearUDPFlowsForFD(targetFD)
 	idle := s.udpIdleTimeout
 	if idle <= 0 {
 		idle = egressUDPIdleTimeout
 	}
-	stream := newUDPRelayStream(inode, relay, tunnel, idle, func(closed *udpRelayStream) {
+	stream := newUDPRelayStream(inode, relay, tunnel, idle, true, func(closed *udpRelayStream) {
 		s.removeUDPStream(closed.inode, closed)
 	})
 	old, installed := s.installUDPStream(stream)
@@ -183,6 +192,56 @@ func (s *egressSupervisor) establishUDPRelay(targetFD, domain int, rawDestinatio
 		old.stop()
 	}
 	return stream, "", nil
+}
+
+// openUDPRelayTunnel opens one authenticated UDP-over-TCP tunnel. The
+// independent supervisor is used when it is configured (no-NIC sandboxes);
+// otherwise init connects to the daemon proxy directly. The daemon proxy still
+// owns policy, resolution, SSRF checks, and the real UDP upstream.
+func (s *egressSupervisor) openUDPRelayTunnel(destination EgressAuditEvent, timeout time.Duration) (*udpTunnel, string, error) {
+	if s.relay != nil {
+		token := s.relayToken()
+		if token == "" {
+			return nil, "sandbox supervisor relay is not configured", errors.New("sandbox supervisor UDP relay token is not configured")
+		}
+		if timeout <= 0 {
+			timeout = egressConnectTimeout
+		}
+		client := &sandboxsupervisor.Client{
+			SocketPath: s.relay.socketPath,
+			Token:      token,
+			SandboxID:  s.relay.sandboxID,
+			Timeout:    timeout,
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		conn, err := client.ConnectUDP(ctx,
+			net.JoinHostPort(destination.Host, strconv.Itoa(destination.Port)),
+			sandboxsupervisor.Identity{
+				SessionID: destination.SessionID,
+				Marker:    destination.Marker,
+				PID:       destination.PID,
+				Binary:    destination.Binary,
+			})
+		if err != nil {
+			return nil, "sandbox supervisor UDP tunnel failed", err
+		}
+		return &udpTunnel{conn: conn, reader: conn}, "", nil
+	}
+	if s.proxy == nil {
+		return nil, "UDP L4 egress requires the daemon egress proxy; no proxy or supervisor relay is configured", errors.New("no daemon proxy for UDP")
+	}
+	if timeout <= 0 {
+		timeout = egressConnectTimeout
+	}
+	tunnel, err := s.proxy.openUDPTunnel(destination, timeout)
+	if err != nil {
+		if errors.Is(err, errEgressDenied) {
+			return nil, "sandbox egress proxy denied the UDP destination", err
+		}
+		return nil, "sandbox egress proxy UDP tunnel handshake failed", err
+	}
+	return tunnel, "", nil
 }
 
 // mediateUDPConnect replies to the intercepted connect after establishing the
@@ -364,15 +423,17 @@ func udpSocketBoundOffLoopback(fd int) (bool, error) {
 	return true, nil
 }
 
-func newUDPRelayStream(inode uint64, relay *net.UDPConn, tunnel *udpTunnel, idleTimeout time.Duration, onClose func(*udpRelayStream)) *udpRelayStream {
+//nolint:revive // the stream identity, relay and lifecycle hooks are positional at the relay boundary
+func newUDPRelayStream(inode uint64, relay *net.UDPConn, tunnel *udpTunnel, idleTimeout time.Duration, relayToTunnel bool, onClose func(*udpRelayStream)) *udpRelayStream {
 	stream := &udpRelayStream{
-		inode:       inode,
-		idleTimeout: idleTimeout,
-		tunnel:      tunnel,
-		relay:       relay,
-		stopped:     make(chan struct{}),
-		done:        make(chan struct{}),
-		onClose:     onClose,
+		inode:         inode,
+		idleTimeout:   idleTimeout,
+		tunnel:        tunnel,
+		relay:         relay,
+		relayToTunnel: relayToTunnel,
+		stopped:       make(chan struct{}),
+		done:          make(chan struct{}),
+		onClose:       onClose,
 	}
 	stream.lastActivity.Store(time.Now().UnixNano())
 	return stream
@@ -385,10 +446,14 @@ func (st *udpRelayStream) start() {
 func (st *udpRelayStream) run() {
 	defer close(st.done)
 	results := make(chan struct{}, 2)
-	go func() {
-		st.workloadToTunnel()
-		results <- struct{}{}
-	}()
+	directions := 1
+	if st.relayToTunnel {
+		directions = 2
+		go func() {
+			st.workloadToTunnel()
+			results <- struct{}{}
+		}()
+	}
 	go func() {
 		st.tunnelToWorkload()
 		results <- struct{}{}
@@ -402,7 +467,9 @@ func (st *udpRelayStream) run() {
 	// remaining reader would stay blocked until the idle watchdog fires.
 	<-results
 	st.stop()
-	<-results
+	for index := 1; index < directions; index++ {
+		<-results
+	}
 	<-watchDone
 	if st.onClose != nil {
 		st.onClose(st)
@@ -419,6 +486,36 @@ func (st *udpRelayStream) stop() {
 
 func (st *udpRelayStream) touch() {
 	st.lastActivity.Store(time.Now().UnixNano())
+}
+
+func (st *udpRelayStream) stoppedClosed() bool {
+	select {
+	case <-st.stopped:
+		return true
+	default:
+		return false
+	}
+}
+
+// send writes one framed datagram to the tunnel for an unconnected flow. The
+// write is serialized so concurrent senders cannot interleave frame boundaries,
+// and a failed write stops the stream so later sends do not reuse a dead tunnel.
+func (st *udpRelayStream) send(payload []byte, timeout time.Duration) error {
+	st.writeMu.Lock()
+	defer st.writeMu.Unlock()
+	if st.stoppedClosed() {
+		return errUDPRelayClosed
+	}
+	if err := st.tunnel.conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
+		st.stop()
+		return err
+	}
+	if err := writeUDPFrame(st.tunnel.conn, payload); err != nil {
+		st.stop()
+		return err
+	}
+	st.touch()
+	return nil
 }
 
 func (st *udpRelayStream) watchIdle() {
@@ -541,6 +638,9 @@ func (s *egressSupervisor) ensureUDPStateLocked() {
 	if s.udpStreams == nil {
 		s.udpStreams = make(map[uint64]*udpRelayStream)
 	}
+	if s.udpFlows == nil {
+		s.udpFlows = make(map[udpFlowKey]*udpFlowSlot)
+	}
 	if s.udpStarting == nil {
 		s.udpStarting = make(map[uint64]int)
 	}
@@ -566,7 +666,7 @@ func (s *egressSupervisor) reserveUDPStream(inode uint64) (func(), error) {
 		if limit <= 0 {
 			limit = egressUDPStreamLimit
 		}
-		if len(s.udpStreams)+s.udpStartingTotal < limit {
+		if len(s.udpStreams)+len(s.udpFlows)+s.udpStartingTotal < limit {
 			s.udpStartingTotal++
 			s.udpStarting[inode]++
 			s.udpMu.Unlock()
@@ -651,6 +751,7 @@ func (s *egressSupervisor) forgetSocketDestination(fd int) {
 	delete(s.dnsSockets, stat.Ino)
 	s.dnsMu.Unlock()
 	s.stopUDPStreamForInode(stat.Ino)
+	s.stopUDPFlowsForInode(stat.Ino)
 }
 
 // pruneUDPStreams stops relay streams whose workload socket inode is no longer
@@ -705,7 +806,13 @@ func (s *egressSupervisor) closeUDPStreams() {
 	for _, stream := range s.udpStreams {
 		streams = append(streams, stream)
 	}
+	for _, slot := range s.udpFlows {
+		if slot.flow != nil && slot.flow.stream != nil {
+			streams = append(streams, slot.flow.stream)
+		}
+	}
 	s.udpStreams = make(map[uint64]*udpRelayStream)
+	s.udpFlows = make(map[udpFlowKey]*udpFlowSlot)
 	s.udpMu.Unlock()
 	for _, stream := range streams {
 		stream.stop()

@@ -702,7 +702,7 @@ func TestRelayUDPFramesStopsOnContextCancellation(t *testing.T) {
 			client := newReadSignalConn(clientRelay)
 			upstream := newReadSignalConn(upstreamRelay)
 			result := make(chan error, 1)
-			go func() { result <- relayUDPFrames(ctx, client, client, upstream, 0) }()
+			go func() { result <- relayUDPFrames(ctx, client, client, upstream, udpRelayConfig{}) }()
 			waitForSignal(t, client.started, "the client-to-upstream read")
 			waitForSignal(t, upstream.started, "the upstream-to-client read")
 			if test.cancelAfterStart {

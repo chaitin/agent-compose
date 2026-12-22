@@ -524,10 +524,15 @@ func NewEgressProxy(di do.Injector) (*proxy.EgressProxy, error) {
 	mediation := *mediationPointer
 	config := do.MustInvoke[*appconfig.Config](di)
 	options := proxy.EgressProxyOptions{
-		Authorizer:      mediation,
-		Policies:        mediation,
-		SessionPolicies: mediationPointer,
-		Logger:          do.MustInvoke[*slog.Logger](di),
+		Authorizer:              mediation,
+		Policies:                mediation,
+		SessionPolicies:         mediationPointer,
+		Logger:                  do.MustInvoke[*slog.Logger](di),
+		UDPMaxTunnelsPerSandbox: config.EgressUDP.MaxTunnelsPerSandbox,
+		UDPDatagramRate:         config.EgressUDP.DatagramRate,
+		UDPDatagramBurst:        config.EgressUDP.DatagramBurst,
+		UDPByteRate:             config.EgressUDP.ByteRate,
+		UDPByteBurst:            config.EgressUDP.ByteBurst,
 	}
 	if path := strings.TrimSpace(config.EgressAuditLog); path != "" {
 		audit, err := adapters.NewEgressAuditLog(path, options.Logger)

@@ -11,6 +11,14 @@
 // created with NetworkMode=none: it keeps loopback for the init DNS stub and
 // the relay, and reaches the outside world only through this socket.
 //
+// A UDP tunnel uses a separate handshake operation and always goes through
+// the daemon proxy with the UDP transport header, even when the destination is
+// an engine-owned TCP endpoint. The supervisor relays the proxy's byte stream
+// without parsing datagram frames, so the daemon still decides UDP policy and
+// owns the real UDP upstream. A supervisor that does not support the operation
+// refuses it, and callers fail closed instead of falling back to TCP or direct
+// egress.
+//
 // Policy is not decided here for ordinary egress. The daemon's forward proxy
 // remains the single policy decision point; the supervisor preserves that
 // property by never forwarding a destination the proxy has not accepted and by

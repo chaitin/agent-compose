@@ -71,7 +71,10 @@ const (
 // (allow default with no denial) renders the same, because its allow entries are
 // no-ops. A restricting policy renders the engine-owned endpoints first, then
 // the declared denials, then the declared allowances under a deny default, with
-// DefaultEgress reflecting the declared default.
+// DefaultEgress reflecting the declared default. An allow-default restricting
+// policy with no udp or any transport entry also gets a wildcard UDP denial so
+// the filter refuses UDP under the allow-all default as the compiled policy
+// does.
 //
 // The function is pure and returns an error instead of dropping a host pattern
 // it cannot express, so a declaration the mapping cannot honor fails closed.
@@ -112,6 +115,19 @@ func planMicrosandboxNetwork(policy *SandboxNetworkPolicy, rebindProtection bool
 			return microsandboxNetworkPlan{}, err
 		}
 	}
+	if policy.Default == egress.Allow && !policy.UDPEnabled() {
+		// Preserve the UDP refusal of an allow-all denylist declaration that
+		// predates transport: the compiled policy refuses UDP unless a udp or
+		// any entry opts in, so the driver filter must not inherit the SDK's
+		// allow default for UDP. A pure allow-all declaration never reaches
+		// here because it does not restrict anything.
+		plan.Rules = append(plan.Rules, microsandboxNetworkRule{
+			Action:      "deny",
+			Destination: "*",
+			Port:        "1-65535",
+			Protocol:    "udp",
+		})
+	}
 	return plan, nil
 }
 
@@ -142,11 +158,15 @@ func appendMicrosandboxRules(plan *microsandboxNetworkPlan, action string, entry
 }
 
 // microsandboxDestination renders one entry host as a PolicyRule destination.
-// An exact host is passed through. A single leading wildcard label becomes the
-// SDK's domain-suffix form (".example.com"); every other pattern is rejected
-// because the SDK does not document a general pattern destination.
+// An exact host and the SDK's wildcard "*" destination are passed through. A
+// single leading wildcard label becomes the SDK's domain-suffix form
+// (".example.com"); every other pattern is rejected because the SDK does not
+// document a general pattern destination.
 func microsandboxDestination(host string) (string, error) {
 	normalized := strings.ToLower(strings.TrimSpace(host))
+	if normalized == "*" {
+		return "*", nil
+	}
 	if !strings.Contains(normalized, "*") {
 		return normalized, nil
 	}

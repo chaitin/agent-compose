@@ -66,8 +66,11 @@ func egressTransportFromRequest(r *http.Request) (egress.Transport, error) {
 // forwardUDP opens the pinned upstream UDP socket and relays framed datagrams.
 // The socket is connected to the resolved and already-decided address, and it
 // is opened before hijacking the client connection so a dial failure can still
-// be answered with a 502 instead of a tunnel that immediately dies.
-func (p *EgressProxy) forwardUDP(w http.ResponseWriter, r *http.Request, destination egressDestination, target net.IP) error {
+// be answered with a 502 instead of a tunnel that immediately dies. The relay
+// enforces the tunnel's own datagram and byte budgets and reports any dropped
+// excess once, because the tunnel was already allowed and recorded as one
+// decision.
+func (p *EgressProxy) forwardUDP(w http.ResponseWriter, r *http.Request, sandboxID string, destination egressDestination, target net.IP) error {
 	if r.ProtoMajor != 1 {
 		http.Error(w, "agent-compose egress proxy: CONNECT requires HTTP/1.1", http.StatusHTTPVersionNotSupported)
 		return nil
@@ -90,6 +93,10 @@ func (p *EgressProxy) forwardUDP(w http.ResponseWriter, r *http.Request, destina
 	}
 	defer func() { _ = client.Close() }()
 	defer func() { _ = upstream.Close() }()
+	// Build the limiter before the 200 response is flushed so the tunnel starts
+	// with full buckets and a test clock injected before the response cannot
+	// race the limiter's initial timestamp.
+	limiter := newUDPTunnelRateLimiter(p.udpNow, p.udpLimits)
 	if _, err := buffer.WriteString(udpConnectResponse); err != nil {
 		return fmt.Errorf("write UDP tunnel response: %w", err)
 	}
@@ -99,7 +106,26 @@ func (p *EgressProxy) forwardUDP(w http.ResponseWriter, r *http.Request, destina
 	// Read through the hijacked buffer for the same reason the TCP tunnel does:
 	// a client may pipeline its first datagram frame with the CONNECT request,
 	// and those bytes would otherwise remain in the server's bufio reader.
-	return relayUDPFrames(r.Context(), client, buffer.Reader, upstream, p.udpIdleTimeout)
+	err = relayUDPFrames(r.Context(), client, buffer.Reader, upstream, udpRelayConfig{
+		idleTimeout: p.udpIdleTimeout,
+		limiter:     limiter,
+	})
+	if dropped := limiter.dropped(); dropped.datagrams > 0 {
+		// One warning per tunnel keeps a flooding sandbox from turning its own
+		// overflow into log amplification while still making the enforcement
+		// observable. The count is bounded by what the relay read.
+		p.logger.WarnContext(r.Context(), "egress proxy dropped UDP datagrams beyond the per-tunnel rate limit",
+			"sandbox_id", sandboxID, "host", destination.host, "port", destination.port,
+			"dropped_datagrams", dropped.datagrams, "dropped_bytes", dropped.bytes)
+	}
+	return err
+}
+
+// udpRelayConfig bounds one relayed tunnel: idleTimeout closes an inactive
+// tunnel, and limiter (when non-nil) enforces its datagram and byte budgets.
+type udpRelayConfig struct {
+	idleTimeout time.Duration
+	limiter     *udpTunnelRateLimiter
 }
 
 // relayUDPFrames copies datagrams in both directions until one side ends, the
@@ -108,7 +134,8 @@ func (p *EgressProxy) forwardUDP(w http.ResponseWriter, r *http.Request, destina
 // the first meaningful error. A clean EOF on either connection, the resulting
 // closed-connection errors, and an ordinary context cancellation are not
 // failures.
-func relayUDPFrames(ctx context.Context, client net.Conn, clientFrames io.Reader, upstream net.Conn, idleTimeout time.Duration) error {
+func relayUDPFrames(ctx context.Context, client net.Conn, clientFrames io.Reader, upstream net.Conn, config udpRelayConfig) error {
+	idleTimeout := config.idleTimeout
 	relayCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var closeOnce sync.Once
@@ -153,11 +180,11 @@ func relayUDPFrames(ctx context.Context, client net.Conn, clientFrames io.Reader
 	pending.Add(2)
 	go func() {
 		defer pending.Done()
-		results <- clientFramesToDatagrams(clientFrames, upstream, refreshIdle)
+		results <- clientFramesToDatagrams(clientFrames, upstream, refreshIdle, config.limiter)
 	}()
 	go func() {
 		defer pending.Done()
-		results <- datagramsToClientFrames(upstream, client, refreshIdle)
+		results <- datagramsToClientFrames(upstream, client, refreshIdle, config.limiter)
 	}()
 
 	first := <-results
@@ -177,13 +204,19 @@ func relayUDPFrames(ctx context.Context, client net.Conn, clientFrames io.Reader
 }
 
 // clientFramesToDatagrams turns each framed client datagram into one UDP
-// datagram on the connected upstream socket.
-func clientFramesToDatagrams(frames io.Reader, upstream net.Conn, refreshIdle func()) error {
+// datagram on the connected upstream socket. A datagram refused by the tunnel
+// limiter is dropped and the relay continues, so QUIC sees ordinary loss
+// instead of the connection being torn down.
+func clientFramesToDatagrams(frames io.Reader, upstream net.Conn, refreshIdle func(), limiter *udpTunnelRateLimiter) error {
 	scratch := make([]byte, udpMaxDatagramSize)
 	for {
 		payload, err := readUDPFrame(frames, scratch)
 		if err != nil {
 			return err
+		}
+		if limiter != nil && !limiter.allow(len(payload)) {
+			refreshIdle()
+			continue
 		}
 		if err := writeDatagram(upstream, payload); err != nil {
 			return fmt.Errorf("forward a UDP datagram upstream: %w", err)
@@ -195,8 +228,9 @@ func clientFramesToDatagrams(frames io.Reader, upstream net.Conn, refreshIdle fu
 // datagramsToClientFrames writes each upstream datagram as one frame. The
 // buffer is one byte larger than the frame limit so an oversized datagram is
 // detected and rejected instead of being truncated into a frame the client
-// would mistake for a complete datagram.
-func datagramsToClientFrames(upstream net.Conn, client io.Writer, refreshIdle func()) error {
+// would mistake for a complete datagram. A datagram refused by the tunnel
+// limiter is dropped; the relay keeps relaying within the shared budget.
+func datagramsToClientFrames(upstream net.Conn, client io.Writer, refreshIdle func(), limiter *udpTunnelRateLimiter) error {
 	buffer := make([]byte, udpMaxDatagramSize+1)
 	for {
 		n, err := upstream.Read(buffer)
@@ -205,6 +239,10 @@ func datagramsToClientFrames(upstream net.Conn, client io.Writer, refreshIdle fu
 		}
 		if n > udpMaxDatagramSize {
 			return fmt.Errorf("upstream UDP datagram of %d bytes exceeds the %d-byte frame limit", n, udpMaxDatagramSize)
+		}
+		if limiter != nil && !limiter.allow(n) {
+			refreshIdle()
+			continue
 		}
 		if err := writeUDPFrame(client, buffer[:n]); err != nil {
 			return fmt.Errorf("forward a UDP datagram frame to the client: %w", err)

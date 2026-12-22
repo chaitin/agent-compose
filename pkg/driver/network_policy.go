@@ -135,6 +135,14 @@ func (p SandboxNetworkPolicy) Restricts() bool {
 	return p.DenyByDefault() || len(p.Deny) > 0
 }
 
+// UDPEnabled reports whether any declared allowance or denial explicitly
+// enables UDP by naming a udp or any transport. Under an allow-all default,
+// UDP stays refused unless this is true; under a deny-all default, UDP is
+// denied regardless, while explicit UDP allowances can permit it.
+func (p SandboxNetworkPolicy) UDPEnabled() bool {
+	return egress.UDPEnabled(p.Allow, p.Deny)
+}
+
 // usesNonTCPTransport reports whether any declared allowance or denial names a
 // transport other than the TCP default. A value the decision model cannot
 // interpret also reports true so a caller gating on a host's transport support
@@ -158,27 +166,16 @@ func transportRequiresFeature(transport egress.Transport) bool {
 	return err != nil || normalized != egress.TransportTCP
 }
 
-// transportCoversUDP reports whether a declared transport applies to UDP. An
-// unknown transport counts as covering UDP so a malformed rule fails closed
-// instead of being mistaken for a TCP-only entry.
-func transportCoversUDP(transport egress.Transport) bool {
-	normalized, err := egress.ParseTransport(string(transport))
-	if err != nil {
-		return true
-	}
-	return normalized == egress.TransportUDP || normalized == egress.TransportAny
-}
-
 // countUDPEntries counts the declared allowances and denials whose transport
 // covers UDP.
 func countUDPEntries(allow []egress.AllowEntry, deny []egress.DenyEntry) (allowances, denials int) {
 	for _, entry := range allow {
-		if transportCoversUDP(entry.Transport) {
+		if egress.TransportCoversUDP(entry.Transport) {
 			allowances++
 		}
 	}
 	for _, entry := range deny {
-		if transportCoversUDP(entry.Transport) {
+		if egress.TransportCoversUDP(entry.Transport) {
 			denials++
 		}
 	}

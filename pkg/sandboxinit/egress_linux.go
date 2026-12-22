@@ -43,15 +43,18 @@ type egressSupervisor struct {
 	connectTimeout    time.Duration
 
 	// udpMu guards the connected UDP relay streams and their admission
-	// bookkeeping. Each stream owns a loopback UDP socket, a daemon tunnel, and
-	// goroutines; udpIdleTimeout and udpStreamLimit bound its resources.
-	udpMu            sync.Mutex
-	udpStreams       map[uint64]*udpRelayStream
-	udpStarting      map[uint64]int
-	udpStartingTotal int
-	udpClosed        bool
-	udpIdleTimeout   time.Duration
-	udpStreamLimit   int
+	// bookkeeping, together with the unconnected UDP flows and the shared
+	// admission counter. Each stream/flow owns a local UDP socket, a daemon
+	// tunnel, and goroutines; udpIdleTimeout and udpStreamLimit bound them.
+	udpMu              sync.Mutex
+	udpStreams         map[uint64]*udpRelayStream
+	udpFlows           map[udpFlowKey]*udpFlowSlot
+	udpStarting        map[uint64]int
+	udpStartingTotal   int
+	udpClosed          bool
+	udpIdleTimeout     time.Duration
+	udpStreamLimit     int
+	udpFlowSocketLimit int
 
 	// relayMu guards the token the daemon delivers over the init control
 	// socket. relayReady is closed once the token is installed, which is what
@@ -70,19 +73,21 @@ func newEgressSupervisor(mode EgressMode, sandboxID string, sink EgressAuditSink
 		return nil, fmt.Errorf("resolve sandbox init binary for egress audit: %w", err)
 	}
 	supervisor := &egressSupervisor{
-		mode:           mode,
-		sandboxID:      sandboxID,
-		binary:         binary,
-		generation:     generation,
-		sink:           sink,
-		logger:         slog.Default(),
-		connectTimeout: egressConnectTimeout,
-		dnsSockets:     make(map[uint64]dnsSocketDestination),
-		udpStreams:     make(map[uint64]*udpRelayStream),
-		udpStarting:    make(map[uint64]int),
-		udpIdleTimeout: egressUDPIdleTimeout,
-		udpStreamLimit: egressUDPStreamLimit,
-		relayReady:     make(chan struct{}),
+		mode:               mode,
+		sandboxID:          sandboxID,
+		binary:             binary,
+		generation:         generation,
+		sink:               sink,
+		logger:             slog.Default(),
+		connectTimeout:     egressConnectTimeout,
+		dnsSockets:         make(map[uint64]dnsSocketDestination),
+		udpStreams:         make(map[uint64]*udpRelayStream),
+		udpFlows:           make(map[udpFlowKey]*udpFlowSlot),
+		udpStarting:        make(map[uint64]int),
+		udpIdleTimeout:     egressUDPIdleTimeout,
+		udpStreamLimit:     egressUDPStreamLimit,
+		udpFlowSocketLimit: egressUDPFlowSocketLimit,
+		relayReady:         make(chan struct{}),
 	}
 	if mode == EgressModeEnforce {
 		if egressRelayConfigured() {
@@ -307,6 +312,8 @@ func (s *egressSupervisor) handleNotification(listenerFD int, request *seccompNo
 			if receive := s.prepareDNSRecvmsg(listenerFD, request); receive != nil {
 				s.receives.submit(receive)
 			}
+		case int32(unix.SYS_RECVMMSG):
+			s.handleEnforceRecvmmsg(listenerFD, request, sessionID, marker)
 		case int32(unix.SYS_GETPEERNAME):
 			s.handleEnforceGetpeername(listenerFD, request)
 		default:

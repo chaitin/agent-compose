@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ type dnsRecvmsg struct {
 	fd          int
 	original    []byte
 	peer        []byte
+	flows       map[netip.AddrPort][]byte
 	source      []byte
 	message     targetMsghdr
 	descriptors []byte
@@ -44,16 +46,15 @@ func (s *egressSupervisor) prepareDNSRecvmsg(listenerFD int, request *seccompNot
 		replyConnect(listenerFD, request.ID, errnoFromError(err))
 		return nil
 	}
-	original, peer, err := s.socketDestination(fd)
+	mapping, ok, err := s.socketReplyMapping(fd)
 	if err != nil {
 		_ = unix.Close(fd)
 		replyConnect(listenerFD, request.ID, errnoFromError(err))
 		return nil
 	}
-	ok := original != nil
 	if ok {
 		socketType, socketErr := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_TYPE)
-		ok = socketErr == nil && socketType == unix.SOCK_DGRAM
+		ok = socketErr == nil && socketType == unix.SOCK_DGRAM && !mapping.empty()
 	}
 	if !ok {
 		_ = unix.Close(fd)
@@ -73,7 +74,15 @@ func (s *egressSupervisor) prepareDNSRecvmsg(listenerFD int, request *seccompNot
 		replyConnect(listenerFD, request.ID, errnoFromError(err))
 		return nil
 	}
-	receive := &dnsRecvmsg{request: *request, listenerFD: ownedListener, fd: fd, inode: stat.Ino, original: original, peer: peer}
+	receive := &dnsRecvmsg{
+		request:    *request,
+		listenerFD: ownedListener,
+		fd:         fd,
+		inode:      stat.Ino,
+		original:   mapping.raw,
+		peer:       mapping.peer,
+		flows:      mapping.flows,
+	}
 	if errno := receive.readLayout(); errno != 0 {
 		receive.close()
 		replyConnect(listenerFD, request.ID, errno)
@@ -131,7 +140,8 @@ func (r *dnsRecvmsg) expired() bool {
 
 // isDNSTargetSocket uses the existing inode cache before the expensive pidfd
 // duplication. Despite the historical name it matches every mapped socket,
-// including a connected UDP relay socket awaiting source restoration.
+// including connected and unconnected UDP relay sockets awaiting source
+// restoration.
 // Re-reading the fd symlink handles dup, fork and fd-number reuse; the
 // duplicated descriptor is checked again before any emulation takes place.
 func (s *egressSupervisor) isDNSTargetSocket(pid, fd int) bool {
@@ -231,7 +241,7 @@ func (r *dnsRecvmsg) complete(packet *dnsRecvmsgPacket, payload, control []byte,
 func (r *dnsRecvmsg) writeMessage(payload, control []byte, flags int) error {
 	pid, address := int(r.request.PID), r.request.Data.Args[1]
 	message, descriptors := r.message, r.descriptors
-	original := restoreSocketReplySource(r.original, r.peer, r.source)
+	original := restoreReplySource(r.original, r.peer, r.flows, r.source)
 	for offset := 0; offset < len(descriptors) && len(payload) > 0; offset += 16 {
 		base := binary.NativeEndian.Uint64(descriptors[offset : offset+8])
 		length := int(min(binary.NativeEndian.Uint64(descriptors[offset+8:offset+16]), uint64(len(payload))))

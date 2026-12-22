@@ -98,6 +98,11 @@ type Policy struct {
 	defaultAction Action
 	rules         []Rule
 	generation    Generation
+	// udpEnabled records whether UDP was explicitly opted into: for a compiled
+	// policy, whether the declaration named a udp or any transport entry; for a
+	// rule-built policy, whether any rule covers UDP. Under an allow-all
+	// default, a policy that does not explicitly enable UDP refuses it.
+	udpEnabled bool
 }
 
 // NewPolicy returns a policy that denies any request no rule matches unless
@@ -106,11 +111,15 @@ type Policy struct {
 // rule, the rule order, or the default action yields a new one.
 func NewPolicy(defaultAction Action, rules ...Rule) Policy {
 	copied := make([]Rule, len(rules))
+	udpEnabled := false
 	for i, rule := range rules {
 		copied[i] = rule
 		copied[i].Action = normalizeAction(rule.Action)
 		copied[i].Match = normalizeMatch(rule.Match)
 		copied[i].Transport = normalizeRuleTransport(rule.Transport)
+		if TransportCoversUDP(copied[i].Transport) {
+			udpEnabled = true
+		}
 		copied[i].Names = append([]string(nil), rule.Names...)
 		copied[i].AllowedIPs = append([]string(nil), rule.AllowedIPs...)
 		copied[i].Binaries = append([]string(nil), rule.Binaries...)
@@ -118,7 +127,11 @@ func NewPolicy(defaultAction Action, rules ...Rule) Policy {
 		copied[i].InjectHeaders = cloneInjectHeaders(rule.InjectHeaders)
 		copied[i].Enforcement = normalizeEnforcement(rule.Enforcement)
 	}
-	policy := Policy{defaultAction: normalizeAction(defaultAction), rules: copied}
+	return buildPolicy(defaultAction, copied, udpEnabled)
+}
+
+func buildPolicy(defaultAction Action, rules []Rule, udpEnabled bool) Policy {
+	policy := Policy{defaultAction: normalizeAction(defaultAction), rules: rules, udpEnabled: udpEnabled}
 	policy.generation = policy.contentGeneration()
 	return policy
 }
@@ -134,6 +147,15 @@ func (p Policy) WithGeneration(generation Generation) Policy {
 // Default reports the action applied when no rule matches.
 func (p Policy) Default() Action {
 	return p.defaultAction
+}
+
+// UDPEnabled reports whether the policy explicitly enables UDP. For a policy
+// compiled from a declaration this is true only when the declaration declared
+// a udp or any transport entry; a default allow-all declaration without one
+// keeps UDP refused even though its default allows other traffic. A default
+// deny-all policy denies UDP regardless and permits only explicit UDP entries.
+func (p Policy) UDPEnabled() bool {
+	return p.udpEnabled
 }
 
 // Generation reports the snapshot identifier decisions against this policy
