@@ -48,6 +48,9 @@ func ReadEntryBatch(path string, from int64, afterSeq uint64, limit int) ([]Entr
 // upper bound (EndSeq or Turn), so a follower can stop without waiting for the
 // run itself to finish.
 func ReadEntryBatchFiltered(path string, from int64, filter EntryFilter, limit int) ([]Entry, int64, bool, error) {
+	if filter.EndSeq > 0 && filter.AfterSeq >= filter.EndSeq {
+		return nil, from, true, nil
+	}
 	file, err := openLog(path)
 	if err != nil {
 		return nil, 0, false, err
@@ -63,21 +66,23 @@ func ReadEntryBatchFiltered(path string, from int64, filter EntryFilter, limit i
 	var entries []Entry
 	done := false
 	next, err := scanEntries(reader, from, func(entry Entry) bool {
-		if entry.Seq <= filter.AfterSeq {
-			return true
-		}
 		if filter.EndSeq > 0 && entry.Seq > filter.EndSeq {
 			done = true
 			return false
 		}
-		if filter.Turn > 0 {
-			if entry.Turn < filter.Turn {
-				return true
-			}
-			if entry.Turn > filter.Turn {
+		if filter.Turn > 0 && entry.Turn > filter.Turn {
+			done = true
+			return false
+		}
+		if entry.Seq <= filter.AfterSeq {
+			if filter.Turn > 0 && entry.Type == EntryTurnEnd && entry.Turn == filter.Turn && entry.InvocationID == "" {
 				done = true
 				return false
 			}
+			return true
+		}
+		if filter.Turn > 0 && entry.Turn < filter.Turn {
+			return true
 		}
 		entries = append(entries, entry)
 		if filter.EndSeq > 0 && entry.Seq >= filter.EndSeq {

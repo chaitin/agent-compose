@@ -2,6 +2,7 @@ package runlog
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
@@ -136,9 +137,34 @@ func TestReadEntryBatchFilteredByTurnAndSeqBounds(t *testing.T) {
 	if !done || types(sliceEntries) != "user,text" {
 		t.Fatalf("seq slice = %s (done=%v)", types(sliceEntries), done)
 	}
+
+	// Satisfied bounds must report done immediately even when skipping past AfterSeq.
+	emptyEnd, _, done, err := ReadEntryBatchFiltered(path, 0, EntryFilter{AfterSeq: turn2End.Seq, EndSeq: turn2End.Seq}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !done || len(emptyEnd) != 0 {
+		t.Fatalf("AfterSeq==EndSeq got %d entries (done=%v), want 0 and done=true", len(emptyEnd), done)
+	}
+
+	emptyTurnAtEnd, _, done, err := ReadEntryBatchFiltered(path, 0, EntryFilter{AfterSeq: turn1End.Seq, Turn: 1}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !done || len(emptyTurnAtEnd) != 0 {
+		t.Fatalf("AfterSeq==turn1End got %d entries (done=%v), want 0 and done=true", len(emptyTurnAtEnd), done)
+	}
+
+	emptyTurnPastEnd, _, done, err := ReadEntryBatchFiltered(path, 0, EntryFilter{AfterSeq: turn2End.Seq, Turn: 1}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !done || len(emptyTurnPastEnd) != 0 {
+		t.Fatalf("AfterSeq>turn1End got %d entries (done=%v), want 0 and done=true", len(emptyTurnPastEnd), done)
+	}
 }
 
-func TestCappedLogDropsTodoAndRawEventsButKeepsEssentialEntries(t *testing.T) {
+func TestCappedLogDropsNonEssentialUnifiedEventsButKeepsEssentialEntries(t *testing.T) {
 	w, path := openTest(t, Options{MaxBytes: 600})
 	if _, err := w.AppendInitialPrompt("go"); err != nil {
 		t.Fatal(err)
@@ -152,13 +178,18 @@ func TestCappedLogDropsTodoAndRawEventsButKeepsEssentialEntries(t *testing.T) {
 	if !w.truncated {
 		t.Fatal("cap not reached")
 	}
+	sizeBeforeBurst := w.size
 	bulk := strings.Repeat("y", 1<<10)
-	for range 20 {
+	for range 200 {
 		mustEvent(t, w, `{"kind":"provider.custom","text":"`+bulk+`"}`)
 		mustEvent(t, w, `{"kind":"todo","items":[{"text":"`+bulk+`","completed":false}]}`)
+		mustEvent(t, w, `{"kind":"retry","reason":"rate_limit","attempt":1,"message":"`+bulk+`"}`)
+		mustEvent(t, w, `{"kind":"compaction","phase":"start"}`)
 	}
-	mustEvent(t, w, `{"kind":"retry","reason":"rate_limit","attempt":1}`)
-	mustEvent(t, w, `{"kind":"compaction","phase":"start"}`)
+	if w.size != sizeBeforeBurst {
+		t.Fatalf("capped log grew from %d to %d bytes on non-essential burst", sizeBeforeBurst, w.size)
+	}
+	mustEvent(t, w, `{"kind":"error","severity":"error","code":"E_TEST","message":"kept"}`)
 	if _, err := w.EndTurn("stop", "", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -166,20 +197,30 @@ func TestCappedLogDropsTodoAndRawEventsButKeepsEssentialEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() > sizeBeforeBurst+4096 {
+		t.Fatalf("capped log file size = %d, want bounded near %d", info.Size(), sizeBeforeBurst)
+	}
+
 	entries, err := ReadEntries(path, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := types(entries)
-	if strings.Contains(got, string(EntryRawEvent)) || strings.Contains(got, string(EntryTodo)) {
-		t.Fatalf("capped log kept non-essential entries: %s", got)
+	for _, dropped := range []EntryType{EntryRawEvent, EntryTodo, EntryRetry, EntryCompaction} {
+		if strings.Contains(got, string(dropped)) {
+			t.Fatalf("capped log kept non-essential %s entry: %s", dropped, got)
+		}
 	}
-	if !strings.HasSuffix(got, "retry,compaction,turn_end") {
+	if !strings.HasSuffix(got, "error,turn_end") {
 		t.Fatalf("capped log lost essential entries: %s", got)
 	}
 }
 
-func TestFitLineShrinksOversizedRawEventAndTodo(t *testing.T) {
+func TestFitLineShrinksOversizedUnifiedEventFields(t *testing.T) {
 	w, path := openTest(t, Options{})
 	hugeText := strings.Repeat("x", int(maxLogLineBytes))
 	rawPayload, err := json.Marshal(map[string]any{"kind": "provider.huge", "text": hugeText})
@@ -199,6 +240,29 @@ func TestFitLineShrinksOversizedRawEventAndTodo(t *testing.T) {
 	if err := w.AppendAgentEvent(todoPayload); err != nil {
 		t.Fatalf("AppendAgentEvent oversized todo: %v", err)
 	}
+	retryPayload, err := json.Marshal(map[string]any{
+		"kind": "retry", "reason": hugeText, "attempt": 1, "message": hugeText,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.AppendAgentEvent(retryPayload); err != nil {
+		t.Fatalf("AppendAgentEvent oversized retry: %v", err)
+	}
+	compactionPayload, err := json.Marshal(map[string]any{"kind": "compaction", "phase": hugeText})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.AppendAgentEvent(compactionPayload); err != nil {
+		t.Fatalf("AppendAgentEvent oversized compaction: %v", err)
+	}
+	errorPayload, err := json.Marshal(map[string]any{"kind": "error", "severity": hugeText, "message": "boom"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.AppendAgentEvent(errorPayload); err != nil {
+		t.Fatalf("AppendAgentEvent oversized error severity: %v", err)
+	}
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +270,7 @@ func TestFitLineShrinksOversizedRawEventAndTodo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := types(entries); got != "raw_event,todo" {
+	if got := types(entries); got != "raw_event,todo,retry,compaction,error" {
 		t.Fatalf("types = %s", got)
 	}
 	if !strings.Contains(entries[0].RawEvent.PayloadJSON, "bytes omitted") {
@@ -214,5 +278,14 @@ func TestFitLineShrinksOversizedRawEventAndTodo(t *testing.T) {
 	}
 	if !strings.Contains(entries[1].Todo.Items[0].Text, "bytes omitted") {
 		t.Fatalf("todo item was not clamped")
+	}
+	if !strings.Contains(entries[2].Retry.Reason, "bytes omitted") || !strings.Contains(entries[2].Retry.Message, "bytes omitted") {
+		t.Fatalf("retry fields were not clamped")
+	}
+	if !strings.Contains(entries[3].Compaction.Phase, "bytes omitted") {
+		t.Fatalf("compaction phase was not clamped")
+	}
+	if !strings.Contains(entries[4].Severity, "bytes omitted") {
+		t.Fatalf("error severity was not clamped")
 	}
 }

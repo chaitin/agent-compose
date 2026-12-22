@@ -63,7 +63,7 @@ type Options struct {
 //
 // Once a capped log reaches its cap, later entries are dropped, except the
 // small ones the run's state depends on: user input, turn ends, tool calls and
-// results, usage, retries, compaction markers and errors. Todo lists and raw
+// results, usage and errors. Todo lists, retries, compaction markers and raw
 // provider events are dropped like text. Each stretch of dropped entries is
 // closed by one truncated marker counting the rendered bytes it dropped,
 // written before the next kept entry or when the writer closes. Reasoning is
@@ -551,6 +551,7 @@ func shrinkEntry(entry Entry, budget int) Entry {
 	entry.FinalText = clampText(entry.FinalText, budget)
 	entry.Data = clampText(entry.Data, budget)
 	entry.Code = clampText(entry.Code, budget)
+	entry.Severity = clampText(entry.Severity, budget)
 	if entry.Tool != nil {
 		tool := *entry.Tool
 		tool.Name = clampText(tool.Name, budget)
@@ -583,8 +584,14 @@ func shrinkEntry(entry Entry, budget int) Entry {
 	}
 	if entry.Retry != nil {
 		retry := *entry.Retry
+		retry.Reason = clampText(retry.Reason, budget)
 		retry.Message = clampText(retry.Message, budget)
 		entry.Retry = &retry
+	}
+	if entry.Compaction != nil {
+		compaction := *entry.Compaction
+		compaction.Phase = clampText(compaction.Phase, budget)
+		entry.Compaction = &compaction
 	}
 	if entry.RawEvent != nil {
 		raw := *entry.RawEvent

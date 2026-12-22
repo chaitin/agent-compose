@@ -169,7 +169,9 @@ func (p *agentRunProjector) projectFrame(frame execution.AgentFrame) (agentProje
 			}
 			p.mu.Lock()
 			p.turnNotified = true
-			out.Turn, out.StartLogSeq, out.EndLogSeq = p.turn, p.turnStartSeq, p.turnEndSeq
+			if p.turnEndSeq > 0 {
+				out.Turn, out.StartLogSeq, out.EndLogSeq = p.turn, p.turnStartSeq, p.turnEndSeq
+			}
 			p.mu.Unlock()
 			out.TurnCompleted = true
 			return out, nil

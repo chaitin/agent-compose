@@ -25,9 +25,11 @@
 
 使用 guest supervisor 的 detached prompt run，在 sandbox 和保留的执行仍可用时，可以在 daemon 重启后恢复；daemon 完成恢复后，客户端可再次连接。daemon 从 run 日志最后一次提交的位置恢复：轮次状态由已提交的日志重建，guest journal 从该位置重新读取；重启前已收到的 result 和进程退出结果随日志保留。其他 attachment 仍要求 daemon 进程存活；runtime 句柄无法重建时，attach 会明确失败。持久化历史始终可读取。页面刷新或 IM/Web 切换后，客户端应先通过 `ListRunMessages`（对话）和 `FollowRunLogs`（run 日志；传 `structured` 拿结构化条目，用 `start_seq` 续读）恢复历史，再订阅 attachment 实时输出。
 
+在 `structured=true` 模式下，`FollowRunLogs` 还支持 `end_seq`（包含该序号的读上界；`end_seq < start_seq` 返回 `INVALID_ARGUMENT`）和 `turn`（从 1 开始的 Agent Run 轮次号），用于在 run 仍在运行时按单轮或指定区间切片读取日志。`follow=true` 配合 `end_seq` 或 `turn` 时，只要上界已到达或初始即已满足，流会立即以 `is_final=true` 结束，而无需等待整个 run 结束。`AttachAgentTurnCompleted` 会返回该轮的 `turn`、`start_log_seq` 和 `end_log_seq`（若该轮日志边界未能写入则全部为 0），方便调用方直接通过 `FollowRunLogs` 回读单轮活动。
+
 `RunSummary.log_incomplete` 表示日志存储失败或 guest journal 出现缺口。这些问题不改变执行结果，输出流和对话消息继续处理。新 run log 取代 agent cell 的重复输出和 trace 事件；已有 notebook 历史仍可读取。
 
-结构化 run 日志中的工具 ID 只在当前轮次内唯一，应使用 `(turn, id)` 关联调用和结果。文件修改调用通过 `changes` 返回受影响文件的路径及修改类型（`add`、`delete` 或 `update`），文本视图也包含这些详情。旧条目可能没有这些字段。
+结构化 run 日志中的工具 ID 只在当前轮次内唯一，应使用 `(turn, id)` 关联调用和结果。文件修改调用通过 `changes` 返回受影响文件的路径及修改类型（`add`、`delete` 或 `update`），文本视图也包含这些详情。条目还支持可选的 provider `step`，`error` 支持可选的 `retryable`，并新增 `todo`、`retry`、`compaction` 以及未识别 provider 事件（`raw_event`）等结构化条目类型；这些仅结构化条目不输出到文本视图，并在 run 日志达到大小上限后与正文一样被丢弃。旧条目可能没有这些字段。
 
 ## 预先上传的 Run 输入文件
 

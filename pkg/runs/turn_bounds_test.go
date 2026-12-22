@@ -2,6 +2,7 @@ package runs
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -88,5 +89,44 @@ func TestPromptAttachProjectorReportsTurnAndSeqBoundsAcrossTurns(t *testing.T) {
 	}
 	if !done || len(entries) != 3 || entries[0].Type != runlog.EntryUser || entries[0].Text != "second question" || entries[2].Type != runlog.EntryTurnEnd {
 		t.Fatalf("turn 2 slice = %#v (done=%v)", entries, done)
+	}
+}
+
+func TestPromptAttachProjectorZeroesTurnBoundsWhenLogWriteFails(t *testing.T) {
+	// Point LogsPath under a regular file so opening the log fails while
+	// initial turn/start_seq were seeded from run.Prompt.
+	blocker := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logsPath := filepath.Join(blocker, runlog.FileName)
+	run := domain.ProjectRunRecord{
+		RunID:     "run-log-fail",
+		ProjectID: "proj-1",
+		AgentName: "assistant",
+		Prompt:    "first question",
+		LogFormat: runlog.FormatJSONL,
+		LogsPath:  logsPath,
+	}
+
+	projector := newPromptAttachProjector(run, nil, logsPath, nil)
+	payload := `{"type":"agent_event","seq":1,"event":{"kind":"text_delta","step":1,"text":"answer\n"}}` + "\n" +
+		`{"type":"agent_turn_completed","seq":2,"finalText":"answer\n","stopReason":"stop"}` + "\n"
+	outputs, _, err := projector.Project([]byte(payload))
+	if err != nil {
+		t.Fatalf("Project: %v", err)
+	}
+	var completed *RunAttachOutput
+	for i := range outputs {
+		if outputs[i].Kind == RunAttachOutputAgentTurnCompleted {
+			completed = &outputs[i]
+		}
+	}
+	if completed == nil {
+		t.Fatalf("did not emit AgentTurnCompleted: %#v", outputs)
+	}
+	if completed.Turn != 0 || completed.StartLogSeq != 0 || completed.EndLogSeq != 0 {
+		t.Fatalf("bounds on log write failure = turn:%d start:%d end:%d, want all zero",
+			completed.Turn, completed.StartLogSeq, completed.EndLogSeq)
 	}
 }

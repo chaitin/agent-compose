@@ -307,12 +307,10 @@ func (m *Merger) Event(raw []byte) ([]Pending, error) {
 				Step:  cloneInt(event.Step),
 				Retry: &Retry{Reason: event.Reason, Attempt: event.Attempt, MaxAttempts: cloneInt(event.MaxAttempts), Message: event.Message},
 			},
-			Essential: true,
 		}), nil
 	case "compaction":
 		return append(m.FlushText(), Pending{
-			Entry:     Entry{Type: EntryCompaction, Step: cloneInt(event.Step), Compaction: &Compaction{Phase: event.Phase}},
-			Essential: true,
+			Entry: Entry{Type: EntryCompaction, Step: cloneInt(event.Step), Compaction: &Compaction{Phase: event.Phase}},
 		}), nil
 	case "error":
 		return append(m.FlushText(), Pending{

@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 
@@ -165,5 +166,86 @@ func TestFollowRunLogsFiltersByTurnAndEndSeqOnRunningSession(t *testing.T) {
 	}
 	if connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Fatalf("end_seq < start_seq err = %v, want InvalidArgument", err)
+	}
+}
+
+func TestFollowRunLogsSatisfiedBoundsFinishImmediatelyOnRunningSession(t *testing.T) {
+	logsPath := filepath.Join(t.TempDir(), "runs", "run-idle", runlog.FileName)
+	w, err := runlog.Open(logsPath, runlog.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := w.AppendInitialPrompt("turn 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn1End, err := w.EndTurn("stop", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store := &apiProjectRunStore{
+		runs: map[string]domain.ProjectRunRecord{
+			"run-idle": {
+				RunID: "run-idle", ProjectID: "proj-1", Status: domain.ProjectRunStatusRunning,
+				LogFormat: runlog.FormatJSONL, LogsPath: logsPath,
+			},
+		},
+	}
+	client, closeServer := newRunHandlerTestClient(t, NewRunHandler(nil, store))
+	defer closeServer()
+
+	cases := []struct {
+		name string
+		req  *agentcomposev2.FollowRunLogsRequest
+	}{
+		{
+			name: "start_seq equals end_seq with no later entries",
+			req: &agentcomposev2.FollowRunLogsRequest{
+				ProjectId: "proj-1", RunId: "run-idle", Structured: true, Follow: true,
+				StartSeq: first.Seq, EndSeq: first.Seq,
+			},
+		},
+		{
+			name: "start_seq at turn_end with no later turn",
+			req: &agentcomposev2.FollowRunLogsRequest{
+				ProjectId: "proj-1", RunId: "run-idle", Structured: true, Follow: true,
+				StartSeq: turn1End.Seq, Turn: 1,
+			},
+		},
+		{
+			name: "start_seq past turn_end with no later entries",
+			req: &agentcomposev2.FollowRunLogsRequest{
+				ProjectId: "proj-1", RunId: "run-idle", Structured: true, Follow: true,
+				StartSeq: turn1End.Seq + 5, Turn: 1,
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			stream, err := client.FollowRunLogs(ctx, connect.NewRequest(tc.req))
+			if err != nil {
+				t.Fatalf("FollowRunLogs: %v", err)
+			}
+			var entries []*agentcomposev2.RunLogEntry
+			finalSeen := false
+			for stream.Receive() {
+				entries = append(entries, stream.Msg().GetEntries()...)
+				if stream.Msg().GetIsFinal() {
+					finalSeen = true
+				}
+			}
+			if err := stream.Err(); err != nil {
+				t.Fatalf("FollowRunLogs stream err: %v", err)
+			}
+			if !finalSeen || len(entries) != 0 {
+				t.Fatalf("got %d entries, final=%v; want 0 entries and immediate final", len(entries), finalSeen)
+			}
+		})
 	}
 }

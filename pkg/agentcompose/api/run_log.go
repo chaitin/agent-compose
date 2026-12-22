@@ -74,6 +74,12 @@ func (h *RunHandler) followRunLogEntries(ctx context.Context, req *connect.Reque
 	if filter.EndSeq > 0 && filter.EndSeq < seq {
 		return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("end_seq (%d) must be greater than or equal to start_seq (%d)", filter.EndSeq, seq))
 	}
+	if filter.EndSeq > 0 && seq >= filter.EndSeq {
+		return stream.Send(&agentcomposev2.RunLogChunk{
+			IsFinal: true, RunStatus: ProjectRunStatusToProto(run.Status),
+			CreatedAt: FormatProjectTime(time.Now().UTC()), Run: ProjectRunSummaryToProto(run),
+		})
+	}
 	var consumed int64
 	var sub *runs.RunLogSubscription
 	if req.Msg.GetFollow() && h.runLogs != nil {
