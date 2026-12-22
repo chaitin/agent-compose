@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
@@ -61,7 +62,7 @@ func startEgressDNS(sandboxID string, passthrough map[string][]net.IP) (*egressD
 		sandboxID:   sandboxID,
 		passthrough: passthrough,
 		nameToIP:    make(map[string]net.IP),
-		ipToName:    make(map[string]string),
+		ipToName:    reversePassthroughHostnames(passthrough),
 		next:        egressDNSv4First - 1,
 	}
 	udp4, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 53})
@@ -85,6 +86,34 @@ func startEgressDNS(sandboxID string, passthrough map[string][]net.IP) (*egressD
 		go dns.serveTCP(tcp6)
 	}
 	return dns, nil
+}
+
+// reversePassthroughHostnames maps each engine-owned real address back to the
+// hostname it answers for. A connection to that address on a port that is not
+// connected directly still reaches the daemon proxy with the hostname the
+// policy names instead of a bare IP the policy cannot match. When several
+// passthrough names share one address the lexicographically first name is kept
+// so the mapping does not depend on map iteration order.
+func reversePassthroughHostnames(passthrough map[string][]net.IP) map[string]string {
+	names := make([]string, 0, len(passthrough))
+	for name := range passthrough {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	reverse := make(map[string]string, len(passthrough))
+	for _, name := range names {
+		for _, ip := range passthrough[name] {
+			if ip == nil {
+				continue
+			}
+			key := ip.String()
+			if _, exists := reverse[key]; exists {
+				continue
+			}
+			reverse[key] = name
+		}
+	}
+	return reverse
 }
 
 // egressDNSPassthrough collects engine-owned hostnames that must resolve to

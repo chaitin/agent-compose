@@ -192,9 +192,20 @@ func (s *egressSupervisor) handleEnforce(listenerFD int, request *seccompNotif, 
 		})
 		return
 	}
+	// Local IPC and sandbox-local services are not egress; they keep working
+	// for stream, datagram, and Unix sockets alike. This check runs before the
+	// DNS name mapping below so a passthrough engine hostname that resolves to
+	// a local address cannot turn local traffic into proxied egress.
+	if destination.Family == "unix" || s.isLocalDestination(destination) {
+		s.connectDirect(listenerFD, request.ID, targetFD, rawAddress, event)
+		return
+	}
 	// A synthetic answer is only meaningful as the name the workload asked
 	// for; map it back so the daemon policy is evaluated against the name. An
 	// unmapped synthetic address is refused rather than sent anywhere.
+	// Passthrough engine hostnames are mapped back the same way so a port that
+	// is not connected directly still reaches the proxy under the hostname the
+	// policy names instead of a bare IP.
 	if s.dns != nil {
 		if ip := net.ParseIP(destination.Host); ip != nil {
 			if hostname, ok := s.dns.hostnameForIP(ip); ok {
@@ -205,12 +216,6 @@ func (s *egressSupervisor) handleEnforce(listenerFD int, request *seccompNotif, 
 				return
 			}
 		}
-	}
-	// Local IPC and sandbox-local services are not egress; they keep working
-	// for stream, datagram, and Unix sockets alike.
-	if destination.Family == "unix" || s.isLocalDestination(destination) {
-		s.connectDirect(listenerFD, request.ID, targetFD, rawAddress, event)
-		return
 	}
 	if socketType != unix.SOCK_STREAM {
 		s.denyConnect(listenerFD, request.ID, event, "datagram egress is not mediated")
@@ -228,6 +233,12 @@ func (s *egressSupervisor) isBypassed(destination EgressAuditEvent) bool {
 		return true
 	}
 	if s.proxyHost != "" && destination.Host == s.proxyHost && destination.Port == s.proxyPort {
+		return true
+	}
+	// A passthrough engine hostname maps back to its name before this check, so
+	// the proxy itself must also be recognized by its configured hostname.
+	if s.proxy != nil && s.proxy.authority != "" &&
+		strings.EqualFold(net.JoinHostPort(destination.Host, strconv.Itoa(destination.Port)), s.proxy.authority) {
 		return true
 	}
 	return s.ipInSet(destination.Host, s.bypassIPs)

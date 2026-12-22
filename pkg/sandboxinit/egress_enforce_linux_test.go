@@ -669,12 +669,39 @@ func TestProcessBinaryReportsTheRunningExecutable(t *testing.T) {
 }
 
 func TestEgressBypassMatchesOnlyTheProxyEndpoint(t *testing.T) {
-	s := &egressSupervisor{proxyHost: "10.0.0.1", proxyPort: 7410}
+	s := &egressSupervisor{
+		proxyHost: "10.0.0.1",
+		proxyPort: 7410,
+		proxy:     &egressProxyTarget{authority: "agent-compose:7410"},
+	}
 	if !s.isBypassed(EgressAuditEvent{Family: "inet", Host: "10.0.0.1", Port: 7410}) {
 		t.Fatal("the proxy endpoint is not bypassed")
 	}
+	if !s.isBypassed(EgressAuditEvent{Family: "inet", Host: "agent-compose", Port: 7410}) {
+		t.Fatal("the proxy endpoint is not bypassed by its configured hostname")
+	}
+	if s.isBypassed(EgressAuditEvent{Family: "inet", Host: "agent-compose", Port: 7420}) {
+		t.Fatal("another port on the proxy hostname is bypassed; only the proxy endpoint itself may bypass the proxy")
+	}
 	if s.isBypassed(EgressAuditEvent{Family: "inet", Host: "10.0.0.1", Port: 22}) {
 		t.Fatal("another port on the proxy host is bypassed; that exposes host services to the workload")
+	}
+}
+
+func TestEgressDNSPassthroughHostnamesMapBackFromRealAddress(t *testing.T) {
+	reverse := reversePassthroughHostnames(map[string][]net.IP{
+		"agent-compose": {net.ParseIP("10.0.0.2"), net.ParseIP("2001:db8::2")},
+		"sibling":       {net.ParseIP("10.0.0.2")},
+	})
+	dns := &egressDNS{ipToName: reverse}
+	for _, address := range []string{"10.0.0.2", "2001:db8::2"} {
+		name, ok := dns.hostnameForIP(net.ParseIP(address))
+		if !ok || name != "agent-compose" {
+			t.Fatalf("hostnameForIP(%s) = %q, %v; want agent-compose", address, name, ok)
+		}
+	}
+	if name, ok := dns.hostnameForIP(net.ParseIP("10.0.0.9")); ok {
+		t.Fatalf("hostnameForIP(unlisted) = %q, true; want no mapping", name)
 	}
 }
 
