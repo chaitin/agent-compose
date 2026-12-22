@@ -36,20 +36,25 @@ type Pending struct {
 // streaming and re-emits it afterwards, and codex resends its status. Its
 // outcome is recorded once, from the first tool_result. Reasoning is
 // coalesced like prose into entries of its own; a switch between reasoning
-// and prose ends the paragraph, so the log keeps their order. Steps, retries,
-// compaction and todo lists are not recorded.
+// and prose, or across provider steps, ends the paragraph so the log keeps
+// their order and step attribution. Todo lists, retries, compaction, and
+// unknown provider events are recorded; structural step_start/step_end markers
+// are omitted because each entry carries its step directly.
 type Merger struct {
 	toolOutputHalf int
 	// At most one of pendingText and pendingReasoning holds text: a delta of
 	// one kind flushes the other first.
-	pendingText      strings.Builder
-	pendingReasoning strings.Builder
-	tools            map[string]*toolState
-	turn             uint32
+	pendingText          strings.Builder
+	pendingTextStep      *int
+	pendingReasoning     strings.Builder
+	pendingReasoningStep *int
+	tools                map[string]*toolState
+	turn                 uint32
 }
 
 type toolState struct {
 	tool          Tool
+	step          *int
 	callWritten   bool
 	resultWritten bool
 }
@@ -149,29 +154,33 @@ func (m *Merger) FlushText() []Pending {
 }
 
 func (m *Merger) flushProse() []Pending {
-	return flushBuffer(&m.pendingText, EntryText)
+	step := m.pendingTextStep
+	m.pendingTextStep = nil
+	return flushBuffer(&m.pendingText, EntryText, step)
 }
 
 func (m *Merger) flushReasoning() []Pending {
-	return flushBuffer(&m.pendingReasoning, EntryReasoning)
+	step := m.pendingReasoningStep
+	m.pendingReasoningStep = nil
+	return flushBuffer(&m.pendingReasoning, EntryReasoning, step)
 }
 
-func flushBuffer(buf *strings.Builder, typ EntryType) []Pending {
+func flushBuffer(buf *strings.Builder, typ EntryType, step *int) []Pending {
 	if buf.Len() == 0 {
 		return nil
 	}
 	text := buf.String()
 	buf.Reset()
-	return textEntries(typ, text)
+	return textEntries(typ, text, step)
 }
 
 // textEntries records prose or reasoning, split into entries of at most
 // maxEntryTextBytes.
-func textEntries(typ EntryType, text string) []Pending {
+func textEntries(typ EntryType, text string, step *int) []Pending {
 	parts := splitText(text, maxEntryTextBytes)
 	out := make([]Pending, 0, len(parts))
 	for _, part := range parts {
-		out = append(out, Pending{Entry: Entry{Type: typ, Text: part}})
+		out = append(out, Pending{Entry: Entry{Type: typ, Step: cloneInt(step), Text: part}})
 	}
 	return out
 }
@@ -215,6 +224,7 @@ func runePrefix(s string, n int) string {
 // (runtime/javascript/src/agent-event.ts).
 type agentEvent struct {
 	Kind            string          `json:"kind"`
+	Step            *int            `json:"step"`
 	Text            string          `json:"text"`
 	ID              string          `json:"id"`
 	ParentToolUseID string          `json:"parentToolUseId"`
@@ -228,6 +238,8 @@ type agentEvent struct {
 	OK              *bool           `json:"ok"`
 	Output          string          `json:"output"`
 	Error           string          `json:"error"`
+
+	Items []TodoItem `json:"items"`
 
 	Scope            string   `json:"scope"`
 	Model            string   `json:"model"`
@@ -247,9 +259,15 @@ type agentEvent struct {
 		CostUSD                  *float64 `json:"costUsd"`
 	} `json:"tokenUsage"`
 
-	Severity string `json:"severity"`
-	Code     string `json:"code"`
-	Message  string `json:"message"`
+	Reason      string `json:"reason"`
+	Attempt     int    `json:"attempt"`
+	MaxAttempts *int   `json:"maxAttempts"`
+	Phase       string `json:"phase"`
+
+	Severity  string `json:"severity"`
+	Code      string `json:"code"`
+	Retryable *bool  `json:"retryable"`
+	Message   string `json:"message"`
 }
 
 // Event merges one runtime agent event.
@@ -260,13 +278,17 @@ func (m *Merger) Event(raw []byte) ([]Pending, error) {
 	}
 	switch event.Kind {
 	case "text_delta":
-		return m.textDelta(event.Text), nil
+		return m.textDelta(event.Text, event.Step), nil
 	case "reasoning_delta":
-		return m.reasoningDelta(event.Text), nil
+		return m.reasoningDelta(event.Text, event.Step), nil
 	case "tool_call":
 		return m.toolCall(event), nil
 	case "tool_result":
 		return m.toolResult(event), nil
+	case "todo":
+		return append(m.FlushText(), Pending{
+			Entry: Entry{Type: EntryTodo, Step: cloneInt(event.Step), Todo: &Todo{Items: append([]TodoItem(nil), event.Items...)}},
+		}), nil
 	case "usage":
 		usage := &Usage{Scope: event.Scope, Model: event.Model, LegacyTokenUsage: LegacyTokenUsage{
 			InputTokens: event.InputTokens, OutputTokens: event.OutputTokens, ReasoningTokens: event.ReasoningTokens,
@@ -277,36 +299,77 @@ func (m *Merger) Event(raw []byte) ([]Pending, error) {
 				ReasoningOutputTokens: u.ReasoningOutputTokens, CacheReadInputTokens: u.CacheReadInputTokens,
 				CacheCreationInputTokens: u.CacheCreationInputTokens, CostUSD: u.CostUSD}
 		}
-		return append(m.FlushText(), Pending{Entry: Entry{Type: EntryUsage, Usage: usage}, Essential: true}), nil
+		return append(m.FlushText(), Pending{Entry: Entry{Type: EntryUsage, Step: cloneInt(event.Step), Usage: usage}, Essential: true}), nil
+	case "retry":
+		return append(m.FlushText(), Pending{
+			Entry: Entry{
+				Type:  EntryRetry,
+				Step:  cloneInt(event.Step),
+				Retry: &Retry{Reason: event.Reason, Attempt: event.Attempt, MaxAttempts: cloneInt(event.MaxAttempts), Message: event.Message},
+			},
+		}), nil
+	case "compaction":
+		return append(m.FlushText(), Pending{
+			Entry: Entry{Type: EntryCompaction, Step: cloneInt(event.Step), Compaction: &Compaction{Phase: event.Phase}},
+		}), nil
 	case "error":
-		return append(m.FlushText(), Pending{Entry: Entry{Type: EntryError, Text: event.Message, Severity: event.Severity, Code: event.Code}, Essential: true}), nil
-	default:
+		return append(m.FlushText(), Pending{
+			Entry:     Entry{Type: EntryError, Step: cloneInt(event.Step), Text: event.Message, Severity: event.Severity, Code: event.Code, Retryable: cloneBool(event.Retryable)},
+			Essential: true,
+		}), nil
+	case "", "step_start", "step_end":
 		return nil, nil
+	default:
+		return append(m.FlushText(), Pending{
+			Entry: Entry{
+				Type:     EntryRawEvent,
+				Step:     cloneInt(event.Step),
+				RawEvent: &RawEvent{Name: event.Kind, Text: event.Text, PayloadJSON: strings.TrimSpace(string(raw))},
+			},
+		}), nil
 	}
 }
 
-func (m *Merger) textDelta(text string) []Pending {
+func (m *Merger) textDelta(text string, step *int) []Pending {
 	if text == "" {
 		return nil
 	}
-	return append(m.flushReasoning(), coalesce(&m.pendingText, EntryText, text)...)
+	out := m.flushReasoning()
+	if m.pendingText.Len() > 0 && !sameIntPtr(m.pendingTextStep, step) {
+		out = append(out, m.flushProse()...)
+	}
+	m.pendingTextStep = cloneInt(step)
+	emitted := coalesce(&m.pendingText, EntryText, text, m.pendingTextStep)
+	if m.pendingText.Len() == 0 {
+		m.pendingTextStep = nil
+	}
+	return append(out, emitted...)
 }
 
-func (m *Merger) reasoningDelta(text string) []Pending {
+func (m *Merger) reasoningDelta(text string, step *int) []Pending {
 	if text == "" {
 		return nil
 	}
-	return append(m.flushProse(), coalesce(&m.pendingReasoning, EntryReasoning, text)...)
+	out := m.flushProse()
+	if m.pendingReasoning.Len() > 0 && !sameIntPtr(m.pendingReasoningStep, step) {
+		out = append(out, m.flushReasoning()...)
+	}
+	m.pendingReasoningStep = cloneInt(step)
+	emitted := coalesce(&m.pendingReasoning, EntryReasoning, text, m.pendingReasoningStep)
+	if m.pendingReasoning.Len() == 0 {
+		m.pendingReasoningStep = nil
+	}
+	return append(out, emitted...)
 }
 
 // coalesce adds a delta to buf and emits the complete lines it then holds,
 // or all of it once it reaches textFlushBytes.
-func coalesce(buf *strings.Builder, typ EntryType, text string) []Pending {
+func coalesce(buf *strings.Builder, typ EntryType, text string, step *int) []Pending {
 	buf.WriteString(text)
 	pending := buf.String()
 	if len(pending) >= textFlushBytes {
 		buf.Reset()
-		return textEntries(typ, pending)
+		return textEntries(typ, pending, step)
 	}
 	cut := strings.LastIndexByte(pending, '\n')
 	if cut < 0 {
@@ -314,7 +377,30 @@ func coalesce(buf *strings.Builder, typ EntryType, text string) []Pending {
 	}
 	buf.Reset()
 	buf.WriteString(pending[cut+1:])
-	return textEntries(typ, pending[:cut+1])
+	return textEntries(typ, pending[:cut+1], step)
+}
+
+func cloneInt(v *int) *int {
+	if v == nil {
+		return nil
+	}
+	n := *v
+	return &n
+}
+
+func cloneBool(v *bool) *bool {
+	if v == nil {
+		return nil
+	}
+	b := *v
+	return &b
+}
+
+func sameIntPtr(a, b *int) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 func (m *Merger) tool(id string) *toolState {
@@ -343,6 +429,9 @@ func (m *Merger) toolCall(event agentEvent) []Pending {
 			tool.ExitCode = &code
 		}
 		return nil
+	}
+	if event.Step != nil {
+		state.step = cloneInt(event.Step)
 	}
 	if event.Name != "" {
 		tool.Name = event.Name
@@ -379,7 +468,7 @@ func (m *Merger) emitToolCall(state *toolState) []Pending {
 	call.ExitCode = nil
 	state.callWritten = true
 	state.tool = writtenCall(state.tool)
-	return append(m.FlushText(), Pending{Entry: Entry{Type: EntryToolCall, Tool: &call}, Essential: true})
+	return append(m.FlushText(), Pending{Entry: Entry{Type: EntryToolCall, Step: cloneInt(state.step), Tool: &call}, Essential: true})
 }
 
 // writtenCall keeps what a tool's result entry repeats from its call. Once
@@ -435,7 +524,7 @@ func (m *Merger) toolResult(event agentEvent) []Pending {
 		result.ExitCode = &code
 	}
 	state.resultWritten = true
-	return append(out, Pending{Entry: Entry{Type: EntryToolResult, Tool: &result}, Essential: true})
+	return append(out, Pending{Entry: Entry{Type: EntryToolResult, Step: cloneInt(event.Step), Tool: &result}, Essential: true})
 }
 
 // truncateMiddle keeps half bytes from each end of s and reports the

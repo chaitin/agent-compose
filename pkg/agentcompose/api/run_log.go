@@ -70,6 +70,16 @@ func (h *RunHandler) followRunLogEntries(ctx context.Context, req *connect.Reque
 		})
 	}
 	seq := req.Msg.GetStartSeq()
+	filter := runlog.EntryFilter{EndSeq: req.Msg.GetEndSeq(), Turn: req.Msg.GetTurn()}
+	if filter.EndSeq > 0 && filter.EndSeq < seq {
+		return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("end_seq (%d) must be greater than or equal to start_seq (%d)", filter.EndSeq, seq))
+	}
+	if filter.EndSeq > 0 && seq >= filter.EndSeq {
+		return stream.Send(&agentcomposev2.RunLogChunk{
+			IsFinal: true, RunStatus: ProjectRunStatusToProto(run.Status),
+			CreatedAt: FormatProjectTime(time.Now().UTC()), Run: ProjectRunSummaryToProto(run),
+		})
+	}
 	var consumed int64
 	var sub *runs.RunLogSubscription
 	if req.Msg.GetFollow() && h.runLogs != nil {
@@ -81,10 +91,11 @@ func (h *RunHandler) followRunLogEntries(ctx context.Context, req *connect.Reque
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if err := sendRunLogEntries(stream, run, &seq, &consumed); err != nil {
+		done, err := sendRunLogEntries(stream, run, &seq, &consumed, filter)
+		if err != nil {
 			return err
 		}
-		if !req.Msg.GetFollow() || runs.StatusIsTerminal(run.Status) {
+		if done || !req.Msg.GetFollow() || runs.StatusIsTerminal(run.Status) {
 			return stream.Send(&agentcomposev2.RunLogChunk{
 				IsFinal: true, RunStatus: ProjectRunStatusToProto(run.Status),
 				CreatedAt: FormatProjectTime(time.Now().UTC()), Run: ProjectRunSummaryToProto(run),
@@ -141,20 +152,21 @@ func runLogReadError(err error) error {
 // reader holds at a time while catching up on a long log.
 const runLogEntriesPerChunk = 200
 
-func sendRunLogEntries(stream *connect.ServerStream[agentcomposev2.RunLogChunk], run domain.ProjectRunRecord, seq *uint64, consumed *int64) error {
+func sendRunLogEntries(stream *connect.ServerStream[agentcomposev2.RunLogChunk], run domain.ProjectRunRecord, seq *uint64, consumed *int64, filter runlog.EntryFilter) (bool, error) {
 	for {
 		// Entries at or before seq are skipped: a torn line re-read after it
 		// was completed must not be sent twice.
-		entries, next, err := runlog.ReadEntryBatch(run.LogsPath, *consumed, *seq, runLogEntriesPerChunk)
+		filter.AfterSeq = *seq
+		entries, next, done, err := runlog.ReadEntryBatchFiltered(run.LogsPath, *consumed, filter, runLogEntriesPerChunk)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
-				return nil
+				return false, nil
 			}
-			return runLogReadError(err)
+			return false, runLogReadError(err)
 		}
 		*consumed = next
 		if len(entries) == 0 {
-			return nil
+			return done, nil
 		}
 		chunk := &agentcomposev2.RunLogChunk{CreatedAt: FormatProjectTime(time.Now().UTC())}
 		// A scheduler cell has no Agent Run status; leave it unset rather
@@ -166,11 +178,11 @@ func sendRunLogEntries(stream *connect.ServerStream[agentcomposev2.RunLogChunk],
 			chunk.Entries = append(chunk.Entries, RunLogEntryToProto(entry))
 		}
 		if err := stream.Send(chunk); err != nil {
-			return err
+			return false, err
 		}
 		*seq = entries[len(entries)-1].Seq
-		if len(entries) < runLogEntriesPerChunk {
-			return nil
+		if done || len(entries) < runLogEntriesPerChunk {
+			return done, nil
 		}
 	}
 }
@@ -178,6 +190,10 @@ func sendRunLogEntries(stream *connect.ServerStream[agentcomposev2.RunLogChunk],
 // RunLogEntryToProto maps one run log entry onto the wire.
 func RunLogEntryToProto(entry runlog.Entry) *agentcomposev2.RunLogEntry {
 	out := &agentcomposev2.RunLogEntry{InvocationId: entry.InvocationID, Seq: entry.Seq, CreatedAt: timestamppb.New(entry.Time), Turn: entry.Turn, TextOffset: entry.TextOffset}
+	if entry.Step != nil && *entry.Step >= 0 {
+		step := uint32(*entry.Step)
+		out.Step = &step
+	}
 	switch entry.Type {
 	case runlog.EntryUser:
 		out.Entry = &agentcomposev2.RunLogEntry_UserInput{UserInput: &agentcomposev2.RunLogUserInput{Text: entry.Text, Initial: entry.Initial}}
@@ -216,13 +232,42 @@ func RunLogEntryToProto(entry runlog.Entry) *agentcomposev2.RunLogEntry {
 			}}
 		}
 	case runlog.EntryError:
-		out.Entry = &agentcomposev2.RunLogEntry_Error{Error: &agentcomposev2.RunLogError{Message: entry.Text, Severity: entry.Severity, Code: entry.Code}}
+		out.Entry = &agentcomposev2.RunLogEntry_Error{Error: &agentcomposev2.RunLogError{Message: entry.Text, Severity: entry.Severity, Code: entry.Code, Retryable: entry.Retryable}}
 	case runlog.EntryOutput:
 		out.Entry = &agentcomposev2.RunLogEntry_Output{Output: &agentcomposev2.RunLogOutput{Stream: entry.Stream, Data: entry.Data}}
 	case runlog.EntryTurnEnd:
 		out.Entry = &agentcomposev2.RunLogEntry_TurnEnd{TurnEnd: &agentcomposev2.RunLogTurnEnd{StopReason: entry.StopReason, FinalText: entry.FinalText}}
 	case runlog.EntryTruncated:
 		out.Entry = &agentcomposev2.RunLogEntry_Truncated{Truncated: &agentcomposev2.RunLogTruncated{DroppedBytes: entry.DroppedBytes, Reasoning: entry.Reasoning}}
+	case runlog.EntryTodo:
+		if entry.Todo != nil {
+			todo := &agentcomposev2.RunLogTodo{Items: make([]*agentcomposev2.RunLogTodoItem, 0, len(entry.Todo.Items))}
+			for _, item := range entry.Todo.Items {
+				todo.Items = append(todo.Items, &agentcomposev2.RunLogTodoItem{Text: item.Text, Completed: item.Completed})
+			}
+			out.Entry = &agentcomposev2.RunLogEntry_Todo{Todo: todo}
+		}
+	case runlog.EntryRetry:
+		if entry.Retry != nil {
+			retry := &agentcomposev2.RunLogRetry{
+				Reason: entry.Retry.Reason, Attempt: uint32(max(entry.Retry.Attempt, 0)), Message: entry.Retry.Message,
+			}
+			if entry.Retry.MaxAttempts != nil && *entry.Retry.MaxAttempts >= 0 {
+				v := uint32(*entry.Retry.MaxAttempts)
+				retry.MaxAttempts = &v
+			}
+			out.Entry = &agentcomposev2.RunLogEntry_Retry{Retry: retry}
+		}
+	case runlog.EntryCompaction:
+		if entry.Compaction != nil {
+			out.Entry = &agentcomposev2.RunLogEntry_Compaction{Compaction: &agentcomposev2.RunLogCompaction{Phase: entry.Compaction.Phase}}
+		}
+	case runlog.EntryRawEvent:
+		if entry.RawEvent != nil {
+			out.Entry = &agentcomposev2.RunLogEntry_RawEvent{RawEvent: &agentcomposev2.RunLogRawEvent{
+				Name: entry.RawEvent.Name, Text: entry.RawEvent.Text, PayloadJson: entry.RawEvent.PayloadJSON,
+			}}
+		}
 	}
 	return out
 }
@@ -282,8 +327,12 @@ func (h *RunHandler) followSchedulerCellLog(ctx context.Context, req *connect.Re
 	final := &agentcomposev2.RunLogChunk{IsFinal: true, CreatedAt: FormatProjectTime(time.Now().UTC())}
 	if req.Msg.GetStructured() {
 		seq := req.Msg.GetStartSeq()
+		filter := runlog.EntryFilter{EndSeq: req.Msg.GetEndSeq(), Turn: req.Msg.GetTurn()}
+		if filter.EndSeq > 0 && filter.EndSeq < seq {
+			return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("end_seq (%d) must be greater than or equal to start_seq (%d)", filter.EndSeq, seq))
+		}
 		var consumed int64
-		if err := sendRunLogEntries(stream, domain.ProjectRunRecord{LogsPath: path}, &seq, &consumed); err != nil {
+		if _, err := sendRunLogEntries(stream, domain.ProjectRunRecord{LogsPath: path}, &seq, &consumed, filter); err != nil {
 			return err
 		}
 		return stream.Send(final)

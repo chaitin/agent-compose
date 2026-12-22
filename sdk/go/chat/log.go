@@ -28,6 +28,10 @@ const (
 	LogOutput     LogKind = "output"
 	LogTurnEnd    LogKind = "turn_end"
 	LogTruncated  LogKind = "truncated"
+	LogTodo       LogKind = "todo"
+	LogRetry      LogKind = "retry"
+	LogCompaction LogKind = "compaction"
+	LogRawEvent   LogKind = "raw_event"
 )
 
 // LogEntry is one entry of a run's log: the daemon's durable record of what
@@ -58,6 +62,9 @@ type LogPosition struct {
 	// Turn counts the run's turns, starting at 1: one user input and the
 	// agent's work until it stopped.
 	Turn uint32
+	// Step is the provider-reported step within the turn, or nil when the
+	// provider did not report one.
+	Step *int
 	// InvocationID names the agent invocation inside a shell or exec step the
 	// entry came from; it is empty for a conversation's own turns.
 	InvocationID string
@@ -156,6 +163,8 @@ type UsageEntry struct {
 	CachedTokens     int64
 	CacheWriteTokens int64
 	CostUSD          float64
+	// TokenUsage carries normalized OTel counters when reported by the daemon.
+	TokenUsage *TokenUsage
 }
 
 // Kind reports [LogUsage].
@@ -164,9 +173,10 @@ func (*UsageEntry) Kind() LogKind { return LogUsage }
 // ErrorEntry records a problem the agent hit.
 type ErrorEntry struct {
 	LogPosition
-	Message  string
-	Severity Severity
-	Code     string
+	Message   string
+	Severity  Severity
+	Code      string
+	Retryable *bool
 }
 
 // Kind reports [LogError].
@@ -213,12 +223,59 @@ type TruncatedEntry struct {
 // Kind reports [LogTruncated].
 func (*TruncatedEntry) Kind() LogKind { return LogTruncated }
 
+// TodoEntry records the agent's current plan.
+type TodoEntry struct {
+	LogPosition
+	Items []TodoItem
+}
+
+// Kind reports [LogTodo].
+func (*TodoEntry) Kind() LogKind { return LogTodo }
+
+// RetryEntry records that the provider retried a request.
+type RetryEntry struct {
+	LogPosition
+	Reason      RetryReason
+	Attempt     int
+	MaxAttempts *int
+	Message     string
+}
+
+// Kind reports [LogRetry].
+func (*RetryEntry) Kind() LogKind { return LogRetry }
+
+// CompactionEntry marks the agent compacting its context.
+type CompactionEntry struct {
+	LogPosition
+	Phase CompactionPhase
+}
+
+// Kind reports [LogCompaction].
+func (*CompactionEntry) Kind() LogKind { return LogCompaction }
+
+// RawEventEntry preserves an unrecognized provider-defined event verbatim.
+type RawEventEntry struct {
+	LogPosition
+	Name        string
+	Text        string
+	PayloadJSON string
+}
+
+// Kind reports [LogRawEvent].
+func (*RawEventEntry) Kind() LogKind { return LogRawEvent }
+
 // LogOptions shapes a log read.
 type LogOptions struct {
 	// After resumes a read after an entry already seen: pass that entry's
 	// [LogEntry.Position]. Only RunID and Seq are used. The zero value reads
 	// from the start.
 	After LogPosition
+	// EndSeq stops reading once Seq reaches EndSeq (inclusive). Zero leaves
+	// the upper bound unset. Scoped to a single run.
+	EndSeq uint64
+	// Turn limits the read to entries belonging to this 1-based turn number.
+	// Zero reads all turns. Scoped to a single run.
+	Turn uint32
 	// Follow keeps reading as entries are recorded, until the run ends or ctx
 	// is done. For a conversation it follows the run that was latest when the
 	// read began; earlier runs have ended and are read as they stand. A run
@@ -241,9 +298,18 @@ type LogOptions struct {
 // earliest, and reading the rest should not depend on it.
 func (c *Conversation) Log(ctx context.Context, opts LogOptions) iter.Seq2[LogEntry, error] {
 	return func(yield func(LogEntry, error) bool) {
+		if opts.EndSeq > 0 && opts.EndSeq < opts.After.Seq {
+			yield(nil, invalidArgument("Log", "end_seq (%d) must be greater than or equal to after.seq (%d)", opts.EndSeq, opts.After.Seq))
+			return
+		}
 		runs, err := c.runs(ctx, "Log")
 		if err != nil {
 			yield(nil, err)
+			return
+		}
+		singleRun := opts.EndSeq > 0 || opts.Turn > 0
+		if singleRun && opts.After.RunID == "" && len(runs) > 1 {
+			yield(nil, invalidArgument("Log", "EndSeq and Turn require After.RunID when a conversation spans multiple runs"))
 			return
 		}
 		first := 0
@@ -256,13 +322,17 @@ func (c *Conversation) Log(ctx context.Context, opts LogOptions) iter.Seq2[LogEn
 				return
 			}
 		}
-		for i := first; i < len(runs); i++ {
+		last := len(runs) - 1
+		if singleRun && len(runs) > 0 {
+			last = first
+		}
+		for i := first; i <= last; i++ {
 			after := uint64(0)
 			if i == first {
 				after = opts.After.Seq
 			}
 			follow := opts.Follow && i == len(runs)-1
-			if !c.agent.client.readRunLog(ctx, "Log", c.agent.projectID, runs[i].GetRunId(), after, follow, yield) {
+			if !c.agent.client.readRunLog(ctx, "Log", c.agent.projectID, runs[i].GetRunId(), after, opts.EndSeq, opts.Turn, follow, yield) {
 				return
 			}
 		}
@@ -286,16 +356,20 @@ func (c *Client) RunLog(ctx context.Context, runID string, opts LogOptions) iter
 			yield(nil, invalidArgument("RunLog", "position belongs to run %q, not %q", opts.After.RunID, runID))
 			return
 		}
-		c.readRunLog(ctx, "RunLog", "", runID, opts.After.Seq, opts.Follow, yield)
+		if opts.EndSeq > 0 && opts.EndSeq < opts.After.Seq {
+			yield(nil, invalidArgument("RunLog", "end_seq (%d) must be greater than or equal to after.seq (%d)", opts.EndSeq, opts.After.Seq))
+			return
+		}
+		c.readRunLog(ctx, "RunLog", "", runID, opts.After.Seq, opts.EndSeq, opts.Turn, opts.Follow, yield)
 	}
 }
 
 // readRunLog streams one run's entries after seq to yield. It reports whether
 // the caller should go on to the next run: false once yield declined an entry
 // or an error was yielded, except an archived log the caller chose to pass.
-func (c *Client) readRunLog(ctx context.Context, op, projectID, runID string, after uint64, follow bool, yield func(LogEntry, error) bool) bool {
+func (c *Client) readRunLog(ctx context.Context, op, projectID, runID string, after, endSeq uint64, turn uint32, follow bool, yield func(LogEntry, error) bool) bool {
 	stream, err := c.transport.runs.FollowRunLogs(ctx, connect.NewRequest(&agentcomposev2.FollowRunLogsRequest{
-		ProjectId: projectID, RunId: runID, Structured: true, StartSeq: after, Follow: follow,
+		ProjectId: projectID, RunId: runID, Structured: true, StartSeq: after, EndSeq: endSeq, Turn: turn, Follow: follow,
 	}))
 	if err != nil {
 		return yieldRunLogError(op, err, yield)
@@ -342,6 +416,10 @@ func yieldRunLogError(op string, err error, yield func(LogEntry, error) bool) bo
 // log's contract is that readers skip those.
 func logEntryFromProto(runID string, raw *agentcomposev2.RunLogEntry) LogEntry {
 	at := LogPosition{RunID: runID, Seq: raw.GetSeq(), Turn: raw.GetTurn(), InvocationID: raw.GetInvocationId()}
+	if raw.Step != nil {
+		step := int(raw.GetStep())
+		at.Step = &step
+	}
 	if raw.GetCreatedAt() != nil {
 		at.Time = raw.GetCreatedAt().AsTime()
 	}
@@ -374,21 +452,54 @@ func logEntryFromProto(runID string, raw *agentcomposev2.RunLogEntry) LogEntry {
 		}
 	case *agentcomposev2.RunLogEntry_Usage:
 		usage := body.Usage
-		return &UsageEntry{
+		//nolint:staticcheck // Legacy v2 counters stay populated on UsageEntry alongside TokenUsage for backward compatibility.
+		entry := &UsageEntry{
 			LogPosition: at, Scope: UsageScope(usage.GetScope()), Model: usage.GetModel(),
 			InputTokens: usage.GetInputTokens(), OutputTokens: usage.GetOutputTokens(),
 			ReasoningTokens: usage.GetReasoningTokens(), CachedTokens: usage.GetCachedTokens(),
 			CacheWriteTokens: usage.GetCacheWriteTokens(), CostUSD: usage.GetCostUsd(),
 		}
+		if tu := usage.GetTokenUsage(); tu != nil {
+			entry.TokenUsage = &TokenUsage{
+				InputTokens: tu.InputTokens, OutputTokens: tu.OutputTokens, TotalTokens: tu.TotalTokens,
+				ReasoningOutputTokens: tu.ReasoningOutputTokens, CacheReadInputTokens: tu.CacheReadInputTokens,
+				CacheCreationInputTokens: tu.CacheCreationInputTokens, CostUSD: tu.CostUsd,
+			}
+		}
+		return entry
 	case *agentcomposev2.RunLogEntry_Error:
 		failure := body.Error
-		return &ErrorEntry{LogPosition: at, Message: failure.GetMessage(), Severity: Severity(failure.GetSeverity()), Code: failure.GetCode()}
+		return &ErrorEntry{
+			LogPosition: at, Message: failure.GetMessage(), Severity: Severity(failure.GetSeverity()),
+			Code: failure.GetCode(), Retryable: failure.Retryable,
+		}
 	case *agentcomposev2.RunLogEntry_Output:
 		return &OutputEntry{LogPosition: at, Stream: body.Output.GetStream(), Data: body.Output.GetData()}
 	case *agentcomposev2.RunLogEntry_TurnEnd:
 		return &TurnEndEntry{LogPosition: at, StopReason: body.TurnEnd.GetStopReason(), FinalText: body.TurnEnd.GetFinalText()}
 	case *agentcomposev2.RunLogEntry_Truncated:
 		return &TruncatedEntry{LogPosition: at, DroppedBytes: body.Truncated.GetDroppedBytes(), Reasoning: body.Truncated.GetReasoning()}
+	case *agentcomposev2.RunLogEntry_Todo:
+		items := make([]TodoItem, 0, len(body.Todo.GetItems()))
+		for _, item := range body.Todo.GetItems() {
+			items = append(items, TodoItem{Text: item.GetText(), Completed: item.GetCompleted()})
+		}
+		return &TodoEntry{LogPosition: at, Items: items}
+	case *agentcomposev2.RunLogEntry_Retry:
+		retry := body.Retry
+		entry := &RetryEntry{
+			LogPosition: at, Reason: RetryReason(retry.GetReason()), Attempt: int(retry.GetAttempt()), Message: retry.GetMessage(),
+		}
+		if retry.MaxAttempts != nil {
+			maxAttempts := int(retry.GetMaxAttempts())
+			entry.MaxAttempts = &maxAttempts
+		}
+		return entry
+	case *agentcomposev2.RunLogEntry_Compaction:
+		return &CompactionEntry{LogPosition: at, Phase: CompactionPhase(body.Compaction.GetPhase())}
+	case *agentcomposev2.RunLogEntry_RawEvent:
+		rawEvent := body.RawEvent
+		return &RawEventEntry{LogPosition: at, Name: rawEvent.GetName(), Text: rawEvent.GetText(), PayloadJSON: rawEvent.GetPayloadJson()}
 	default:
 		return nil
 	}

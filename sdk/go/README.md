@@ -216,8 +216,12 @@ convenience for a caller that genuinely wants the whole thread at once.
 
 A message read back names its run (`RunID`) and the log entry it was taken
 from (`LogSeq`): a user message's input, or the end of the turn that produced
-an assistant message. To show the work behind an answer, read the log after
-the `LogSeq` of the user message that asked for it.
+an assistant message. An assistant message returned by `Reply.Wait()` also
+carries that turn's `Turn`, `StartLogSeq`, and `LogSeq` (all zero when the turn
+ended without a recorded log boundary, such as on cancellation, failure before
+turn completion, or a daemon log write failure). To show the work behind an
+answer, pass those bounds to `Log` or `RunLog` (for example with `EndSeq` or
+`Turn`), or read after the user message's `LogSeq`.
 
 `History` reads through `ListRunMessages`. A daemon that predates it answers
 Unimplemented; the client then reads through the older `ListRunEvents` for
@@ -247,10 +251,20 @@ for entry, err := range conversation.Log(ctx, chat.LogOptions{}) {
 ```
 
 `LogOptions.After` resumes after an entry already seen (pass its
-`Position()`), and `Follow` keeps reading the latest run as it records new
-entries; a run the conversation moves to after the read began, such as after
-its session restarted, needs a new read. `Client.RunLog` reads one run by ID,
-for a tool that has a run rather than a conversation.
+`Position()`), `EndSeq` stops once `Seq` reaches that inclusive bound, `Turn`
+limits the read to one 1-based turn, and `Follow` keeps reading the latest run
+as it records new entries (ending as soon as `EndSeq` or `Turn` is satisfied);
+a run the conversation moves to after the read began, such as after its session
+restarted, needs a new read. `EndSeq` and `Turn` are scoped to a single run:
+when a conversation spans multiple runs, set `After.RunID` to name the run to
+slice (with `After.Seq` zero to start from its beginning). `Client.RunLog`
+reads one run by ID, for a tool that has a run rather than a conversation.
+
+Structured log entries carry the same provider-neutral event vocabulary as
+`Reply.Events`: each `LogPosition` includes optional provider `Step`,
+`ErrorEntry` includes optional `Retryable`, `UsageEntry` carries normalized
+`TokenUsage`, and additional entry types cover `TodoEntry`, `RetryEntry`,
+`CompactionEntry`, and `RawEventEntry`.
 
 The log is a durable record, not the live stream: text and reasoning arrive as
 paragraphs rather than deltas, a tool call appears once its input is complete,
