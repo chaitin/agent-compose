@@ -465,7 +465,8 @@ func (r *cgoSandboxRuntime) EnsureSandbox(ctx context.Context, sandbox *Sandbox,
 	// binding for an allowance list, so a declared restricting policy the
 	// engine cannot mediate must fail closed here rather than run a sandbox
 	// with unrestricted egress.
-	if err := RequireSandboxNetworkEnforcement(RuntimeDriverBoxlite, sandbox.Summary.ID, sandbox.NetworkPolicy, r.config.EgressUnenforceablePolicy); err != nil {
+	if err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverBoxlite, sandbox.Summary.ID, sandbox.NetworkPolicy,
+		SandboxUDPUnenforced, r.config.EgressUnenforceablePolicy); err != nil {
 		return SandboxVMInfo{}, err
 	}
 	if _, err := sandboxWorkspaceMount(sandbox, RuntimeDriverBoxlite); err != nil {

@@ -135,6 +135,56 @@ func (p SandboxNetworkPolicy) Restricts() bool {
 	return p.DenyByDefault() || len(p.Deny) > 0
 }
 
+// usesNonTCPTransport reports whether any declared allowance or denial names a
+// transport other than the TCP default. A value the decision model cannot
+// interpret also reports true so a caller gating on a host's transport support
+// fails closed instead of guessing.
+func (p SandboxNetworkPolicy) usesNonTCPTransport() bool {
+	for _, entry := range p.Allow {
+		if transportRequiresFeature(entry.Transport) {
+			return true
+		}
+	}
+	for _, entry := range p.Deny {
+		if transportRequiresFeature(entry.Transport) {
+			return true
+		}
+	}
+	return false
+}
+
+func transportRequiresFeature(transport egress.Transport) bool {
+	normalized, err := egress.ParseTransport(string(transport))
+	return err != nil || normalized != egress.TransportTCP
+}
+
+// transportCoversUDP reports whether a declared transport applies to UDP. An
+// unknown transport counts as covering UDP so a malformed rule fails closed
+// instead of being mistaken for a TCP-only entry.
+func transportCoversUDP(transport egress.Transport) bool {
+	normalized, err := egress.ParseTransport(string(transport))
+	if err != nil {
+		return true
+	}
+	return normalized == egress.TransportUDP || normalized == egress.TransportAny
+}
+
+// countUDPEntries counts the declared allowances and denials whose transport
+// covers UDP.
+func countUDPEntries(allow []egress.AllowEntry, deny []egress.DenyEntry) (allowances, denials int) {
+	for _, entry := range allow {
+		if transportCoversUDP(entry.Transport) {
+			allowances++
+		}
+	}
+	for _, entry := range deny {
+		if transportCoversUDP(entry.Transport) {
+			denials++
+		}
+	}
+	return allowances, denials
+}
+
 // AddressConstrainedAllowances counts the declared allowances that constrain
 // which addresses a name may resolve to. A mechanism that applies the
 // destinations but not these ranges is applying less than the project declared,
@@ -165,15 +215,26 @@ func (p SandboxNetworkPolicy) Validate() error {
 	return nil
 }
 
+// networkRuleEndpoint is one endpoint a driver renders into its own
+// enforcement. It pairs the endpoint with the declared L4 transport because
+// egress.Endpoint carries only the application protocol; a driver firewall
+// needs the transport dimension so it never widens a TCP-only entry to every
+// protocol. An omitted Transport means TCP, matching the engine's decision
+// model.
+type networkRuleEndpoint struct {
+	Endpoint  egress.Endpoint
+	Transport egress.Transport
+}
+
 // engineEndpoints returns the engine-owned endpoints a restricting policy must
 // allow before any declared rule. They are meaningful whenever the policy
 // restricts, because a denial could otherwise cut off the facade or telemetry
 // endpoint the sandbox needs.
-func (p SandboxNetworkPolicy) engineEndpoints() []egress.Endpoint {
+func (p SandboxNetworkPolicy) engineEndpoints() []networkRuleEndpoint {
 	if !p.Restricts() {
 		return nil
 	}
-	entries := make([]egress.Endpoint, 0, len(p.EngineEndpoints))
+	entries := make([]networkRuleEndpoint, 0, len(p.EngineEndpoints))
 	seen := make(map[string]struct{}, len(p.EngineEndpoints))
 	for _, engineEndpoint := range p.EngineEndpoints {
 		name := engineEndpoint.Endpoint.Name()
@@ -181,7 +242,13 @@ func (p SandboxNetworkPolicy) engineEndpoints() []egress.Endpoint {
 			continue
 		}
 		seen[name] = struct{}{}
-		entries = append(entries, engineEndpoint.Endpoint)
+		// Engine-owned endpoints are allowed over TCP by EngineAllowRules, so
+		// they carry the TCP default rather than deriving a transport from
+		// their application protocol.
+		entries = append(entries, networkRuleEndpoint{
+			Endpoint:  engineEndpoint.Endpoint,
+			Transport: egress.TransportTCP,
+		})
 	}
 	return entries
 }
@@ -190,23 +257,29 @@ func (p SandboxNetworkPolicy) engineEndpoints() []egress.Endpoint {
 // only matter under a deny default; under an allow default they cannot narrow
 // anything. Engine endpoints are returned separately so a driver can place them
 // ahead of denials.
-func (p SandboxNetworkPolicy) allowingEndpoints() []egress.Endpoint {
+func (p SandboxNetworkPolicy) allowingEndpoints() []networkRuleEndpoint {
 	if !p.DenyByDefault() {
 		return nil
 	}
-	entries := make([]egress.Endpoint, 0, len(p.Allow))
+	entries := make([]networkRuleEndpoint, 0, len(p.Allow))
 	for _, entry := range p.Allow {
-		entries = append(entries, egress.Endpoint{Host: entry.Host, Port: entry.Port, Protocol: entry.Protocol})
+		entries = append(entries, networkRuleEndpoint{
+			Endpoint:  egress.Endpoint{Host: entry.Host, Port: entry.Port, Protocol: entry.Protocol},
+			Transport: entry.Transport,
+		})
 	}
 	return entries
 }
 
 // denyingEndpoints returns the declared refusals in declaration order. A
 // driver maps them ahead of every allowance so a denial wins.
-func (p SandboxNetworkPolicy) denyingEndpoints() []egress.Endpoint {
-	entries := make([]egress.Endpoint, 0, len(p.Deny))
+func (p SandboxNetworkPolicy) denyingEndpoints() []networkRuleEndpoint {
+	entries := make([]networkRuleEndpoint, 0, len(p.Deny))
 	for _, entry := range p.Deny {
-		entries = append(entries, egress.Endpoint{Host: entry.Host, Port: entry.Port, Protocol: entry.Protocol})
+		entries = append(entries, networkRuleEndpoint{
+			Endpoint:  egress.Endpoint{Host: entry.Host, Port: entry.Port, Protocol: entry.Protocol},
+			Transport: entry.Transport,
+		})
 	}
 	return entries
 }
@@ -244,6 +317,14 @@ func normalizeSandboxNetworkEndpoints(field string, entries []egress.AllowEntry)
 		if err != nil {
 			return nil, fmt.Errorf("%s[%d]: %w", field, index, err)
 		}
+		transport, err := egress.ParseTransport(string(entry.Transport))
+		if err != nil {
+			return nil, fmt.Errorf("%s[%d]: %w", field, index, err)
+		}
+		if transport != egress.TransportTCP && (len(entry.L7.Methods) > 0 || len(entry.L7.Paths) > 0 || len(entry.InjectHeaders) > 0) {
+			return nil, fmt.Errorf("%s[%d]: methods, paths, and inject_headers require transport %q, got %q",
+				field, index, egress.TransportTCP, transport)
+		}
 		allowed, err := egress.NormalizeAllowedIPs(entry.AllowedIPs)
 		if err != nil {
 			return nil, fmt.Errorf("%s[%d]: %w", field, index, err)
@@ -264,15 +345,16 @@ func normalizeSandboxNetworkEndpoints(field string, entries []egress.AllowEntry)
 		if err != nil {
 			return nil, fmt.Errorf("%s[%d]: %w", field, index, err)
 		}
-		key := endpoint.Name()
+		key := endpoint.Name() + "\x00" + string(transport)
 		if _, duplicate := seen[key]; duplicate {
-			return nil, fmt.Errorf("%s[%d]: duplicate entry %q", field, index, key)
+			return nil, fmt.Errorf("%s[%d]: duplicate entry %q for transport %q", field, index, endpoint.Name(), transport)
 		}
 		seen[key] = struct{}{}
 		normalized = append(normalized, egress.AllowEntry{
 			Host:          endpoint.Host,
 			Port:          endpoint.Port,
 			Protocol:      endpoint.Protocol,
+			Transport:     transport,
 			AllowedIPs:    allowed,
 			Binaries:      binaries,
 			L7:            l7,
@@ -297,20 +379,25 @@ func normalizeSandboxNetworkDenyEndpoints(field string, entries []egress.DenyEnt
 		if err != nil {
 			return nil, fmt.Errorf("%s[%d]: %w", field, index, err)
 		}
+		transport, err := egress.ParseTransport(string(entry.Transport))
+		if err != nil {
+			return nil, fmt.Errorf("%s[%d]: %w", field, index, err)
+		}
 		binaries, err := egress.NormalizeBinaries(entry.Binaries)
 		if err != nil {
 			return nil, fmt.Errorf("%s[%d]: %w", field, index, err)
 		}
-		key := endpoint.Name()
+		key := endpoint.Name() + "\x00" + string(transport)
 		if _, duplicate := seen[key]; duplicate {
-			return nil, fmt.Errorf("%s[%d]: duplicate entry %q", field, index, key)
+			return nil, fmt.Errorf("%s[%d]: duplicate entry %q for transport %q", field, index, endpoint.Name(), transport)
 		}
 		seen[key] = struct{}{}
 		normalized = append(normalized, egress.DenyEntry{
-			Host:     endpoint.Host,
-			Port:     endpoint.Port,
-			Protocol: endpoint.Protocol,
-			Binaries: binaries,
+			Host:      endpoint.Host,
+			Port:      endpoint.Port,
+			Protocol:  endpoint.Protocol,
+			Transport: transport,
+			Binaries:  binaries,
 		})
 	}
 	return normalized, nil

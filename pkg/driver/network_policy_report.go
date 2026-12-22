@@ -20,6 +20,11 @@ import (
 // the engine will mediate — so an admission report cannot claim a mechanism the
 // seam would not install.
 //
+// The deployment's UDP capability is an explicit option because it depends on
+// the sandbox path as well as the driver (sandbox-init connected-UDP relay,
+// supervisor/no-NIC refusal, proxy-only path, or a driver filter); the creation
+// gate receives the same capability for the concrete sandbox.
+//
 // One input is deliberately not shared: RequireSandboxNetworkEnforcement also
 // reads the deny domains of the driver-boundary policy, and
 // egress.NetworkDeclaration carries none, so this report states the gaps it can
@@ -124,6 +129,10 @@ type NetworkPolicyReportOptions struct {
 	// network and every process in its network namespace is denied off-network
 	// egress.
 	DockerInternalNetwork bool
+	// UDP describes how this deployment path applies declared UDP constraints.
+	// The zero value is SandboxUDPUnenforced: declared UDP rules are reported
+	// unapplied and UDP traffic is disclosed as not decided by the declaration.
+	UDP SandboxUDPEnforcement
 	// Mode is the deployment's EGRESS_UNENFORCEABLE_POLICY.
 	Mode config.EgressUnenforceablePolicy
 }
@@ -203,6 +212,7 @@ func ReportAgentNetworkPolicy(agent, driver string, declaration *egress.NetworkD
 	addresses := egress.AddressConstrainedAllowances(allows)
 	binaries := egress.BinaryScopedAllowances(allows)
 	binaryDenials := egress.BinaryScopedDenials(declaration.Deny)
+	udpAllowances, udpDenials := countUDPEntries(declaration.Allow, declaration.Deny)
 	auditAllowances := 0
 	for _, entry := range allows {
 		if entry.Enforcement == egress.EnforcementAudit {
@@ -229,13 +239,15 @@ func ReportAgentNetworkPolicy(agent, driver string, declaration *egress.NetworkD
 	if len(declaration.Deny) > 0 && !enforcement.AppliesDenyEntries {
 		report.Unapplied = append(report.Unapplied, "the declared denials")
 	}
+	udpUnapplied := udpUnappliedGaps(options.UDP, udpAllowances, udpDenials, enforcement)
+	report.Unapplied = append(report.Unapplied, udpUnapplied...)
 	if !enforcement.AppliesEngineEndpoints {
 		report.Unapplied = append(report.Unapplied, "the engine's own sandbox endpoints")
 	}
 	if mediated {
 		if initMediated {
 			report.Limitations = append(report.Limitations,
-				"the sandbox init process redirects every TCP connect through the forward proxy, so a process that ignores the proxy environment is still decided; non-DNS UDP is refused and DNS is answered by a sandbox-local policy resolver, but a workload that uses sendmmsg can still send UDP directly, because that syscall stays unfiltered so the init trampoline can hand over its notification listener")
+				"the sandbox init process redirects every TCP connect through the forward proxy, so a process that ignores the proxy environment is still decided")
 			if binaries > 0 || binaryDenials > 0 {
 				report.Limitations = append(report.Limitations,
 					"the forward proxy attributes a connection to the executable the sandbox init process reads from /proc/<pid>/exe; a connection that does not cross that process carries no binary attribution, which no binary-scoped allowance can satisfy and every binary-scoped denial still refuses")
@@ -248,11 +260,14 @@ func ReportAgentNetworkPolicy(agent, driver string, declaration *egress.NetworkD
 					"the forward proxy has no executable attribution without the sandbox init redirect, so a binary-scoped allowance cannot match and a binary-scoped denial refuses every executable")
 			}
 		}
+		report.Limitations = append(report.Limitations, udpLimitations(options.UDP, true, initMediated, udpAllowances+udpDenials)...)
 		if addresses > 0 && driverEnforcement.Strength != SandboxEgressStrengthNone && !driverEnforcement.AppliesAllowedAddresses {
 			report.Limitations = append(report.Limitations, fmt.Sprintf(
 				"%s applies the declared destinations but not allowed_ips; traffic that bypasses the forward proxy is not address-constrained",
 				driverEnforcement.Mechanism))
 		}
+	} else if enforcement.Strength != SandboxEgressStrengthNone {
+		report.Limitations = append(report.Limitations, udpLimitations(options.UDP, false, initMediated, udpAllowances+udpDenials)...)
 	}
 	if auditAllowances > 0 {
 		if mediated {
@@ -275,6 +290,7 @@ func ReportAgentNetworkPolicy(agent, driver string, declaration *egress.NetworkD
 	}
 	binaryGap := (binaries > 0 || binaryDenials > 0) && !enforcement.AppliesBinaries
 	refuses := (addresses > 0 && !enforcement.AppliesAllowedAddresses) || addressGapOnBypass || binaryGap ||
+		len(udpUnapplied) > 0 ||
 		(len(declaration.Deny) > 0 && !enforcement.AppliesDenyEntries)
 	if refuses && mode == config.EgressUnenforceableRefuse {
 		// The creation path refuses exactly these gaps, so a report that
@@ -289,6 +305,53 @@ func ReportAgentNetworkPolicy(agent, driver string, declaration *egress.NetworkD
 			enforcement.Mechanism, strings.Join(report.Unapplied, ", "), enforcement.Notes)
 	}
 	return report, nil
+}
+
+// udpUnappliedGaps returns the UDP parts of a declaration a mechanism that
+// cannot apply UDP leaves unapplied. A path that refuses external UDP satisfies
+// denials and default deny by refusing the traffic, so only allowances are a
+// gap there.
+func udpUnappliedGaps(udp SandboxUDPEnforcement, allowances, denials int, enforcement SandboxNetworkEnforcement) []string {
+	if udp.applies() {
+		return nil
+	}
+	var gaps []string
+	if allowances > 0 && enforcement.AppliesAllowEntries {
+		gaps = append(gaps, "the UDP constraints in the declared allowances")
+	}
+	if denials > 0 && udp != SandboxUDPRefused && enforcement.AppliesDenyEntries {
+		gaps = append(gaps, "the UDP constraints in the declared denials")
+	}
+	return gaps
+}
+
+// udpLimitations states what the path's UDP behavior means for the
+// declaration. It returns entries only when a UDP limit or capability must be
+// disclosed: a path that applies UDP with no declared UDP rules has nothing
+// beyond the mechanism itself to report.
+func udpLimitations(udp SandboxUDPEnforcement, mediated, initMediated bool, udpRules int) []string {
+	switch udp {
+	case SandboxUDPProxyRelay:
+		return []string{"connected UDP sockets are relayed through the forward proxy and decided as opaque L4 datagrams (no payload inspection, no L7 method or path matching, and no QUIC man-in-the-middle); unconnected external UDP (sendto, sendmsg, or sendmmsg with an explicit remote address) other than policy DNS is refused; DNS is answered by a sandbox-local policy resolver"}
+	case SandboxUDPRefused:
+		return []string{"the Docker supervisor/no-NIC path carries only TCP to the forward proxy and has no external network interface, so connected and unconnected external UDP is refused rather than relayed (DNS is answered by the sandbox-local policy resolver); declared UDP allowances cannot be honored, while UDP denials and a default deny are satisfied by the refusal"}
+	case SandboxUDPDriverPolicy:
+		if udpRules == 0 {
+			return nil
+		}
+		return []string{"the driver's own network filter maps declared UDP and any-transport entries to separate TCP and UDP rules; UDP payloads are not inspected and UDP rule enforcement has not been separately verified on a live KVM run"}
+	default:
+		if initMediated {
+			return []string{"UDP is not relayed through the forward proxy on this path, so declared UDP rules and a default deny over UDP are not applied to UDP traffic; DNS is answered by a sandbox-local policy resolver"}
+		}
+		if mediated {
+			return []string{"UDP is not relayed through the forward proxy on this path, so declared UDP rules and a default deny over UDP are not applied to UDP traffic"}
+		}
+		if udpRules > 0 {
+			return []string{"UDP is not applied by this path, so declared UDP rules and a default deny over UDP are not applied to UDP traffic"}
+		}
+		return nil
+	}
 }
 
 // unenforceableOutcome states what the deployment's policy does with an

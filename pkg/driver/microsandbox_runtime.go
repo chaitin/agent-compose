@@ -469,7 +469,8 @@ func (r *microsandboxRuntime) waitForSandboxInit(ctx context.Context, session *S
 }
 
 func (r *microsandboxRuntime) EnsureSandbox(ctx context.Context, session *Sandbox, vmState VMState, proxyState ProxyState) (SandboxVMInfo, error) {
-	if err := RequireSandboxNetworkEnforcement(RuntimeDriverMicrosandbox, session.Summary.ID, session.NetworkPolicy, r.config.EgressUnenforceablePolicy); err != nil {
+	if err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverMicrosandbox, session.Summary.ID, session.NetworkPolicy,
+		SandboxUDPDriverPolicy, r.config.EgressUnenforceablePolicy); err != nil {
 		return SandboxVMInfo{}, err
 	}
 	if _, err := sandboxWorkspaceMount(session, RuntimeDriverMicrosandbox); err != nil {

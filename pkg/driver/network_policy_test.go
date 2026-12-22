@@ -22,7 +22,19 @@ func mustEndpoint(t *testing.T, host string, port int, protocol egress.Protocol)
 func mustAllow(t *testing.T, host string, port int, protocol egress.Protocol) egress.AllowEntry {
 	t.Helper()
 	endpoint := mustEndpoint(t, host, port, protocol)
-	return egress.AllowEntry{Host: endpoint.Host, Port: endpoint.Port, Protocol: endpoint.Protocol}
+	return egress.AllowEntry{
+		Host:      endpoint.Host,
+		Port:      endpoint.Port,
+		Protocol:  endpoint.Protocol,
+		Transport: egress.TransportTCP,
+	}
+}
+
+func mustAllowTransport(t *testing.T, host string, port int, protocol egress.Protocol, transport egress.Transport) egress.AllowEntry {
+	t.Helper()
+	entry := mustAllow(t, host, port, protocol)
+	entry.Transport = transport
+	return entry
 }
 
 func mustEngineEndpoint(t *testing.T, purpose egress.EndpointPurpose, host string, port int, protocol egress.Protocol) egress.EngineEndpoint {
@@ -106,7 +118,7 @@ func TestNewSandboxNetworkPolicyNormalizesAndValidates(t *testing.T) {
 			allow:       []egress.AllowEntry{{Host: "*.example.com", Port: 443, Protocol: egress.ProtocolHTTPS}},
 			want: SandboxNetworkPolicy{
 				Default: egress.Deny,
-				Allow:   []egress.AllowEntry{{Host: "*.example.com", Port: 443, Protocol: egress.ProtocolHTTPS}},
+				Allow:   []egress.AllowEntry{{Host: "*.example.com", Port: 443, Protocol: egress.ProtocolHTTPS, Transport: egress.TransportTCP}},
 			},
 		},
 		{
@@ -217,7 +229,7 @@ func TestSandboxNetworkPolicyDenyByDefault(t *testing.T) {
 func TestSandboxNetworkPolicyEndpointOrdering(t *testing.T) {
 	engine := mustEngineEndpoint(t, egress.PurposeLLMFacade, "facade.internal", 7410, egress.ProtocolHTTPS)
 	allow := mustAllow(t, "api.example.com", 443, egress.ProtocolHTTPS)
-	deny := egress.DenyEntry{Host: "bad.example.com", Port: 443, Protocol: egress.ProtocolHTTPS}
+	deny := egress.DenyEntry{Host: "bad.example.com", Port: 443, Protocol: egress.ProtocolHTTPS, Transport: egress.TransportTCP}
 
 	policy := SandboxNetworkPolicy{
 		Default:         egress.Deny,
@@ -225,13 +237,19 @@ func TestSandboxNetworkPolicyEndpointOrdering(t *testing.T) {
 		Deny:            []egress.DenyEntry{deny},
 		EngineEndpoints: []egress.EngineEndpoint{engine},
 	}
-	if got, want := policy.engineEndpoints(), []egress.Endpoint{engine.Endpoint}; !reflect.DeepEqual(got, want) {
+	if got, want := policy.engineEndpoints(), []networkRuleEndpoint{{Endpoint: engine.Endpoint, Transport: egress.TransportTCP}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("engineEndpoints() = %+v, want %+v", got, want)
 	}
-	if got, want := policy.allowingEndpoints(), []egress.Endpoint{{Host: "api.example.com", Port: 443, Protocol: egress.ProtocolHTTPS}}; !reflect.DeepEqual(got, want) {
+	if got, want := policy.allowingEndpoints(), []networkRuleEndpoint{{
+		Endpoint:  egress.Endpoint{Host: "api.example.com", Port: 443, Protocol: egress.ProtocolHTTPS},
+		Transport: egress.TransportTCP,
+	}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("allowingEndpoints() = %+v, want %+v", got, want)
 	}
-	if got, want := policy.denyingEndpoints(), []egress.Endpoint{{Host: "bad.example.com", Port: 443, Protocol: egress.ProtocolHTTPS}}; !reflect.DeepEqual(got, want) {
+	if got, want := policy.denyingEndpoints(), []networkRuleEndpoint{{
+		Endpoint:  egress.Endpoint{Host: "bad.example.com", Port: 443, Protocol: egress.ProtocolHTTPS},
+		Transport: egress.TransportTCP,
+	}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("denyingEndpoints() = %+v, want %+v", got, want)
 	}
 
@@ -244,7 +262,7 @@ func TestSandboxNetworkPolicyEndpointOrdering(t *testing.T) {
 	if got := denyList.allowingEndpoints(); got != nil {
 		t.Fatalf("allowingEndpoints() for a denylist = %+v, want nil (an allowance cannot narrow an allow default)", got)
 	}
-	if got, want := denyList.engineEndpoints(), []egress.Endpoint{engine.Endpoint}; !reflect.DeepEqual(got, want) {
+	if got, want := denyList.engineEndpoints(), []networkRuleEndpoint{{Endpoint: engine.Endpoint, Transport: egress.TransportTCP}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("engineEndpoints() for a denylist = %+v, want %+v", got, want)
 	}
 
@@ -285,15 +303,112 @@ func TestSandboxNetworkPolicyCarriesAndNormalizesDenials(t *testing.T) {
 		t.Fatal("denylist policy does not report that it restricts")
 	}
 	want := []egress.DenyEntry{
-		{Host: "metadata.example.com", Port: 80, Protocol: egress.ProtocolTCP},
-		{Host: "10.2.16.21", Port: 443, Protocol: egress.ProtocolHTTPS},
+		{Host: "metadata.example.com", Port: 80, Protocol: egress.ProtocolTCP, Transport: egress.TransportTCP},
+		{Host: "10.2.16.21", Port: 443, Protocol: egress.ProtocolHTTPS, Transport: egress.TransportTCP},
 	}
 	if !reflect.DeepEqual(policy.Deny, want) {
 		t.Fatalf("Deny = %+v, want %+v", policy.Deny, want)
 	}
-	if got := policy.engineEndpoints(); len(got) != 1 || got[0].Host != "facade.internal" {
+	if got := policy.engineEndpoints(); len(got) != 1 || got[0].Endpoint.Host != "facade.internal" {
 		t.Fatalf("engineEndpoints() = %+v, want the engine endpoint", got)
 	}
+}
+
+func TestSandboxNetworkPolicyPreservesTransport(t *testing.T) {
+	api := mustEndpoint(t, "api.example.com", 443, egress.ProtocolAny)
+	metadata := mustEndpoint(t, "metadata.example.com", 80, egress.ProtocolAny)
+	policy, err := NewSandboxNetworkPolicy(egress.Deny,
+		[]egress.AllowEntry{
+			{Host: "api.example.com", Port: 443},
+			mustAllowTransport(t, "api.example.com", 443, egress.ProtocolAny, egress.TransportUDP),
+			mustAllowTransport(t, "api.example.com", 443, egress.ProtocolAny, egress.TransportAny),
+		},
+		[]egress.DenyEntry{
+			{Host: "metadata.example.com", Port: 80},
+			{Host: "metadata.example.com", Port: 80, Transport: egress.TransportUDP},
+			{Host: "metadata.example.com", Port: 80, Transport: egress.TransportAny},
+		},
+		nil,
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("NewSandboxNetworkPolicy() error = %v", err)
+	}
+	wantAllow := []egress.AllowEntry{
+		{Host: api.Host, Port: api.Port, Protocol: api.Protocol, Transport: egress.TransportTCP},
+		{Host: api.Host, Port: api.Port, Protocol: api.Protocol, Transport: egress.TransportUDP},
+		{Host: api.Host, Port: api.Port, Protocol: api.Protocol, Transport: egress.TransportAny},
+	}
+	if !reflect.DeepEqual(policy.Allow, wantAllow) {
+		t.Fatalf("Allow = %+v, want %+v", policy.Allow, wantAllow)
+	}
+	wantDeny := []egress.DenyEntry{
+		{Host: metadata.Host, Port: metadata.Port, Protocol: metadata.Protocol, Transport: egress.TransportTCP},
+		{Host: metadata.Host, Port: metadata.Port, Protocol: metadata.Protocol, Transport: egress.TransportUDP},
+		{Host: metadata.Host, Port: metadata.Port, Protocol: metadata.Protocol, Transport: egress.TransportAny},
+	}
+	if !reflect.DeepEqual(policy.Deny, wantDeny) {
+		t.Fatalf("Deny = %+v, want %+v", policy.Deny, wantDeny)
+	}
+	if err := policy.Validate(); err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+}
+
+func TestSandboxNetworkPolicyRejectsDuplicateTransportAndInvalidTransport(t *testing.T) {
+	t.Run("duplicate allow on the same transport is rejected", func(t *testing.T) {
+		// An omitted transport and an explicit TCP transport are the same
+		// entry, so the duplicate-key check must include the resolved transport.
+		_, err := NewSandboxNetworkPolicy(egress.Deny, []egress.AllowEntry{
+			{Host: "api.example.com", Port: 443, Protocol: egress.ProtocolAny},
+			{Host: "api.example.com", Port: 443, Protocol: egress.ProtocolAny, Transport: egress.TransportTCP},
+		}, nil, nil, nil)
+		if err == nil {
+			t.Fatal("NewSandboxNetworkPolicy() accepted a duplicate allowance")
+		}
+	})
+	t.Run("duplicate deny on the same transport is rejected", func(t *testing.T) {
+		_, err := NewSandboxNetworkPolicy(egress.Allow, nil, []egress.DenyEntry{
+			{Host: "metadata.example.com", Port: 80, Protocol: egress.ProtocolAny},
+			{Host: "metadata.example.com", Port: 80, Protocol: egress.ProtocolAny, Transport: egress.TransportTCP},
+		}, nil, nil)
+		if err == nil {
+			t.Fatal("NewSandboxNetworkPolicy() accepted a duplicate denial")
+		}
+	})
+	for name, allow := range map[string]egress.AllowEntry{
+		"allow invalid transport": {Host: "api.example.com", Port: 443, Protocol: egress.ProtocolAny, Transport: "sctp"},
+		"allow UDP with methods":  {Host: "dns.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP, L7: egress.L7Constraint{Methods: []string{"GET"}}},
+		"allow any with paths":    {Host: "dns.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportAny, L7: egress.L7Constraint{Paths: []string{"/v1/*"}}},
+		"allow UDP with headers":  {Host: "dns.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP, InjectHeaders: map[string]string{"Authorization": "Bearer ${TOKEN}"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := NewSandboxNetworkPolicy(egress.Deny, []egress.AllowEntry{allow}, nil, nil, nil); err == nil {
+				t.Fatalf("NewSandboxNetworkPolicy() accepted invalid allowance %+v", allow)
+			}
+		})
+	}
+	t.Run("deny with invalid transport is rejected", func(t *testing.T) {
+		_, err := NewSandboxNetworkPolicy(egress.Allow, nil, []egress.DenyEntry{
+			{Host: "metadata.example.com", Port: 80, Protocol: egress.ProtocolAny, Transport: "sctp"},
+		}, nil, nil)
+		if err == nil {
+			t.Fatal("NewSandboxNetworkPolicy() accepted an invalid denial transport")
+		}
+	})
+	t.Run("TCP keeps L7 fields", func(t *testing.T) {
+		allow := egress.AllowEntry{
+			Host:          "api.example.com",
+			Port:          443,
+			Protocol:      egress.ProtocolAny,
+			Transport:     egress.TransportTCP,
+			L7:            egress.L7Constraint{Methods: []string{"GET"}, Paths: []string{"/v1/*"}},
+			InjectHeaders: map[string]string{"Authorization": "Bearer ${TOKEN}"},
+		}
+		if _, err := NewSandboxNetworkPolicy(egress.Deny, []egress.AllowEntry{allow}, nil, nil, nil); err != nil {
+			t.Fatalf("NewSandboxNetworkPolicy(TCP allowance with L7) error = %v", err)
+		}
+	})
 }
 
 func TestNewSandboxNetworkPolicyRejectsInvalidDenials(t *testing.T) {

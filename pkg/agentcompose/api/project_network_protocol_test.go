@@ -57,8 +57,9 @@ func TestLegacyNetworkProtocolIssuesRejectsNamedProtocol(t *testing.T) {
 	if got := issues[0].GetPath(); got != "agents[0].policy.network.allow[0].protocol" {
 		t.Fatalf("issue path = %q, want the policy.network path", got)
 	}
-	if message := issues[0].GetMessage(); !strings.Contains(message, `"https"`) || !strings.Contains(message, "removed network entry protocol") {
-		t.Fatalf("issue message = %q, want the protocol and the migration hint", message)
+	if message := issues[0].GetMessage(); !strings.Contains(message, `"https"`) || !strings.Contains(message, "removed network entry protocol") ||
+		!strings.Contains(message, "transport") || strings.Contains(message, "match any protocol") {
+		t.Fatalf("issue message = %q, want the protocol and the transport migration hint", message)
 	}
 }
 

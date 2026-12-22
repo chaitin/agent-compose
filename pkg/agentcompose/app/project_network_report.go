@@ -67,12 +67,14 @@ func agentNetworkPolicyReports(spec *compose.NormalizedProjectSpec, mediation sa
 		}
 		driver := driverForAgent(agent)
 		mediated := mediation != nil && mediation.MediatesDriver(driver)
-		initMediated := mediated && config != nil && config.SandboxInitEgress == string(sandboxinit.EgressModeEnforce)
+		initMediated := mediated && config != nil && config.SandboxInitEnabled &&
+			strings.TrimSpace(config.SandboxInitEgress) == string(sandboxinit.EgressModeEnforce)
 		report, err := driverpkg.ReportAgentNetworkPolicy(agent.Name, driver, effective, driverpkg.NetworkPolicyReportOptions{
 			Mediated:               mediated,
 			InitMediated:           initMediated,
-			K8sEgressNetworkPolicy: driver == driverpkg.RuntimeDriverK8s && mediated && config != nil && config.SandboxInitEnabled && strings.TrimSpace(config.SandboxInitEgress) == string(sandboxinit.EgressModeEnforce),
+			K8sEgressNetworkPolicy: driver == driverpkg.RuntimeDriverK8s && initMediated,
 			DockerInternalNetwork:  strictDockerNetwork && driver == driverpkg.RuntimeDriverDocker,
+			UDP:                    projectSandboxUDPEnforcement(driver, config, initMediated),
 			Mode:                   mode,
 		})
 		if err != nil {
@@ -99,78 +101,139 @@ func driverForAgent(agent compose.NormalizedAgentSpec) string {
 	return agent.Driver.Name
 }
 
+// projectSandboxUDPEnforcement derives how the selected driver path applies
+// declared UDP constraints. Docker and Kubernetes relay connected UDP only on
+// the sandbox-init path with egress enforcement and the daemon proxy; the
+// Docker supervisor/no-NIC mode refuses external UDP instead, and other
+// proxy-only paths (including BoxLite) do not carry UDP. Microsandbox maps UDP
+// rules in its own SDK network filter.
+func projectSandboxUDPEnforcement(driver string, config *appconfig.Config, initMediated bool) driverpkg.SandboxUDPEnforcement {
+	switch driverpkg.ResolveRuntimeDriver(driver) {
+	case driverpkg.RuntimeDriverMicrosandbox:
+		return driverpkg.SandboxUDPDriverPolicy
+	case driverpkg.RuntimeDriverDocker:
+		if !initMediated {
+			return driverpkg.SandboxUDPUnenforced
+		}
+		if driverpkg.SandboxSupervisorEnabled(config) {
+			return driverpkg.SandboxUDPRefused
+		}
+		return driverpkg.SandboxUDPProxyRelay
+	case driverpkg.RuntimeDriverK8s:
+		if initMediated {
+			return driverpkg.SandboxUDPProxyRelay
+		}
+		return driverpkg.SandboxUDPUnenforced
+	default:
+		return driverpkg.SandboxUDPUnenforced
+	}
+}
+
 // annotateNetworkPolicySources attaches declaration provenance to each effective
 // entry. The effective declaration is a merged value, so the source cannot be
 // recovered from it; comparing the effective endpoint with the two inputs is
 // what lets an operator tell a daemon rule from an agent rule after admission.
 func annotateNetworkPolicySources(report *driverpkg.AgentNetworkPolicyReport, global, agent, effective *egress.NetworkDeclaration) {
 	for index := range report.Allow {
-		report.Allow[index].Sources = allowanceSources(report.Allow[index].Endpoint, global, agent, effective)
+		report.Allow[index].Sources = allowanceSources(report.Allow[index].Endpoint, report.Allow[index].Transport, global, agent, effective)
 	}
 	for index := range report.Deny {
-		report.Deny[index].Sources = denialSources(report.Deny[index].Endpoint, global, agent)
+		report.Deny[index].Sources = denialSources(report.Deny[index].Endpoint, report.Deny[index].Transport, global, agent)
 	}
 }
 
-func allowanceSources(endpoint string, global, agent, effective *egress.NetworkDeclaration) []string {
+func allowanceSources(endpoint string, transport egress.Transport, global, agent, effective *egress.NetworkDeclaration) []string {
 	sources := make([]string, 0, 2)
-	if declarationHasAllowance(global, endpoint) {
+	if declarationHasAllowance(global, endpoint, transport) {
 		sources = append(sources, "daemon")
 	}
-	if declarationHasAllowance(agent, endpoint) {
+	if declarationHasAllowance(agent, endpoint, transport) {
 		sources = append(sources, "agent")
 	}
-	if len(sources) == 0 && declarationHasDerivedAllowance(effective, endpoint) {
+	if len(sources) == 0 && declarationHasDerivedAllowance(effective, endpoint, transport) {
 		sources = append(sources, "derived")
 	}
 	return sources
 }
 
 // declarationHasDerivedAllowance reports whether the derived layer names one
-// endpoint. Derived allowances are only labelled when no declared layer already
-// accounts for the same endpoint, so a project that wrote the destination by
-// hand keeps its declared provenance.
-func declarationHasDerivedAllowance(declaration *egress.NetworkDeclaration, endpoint string) bool {
+// endpoint and transport. Derived allowances are only labelled when no declared
+// layer already accounts for the same endpoint, so a project that wrote the
+// destination by hand keeps its declared provenance.
+func declarationHasDerivedAllowance(declaration *egress.NetworkDeclaration, endpoint string, transport egress.Transport) bool {
 	if declaration == nil {
 		return false
 	}
+	normalizedTransport, err := egress.ParseTransport(string(transport))
+	if err != nil {
+		return false
+	}
 	for _, entry := range declaration.DerivedAllow {
-		if egress.FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol) == endpoint {
+		if egress.FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol) != endpoint {
+			continue
+		}
+		entryTransport, err := egress.ParseTransport(string(entry.Transport))
+		if err != nil {
+			continue
+		}
+		if entryTransport == normalizedTransport {
 			return true
 		}
 	}
 	return false
 }
 
-func denialSources(endpoint string, global, agent *egress.NetworkDeclaration) []string {
+func denialSources(endpoint string, transport egress.Transport, global, agent *egress.NetworkDeclaration) []string {
 	sources := make([]string, 0, 2)
-	if declarationHasDenial(global, endpoint) {
+	if declarationHasDenial(global, endpoint, transport) {
 		sources = append(sources, "daemon")
 	}
-	if declarationHasDenial(agent, endpoint) {
+	if declarationHasDenial(agent, endpoint, transport) {
 		sources = append(sources, "agent")
 	}
 	return sources
 }
 
-func declarationHasAllowance(declaration *egress.NetworkDeclaration, endpoint string) bool {
+func declarationHasAllowance(declaration *egress.NetworkDeclaration, endpoint string, transport egress.Transport) bool {
 	if declaration == nil {
 		return false
 	}
+	normalizedTransport, err := egress.ParseTransport(string(transport))
+	if err != nil {
+		return false
+	}
 	for _, entry := range declaration.Allow {
-		if egress.FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol) == endpoint {
+		if egress.FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol) != endpoint {
+			continue
+		}
+		entryTransport, err := egress.ParseTransport(string(entry.Transport))
+		if err != nil {
+			continue
+		}
+		if entryTransport == normalizedTransport {
 			return true
 		}
 	}
 	return false
 }
 
-func declarationHasDenial(declaration *egress.NetworkDeclaration, endpoint string) bool {
+func declarationHasDenial(declaration *egress.NetworkDeclaration, endpoint string, transport egress.Transport) bool {
 	if declaration == nil {
 		return false
 	}
+	normalizedTransport, err := egress.ParseTransport(string(transport))
+	if err != nil {
+		return false
+	}
 	for _, entry := range declaration.Deny {
-		if egress.FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol) == endpoint {
+		if egress.FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol) != endpoint {
+			continue
+		}
+		entryTransport, err := egress.ParseTransport(string(entry.Transport))
+		if err != nil {
+			continue
+		}
+		if entryTransport == normalizedTransport {
 			return true
 		}
 	}

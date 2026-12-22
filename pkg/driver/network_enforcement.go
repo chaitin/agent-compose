@@ -38,6 +38,39 @@ const (
 	mechanismForwardProxy = "forward_proxy"
 )
 
+// SandboxUDPEnforcement describes whether and how a sandbox's egress path
+// applies declared UDP constraints. A driver name alone does not determine it:
+// the same driver applies UDP differently depending on whether sandbox init
+// relays connected UDP through the daemon proxy, the Docker supervisor/no-NIC
+// mode refuses it, or the driver's own network filter maps UDP rules.
+type SandboxUDPEnforcement string
+
+const (
+	// SandboxUDPUnenforced means the path does not apply declared UDP
+	// constraints. Proxy-only paths, including BoxLite, do not relay UDP, so a
+	// declared UDP rule is left unapplied and UDP traffic is not decided by the
+	// declaration.
+	SandboxUDPUnenforced SandboxUDPEnforcement = ""
+	// SandboxUDPProxyRelay means sandbox init relays connected UDP sockets
+	// through the engine's forward proxy. The proxy applies declared UDP and
+	// any-transport rules as opaque L4 datagrams; unconnected external UDP is
+	// refused except policy DNS.
+	SandboxUDPProxyRelay SandboxUDPEnforcement = "proxy_relay"
+	// SandboxUDPDriverPolicy means the driver's own network filter maps and
+	// applies UDP rules (the Microsandbox SDK network policy).
+	SandboxUDPDriverPolicy SandboxUDPEnforcement = "driver_policy"
+	// SandboxUDPRefused means the path refuses external UDP (except policy DNS)
+	// instead of relaying it, as in the Docker supervisor/no-NIC mode. Declared
+	// UDP denials and a default deny are satisfied by the refusal, but declared
+	// UDP allowances cannot be honored.
+	SandboxUDPRefused SandboxUDPEnforcement = "refused"
+)
+
+// applies reports whether the path enforces declared UDP rules.
+func (u SandboxUDPEnforcement) applies() bool {
+	return u == SandboxUDPProxyRelay || u == SandboxUDPDriverPolicy
+}
+
 // SandboxNetworkEnforcement describes one runtime driver's egress enforcement.
 type SandboxNetworkEnforcement struct {
 	Driver    string
@@ -87,7 +120,7 @@ func SandboxNetworkEnforcementFor(driver string) SandboxNetworkEnforcement {
 			// every other address and port) and showed a limit the note records: an
 			// allowed HTTPS destination did not complete a TLS handshake there, so
 			// the engine's proxy is what carries an HTTPS allowance today.
-			Notes: "verified on a real KVM run: the SDK NetworkConfig applies the deny egress default and the allow rules (a name without an allowance fails to resolve, and an address allowance is refused on every other address and port), but it matches the name the sandbox asked for and does not constrain which addresses that name may resolve to; an allowed HTTPS destination did not complete a TLS handshake in that run, so the engine's forward proxy is what carries an HTTPS allowance when the sandbox can reach the daemon; the mechanism's own refusals are not recorded by the daemon",
+			Notes: "verified on a real KVM run: the SDK NetworkConfig applies the deny egress default and the allow rules (a name without an allowance fails to resolve, and an address allowance is refused on every other address and port), but it matches the name the sandbox asked for and does not constrain which addresses that name may resolve to; its firewall maps each declared transport to a TCP or UDP rule (any expands to separate TCP and UDP rules) and cannot inspect L7 payloads, but UDP rule enforcement was not exercised in that run; an allowed HTTPS destination did not complete a TLS handshake in that run, so the engine's forward proxy is what carries an HTTPS allowance when the sandbox can reach the daemon; the mechanism's own refusals are not recorded by the daemon",
 		}
 	case RuntimeDriverK8s:
 		// A per-sandbox egress NetworkPolicy would deny all egress, including
@@ -147,10 +180,10 @@ func SandboxNetworkEnforcementFor(driver string) SandboxNetworkEnforcement {
 // engine-owned endpoints, so the strength is an allowlist or denylist on every
 // driver whose guest reaches the daemon.
 //
-// The limit is the transport: a process that ignores the proxy environment dials
-// the internet directly and is not decided, until transparent capture puts every
-// connection through the proxy. The note says so rather than implying the
-// declaration covers traffic the proxy never saw.
+// On a path that relies only on the proxy environment, a process that ignores it
+// dials the internet directly and is not decided. Sandbox init enforcement
+// closes that gap for TCP and connected UDP sockets by redirecting them; UDP is
+// recorded as relayed only when the caller's path capability says so.
 func SandboxEgressForwardProxyEnforcement(driver string) SandboxNetworkEnforcement {
 	return SandboxNetworkEnforcement{
 		Driver:                  resolveRuntimeDriver(driver),
@@ -161,7 +194,7 @@ func SandboxEgressForwardProxyEnforcement(driver string) SandboxNetworkEnforceme
 		AppliesEngineEndpoints:  true,
 		AppliesAllowedAddresses: true,
 		AppliesBinaries:         true,
-		Notes:                   "the engine's forward proxy decides every connection the sandbox routes through it: the declared allowances and the engine-owned endpoints are applied in the daemon, the guest is given the proxy as its egress path, and a change to the declaration reaches a running sandbox because the policy is read per request; the binary identity used to scope an entry comes from the sandbox init process reading /proc/<pid>/exe, so a connection that does not cross that process carries no executable attribution; a process that ignores the proxy environment is not decided until transparent capture is in place",
+		Notes:                   "the engine's forward proxy decides every connection the sandbox routes through it: the declared allowances and the engine-owned endpoints are applied in the daemon, the guest is given the proxy as its egress path, and a change to the declaration reaches a running sandbox because the policy is read per request; the binary identity used to scope an entry comes from the sandbox init process reading /proc/<pid>/exe, so a connection that does not cross that process carries no executable attribution; on a path that relies only on the proxy environment, a process that ignores it is not decided until transparent capture is in place; UDP is relayed only when sandbox init redirects connected UDP sockets to the proxy, where it is decided as opaque L4 without payload inspection or QUIC man-in-the-middle (unconnected external UDP is refused except policy DNS)",
 	}
 }
 
@@ -203,6 +236,20 @@ func egressPolicyFacts(driver string) RuntimeCapabilityDimensionFacts {
 // declaration to be real. Either way the sandbox is never presented as
 // constrained when it is not.
 func RequireSandboxNetworkEnforcement(driver, sandboxID string, policy *SandboxNetworkPolicy, mode config.EgressUnenforceablePolicy) error {
+	udp := SandboxUDPUnenforced
+	if resolveRuntimeDriver(driver) == RuntimeDriverMicrosandbox {
+		udp = SandboxUDPDriverPolicy
+	}
+	return RequireSandboxNetworkEnforcementOnPath(driver, sandboxID, policy, udp, mode)
+}
+
+// RequireSandboxNetworkEnforcementOnPath is RequireSandboxNetworkEnforcement
+// with the UDP capability of the sandbox's concrete path. A driver that calls
+// the plain function only states what its own filter maps; a caller that knows
+// whether sandbox init relay, the supervisor/no-NIC mode, or a proxy-only path
+// is in effect passes that answer here so refuse mode refuses declarations the
+// path cannot apply instead of silently dropping their UDP rules.
+func RequireSandboxNetworkEnforcementOnPath(driver, sandboxID string, policy *SandboxNetworkPolicy, udp SandboxUDPEnforcement, mode config.EgressUnenforceablePolicy) error {
 	if policy == nil {
 		return nil
 	}
@@ -245,6 +292,9 @@ func RequireSandboxNetworkEnforcement(driver, sandboxID string, policy *SandboxN
 			return reportUndeclaredEnforcement(mode, sandboxID, enforcement, egressGapPartial,
 				fmt.Sprintf("%d declared denial(s) are not applied by %s", denied, enforcement.Mechanism))
 		}
+		if reason := sandboxUDPGapReason(policy, udp, enforcement.Mechanism); reason != "" {
+			return reportUndeclaredEnforcement(mode, sandboxID, enforcement, egressGapPartial, reason)
+		}
 		// A mediated sandbox can still have its deny domains applied by the
 		// driver's own in-guest filter, so the gap exists only when neither
 		// mechanism delivers them. No declaration carries deny domains yet, so a
@@ -259,6 +309,41 @@ func RequireSandboxNetworkEnforcement(driver, sandboxID string, policy *SandboxN
 		return nil
 	}
 	return reportUndeclaredEnforcement(mode, sandboxID, enforcement, egressGapUnrestricted, enforcement.Notes)
+}
+
+// sandboxUDPGapReason names the UDP rules a path cannot apply, or returns ""
+// when the path applies them or the policy declares none. A path that refuses
+// external UDP satisfies denials and default deny by refusing the traffic, so
+// only allowances are a gap there.
+func sandboxUDPGapReason(policy *SandboxNetworkPolicy, udp SandboxUDPEnforcement, mechanism string) string {
+	if udp.applies() {
+		return ""
+	}
+	allowances, denials := countUDPEntries(policy.Allow, policy.Deny)
+	if udp == SandboxUDPRefused {
+		if allowances == 0 {
+			return ""
+		}
+		return fmt.Sprintf("%d declared UDP allowance(s) cannot be honored because this path refuses external UDP instead of relaying it", allowances)
+	}
+	if total := allowances + denials; total > 0 {
+		return fmt.Sprintf("%d declared UDP rule(s) are not applied by %s on this path", total, mechanism)
+	}
+	return ""
+}
+
+// sandboxInitUDPEnforcement derives the UDP capability of a path that uses
+// sandbox init and, when available, the daemon forward proxy. Without init
+// enforcement there is no UDP relay; the supervisor/no-NIC mode refuses
+// external UDP instead of relaying it.
+func sandboxInitUDPEnforcement(daemonConfig *config.Config, vmState VMState, supervisor bool) SandboxUDPEnforcement {
+	if !sandboxInitEgressRequiresPtrace(daemonConfig) || !SandboxInitEnabledFor(daemonConfig, vmState) {
+		return SandboxUDPUnenforced
+	}
+	if supervisor {
+		return SandboxUDPRefused
+	}
+	return SandboxUDPProxyRelay
 }
 
 // egressGap is how much of a declaration the effective mechanism fails to

@@ -235,6 +235,136 @@ func TestAgentNetworkPolicyReportsCarryPolicyProvenance(t *testing.T) {
 	}
 }
 
+// TestNetworkPolicySourcesDistinguishTransport pins that provenance matches
+// the transport as well as the endpoint pattern: a TCP entry and a UDP entry
+// for the same host and port must not claim each other's declaring layer.
+func TestNetworkPolicySourcesDistinguishTransport(t *testing.T) {
+	tcpDecl := &egress.NetworkDeclaration{
+		Default: egress.Allow,
+		Allow:   []egress.AllowEntry{{Host: "api.example.com", Port: 443, Protocol: egress.ProtocolAny, Transport: egress.TransportTCP}},
+		Deny:    []egress.DenyEntry{{Host: "blocked.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportTCP}},
+	}
+	udpDecl := &egress.NetworkDeclaration{
+		Default: egress.Allow,
+		Allow:   []egress.AllowEntry{{Host: "api.example.com", Port: 443, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP}},
+		Deny:    []egress.DenyEntry{{Host: "blocked.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP}},
+	}
+	bothDecl := &egress.NetworkDeclaration{
+		Default: egress.Allow,
+		Allow:   append(append([]egress.AllowEntry(nil), tcpDecl.Allow...), udpDecl.Allow...),
+		Deny:    append(append([]egress.DenyEntry(nil), tcpDecl.Deny...), udpDecl.Deny...),
+	}
+	const (
+		allowEndpoint = "api.example.com:443/*"
+		denyEndpoint  = "blocked.example.com:53/*"
+	)
+	tests := []struct {
+		name      string
+		allowance bool
+		endpoint  string
+		transport egress.Transport
+		global    *egress.NetworkDeclaration
+		agent     *egress.NetworkDeclaration
+		want      []string
+	}{
+		{
+			name: "TCP allowance matches the daemon TCP entry", allowance: true,
+			endpoint: allowEndpoint, transport: egress.TransportTCP, global: tcpDecl, agent: udpDecl,
+			want: []string{"daemon"},
+		},
+		{
+			name: "UDP allowance matches the agent UDP entry", allowance: true,
+			endpoint: allowEndpoint, transport: egress.TransportUDP, global: tcpDecl, agent: udpDecl,
+			want: []string{"agent"},
+		},
+		{
+			name: "omitted transport query normalizes to TCP", allowance: true,
+			endpoint: allowEndpoint, transport: "", global: tcpDecl, agent: udpDecl,
+			want: []string{"daemon"},
+		},
+		{
+			name: "same transport declared by both layers attributes both", allowance: true,
+			endpoint: allowEndpoint, transport: egress.TransportUDP, global: bothDecl, agent: bothDecl,
+			want: []string{"daemon", "agent"},
+		},
+		{
+			name: "any-transport allowance matches no concrete entry", allowance: true,
+			endpoint: allowEndpoint, transport: egress.TransportAny, global: bothDecl, agent: bothDecl,
+			want: []string{},
+		},
+		{
+			name: "TCP denial matches the agent TCP entry", allowance: false,
+			endpoint: denyEndpoint, transport: egress.TransportTCP, global: udpDecl, agent: tcpDecl,
+			want: []string{"agent"},
+		},
+		{
+			name: "UDP denial matches the daemon UDP entry", allowance: false,
+			endpoint: denyEndpoint, transport: egress.TransportUDP, global: udpDecl, agent: tcpDecl,
+			want: []string{"daemon"},
+		},
+		{
+			name: "any-transport denial matches no concrete entry", allowance: false,
+			endpoint: denyEndpoint, transport: egress.TransportAny, global: bothDecl, agent: bothDecl,
+			want: []string{},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var got []string
+			if test.allowance {
+				got = allowanceSources(test.endpoint, test.transport, test.global, test.agent)
+			} else {
+				got = denialSources(test.endpoint, test.transport, test.global, test.agent)
+			}
+			if !equalStrings(got, test.want) {
+				t.Fatalf("sources = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
+// TestAgentNetworkPolicyReportsKeepTransportProvenanceSeparate pins the
+// admission report end to end: the daemon denies port 80/UDP while the agent
+// denies the same endpoint over TCP, and each reported denial names only the
+// layer that declared that transport.
+func TestAgentNetworkPolicyReportsKeepTransportProvenanceSeparate(t *testing.T) {
+	spec := &compose.NormalizedProjectSpec{Agents: []compose.NormalizedAgentSpec{
+		normalizedAgentWithNetwork("worker", "docker", &compose.NormalizedSandboxNetworkSpec{
+			Default: compose.SandboxNetworkDefaultAllowAll,
+			Deny: []compose.NormalizedSandboxNetworkDenySpec{{
+				Host: "metadata.example.com", Port: 80, Transport: "tcp",
+			}},
+		}),
+	}}
+	global := &egress.NetworkDeclaration{
+		Default: egress.Allow,
+		Deny: []egress.DenyEntry{
+			{Host: "metadata.example.com", Port: 80, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP},
+		},
+	}
+	config := &appconfig.Config{GlobalNetworkPolicy: global}
+	reports, err := agentNetworkPolicyReports(spec, staticMediation{drivers: map[string]bool{"docker": true}}, config)
+	if err != nil {
+		t.Fatalf("agentNetworkPolicyReports() error = %v", err)
+	}
+	if len(reports) != 1 || len(reports[0].Deny) != 2 {
+		t.Fatalf("reports = %+v, want one report with both transport denials", reports)
+	}
+	sourcesByTransport := make(map[egress.Transport][]string, 2)
+	for _, denial := range reports[0].Deny {
+		if denial.Endpoint != "metadata.example.com:80/*" {
+			t.Fatalf("denial endpoint = %q, want metadata.example.com:80/*", denial.Endpoint)
+		}
+		sourcesByTransport[denial.Transport] = denial.Sources
+	}
+	if !equalStrings(sourcesByTransport[egress.TransportUDP], []string{"daemon"}) {
+		t.Fatalf("UDP denial sources = %v, want daemon", sourcesByTransport[egress.TransportUDP])
+	}
+	if !equalStrings(sourcesByTransport[egress.TransportTCP], []string{"agent"}) {
+		t.Fatalf("TCP denial sources = %v, want agent", sourcesByTransport[egress.TransportTCP])
+	}
+}
+
 // TestNetworkPolicyConnectErrorClassifiesTheDeclaration pins that a report the
 // daemon cannot derive is answered as a declaration problem. The project has
 // already been applied when the report is built, so CodeInternal would both
@@ -285,7 +415,7 @@ func TestAgentNetworkPolicyReportsIncludeTheEnforceDefaultDeny(t *testing.T) {
 	spec := &compose.NormalizedProjectSpec{Agents: []compose.NormalizedAgentSpec{
 		normalizedAgentWithNetwork("plain", "docker", nil),
 	}}
-	config := &appconfig.Config{SandboxInitEgress: "enforce"}
+	config := &appconfig.Config{SandboxInitEnabled: true, SandboxInitEgress: "enforce"}
 	reports, err := agentNetworkPolicyReports(spec, staticMediation{drivers: map[string]bool{"docker": true}}, config)
 	if err != nil {
 		t.Fatalf("agentNetworkPolicyReports() error = %v", err)
@@ -302,6 +432,32 @@ func TestAgentNetworkPolicyReportsIncludeTheEnforceDefaultDeny(t *testing.T) {
 	}
 	if len(report.Mechanisms) == 0 || report.Mechanisms[len(report.Mechanisms)-1] != "seccomp_redirect" {
 		t.Fatalf("mechanisms = %v, want seccomp_redirect", report.Mechanisms)
+	}
+}
+
+// TestAgentNetworkPolicyReportsRequireInitEnabledForSeccompMediation pins that
+// an enforce setting without sandbox init does not claim the init redirect:
+// only the forward proxy is in the path then.
+func TestAgentNetworkPolicyReportsRequireInitEnabledForSeccompMediation(t *testing.T) {
+	spec := &compose.NormalizedProjectSpec{Agents: []compose.NormalizedAgentSpec{
+		normalizedAgentWithNetwork("worker", "docker", &compose.NormalizedSandboxNetworkSpec{
+			Default: compose.SandboxNetworkDefaultDenyAll,
+		}),
+	}}
+	reports, err := agentNetworkPolicyReports(spec, staticMediation{drivers: map[string]bool{"docker": true}}, &appconfig.Config{SandboxInitEgress: "enforce"})
+	if err != nil {
+		t.Fatalf("agentNetworkPolicyReports() error = %v", err)
+	}
+	if len(reports) != 1 {
+		t.Fatalf("reports = %+v, want one", reports)
+	}
+	for _, mechanism := range reports[0].Mechanisms {
+		if mechanism == "seccomp_redirect" {
+			t.Fatalf("mechanisms = %v, want no seccomp_redirect when sandbox init is disabled", reports[0].Mechanisms)
+		}
+	}
+	if !reports[0].Mediated || !reports[0].Enforced {
+		t.Fatalf("report = %+v, want mediated forward-proxy enforcement", reports[0])
 	}
 }
 
@@ -409,6 +565,139 @@ func TestAgentNetworkPolicyReportsOmitDockerInternalNetworkWithoutStrictSelectio
 					if mechanism == "docker_internal_network" {
 						t.Fatalf("mechanisms = %v, want no docker_internal_network for %s", report.Mechanisms, test.name)
 					}
+				}
+			}
+		})
+	}
+}
+
+// TestAgentNetworkPolicyReportsDeriveUDPEnforcement pins that admission derives
+// the explicit UDP capability from the deployment: Docker and Kubernetes relay
+// connected UDP only on the sandbox-init proxy path, the Docker supervisor/no-NIC
+// mode refuses external UDP, BoxLite's proxy-only path and other proxy-only paths
+// do not carry UDP, and Microsandbox's SDK filter applies UDP rules.
+func TestAgentNetworkPolicyReportsDeriveUDPEnforcement(t *testing.T) {
+	network := &compose.NormalizedSandboxNetworkSpec{
+		Default: compose.SandboxNetworkDefaultDenyAll,
+		Allow: []compose.NormalizedSandboxNetworkAllowSpec{{
+			Host: "dns.example.com", Port: 53, Transport: string(egress.TransportUDP),
+		}},
+	}
+	specFor := func(driver string) *compose.NormalizedProjectSpec {
+		return &compose.NormalizedProjectSpec{Agents: []compose.NormalizedAgentSpec{
+			normalizedAgentWithNetwork("worker", driver, network),
+		}}
+	}
+	initEnforce := &appconfig.Config{SandboxInitEnabled: true, SandboxInitEgress: "enforce"}
+	supervisor := &appconfig.Config{
+		SandboxInitEnabled:       true,
+		SandboxInitEgress:        "enforce",
+		SandboxSupervisorEnabled: true,
+	}
+	proxyOnly := &appconfig.Config{}
+	proxyOnlyRefuse := &appconfig.Config{EgressUnenforceablePolicy: appconfig.EgressUnenforceableRefuse}
+
+	tests := []struct {
+		name             string
+		driver           string
+		mediation        sandboxEgressMediation
+		config           *appconfig.Config
+		wantEnforced     bool
+		wantUDPUnapplied bool
+		wantWarning      []string
+		wantLimitations  []string
+	}{
+		{
+			name: "docker init enforce and proxy relay connected UDP", driver: "docker",
+			mediation: staticMediation{drivers: map[string]bool{"docker": true}}, config: initEnforce,
+			wantEnforced: true,
+			wantLimitations: []string{
+				"connected UDP sockets are relayed through the forward proxy",
+				"unconnected external UDP",
+			},
+		},
+		{
+			name: "docker supervisor no-NIC refuses external UDP", driver: "docker",
+			mediation: staticMediation{drivers: map[string]bool{"docker": true}}, config: supervisor,
+			wantEnforced: true, wantUDPUnapplied: true,
+			wantWarning: []string{"applies the declaration, but not"},
+			wantLimitations: []string{
+				"supervisor/no-NIC",
+				"refused rather than relayed",
+			},
+		},
+		{
+			name: "docker proxy-only leaves UDP unapplied", driver: "docker",
+			mediation: staticMediation{drivers: map[string]bool{"docker": true}}, config: proxyOnly,
+			wantEnforced: true, wantUDPUnapplied: true,
+			wantWarning:     []string{"applies the declaration, but not"},
+			wantLimitations: []string{"UDP is not relayed through the forward proxy"},
+		},
+		{
+			name: "docker proxy-only refuses UDP rules in refuse mode", driver: "docker",
+			mediation: staticMediation{drivers: map[string]bool{"docker": true}}, config: proxyOnlyRefuse,
+			wantEnforced: false, wantUDPUnapplied: true,
+			wantWarning: []string{"refused", "EGRESS_UNENFORCEABLE_POLICY=refuse"},
+		},
+		{
+			name: "k8s init enforce and proxy relay connected UDP", driver: "k8s",
+			mediation: staticMediation{drivers: map[string]bool{"k8s": true}}, config: initEnforce,
+			wantEnforced: true,
+			wantLimitations: []string{
+				"connected UDP sockets are relayed through the forward proxy",
+			},
+		},
+		{
+			name: "boxlite stays proxy-only for UDP", driver: "boxlite",
+			mediation: staticMediation{drivers: map[string]bool{"boxlite": true}}, config: initEnforce,
+			wantEnforced: true, wantUDPUnapplied: true,
+			wantWarning:     []string{"applies the declaration, but not"},
+			wantLimitations: []string{"UDP is not relayed through the forward proxy"},
+		},
+		{
+			name: "microsandbox SDK filter applies UDP without a proxy", driver: "microsandbox",
+			mediation: nil, config: nil,
+			wantEnforced: true,
+			wantLimitations: []string{
+				"maps declared UDP and any-transport entries",
+			},
+		},
+		{
+			name: "microsandbox SDK filter applies UDP with a proxy-only path", driver: "microsandbox",
+			mediation: staticMediation{drivers: map[string]bool{"microsandbox": true}}, config: proxyOnly,
+			wantEnforced: true,
+			wantLimitations: []string{
+				"maps declared UDP and any-transport entries",
+				"a process that bypasses it is not decided by the proxy",
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			reports, err := agentNetworkPolicyReports(specFor(test.driver), test.mediation, test.config)
+			if err != nil {
+				t.Fatalf("agentNetworkPolicyReports() error = %v", err)
+			}
+			if len(reports) != 1 {
+				t.Fatalf("reports = %+v, want one", reports)
+			}
+			report := reports[0]
+			if report.Enforced != test.wantEnforced {
+				t.Fatalf("Enforced = %v, want %v (warning %q)", report.Enforced, test.wantEnforced, report.Warning)
+			}
+			unapplied := strings.Join(report.Unapplied, "\n")
+			if got := strings.Contains(unapplied, "UDP constraints in the declared allowances"); got != test.wantUDPUnapplied {
+				t.Fatalf("Unapplied = %v, want UDP allowance unapplied = %v", report.Unapplied, test.wantUDPUnapplied)
+			}
+			for _, want := range test.wantWarning {
+				if !strings.Contains(report.Warning, want) {
+					t.Fatalf("Warning = %q, want it to contain %q", report.Warning, want)
+				}
+			}
+			limitations := strings.Join(report.Limitations, "\n")
+			for _, want := range test.wantLimitations {
+				if !strings.Contains(limitations, want) {
+					t.Fatalf("Limitations = %v, want it to contain %q", report.Limitations, want)
 				}
 			}
 		})

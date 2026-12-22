@@ -11,6 +11,10 @@ type AllowEntry struct {
 	Host     string
 	Port     int
 	Protocol Protocol
+	// Transport is the L4 transport this allowance covers. An omitted value
+	// means TCP. UDP and any entries are L4-only: Methods, Paths, and
+	// InjectHeaders require TCP.
+	Transport Transport
 	// AllowedIPs constrains which addresses a name may resolve to for this
 	// allowance to apply. It is empty for an allowance that names an address
 	// directly (nothing is resolved) or that deliberately trusts every address
@@ -47,7 +51,10 @@ type DenyEntry struct {
 	Host     string
 	Port     int
 	Protocol Protocol
-	Binaries []string
+	// Transport is the L4 transport this refusal covers. An omitted value
+	// means TCP.
+	Transport Transport
+	Binaries  []string
 }
 
 // NetworkDeclaration is a declared sandbox outbound network policy. It is the
@@ -124,6 +131,9 @@ func (d NetworkDeclaration) Validate() error {
 		if _, err := ParseProtocol(string(entry.Protocol)); err != nil {
 			return fmt.Errorf("deny[%d]: %w", i, err)
 		}
+		if _, err := ParseTransport(string(entry.Transport)); err != nil {
+			return fmt.Errorf("deny[%d]: %w", i, err)
+		}
 		if _, err := NormalizeBinaries(entry.Binaries); err != nil {
 			return fmt.Errorf("deny[%d]: %w", i, err)
 		}
@@ -143,6 +153,13 @@ func validateAllowEntry(entry AllowEntry) error {
 	}
 	if _, err := ParseProtocol(string(entry.Protocol)); err != nil {
 		return err
+	}
+	transport, err := ParseTransport(string(entry.Transport))
+	if err != nil {
+		return err
+	}
+	if transport != TransportTCP && (len(entry.L7.Methods) > 0 || len(entry.L7.Paths) > 0 || len(entry.InjectHeaders) > 0) {
+		return fmt.Errorf("methods, paths, and inject_headers require transport %q, got %q", TransportTCP, transport)
 	}
 	for _, allowed := range entry.AllowedIPs {
 		if _, err := ParseAllowedIP(allowed); err != nil {
@@ -214,9 +231,20 @@ func (d NetworkDeclaration) derivedAllowEntries() []AllowEntry {
 func allowEntryEndpointKey(entry AllowEntry) string {
 	endpoint, err := NewEndpoint(entry.Host, entry.Port, entry.Protocol)
 	if err != nil {
-		return FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol)
+		return FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol) + "/" + normalizedAllowTransport(entry.Transport)
 	}
-	return endpoint.Name()
+	return endpoint.Name() + "/" + normalizedAllowTransport(entry.Transport)
+}
+
+// normalizedAllowTransport returns the transport a matching rule carries. An
+// omitted transport is the TCP default, so an allowance declared without one
+// and an explicit TCP allowance name the same entry.
+func normalizedAllowTransport(transport Transport) string {
+	parsed, err := ParseTransport(string(transport))
+	if err != nil {
+		return string(transport)
+	}
+	return string(parsed)
 }
 
 // CompileNetworkPolicy compiles a declared network policy into the single
@@ -253,12 +281,17 @@ func CompileNetworkPolicy(declaration NetworkDeclaration, engine []EngineEndpoin
 		if err != nil {
 			return Policy{}, fmt.Errorf("deny entry %q port %d: %w", entry.Host, entry.Port, err)
 		}
+		transport, err := ParseTransport(string(entry.Transport))
+		if err != nil {
+			return Policy{}, fmt.Errorf("deny entry %q port %d: %w", entry.Host, entry.Port, err)
+		}
 		rules = append(rules, Rule{
-			ID:       "network.deny",
-			Match:    MatchEndpoint,
-			Names:    []string{FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol)},
-			Action:   Deny,
-			Binaries: binaries,
+			ID:        "network.deny",
+			Match:     MatchEndpoint,
+			Names:     []string{FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol)},
+			Action:    Deny,
+			Binaries:  binaries,
+			Transport: transport,
 		})
 	}
 	for _, entry := range declaration.Allow {
@@ -305,11 +338,16 @@ func compileAllowRule(ruleID, label string, entry AllowEntry) (Rule, error) {
 	if err != nil {
 		return Rule{}, fmt.Errorf("%s entry %q port %d: %w", label, entry.Host, entry.Port, err)
 	}
+	transport, err := ParseTransport(string(entry.Transport))
+	if err != nil {
+		return Rule{}, fmt.Errorf("%s entry %q port %d: %w", label, entry.Host, entry.Port, err)
+	}
 	return Rule{
 		ID:            ruleID,
 		Match:         MatchEndpoint,
 		Names:         []string{FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol)},
 		Action:        Allow,
+		Transport:     transport,
 		AllowedIPs:    allowed,
 		Binaries:      binaries,
 		L7:            l7,
@@ -353,5 +391,10 @@ func EffectiveNetworkPolicy(declaration *NetworkDeclaration, engine []EngineEndp
 // egress request, so a caller records and decides it through the same entry
 // point as every other mediated path.
 func NetworkRequest(consumer string, endpoint Endpoint) Request {
-	return Request{Consumer: consumer, Kind: KindNetworkEndpoint, Name: endpoint.Name()}
+	return Request{
+		Consumer:  consumer,
+		Kind:      KindNetworkEndpoint,
+		Name:      endpoint.Name(),
+		Transport: TransportForProtocol(endpoint.Protocol),
+	}
 }

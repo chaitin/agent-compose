@@ -197,8 +197,9 @@ type Config struct {
 	SandboxInitSocketDir string
 	// SandboxInitEgress selects the init process's egress observer. "off" is
 	// the default; "audit" reports workload connect calls without changing
-	// them; "enforce" is reserved for mediated egress and is rejected until it
-	// exists.
+	// them; "enforce" installs the seccomp mediation that redirects TCP connects
+	// and connected UDP sockets to the daemon forward proxy and refuses
+	// unconnected external UDP other than policy DNS.
 	SandboxInitEgress string
 	// SandboxEgressProfile selects the unified experimental egress profile.
 	// "strict" turns on init, enforce, and the Docker supervisor so K8s CNI,

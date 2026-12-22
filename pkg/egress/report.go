@@ -20,6 +20,9 @@ type AutoAllowedEndpoint struct {
 type DeclaredAllowance struct {
 	// Endpoint is the canonical host:port/* pattern.
 	Endpoint string
+	// Transport is the L4 transport the allowance applies to: "tcp", "udp",
+	// or "any". An omitted declaration transport is reported as "tcp".
+	Transport Transport
 	// AllowedIPs lists the canonical CIDR ranges this entry's name may resolve
 	// to. It is empty when the declaration left the addresses unconstrained,
 	// which the report must state rather than imply a constraint that is not
@@ -56,6 +59,9 @@ type DeclaredAllowance struct {
 type DeclaredDenial struct {
 	// Endpoint is the canonical host:port/* pattern.
 	Endpoint string
+	// Transport is the L4 transport the denial applies to: "tcp", "udp", or
+	// "any". An omitted declaration transport is reported as "tcp".
+	Transport Transport
 	// Binaries lists the absolute executable paths this denial is scoped to. It
 	// is empty when the denial is not scoped to a binary.
 	Binaries []string
@@ -115,8 +121,13 @@ func ReportNetworkPolicy(declaration *NetworkDeclaration, engine []EngineEndpoin
 		if err != nil {
 			return NetworkPolicyReport{}, err
 		}
+		transport, err := ParseTransport(string(entry.Transport))
+		if err != nil {
+			return NetworkPolicyReport{}, err
+		}
 		report.Allow = append(report.Allow, DeclaredAllowance{
 			Endpoint:   FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol),
+			Transport:  transport,
 			AllowedIPs: append([]string(nil), entry.AllowedIPs...),
 
 			Binaries: append([]string(nil), entry.Binaries...),
@@ -128,9 +139,14 @@ func ReportNetworkPolicy(declaration *NetworkDeclaration, engine []EngineEndpoin
 		})
 	}
 	for _, entry := range declaration.Deny {
+		transport, err := ParseTransport(string(entry.Transport))
+		if err != nil {
+			return NetworkPolicyReport{}, err
+		}
 		report.Deny = append(report.Deny, DeclaredDenial{
-			Endpoint: FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol),
-			Binaries: append([]string(nil), entry.Binaries...),
+			Endpoint:  FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol),
+			Transport: transport,
+			Binaries:  append([]string(nil), entry.Binaries...),
 		})
 	}
 	if !report.Restricts {

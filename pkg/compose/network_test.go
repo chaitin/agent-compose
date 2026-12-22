@@ -442,7 +442,7 @@ func TestSandboxNetworkEgressDeclaration(t *testing.T) {
           - host: api.github.com
             port: 443`,
 			wantDefault: egress.Deny,
-			wantAllow:   []egress.AllowEntry{{Host: "api.github.com", Port: 443, Protocol: egress.ProtocolAny}},
+			wantAllow:   []egress.AllowEntry{{Host: "api.github.com", Port: 443, Protocol: egress.ProtocolAny, Transport: egress.TransportTCP}},
 		},
 		{
 			// The schema's "allow-all" is not an egress.Action; the seam has to
@@ -454,7 +454,7 @@ func TestSandboxNetworkEgressDeclaration(t *testing.T) {
           - host: api.github.com
             port: 443`,
 			wantDefault: egress.Allow,
-			wantAllow:   []egress.AllowEntry{{Host: "api.github.com", Port: 443, Protocol: egress.ProtocolAny}},
+			wantAllow:   []egress.AllowEntry{{Host: "api.github.com", Port: 443, Protocol: egress.ProtocolAny, Transport: egress.TransportTCP}},
 		},
 		{
 			name:        "explicit allow-all translates to allow",
@@ -820,7 +820,7 @@ agents:
 	if !declaration.Restricts() {
 		t.Fatal("declaration with a denial does not restrict")
 	}
-	want := []egress.DenyEntry{{Host: "metadata.example.com", Port: 80, Protocol: egress.ProtocolAny}}
+	want := []egress.DenyEntry{{Host: "metadata.example.com", Port: 80, Protocol: egress.ProtocolAny, Transport: egress.TransportTCP}}
 	if !reflect.DeepEqual(declaration.Deny, want) {
 		t.Fatalf("deny = %+v, want %+v", declaration.Deny, want)
 	}

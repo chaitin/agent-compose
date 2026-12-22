@@ -20,6 +20,7 @@ func NetworkPolicyReportsToProto(reports []driverpkg.AgentNetworkPolicyReport) [
 		for _, entry := range report.Allow {
 			allow = append(allow, &agentcomposev2.DeclaredNetworkAllowance{
 				Endpoint:        entry.Endpoint,
+				Transport:       string(entry.Transport),
 				AllowedIps:      append([]string(nil), entry.AllowedIPs...),
 				Sources:         append([]string(nil), entry.Sources...),
 				Binaries:        append([]string(nil), entry.Binaries...),
@@ -32,9 +33,10 @@ func NetworkPolicyReportsToProto(reports []driverpkg.AgentNetworkPolicyReport) [
 		deny := make([]*agentcomposev2.DeclaredNetworkDenial, 0, len(report.Deny))
 		for _, entry := range report.Deny {
 			deny = append(deny, &agentcomposev2.DeclaredNetworkDenial{
-				Endpoint: entry.Endpoint,
-				Sources:  append([]string(nil), entry.Sources...),
-				Binaries: append([]string(nil), entry.Binaries...),
+				Endpoint:  entry.Endpoint,
+				Transport: string(entry.Transport),
+				Sources:   append([]string(nil), entry.Sources...),
+				Binaries:  append([]string(nil), entry.Binaries...),
 			})
 		}
 		mapped = append(mapped, &agentcomposev2.AgentNetworkPolicyReport{

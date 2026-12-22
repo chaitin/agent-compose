@@ -21,6 +21,7 @@ type dnsRecvmsg struct {
 	inode       uint64
 	fd          int
 	original    []byte
+	peer        []byte
 	source      []byte
 	message     targetMsghdr
 	descriptors []byte
@@ -31,7 +32,8 @@ type dnsRecvmsg struct {
 }
 
 // prepareDNSRecvmsg snapshots the receive layout, without consuming a packet.
-// Non-DNS sockets retain the kernel path, including Unix descriptor passing.
+// Sockets without a destination mapping (DNS stub or UDP relay) retain the
+// kernel path, including Unix descriptor passing.
 func (s *egressSupervisor) prepareDNSRecvmsg(listenerFD int, request *seccompNotif) *dnsRecvmsg {
 	if int(request.Data.Args[2])&unix.MSG_ERRQUEUE != 0 || !s.isDNSTargetSocket(int(request.PID), int(request.Data.Args[0])) {
 		replyContinue(listenerFD, request.ID)
@@ -42,7 +44,7 @@ func (s *egressSupervisor) prepareDNSRecvmsg(listenerFD int, request *seccompNot
 		replyConnect(listenerFD, request.ID, errnoFromError(err))
 		return nil
 	}
-	original, err := s.dnsSocketSource(fd)
+	original, peer, err := s.socketDestination(fd)
 	if err != nil {
 		_ = unix.Close(fd)
 		replyConnect(listenerFD, request.ID, errnoFromError(err))
@@ -71,7 +73,7 @@ func (s *egressSupervisor) prepareDNSRecvmsg(listenerFD int, request *seccompNot
 		replyConnect(listenerFD, request.ID, errnoFromError(err))
 		return nil
 	}
-	receive := &dnsRecvmsg{request: *request, listenerFD: ownedListener, fd: fd, inode: stat.Ino, original: original}
+	receive := &dnsRecvmsg{request: *request, listenerFD: ownedListener, fd: fd, inode: stat.Ino, original: original, peer: peer}
 	if errno := receive.readLayout(); errno != 0 {
 		receive.close()
 		replyConnect(listenerFD, request.ID, errno)
@@ -128,8 +130,10 @@ func (r *dnsRecvmsg) expired() bool {
 }
 
 // isDNSTargetSocket uses the existing inode cache before the expensive pidfd
-// duplication. Re-reading the fd symlink handles dup, fork and fd-number reuse;
-// the duplicated descriptor is checked again before any emulation takes place.
+// duplication. Despite the historical name it matches every mapped socket,
+// including a connected UDP relay socket awaiting source restoration.
+// Re-reading the fd symlink handles dup, fork and fd-number reuse; the
+// duplicated descriptor is checked again before any emulation takes place.
 func (s *egressSupervisor) isDNSTargetSocket(pid, fd int) bool {
 	link, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/%d", pid, fd))
 	if err != nil {
@@ -227,7 +231,7 @@ func (r *dnsRecvmsg) complete(packet *dnsRecvmsgPacket, payload, control []byte,
 func (r *dnsRecvmsg) writeMessage(payload, control []byte, flags int) error {
 	pid, address := int(r.request.PID), r.request.Data.Args[1]
 	message, descriptors := r.message, r.descriptors
-	original := restoreDNSReplySource(r.original, r.source)
+	original := restoreSocketReplySource(r.original, r.peer, r.source)
 	for offset := 0; offset < len(descriptors) && len(payload) > 0; offset += 16 {
 		base := binary.NativeEndian.Uint64(descriptors[offset : offset+8])
 		length := int(min(binary.NativeEndian.Uint64(descriptors[offset+8:offset+16]), uint64(len(payload))))

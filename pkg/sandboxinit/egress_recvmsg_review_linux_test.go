@@ -263,7 +263,9 @@ func TestDNSRecvmsgReviewHelperProcess(t *testing.T) {
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	listener, err := installEgressFilter()
+	// This helper uses the legacy SCM_RIGHTS handoff so the test stays runnable
+	// without pidfd_getfd/CAP_SYS_PTRACE; sendmmsg is therefore not notified.
+	listener, err := installEgressFilter(false)
 	if err != nil {
 		t.Fatal(err)
 	}

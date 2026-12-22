@@ -42,6 +42,17 @@ type egressSupervisor struct {
 	receives          *dnsRecvmsgQueue
 	connectTimeout    time.Duration
 
+	// udpMu guards the connected UDP relay streams and their admission
+	// bookkeeping. Each stream owns a loopback UDP socket, a daemon tunnel, and
+	// goroutines; udpIdleTimeout and udpStreamLimit bound its resources.
+	udpMu            sync.Mutex
+	udpStreams       map[uint64]*udpRelayStream
+	udpStarting      map[uint64]int
+	udpStartingTotal int
+	udpClosed        bool
+	udpIdleTimeout   time.Duration
+	udpStreamLimit   int
+
 	// relayMu guards the token the daemon delivers over the init control
 	// socket. relayReady is closed once the token is installed, which is what
 	// lets Run block the workload until supervisor mode is usable.
@@ -67,6 +78,10 @@ func newEgressSupervisor(mode EgressMode, sandboxID string, sink EgressAuditSink
 		logger:         slog.Default(),
 		connectTimeout: egressConnectTimeout,
 		dnsSockets:     make(map[uint64]dnsSocketDestination),
+		udpStreams:     make(map[uint64]*udpRelayStream),
+		udpStarting:    make(map[uint64]int),
+		udpIdleTimeout: egressUDPIdleTimeout,
+		udpStreamLimit: egressUDPStreamLimit,
 		relayReady:     make(chan struct{}),
 	}
 	if mode == EgressModeEnforce {
@@ -208,6 +223,7 @@ func (s *egressSupervisor) close() {
 	if s == nil {
 		return
 	}
+	s.closeUDPStreams()
 	if s.receives != nil {
 		s.receives.close()
 	}
@@ -215,14 +231,15 @@ func (s *egressSupervisor) close() {
 }
 
 // adopt waits for the trampoline of one exec session to hand over its
-// notification listener and then serves it until the session exits.
-func (s *egressSupervisor) adopt(sock *os.File, sessionID, marker string, done <-chan struct{}) {
+// notification listener and then serves it until the session exits. pid is the
+// trampoline's process ID, used to duplicate its listener without SCM_RIGHTS.
+func (s *egressSupervisor) adopt(sock *os.File, pid int, sessionID, marker string, done <-chan struct{}) {
 	if sock == nil {
 		return
 	}
 	go func() {
 		defer func() { _ = sock.Close() }()
-		listenerFD, err := receiveListener(sock)
+		listenerFD, err := s.adoptListener(sock, pid)
 		if err != nil {
 			if !errors.Is(err, os.ErrClosed) {
 				s.logger.Debug("sandbox init egress listener was not received",
@@ -282,6 +299,8 @@ func (s *egressSupervisor) handleNotification(listenerFD int, request *seccompNo
 			s.handleEnforce(listenerFD, request, sessionID, marker)
 		case int32(unix.SYS_SENDTO), int32(unix.SYS_SENDMSG):
 			s.handleEnforceDatagram(listenerFD, request, sessionID, marker)
+		case int32(unix.SYS_SENDMMSG):
+			s.handleEnforceSendmmsg(listenerFD, request, sessionID, marker)
 		case int32(unix.SYS_RECVFROM):
 			s.handleEnforceRecvfrom(listenerFD, request, sessionID, marker)
 		case int32(unix.SYS_RECVMSG):

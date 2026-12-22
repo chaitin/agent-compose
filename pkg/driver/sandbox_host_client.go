@@ -57,6 +57,20 @@ func requireDenyProtocolVersion(version int64, policy *SandboxNetworkPolicy) err
 	return nil
 }
 
+// requireTransportFeature fails closed when a sandbox declares an allowance or
+// denial for a transport other than TCP and the sandbox-host did not advertise
+// that it reads the transport field. A host without the feature would treat
+// every entry as TCP, silently dropping a UDP allowance or denial, so the
+// daemon refuses the sandbox. TCP-only policies keep working against an older
+// host, and an old daemon that does not send the field keeps working against
+// this host because the omitted value still means TCP.
+func requireTransportFeature(hasFeature bool, policy *SandboxNetworkPolicy) error {
+	if hasFeature || policy == nil || !policy.usesNonTCPTransport() {
+		return nil
+	}
+	return fmt.Errorf("%w: sandbox declares a non-TCP network transport but the sandbox-host does not advertise the %q feature; upgrade the sandbox-host", ErrSandboxNetworkEnforcementUnavailable, sandboxHostFeatureNetworkTransport)
+}
+
 // requireResourceLimitsFeature fails closed when a sandbox declares a resource
 // limit and the sandbox-host did not advertise that it reads the wire field:
 // such a host would drop the declaration and size the VM from its own
@@ -143,6 +157,9 @@ func (r *remoteSandboxRuntime) EnsureSandbox(ctx context.Context, sandbox *Sandb
 		return SandboxVMInfo{}, err
 	}
 	if err := requireDenyProtocolVersion(r.version(), sandbox.NetworkPolicy); err != nil {
+		return SandboxVMInfo{}, err
+	}
+	if err := requireTransportFeature(r.hasFeature(sandboxHostFeatureNetworkTransport), sandbox.NetworkPolicy); err != nil {
 		return SandboxVMInfo{}, err
 	}
 	if err := requireResourceLimitsFeature(r.hasFeature(sandboxHostFeatureResourceLimits), sandbox.ResourceLimits); err != nil {

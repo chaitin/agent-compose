@@ -179,6 +179,15 @@ func (s *egressSupervisor) handleEnforce(listenerFD int, request *seccompNotif, 
 		s.denyConnect(listenerFD, request.ID, event, "cannot read the workload socket family")
 		return
 	}
+	// reconnect with AF_UNSPEC disconnects a UDP socket (and is rejected by TCP
+	// itself). It cannot carry egress, so let the kernel apply its normal
+	// semantics, dropping any restoration mapping and relay stream for the
+	// socket first.
+	if len(rawAddress) >= 2 && binary.NativeEndian.Uint16(rawAddress[:2]) == unix.AF_UNSPEC {
+		s.forgetSocketDestination(targetFD)
+		replyContinue(listenerFD, request.ID)
+		return
+	}
 	// Every DNS query goes to the sandbox's policy resolver, whatever address
 	// the workload was configured with.
 	if destination.Port == 53 && s.dns != nil {
@@ -212,6 +221,17 @@ func (s *egressSupervisor) handleEnforce(listenerFD int, request *seccompNotif, 
 				return
 			}
 		}
+	}
+	if socketType == unix.SOCK_DGRAM {
+		// Connected UDP is mediated through a daemon UDP tunnel; the daemon
+		// still makes the policy decision. A bypassed endpoint other than a
+		// local destination keeps its previous refusal.
+		if s.isBypassed(destination) {
+			s.denyConnect(listenerFD, request.ID, event, "UDP L4 egress to a bypassed endpoint is not mediated")
+			return
+		}
+		s.mediateUDPConnect(listenerFD, request.ID, targetFD, domain, rawAddress, destination, event)
+		return
 	}
 	if socketType != unix.SOCK_STREAM {
 		s.denyConnect(listenerFD, request.ID, event, "datagram egress is not mediated")
@@ -282,6 +302,7 @@ func (s *egressSupervisor) connectDirect(listenerFD int, id uint64, targetFD int
 		replyConnect(listenerFD, id, errno)
 		return
 	}
+	s.forgetSocketDestination(targetFD)
 	event.Decision = "allow"
 	event.Reason = "bypass"
 	s.record(event)
@@ -320,6 +341,9 @@ func (s *egressSupervisor) redirectToDNS(redirect dnsRedirect) {
 		replyConnect(listenerFD, id, errno)
 		return
 	}
+	// A socket reconnecting from a UDP relay to the policy resolver keeps the
+	// new DNS mapping but must stop its previous relay stream.
+	s.stopUDPStreamForFD(targetFD)
 	event.Decision = "allow"
 	event.Reason = "dns-stub"
 	s.record(event)
@@ -747,7 +771,7 @@ func (s *egressSupervisor) handleEnforceDatagram(listenerFD int, request *seccom
 		return
 	}
 	if destination.Port != 53 || s.dns == nil {
-		s.denyDatagram(listenerFD, request.ID, event, "datagram egress is not mediated")
+		s.denyDatagram(listenerFD, request.ID, event, "unconnected UDP L4 egress is not mediated")
 		return
 	}
 	targetFD, err := duplicateTargetFD(pid, int(request.Data.Args[0]))
@@ -885,10 +909,11 @@ func sendDatagram(fd int, payload, address []byte, timeout time.Duration) unix.E
 	}
 }
 
-// handleEnforceRecvfrom restores the configured nameserver address on a DNS
-// response. A client such as c-ares verifies the response source and would
-// otherwise reject every answer because the socket was redirected to the
-// loopback stub.
+// handleEnforceRecvfrom restores the original destination on a response
+// delivered to a mapped connected UDP socket: the configured nameserver on a
+// redirected DNS socket, or the tunnel destination on a relayed socket. A
+// client such as c-ares verifies the response source and would otherwise reject
+// every answer because the socket was redirected to the loopback stub/relay.
 func (s *egressSupervisor) handleEnforceRecvfrom(listenerFD int, request *seccompNotif, sessionID, marker string) {
 	pid := int(request.PID)
 	targetFD := int(request.Data.Args[0])
@@ -898,7 +923,7 @@ func (s *egressSupervisor) handleEnforceRecvfrom(listenerFD int, request *seccom
 		return
 	}
 	defer func() { _ = unix.Close(duplicate) }()
-	original, err := s.dnsSocketSource(duplicate)
+	original, peer, err := s.socketDestination(duplicate)
 	if err != nil {
 		replyConnect(listenerFD, request.ID, errnoFromError(err))
 		return
@@ -925,31 +950,41 @@ func (s *egressSupervisor) handleEnforceRecvfrom(listenerFD int, request *seccom
 		length = egressDatagramLimit
 	}
 	buffer := make([]byte, length)
-	read, from, errno := recvDatagram(duplicate, buffer, s.connectTimeout, isNonblocking(duplicate))
+	flags := int(request.Data.Args[3])
+	read, from, errno := recvDatagram(duplicate, buffer, s.connectTimeout, isNonblocking(duplicate) || flags&unix.MSG_DONTWAIT != 0, flags)
 	if errno != 0 {
+		if errno == unix.EAGAIN || errno == unix.EWOULDBLOCK {
+			// An empty non-blocking queue is normal operation, not a policy
+			// denial; let the workload observe EAGAIN without an audit event.
+			replyConnect(listenerFD, request.ID, errno)
+			return
+		}
 		event.Decision = "deny"
-		event.Reason = fmt.Sprintf("receive from the sandbox DNS resolver failed: %v", errno)
+		event.Reason = fmt.Sprintf("receive from the sandbox mediated datagram socket failed: %v", errno)
 		s.record(event)
 		replyConnect(listenerFD, request.ID, errno)
 		return
 	}
 	if err := writeTargetMemory(pid, request.Data.Args[1], buffer[:read]); err != nil {
 		event.Decision = "deny"
-		event.Reason = "cannot write the DNS response into the workload"
+		event.Reason = "cannot write the datagram response into the workload"
 		s.record(event)
 		replyConnect(listenerFD, request.ID, unix.EIO)
 		return
 	}
-	original = restoreDNSReplySource(original, rawDNSReplySource(from))
+	original = restoreSocketReplySource(original, peer, rawDNSReplySource(from))
 	if err := writeDatagramSource(pid, request.Data.Args[4], request.Data.Args[5], original); err != nil {
 		event.Decision = "deny"
-		event.Reason = "cannot restore the nameserver address"
+		event.Reason = "cannot restore the datagram source address"
 		s.record(event)
 		replyConnect(listenerFD, request.ID, unix.EFAULT)
 		return
 	}
 	event.Decision = "allow"
 	event.Reason = "dns-stub-recvfrom"
+	if len(peer) > 0 {
+		event.Reason = "udp-l4-proxy-recvfrom"
+	}
 	s.record(event)
 	_ = ioctlNotifSend(listenerFD, &seccompNotifResp{ID: request.ID, Val: int64(read)})
 }
@@ -980,11 +1015,12 @@ func writeDatagramSource(pid int, sourceAddress, lengthPointer uint64, source []
 	return writeTargetMemory(pid, lengthPointer, encoded[:])
 }
 
-func recvDatagram(fd int, buffer []byte, timeout time.Duration, nonblocking bool) (int, unix.Sockaddr, unix.Errno) {
+func recvDatagram(fd int, buffer []byte, timeout time.Duration, nonblocking bool, flags int) (int, unix.Sockaddr, unix.Errno) {
+	recvFlags := flags & unix.MSG_PEEK
 	if nonblocking {
 		// A non-blocking client polls before receiving; blocking here would
 		// delay its event loop instead of letting it observe EAGAIN.
-		read, from, err := unix.Recvfrom(fd, buffer, 0)
+		read, from, err := unix.Recvfrom(fd, buffer, recvFlags|unix.MSG_DONTWAIT)
 		if read >= 0 {
 			return read, from, 0
 		}
@@ -999,7 +1035,7 @@ func recvDatagram(fd int, buffer []byte, timeout time.Duration, nonblocking bool
 		if err := waitFD(fd, unix.POLLIN, remaining); err != nil {
 			return 0, nil, unix.EAGAIN
 		}
-		read, from, err := unix.Recvfrom(fd, buffer, 0)
+		read, from, err := unix.Recvfrom(fd, buffer, recvFlags|unix.MSG_DONTWAIT)
 		if read >= 0 {
 			return read, from, 0
 		}
@@ -1040,8 +1076,9 @@ func writeTargetMemory(pid int, address uint64, data []byte) error {
 }
 
 // handleEnforceGetpeername restores the configured nameserver on a redirected
-// DNS socket. Clients that compare the peer address to their configured server
-// (c-ares does) would otherwise abandon every redirected query.
+// DNS socket and the original destination on a connected UDP relay socket.
+// Clients that compare the peer address to their target would otherwise report
+// the loopback stub/relay address or abandon every redirected query.
 func (s *egressSupervisor) handleEnforceGetpeername(listenerFD int, request *seccompNotif) {
 	pid := int(request.PID)
 	targetFD := int(request.Data.Args[0])
@@ -1051,20 +1088,30 @@ func (s *egressSupervisor) handleEnforceGetpeername(listenerFD int, request *sec
 		return
 	}
 	defer func() { _ = unix.Close(duplicate) }()
-	// Only a socket actually connected to the policy resolver may report the
-	// configured nameserver. An unconnected sendto socket must still return
+	// Only a socket whose actual peer matches its recorded mapping may report
+	// the original destination. An unconnected sendto socket must still return
 	// ENOTCONN, and a socket reconnected elsewhere must report its real peer.
 	peer, err := unix.Getpeername(duplicate)
-	if err != nil || !isDNSStubSource(rawDNSReplySource(peer)) {
+	if err != nil {
 		replyContinue(listenerFD, request.ID)
 		return
 	}
-	original, err := s.dnsSocketSource(duplicate)
+	original, expectedPeer, err := s.socketDestination(duplicate)
 	if err != nil {
 		replyConnect(listenerFD, request.ID, errnoFromError(err))
 		return
 	}
 	if original == nil {
+		replyContinue(listenerFD, request.ID)
+		return
+	}
+	actual := rawDNSReplySource(peer)
+	if len(expectedPeer) > 0 {
+		if !matchesExpectedPeer(expectedPeer, actual) {
+			replyContinue(listenerFD, request.ID)
+			return
+		}
+	} else if !isDNSStubSource(actual) {
 		replyContinue(listenerFD, request.ID)
 		return
 	}

@@ -179,11 +179,22 @@ func restrictAllowances(inner, outer []AllowEntry) ([]AllowEntry, error) {
 }
 
 func coveringAllowance(inner AllowEntry, outer []AllowEntry) (AllowEntry, bool) {
+	innerTransport, err := ParseTransport(string(inner.Transport))
+	if err != nil {
+		return AllowEntry{}, false
+	}
 	for _, candidate := range outer {
 		if candidate.Port != inner.Port {
 			continue
 		}
 		if candidate.Protocol != ProtocolAny && inner.Protocol != candidate.Protocol {
+			continue
+		}
+		candidateTransport, err := ParseTransport(string(candidate.Transport))
+		if err != nil {
+			continue
+		}
+		if candidateTransport != TransportAny && candidateTransport != innerTransport {
 			continue
 		}
 		if !hostCoveredBy(inner.Host, candidate.Host) {
@@ -415,10 +426,17 @@ func cloneDenyEntry(entry DenyEntry) DenyEntry {
 
 func denyEntryKey(entry DenyEntry) string {
 	endpoint, err := NewEndpoint(entry.Host, entry.Port, entry.Protocol)
+	var name string
 	if err != nil {
-		return fmt.Sprintf("%s\x00%d\x00%s", entry.Host, entry.Port, entry.Protocol)
+		name = fmt.Sprintf("%s\x00%d\x00%s", entry.Host, entry.Port, entry.Protocol)
+	} else {
+		name = endpoint.Name()
 	}
-	return endpoint.Name()
+	transport, err := ParseTransport(string(entry.Transport))
+	if err != nil {
+		transport = Transport(strings.TrimSpace(string(entry.Transport)))
+	}
+	return name + "\x00" + string(transport)
 }
 
 func cloneDenyEntries(entries []DenyEntry) []DenyEntry {

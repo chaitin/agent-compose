@@ -27,8 +27,16 @@ const (
 
 // Inodes provide the cheap prefilter; the kernel cookie validates the actual
 // socket after duplication, including across fork and descriptor reuse.
+//
+// raw is the destination the workload originally supplied and expects to see
+// from getpeername/recvfrom/recvmsg. peer, when set, is the loopback relay
+// address the socket is actually connected to for a mediated UDP tunnel. A nil
+// peer denotes the policy DNS resolver mapping, which matches the historical
+// DNS stub source. Source restoration only applies when the actual peer/source
+// matches, so a later reconnect cannot get a stale spoof.
 type dnsSocketDestination struct {
 	raw      []byte
+	peer     []byte
 	cookie   uint64
 	lastUsed uint64
 }
@@ -63,14 +71,24 @@ func dnsSocketIdentity(fd int) (uint64, uint64, error) {
 // pressure into a sandbox-wide DNS outage; an evicted socket only loses source
 // restoration until a later redirect records it again.
 func (s *egressSupervisor) rememberDNSSocket(fd int, raw []byte) error {
+	return s.rememberSocketDestination(fd, raw, nil)
+}
+
+// rememberSocketDestination records or refreshes the original destination for
+// a socket. peer is the loopback relay address for a mediated UDP tunnel, or
+// nil for a policy DNS resolver mapping.
+func (s *egressSupervisor) rememberSocketDestination(fd int, raw, peer []byte) error {
 	inode, cookie, err := dnsSocketIdentity(fd)
 	if err != nil {
 		return err
 	}
 	s.dnsMu.Lock()
+	if s.dnsSockets == nil {
+		s.dnsSockets = make(map[uint64]dnsSocketDestination)
+	}
 	_, exists := s.dnsSockets[inode]
 	if exists || len(s.dnsSockets) < dnsSocketCacheLimit {
-		s.storeDNSSocketLocked(inode, cookie, raw)
+		s.storeDNSSocketLocked(inode, cookie, raw, peer)
 		s.dnsMu.Unlock()
 		return nil
 	}
@@ -93,7 +111,7 @@ func (s *egressSupervisor) rememberDNSSocket(fd int, raw []byte) error {
 	if _, exists := s.dnsSockets[inode]; !exists && len(s.dnsSockets) >= dnsSocketCacheLimit {
 		evicted = s.evictOldestDNSSocketLocked()
 	}
-	s.storeDNSSocketLocked(inode, cookie, raw)
+	s.storeDNSSocketLocked(inode, cookie, raw, peer)
 	s.dnsMu.Unlock()
 	if evicted {
 		s.warnDNSSocketCapacity()
@@ -103,33 +121,50 @@ func (s *egressSupervisor) rememberDNSSocket(fd int, raw []byte) error {
 
 // storeDNSSocketLocked records or refreshes one mapping. The caller must hold
 // dnsMu.
-func (s *egressSupervisor) storeDNSSocketLocked(inode, cookie uint64, raw []byte) {
+func (s *egressSupervisor) storeDNSSocketLocked(inode, cookie uint64, raw, peer []byte) {
 	s.dnsSocketClock++
 	s.dnsSockets[inode] = dnsSocketDestination{
 		raw:      bytes.Clone(raw),
+		peer:     bytes.Clone(peer),
 		cookie:   cookie,
 		lastUsed: s.dnsSocketClock,
 	}
 }
 
 // evictOldestDNSSocketLocked frees one slot for a new redirect after closed
-// sockets have been reclaimed. The caller must hold dnsMu.
+// sockets have been reclaimed. Policy DNS mappings (nil peer) are evicted
+// before any connected UDP relay mapping, so cache pressure cannot make a
+// relayed socket expose its loopback peer; if every entry is a relay mapping
+// the fallback still makes progress. The caller must hold dnsMu.
 func (s *egressSupervisor) evictOldestDNSSocketLocked() bool {
 	var (
-		oldestInode uint64
-		oldestUsed  uint64
-		found       bool
+		oldestInode   uint64
+		oldestUsed    uint64
+		found         bool
+		fallbackInode uint64
+		fallbackUsed  uint64
+		fallbackFound bool
 	)
 	for inode, entry := range s.dnsSockets {
+		if len(entry.peer) > 0 {
+			if !fallbackFound || entry.lastUsed < fallbackUsed || entry.lastUsed == fallbackUsed && inode < fallbackInode {
+				fallbackInode, fallbackUsed, fallbackFound = inode, entry.lastUsed, true
+			}
+			continue
+		}
 		if !found || entry.lastUsed < oldestUsed || entry.lastUsed == oldestUsed && inode < oldestInode {
 			oldestInode, oldestUsed, found = inode, entry.lastUsed, true
 		}
 	}
-	if !found {
-		return false
+	if found {
+		delete(s.dnsSockets, oldestInode)
+		return true
 	}
-	delete(s.dnsSockets, oldestInode)
-	return true
+	if fallbackFound {
+		delete(s.dnsSockets, fallbackInode)
+		return true
+	}
+	return false
 }
 
 // warnDNSSocketCapacity reports the first live eviction for one supervisor.
@@ -153,15 +188,17 @@ func (s *egressSupervisor) warnDNSSocketCapacity() {
 func (s *egressSupervisor) pruneDNSSockets() error {
 	s.dnsMu.Lock()
 	cached := make(map[uint64]dnsSocketSnapshot, len(s.dnsSockets))
+	wanted := make(map[uint64]struct{}, len(s.dnsSockets))
 	for inode, entry := range s.dnsSockets {
 		cached[inode] = dnsSocketSnapshot{cookie: entry.cookie, lastUsed: entry.lastUsed}
+		wanted[inode] = struct{}{}
 	}
 	s.dnsMu.Unlock()
 	if len(cached) == 0 {
 		return nil
 	}
 
-	live, err := liveDNSSocketInodes(cached)
+	live, err := liveSocketInodes(wanted)
 	if err != nil {
 		return err
 	}
@@ -180,9 +217,9 @@ func (s *egressSupervisor) pruneDNSSockets() error {
 	return nil
 }
 
-// liveDNSSocketInodes records only the cached inodes that are still live, so
-// its allocation is bounded by the cache rather than by the socket table.
-func liveDNSSocketInodes(wanted map[uint64]dnsSocketSnapshot) (map[uint64]struct{}, error) {
+// liveSocketInodes records only the wanted inodes that are still live, so its
+// allocation is bounded by the caller's set rather than by the socket table.
+func liveSocketInodes(wanted map[uint64]struct{}) (map[uint64]struct{}, error) {
 	live := make(map[uint64]struct{}, len(wanted))
 	for _, protocol := range []string{"udp", "udp6", "tcp", "tcp6"} {
 		file, err := os.Open("/proc/self/net/" + protocol)
@@ -238,28 +275,36 @@ func liveDNSSocketInodes(wanted map[uint64]dnsSocketSnapshot) (map[uint64]struct
 }
 
 func (s *egressSupervisor) dnsSocketSource(fd int) ([]byte, error) {
+	raw, _, err := s.socketDestination(fd)
+	return raw, err
+}
+
+// socketDestination returns the recorded original destination and expected
+// actual peer for a mapped socket. The caller must treat a missing mapping as
+// "leave the kernel path unchanged".
+func (s *egressSupervisor) socketDestination(fd int) ([]byte, []byte, error) {
 	var stat unix.Stat_t
 	if err := unix.Fstat(fd, &stat); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	s.dnsMu.Lock()
 	defer s.dnsMu.Unlock()
 	entry, ok := s.dnsSockets[stat.Ino]
 	if !ok {
-		return nil, nil
+		return nil, nil, nil
 	}
 	_, cookie, err := dnsSocketIdentity(fd)
 	if errors.Is(err, unix.EAFNOSUPPORT) || err == nil && cookie != entry.cookie {
 		delete(s.dnsSockets, stat.Ino)
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	s.dnsSocketClock++
 	entry.lastUsed = s.dnsSocketClock
 	s.dnsSockets[stat.Ino] = entry
-	return bytes.Clone(entry.raw), nil
+	return bytes.Clone(entry.raw), bytes.Clone(entry.peer), nil
 }
 
 func rawDNSReplySource(from unix.Sockaddr) []byte {
@@ -289,4 +334,30 @@ func restoreDNSReplySource(original, actual []byte) []byte {
 		return original
 	}
 	return actual
+}
+
+// restoreSocketReplySource restores the original destination when the actual
+// source matches the mapping's expected peer. A DNS mapping (empty peer) keeps
+// the historical DNS stub check; a UDP relay mapping requires the actual source
+// to be that relay address.
+func restoreSocketReplySource(original, peer, actual []byte) []byte {
+	if len(peer) == 0 {
+		return restoreDNSReplySource(original, actual)
+	}
+	if matchesExpectedPeer(peer, actual) {
+		return original
+	}
+	return actual
+}
+
+func matchesExpectedPeer(expected, actual []byte) bool {
+	expectedAddr, ok := tcpAddrFromSockaddr(expected)
+	if !ok {
+		return false
+	}
+	actualAddr, ok := tcpAddrFromSockaddr(actual)
+	if !ok {
+		return false
+	}
+	return expectedAddr.Port == actualAddr.Port && expectedAddr.IP.Equal(actualAddr.IP)
 }

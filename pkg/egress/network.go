@@ -16,15 +16,17 @@ import (
 // destination is allowed.
 const KindNetworkEndpoint ResourceKind = "network-endpoint"
 
-// Protocol is the transport an allowance covers. The set is deliberately
-// closed: a value the engine does not recognize must fail validation rather
-// than silently widening the allowance.
+// Protocol is the application protocol an endpoint or mediator observes
+// (HTTP, HTTPS, TCP, UDP, or any). It is separate from Transport, which is the
+// L4 transport a declared entry or rule covers. The set is deliberately closed:
+// a value the engine does not recognize must fail validation rather than
+// silently widening the allowance.
 type Protocol string
 
 const (
-	// ProtocolAny covers every transport on the endpoint, which also means the
-	// traffic is not L7-inspectable. It is the value an omitted protocol
-	// normalizes to.
+	// ProtocolAny covers every application protocol on the endpoint, which also
+	// means the traffic is not L7-inspectable. It is the value an omitted
+	// protocol normalizes to.
 	ProtocolAny Protocol = "any"
 	// ProtocolHTTP covers plain HTTP, which an L7 mediator can inspect.
 	ProtocolHTTP Protocol = "http"

@@ -584,8 +584,9 @@ message DeclaredNetworkAllowance {
   // The canonical host:port/* pattern.
   string endpoint = 1;
   // Deprecated: kept for wire compatibility with clients built before the entry
-  // protocol was removed. Reports never set it: entries match any protocol now,
-  // so no allowance is L7-inspected and the reported value is always false.
+  // protocol was removed. Reports never set it; use methods, paths, and
+  // transport to tell whether an allowance is L7-inspected and which L4
+  // transport it covers.
   bool inspectable = 2 [deprecated = true];
   // The canonical CIDR ranges the name may resolve to. Empty when the
   // declaration left the addresses unconstrained.
@@ -605,6 +606,9 @@ message DeclaredNetworkAllowance {
   // Header names the proxy injects into allowed requests; values are never
   // exposed in the report.
   repeated string injected_headers = 9;
+  // The L4 transport the allowance applies to: "tcp", "udp", or "any". An
+  // omitted declaration transport is reported as "tcp".
+  string transport = 10;
 }
 
 // DeclaredNetworkDenial is one declared refusal as it appears in a report.
@@ -619,6 +623,9 @@ message DeclaredNetworkDenial {
   // The absolute executable paths this denial is scoped to. Empty when the
   // denial is not scoped to a binary.
   repeated string binaries = 4;
+  // The L4 transport the denial applies to: "tcp", "udp", or "any". An
+  // omitted declaration transport is reported as "tcp".
+  string transport = 5;
 }
 
 message PatchProjectRequest {
@@ -1163,8 +1170,9 @@ message SandboxNetworkAllowSpec {
   // representation always carries a single port here.
   int32 port = 2;
   // Deprecated: kept for wire compatibility with clients built before protocol
-  // matching was removed. Entries match any protocol now, and the daemon rejects
-  // a non-empty value so an old client cannot silently widen its declaration.
+  // matching was removed. Entries now select their L4 transport with the
+  // transport field (default "tcp"), and the daemon rejects a non-empty value
+  // so an old client cannot silently widen its declaration.
   string protocol = 3 [deprecated = true];
   // Optional. The IP addresses or CIDR ranges this entry's host may resolve to,
   // canonicalized as CIDRs. Empty leaves the addresses unconstrained. It is
@@ -1187,6 +1195,11 @@ message SandboxNetworkAllowSpec {
   // Optional. Header templates the proxy injects. Values reference daemon
   // environment variables with ${NAME}; the guest never sees the value.
   map<string, string> inject_headers = 9;
+  // Optional. The L4 transport this allowance covers: "tcp" (the omitted
+  // default), "udp", or "any". Entries match only requests on the named
+  // transport. "udp" and "any" entries are L4-only: methods, paths, and
+  // inject_headers require "tcp" (or the omitted default).
+  string transport = 10;
 }
 
 // SandboxNetworkDenySpec is one declared refusal. It has no allowed_ips: a
@@ -1203,6 +1216,9 @@ message SandboxNetworkDenySpec {
   // Optional. Absolute executable paths this denial is scoped to. Empty leaves
   // the denial unscoped; an unknown request binary is still refused.
   repeated string binaries = 4;
+  // Optional. The L4 transport this denial covers: "tcp" (the omitted
+  // default), "udp", or "any".
+  string transport = 5;
 }
 
 message MCPServerSpec {

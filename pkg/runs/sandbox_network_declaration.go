@@ -57,7 +57,7 @@ func networkDeclarationFromAgentSpecJSON(raw string) (*egress.ResolvedNetworkDec
 		return &egress.ResolvedNetworkDeclaration{}, nil
 	}
 	if path, protocol, present := legacyNetworkProtocolIssue([]byte(trimmed)); present {
-		return nil, fmt.Errorf("decode agent network declaration: %s carries the removed network entry protocol %q; network entries match any protocol now, so remove it from the project and re-apply the stored spec", path, protocol)
+		return nil, fmt.Errorf("decode agent network declaration: %s carries the removed network entry protocol %q; entries now select their L4 transport with the transport field (default tcp), so remove the protocol field from the project and re-apply the stored spec", path, protocol)
 	}
 	var spec compose.NormalizedAgentSpec
 	if err := json.Unmarshal([]byte(trimmed), &spec); err != nil {
@@ -82,9 +82,9 @@ func networkDeclarationFromAgentSpecJSON(raw string) (*egress.ResolvedNetworkDec
 
 // persistedNetworkProtocol mirrors only the parts of a persisted agent spec
 // that can carry the removed protocol field. Decoding an old canonical spec
-// into the current normalized types drops the field, which would silently widen
-// a named-protocol allowance to any protocol; this probe preserves the field
-// long enough to refuse the stale declaration.
+// into the current normalized types drops the field, which would silently
+// change the scheme scope a named-protocol allowance covered; this probe
+// preserves the field long enough to refuse the stale declaration.
 type persistedNetworkProtocol struct {
 	Policy  *persistedPolicyBlockProtocol `json:"policy"`
 	Sandbox *persistedPolicyBlockProtocol `json:"sandbox"`
@@ -106,11 +106,12 @@ type persistedNetworkEntryProtocol struct {
 // legacyNetworkProtocolIssue reports the first persisted entry whose removed
 // protocol value changed the entry's meaning. The current normalized types do
 // not have that field, so a plain json.Unmarshal would discard it and accept the
-// declaration with ProtocolAny. The caller rejects the returned value, while
-// entries whose value is the field's default "any" are skipped and dropped. A
-// canonical spec written before the removal carries the field on every entry,
-// so scanning must continue past "any" to find a later named value. Both the
-// current policy key and its deprecated sandbox spelling are inspected.
+// declaration as a transport-default TCP entry. The caller rejects the returned
+// value, while entries whose value is the field's default "any" are skipped and
+// dropped. A canonical spec written before the removal carries the field on
+// every entry, so scanning must continue past "any" to find a later named
+// value. Both the current policy key and its deprecated sandbox spelling are
+// inspected.
 func legacyNetworkProtocolIssue(raw []byte) (string, string, bool) {
 	var probe persistedNetworkProtocol
 	if err := json.Unmarshal(raw, &probe); err != nil {

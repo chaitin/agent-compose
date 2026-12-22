@@ -328,3 +328,94 @@ func TestRequireSandboxNetworkEnforcementReportsAnUnappliedDenyDomain(t *testing
 		t.Fatalf("a driver that applies deny domains was refused: %v", err)
 	}
 }
+
+// TestRequireSandboxNetworkEnforcementReportsAnUnappliedUDPRule pins that a
+// path that does not apply declared UDP rules triggers EGRESS_UNENFORCEABLE_POLICY
+// in the same way as any other unapplied part of the declaration. A path that
+// refuses external UDP satisfies UDP denials, so only allowances are a gap.
+func TestRequireSandboxNetworkEnforcementReportsAnUnappliedUDPRule(t *testing.T) {
+	udpAllow := egress.AllowEntry{Host: "dns.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP}
+	udpDeny := egress.DenyEntry{Host: "blocked.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP}
+	allowPolicy := SandboxNetworkPolicy{Default: egress.Deny, Allow: []egress.AllowEntry{udpAllow}}
+	denyPolicy := SandboxNetworkPolicy{Default: egress.Allow, Deny: []egress.DenyEntry{udpDeny}}
+	mediatedAllow := allowPolicy
+	mediatedAllow.MediatedByForwardProxy = true
+	mediatedDeny := denyPolicy
+	mediatedDeny.MediatedByForwardProxy = true
+
+	for _, test := range []struct {
+		name   string
+		policy *SandboxNetworkPolicy
+		udp    SandboxUDPEnforcement
+	}{
+		{name: "proxy-only UDP allowance is refused", policy: &mediatedAllow, udp: SandboxUDPUnenforced},
+		{name: "proxy-only UDP denial is refused", policy: &mediatedDeny, udp: SandboxUDPUnenforced},
+		{name: "supervisor UDP allowance is refused", policy: &mediatedAllow, udp: SandboxUDPRefused},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverDocker, "sandbox-1", test.policy, test.udp, config.EgressUnenforceableWarn); err != nil {
+				t.Fatalf("warn mode error = %v, want nil after reporting the gap", err)
+			}
+			err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverDocker, "sandbox-1", test.policy, test.udp, config.EgressUnenforceableRefuse)
+			if !errors.Is(err, ErrSandboxNetworkEnforcementUnavailable) {
+				t.Fatalf("refuse mode error = %v, want ErrSandboxNetworkEnforcementUnavailable", err)
+			}
+			if !strings.Contains(err.Error(), "UDP") {
+				t.Fatalf("refusal = %v, want it to name UDP", err)
+			}
+		})
+	}
+
+	// A path that relays connected UDP applies both allowances and denials.
+	for _, policy := range []*SandboxNetworkPolicy{&mediatedAllow, &mediatedDeny} {
+		if err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverDocker, "sandbox-1", policy, SandboxUDPProxyRelay, config.EgressUnenforceableRefuse); err != nil {
+			t.Fatalf("refuse mode error = %v, want nil for a UDP-relaying path", err)
+		}
+	}
+
+	// The supervisor/no-NIC refusal satisfies a UDP denial even in refuse mode.
+	if err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverDocker, "sandbox-1", &mediatedDeny, SandboxUDPRefused, config.EgressUnenforceableRefuse); err != nil {
+		t.Fatalf("refuse mode error = %v, want nil when the refusal satisfies the UDP denial", err)
+	}
+
+	// Microsandbox's own filter maps UDP rules, so its mediated path applies them.
+	if err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverMicrosandbox, "sandbox-1", &mediatedAllow, SandboxUDPDriverPolicy, config.EgressUnenforceableRefuse); err != nil {
+		t.Fatalf("refuse mode error = %v, want nil for a driver filter that maps UDP", err)
+	}
+	if err := RequireSandboxNetworkEnforcement(RuntimeDriverMicrosandbox, "sandbox-1", &allowPolicy, config.EgressUnenforceableRefuse); err != nil {
+		t.Fatalf("plain gate error = %v, want nil for a driver filter that maps UDP", err)
+	}
+}
+
+// TestSandboxInitUDPEnforcement pins the UDP capability derived for a
+// sandbox-init path from the daemon settings and per-sandbox init state.
+func TestSandboxInitUDPEnforcement(t *testing.T) {
+	enforce := &config.Config{SandboxInitEnabled: true, SandboxInitEgress: "enforce"}
+	audit := &config.Config{SandboxInitEnabled: true, SandboxInitEgress: "audit"}
+	disabled := &config.Config{SandboxInitEgress: "enforce"}
+	tests := []struct {
+		name       string
+		config     *config.Config
+		vmState    VMState
+		supervisor bool
+		want       SandboxUDPEnforcement
+	}{
+		{name: "init enforce relays UDP", config: enforce, want: SandboxUDPProxyRelay},
+		{name: "init enforce supervisor refuses UDP", config: enforce, supervisor: true, want: SandboxUDPRefused},
+		{name: "audit mode has no UDP relay", config: audit, want: SandboxUDPUnenforced},
+		{name: "init disabled has no UDP relay", config: disabled, want: SandboxUDPUnenforced},
+		{
+			name:    "recorded disabled init has no UDP relay",
+			config:  enforce,
+			vmState: VMState{SandboxInitState: SandboxInitStateDisabled},
+			want:    SandboxUDPUnenforced,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := sandboxInitUDPEnforcement(test.config, test.vmState, test.supervisor); got != test.want {
+				t.Fatalf("sandboxInitUDPEnforcement() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}

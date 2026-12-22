@@ -198,7 +198,8 @@ func (r *dockerRuntime) EnsureSandbox(ctx context.Context, sandbox *Sandbox, vmS
 			r.removeSandboxSupervisorRuntime(sandbox)
 		}
 	}()
-	if err := RequireSandboxNetworkEnforcement(RuntimeDriverDocker, sandbox.Summary.ID, sandbox.NetworkPolicy, r.config.EgressUnenforceablePolicy); err != nil {
+	if err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverDocker, sandbox.Summary.ID, sandbox.NetworkPolicy,
+		sandboxInitUDPEnforcement(r.config, vmState, SandboxSupervisorEnabled(r.config)), r.config.EgressUnenforceablePolicy); err != nil {
 		return SandboxVMInfo{}, err
 	}
 	if _, err := workspaceRuntimeMountSpec(r.config, sandbox, RuntimeDriverDocker); err != nil {

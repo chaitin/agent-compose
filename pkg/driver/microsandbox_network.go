@@ -98,36 +98,46 @@ func planMicrosandboxNetwork(policy *SandboxNetworkPolicy, rebindProtection bool
 	// precedence the engine decision model applies, and it keeps a project from
 	// cutting off the facade or telemetry endpoint the sandbox needs.
 	for _, entry := range policy.engineEndpoints() {
-		if err := appendMicrosandboxRule(&plan, "allow", entry); err != nil {
+		if err := appendMicrosandboxRules(&plan, "allow", entry); err != nil {
 			return microsandboxNetworkPlan{}, err
 		}
 	}
 	for _, entry := range policy.denyingEndpoints() {
-		if err := appendMicrosandboxRule(&plan, "deny", entry); err != nil {
+		if err := appendMicrosandboxRules(&plan, "deny", entry); err != nil {
 			return microsandboxNetworkPlan{}, err
 		}
 	}
 	for _, entry := range policy.allowingEndpoints() {
-		if err := appendMicrosandboxRule(&plan, "allow", entry); err != nil {
+		if err := appendMicrosandboxRules(&plan, "allow", entry); err != nil {
 			return microsandboxNetworkPlan{}, err
 		}
 	}
 	return plan, nil
 }
 
-// appendMicrosandboxRule renders one endpoint into the plan, refusing a host
-// pattern the SDK cannot express instead of dropping it.
-func appendMicrosandboxRule(plan *microsandboxNetworkPlan, action string, entry egress.Endpoint) error {
-	destination, err := microsandboxDestination(entry.Host)
+// appendMicrosandboxRules renders one endpoint into the plan, refusing a host
+// pattern the SDK cannot express instead of dropping it. A transport-any entry
+// expands to one rule per supported L4 protocol because the SDK's empty
+// protocol matches every protocol, including ICMP, which this scope does not
+// declare.
+func appendMicrosandboxRules(plan *microsandboxNetworkPlan, action string, entry networkRuleEndpoint) error {
+	destination, err := microsandboxDestination(entry.Endpoint.Host)
 	if err != nil {
 		return err
 	}
-	plan.Rules = append(plan.Rules, microsandboxNetworkRule{
-		Action:      action,
-		Destination: destination,
-		Port:        strconv.Itoa(entry.Port),
-		Protocol:    microsandboxProtocol(entry.Protocol),
-	})
+	protocols, err := microsandboxProtocols(entry)
+	if err != nil {
+		return err
+	}
+	port := strconv.Itoa(entry.Endpoint.Port)
+	for _, protocol := range protocols {
+		plan.Rules = append(plan.Rules, microsandboxNetworkRule{
+			Action:      action,
+			Destination: destination,
+			Port:        port,
+			Protocol:    protocol,
+		})
+	}
 	return nil
 }
 
@@ -146,18 +156,46 @@ func microsandboxDestination(host string) (string, error) {
 	return "", fmt.Errorf("microsandbox network mapping cannot express host pattern %q", host)
 }
 
-// microsandboxProtocol renders the L4 protocol the SDK firewall can match. The
-// SDK set is tcp/udp/icmpv4/icmpv6 with an empty value meaning any; the L7
-// http/https intent is enforced as TCP because a firewall rule cannot itself
-// inspect a request. Attempting to map http to anything narrower would claim
-// enforcement the rule does not provide.
-func microsandboxProtocol(protocol egress.Protocol) string {
-	switch protocol {
-	case egress.ProtocolTCP, egress.ProtocolHTTP, egress.ProtocolHTTPS:
-		return "tcp"
-	case egress.ProtocolUDP:
-		return "udp"
+// microsandboxProtocols renders the SDK L4 protocols the firewall can match
+// from the declared transport. The SDK set is tcp/udp/icmpv4/icmpv6 with an
+// empty protocol meaning any; the empty value is never emitted because it
+// would also admit ICMP, which this network policy cannot declare. A TCP
+// default therefore renders as tcp instead of the SDK wildcard, and a
+// transport-any entry renders as separate tcp and udp rules. The L7 http/https
+// intent is enforced as TCP because a firewall rule cannot itself inspect a
+// request.
+//
+// The endpoint's internal protocol is still respected where it names a
+// concrete L4 transport: a protocol-only internal entry (one that predates
+// transport and carries no declared transport) keeps UDP when it names UDP and
+// takes the TCP default for HTTP, HTTPS, TCP, and Any; and an any-transport
+// entry with a concrete endpoint protocol narrows to that protocol's transport
+// instead of widening to both supported transports.
+func microsandboxProtocols(entry networkRuleEndpoint) ([]string, error) {
+	rawTransport := strings.TrimSpace(string(entry.Transport))
+	if rawTransport == "" {
+		if entry.Endpoint.Protocol == egress.ProtocolUDP {
+			return []string{"udp"}, nil
+		}
+		return []string{"tcp"}, nil
+	}
+	transport, err := egress.ParseTransport(rawTransport)
+	if err != nil {
+		return nil, fmt.Errorf("microsandbox network mapping: %w", err)
+	}
+	switch transport {
+	case egress.TransportAny:
+		switch entry.Endpoint.Protocol {
+		case egress.ProtocolUDP:
+			return []string{"udp"}, nil
+		case egress.ProtocolHTTP, egress.ProtocolHTTPS, egress.ProtocolTCP:
+			return []string{"tcp"}, nil
+		default:
+			return []string{"tcp", "udp"}, nil
+		}
+	case egress.TransportUDP:
+		return []string{"udp"}, nil
 	default:
-		return ""
+		return []string{"tcp"}, nil
 	}
 }

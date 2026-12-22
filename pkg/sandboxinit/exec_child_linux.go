@@ -65,9 +65,8 @@ func RunExecChild(args []string) error {
 	}
 	if landlockMode == LandlockModeEnforce {
 		// The egress path already set no_new_privs and dropped the bounding
-		// set before handing the listener over. A Landlock-only trampoline
-		// does the same here so the workload cannot regain a capability that
-		// weakens the confinement.
+		// set before returning. A Landlock-only trampoline does the same here
+		// so the workload cannot regain a capability that weakens confinement.
 		if egressMode != EgressModeAudit && egressMode != EgressModeEnforce {
 			if err := prepareLandlockOnlyChild(); err != nil {
 				return err
@@ -125,10 +124,14 @@ func installLandlockFromEnvironment() error {
 	return nil
 }
 
-// installEgressFilterForMode installs the connect filter, drops the
-// capabilities that would let the workload tamper with init or regain a
-// mediated syscall surface, and hands the listener to init. It must run on the
-// thread that will exec the workload: seccomp filters are per-thread.
+// installEgressFilterForMode installs the connect filter, hands the listener to
+// init, drops the capabilities that would let the workload tamper with init or
+// regain a mediated syscall surface, and installs the hardening filter. It must
+// run on the thread that will exec the workload: seccomp filters are per-thread.
+//
+// The handshake runs before the capability drop: when init duplicates the
+// listener with pidfd_getfd, the trampoline must still have the listener open
+// and init must be able to pass its ptrace check.
 func installEgressFilterForMode(mode EgressMode) error {
 	sock := os.NewFile(egressChildFD, "sandbox-init-egress")
 	if sock == nil {
@@ -138,24 +141,37 @@ func installEgressFilterForMode(mode EgressMode) error {
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("set no_new_privs before the egress filter: %w", err)
 	}
-	listenerFD, err := installEgressFilter()
+	handoff, err := beginEgressHandoff(sock)
+	if err != nil {
+		return err
+	}
+	if handoff == egressHandoffAbort {
+		return errors.New("sandbox init parent could not adopt the egress listener")
+	}
+	listenerFD, err := installEgressFilter(handoff == egressHandoffPIDFD)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = unix.Close(listenerFD) }()
+	var handoffErr error
+	if handoff == egressHandoffPIDFD {
+		handoffErr = deliverListenerPID(sock, listenerFD)
+	} else {
+		handoffErr = sendListener(sock, listenerFD)
+	}
+	if handoffErr != nil {
+		return &egressHandoffError{err: handoffErr}
+	}
 	if err := dropEgressUnsafeCapabilities(); err != nil {
 		if mode == EgressModeEnforce {
 			return fmt.Errorf("drop workload capabilities before mediated egress: %w", err)
 		}
 		slog.Warn("sandbox init egress audit could not drop workload capabilities", "error", err)
 	}
-	if err := sendListener(sock, listenerFD); err != nil {
-		return &egressHandoffError{err: err}
-	}
 	if mode == EgressModeEnforce {
-		// The listener is handed over already, so denying sendmmsg here does
-		// not block the handoff. The deny list is listener-less and stacks on
-		// top of the notification filter.
+		// The deny list is listener-less and stacks on top of the notification
+		// filter. It is installed after the handoff so no handoff syscall can
+		// hit it.
 		if err := installHardeningFilter(); err != nil {
 			return err
 		}

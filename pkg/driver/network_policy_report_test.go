@@ -203,27 +203,44 @@ func TestAdmissionReportAgreesWithTheCreationGate(t *testing.T) {
 				AllowedIPs: []string{"203.0.113.0/24"},
 			}},
 		},
+		"a UDP allowance": {
+			Default: egress.Deny,
+			Allow:   []egress.AllowEntry{{Host: "dns.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP}},
+		},
+		"an any-transport allowance": {
+			Default: egress.Deny,
+			Allow:   []egress.AllowEntry{{Host: "api.example.com", Port: 443, Protocol: egress.ProtocolAny, Transport: egress.TransportAny}},
+		},
+		"a UDP denial": {
+			Default: egress.Allow,
+			Deny:    []egress.DenyEntry{{Host: "blocked.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP}},
+		},
 	}
 	drivers := []string{RuntimeDriverDocker, RuntimeDriverBoxlite, RuntimeDriverMicrosandbox, RuntimeDriverK8s, "mystery"}
+	udpModes := []SandboxUDPEnforcement{SandboxUDPUnenforced, SandboxUDPProxyRelay, SandboxUDPDriverPolicy, SandboxUDPRefused}
 	for name, declaration := range declarations {
 		for _, driver := range drivers {
 			for _, mediated := range []bool{false, true} {
-				t.Run(fmt.Sprintf("%s/%s/mediated=%t", name, driver, mediated), func(t *testing.T) {
-					policy, err := SandboxNetworkPolicyFromDeclaration(&declaration, engineEndpoints, nil)
-					if err != nil {
-						t.Fatalf("SandboxNetworkPolicyFromDeclaration() error = %v", err)
-					}
-					policy.MediatedByForwardProxy = mediated
-					gateErr := RequireSandboxNetworkEnforcement(driver, "sandbox-1", &policy, config.EgressUnenforceableRefuse)
-					report, err := ReportAgentNetworkPolicy("worker", driver, &declaration, NetworkPolicyReportOptions{Mediated: mediated, InitMediated: false, Mode: config.EgressUnenforceableRefuse})
-					if err != nil {
-						t.Fatalf("ReportAgentNetworkPolicy() error = %v", err)
-					}
-					if report.Enforced == (gateErr != nil) {
-						t.Fatalf("report.Enforced = %v while the creation gate returned %v; the two entries disagree about whether this declaration is applied",
-							report.Enforced, gateErr)
-					}
-				})
+				for _, udp := range udpModes {
+					t.Run(fmt.Sprintf("%s/%s/mediated=%t/udp=%q", name, driver, mediated, udp), func(t *testing.T) {
+						policy, err := SandboxNetworkPolicyFromDeclaration(&declaration, engineEndpoints, nil)
+						if err != nil {
+							t.Fatalf("SandboxNetworkPolicyFromDeclaration() error = %v", err)
+						}
+						policy.MediatedByForwardProxy = mediated
+						gateErr := RequireSandboxNetworkEnforcementOnPath(driver, "sandbox-1", &policy, udp, config.EgressUnenforceableRefuse)
+						report, err := ReportAgentNetworkPolicy("worker", driver, &declaration, NetworkPolicyReportOptions{
+							Mediated: mediated, InitMediated: false, UDP: udp, Mode: config.EgressUnenforceableRefuse,
+						})
+						if err != nil {
+							t.Fatalf("ReportAgentNetworkPolicy() error = %v", err)
+						}
+						if report.Enforced == (gateErr != nil) {
+							t.Fatalf("report.Enforced = %v while the creation gate returned %v; the two entries disagree about whether this declaration is applied",
+								report.Enforced, gateErr)
+						}
+					})
+				}
 			}
 		}
 	}
@@ -272,7 +289,7 @@ func TestReportAgentNetworkPolicyNamesEveryMechanism(t *testing.T) {
 			AllowedIPs: []string{"203.0.113.0/24"},
 		}},
 	}
-	report, err := ReportAgentNetworkPolicy("worker", RuntimeDriverMicrosandbox, declaration, NetworkPolicyReportOptions{Mediated: true, InitMediated: false, Mode: config.EgressUnenforceableWarn})
+	report, err := ReportAgentNetworkPolicy("worker", RuntimeDriverMicrosandbox, declaration, NetworkPolicyReportOptions{Mediated: true, InitMediated: false, UDP: SandboxUDPDriverPolicy, Mode: config.EgressUnenforceableWarn})
 	if err != nil {
 		t.Fatalf("ReportAgentNetworkPolicy() error = %v", err)
 	}
@@ -295,7 +312,7 @@ func TestReportAgentNetworkPolicyNamesSandboxInitMediation(t *testing.T) {
 		Default: egress.Deny,
 		Allow:   []egress.AllowEntry{{Host: "allowed.example", Port: 443, Protocol: egress.ProtocolHTTPS}},
 	}
-	report, err := ReportAgentNetworkPolicy("worker", RuntimeDriverDocker, declaration, NetworkPolicyReportOptions{Mediated: true, InitMediated: true, Mode: config.EgressUnenforceableWarn})
+	report, err := ReportAgentNetworkPolicy("worker", RuntimeDriverDocker, declaration, NetworkPolicyReportOptions{Mediated: true, InitMediated: true, UDP: SandboxUDPProxyRelay, Mode: config.EgressUnenforceableWarn})
 	if err != nil {
 		t.Fatalf("ReportAgentNetworkPolicy() error = %v", err)
 	}
@@ -306,8 +323,165 @@ func TestReportAgentNetworkPolicyNamesSandboxInitMediation(t *testing.T) {
 		t.Fatalf("mechanisms = %v, want %q", report.Mechanisms, mechanismSeccompRedirect)
 	}
 	limitations := strings.Join(report.Limitations, "\n")
-	if !strings.Contains(limitations, "sandbox init") || !strings.Contains(limitations, "policy resolver") || !strings.Contains(limitations, "sendmmsg") {
-		t.Fatalf("limitations = %v, want the init mediation and its policy resolver", report.Limitations)
+	for _, want := range []string{"sandbox init", "connected UDP", "opaque L4", "QUIC man-in-the-middle", "unconnected external UDP", "sendmmsg", "policy resolver"} {
+		if !strings.Contains(limitations, want) {
+			t.Fatalf("limitations = %v, want it to state %q", report.Limitations, want)
+		}
+	}
+	if strings.Contains(limitations, "can still send UDP directly") || strings.Contains(limitations, "non-DNS UDP is refused") {
+		t.Fatalf("limitations = %v, want no stale sendmmsg bypass or blanket UDP refusal claim", report.Limitations)
+	}
+}
+
+// TestReportAgentNetworkPolicyDisclosesUDPConstraints pins how each UDP
+// capability is accounted for: applied UDP rules carry their L4 limits, and a
+// path that cannot apply UDP says which declared rules it leaves unapplied
+// instead of treating an any-transport or UDP entry as TCP.
+func TestReportAgentNetworkPolicyDisclosesUDPConstraints(t *testing.T) {
+	udpAllow := egress.AllowEntry{Host: "dns.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP}
+	udpAllowAny := egress.AllowEntry{Host: "quic.example.com", Port: 443, Protocol: egress.ProtocolAny, Transport: egress.TransportAny}
+	udpDeny := egress.DenyEntry{Host: "blocked.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP}
+	tests := []struct {
+		name            string
+		driver          string
+		options         NetworkPolicyReportOptions
+		declaration     *egress.NetworkDeclaration
+		wantEnforced    bool
+		wantUnapplied   []string
+		wantWarning     []string
+		wantLimitations []string
+	}{
+		{
+			name:   "connected UDP relay applies UDP allowances",
+			driver: RuntimeDriverDocker,
+			options: NetworkPolicyReportOptions{
+				Mediated: true, InitMediated: true, UDP: SandboxUDPProxyRelay, Mode: config.EgressUnenforceableWarn,
+			},
+			declaration:  &egress.NetworkDeclaration{Default: egress.Deny, Allow: []egress.AllowEntry{udpAllow}},
+			wantEnforced: true,
+			wantLimitations: []string{
+				"connected UDP sockets are relayed",
+				"opaque L4",
+				"no payload inspection",
+				"QUIC man-in-the-middle",
+				"unconnected external UDP",
+				"sendmmsg",
+				"policy resolver",
+			},
+		},
+		{
+			name:   "proxy-only leaves UDP allowances and denials unapplied",
+			driver: RuntimeDriverDocker,
+			options: NetworkPolicyReportOptions{
+				Mediated: true, InitMediated: false, UDP: SandboxUDPUnenforced, Mode: config.EgressUnenforceableWarn,
+			},
+			declaration: &egress.NetworkDeclaration{
+				Default: egress.Deny,
+				Allow:   []egress.AllowEntry{udpAllow, udpAllowAny},
+				Deny:    []egress.DenyEntry{udpDeny},
+			},
+			wantEnforced:  true,
+			wantUnapplied: []string{"UDP constraints in the declared allowances", "UDP constraints in the declared denials"},
+			wantWarning:   []string{"applies the declaration, but not"},
+			wantLimitations: []string{
+				"UDP is not relayed through the forward proxy",
+				"not applied to UDP traffic",
+			},
+		},
+		{
+			name:   "proxy-only refuses declared UDP rules in refuse mode",
+			driver: RuntimeDriverDocker,
+			options: NetworkPolicyReportOptions{
+				Mediated: true, InitMediated: false, UDP: SandboxUDPUnenforced, Mode: config.EgressUnenforceableRefuse,
+			},
+			declaration:   &egress.NetworkDeclaration{Default: egress.Deny, Allow: []egress.AllowEntry{udpAllowAny}},
+			wantEnforced:  false,
+			wantUnapplied: []string{"UDP constraints in the declared allowances"},
+			wantWarning:   []string{"does not apply", "refused", "EGRESS_UNENFORCEABLE_POLICY=refuse"},
+		},
+		{
+			name:   "supervisor no-NIC refuses external UDP and cannot honor allowances",
+			driver: RuntimeDriverDocker,
+			options: NetworkPolicyReportOptions{
+				Mediated: true, InitMediated: true, UDP: SandboxUDPRefused, Mode: config.EgressUnenforceableWarn,
+			},
+			declaration:   &egress.NetworkDeclaration{Default: egress.Deny, Allow: []egress.AllowEntry{udpAllow}},
+			wantEnforced:  true,
+			wantUnapplied: []string{"UDP constraints in the declared allowances"},
+			wantWarning:   []string{"applies the declaration, but not"},
+			wantLimitations: []string{
+				"supervisor/no-NIC",
+				"refused rather than relayed",
+				"declared UDP allowances cannot be honored",
+			},
+		},
+		{
+			name:   "supervisor no-NIC satisfies UDP denials by refusing them",
+			driver: RuntimeDriverDocker,
+			options: NetworkPolicyReportOptions{
+				Mediated: true, InitMediated: true, UDP: SandboxUDPRefused, Mode: config.EgressUnenforceableRefuse,
+			},
+			declaration:  &egress.NetworkDeclaration{Default: egress.Allow, Deny: []egress.DenyEntry{udpDeny}},
+			wantEnforced: true,
+			wantLimitations: []string{
+				"UDP denials and a default deny are satisfied by the refusal",
+			},
+		},
+		{
+			name:   "driver network filter applies UDP",
+			driver: RuntimeDriverMicrosandbox,
+			options: NetworkPolicyReportOptions{
+				Mediated: true, InitMediated: false, UDP: SandboxUDPDriverPolicy, Mode: config.EgressUnenforceableWarn,
+			},
+			declaration:  &egress.NetworkDeclaration{Default: egress.Deny, Allow: []egress.AllowEntry{udpAllow}},
+			wantEnforced: true,
+			wantLimitations: []string{
+				"maps declared UDP and any-transport entries",
+				"not been separately verified",
+			},
+		},
+		{
+			name:   "proxy-only BoxLite does not apply UDP",
+			driver: RuntimeDriverBoxlite,
+			options: NetworkPolicyReportOptions{
+				Mediated: true, InitMediated: false, UDP: SandboxUDPUnenforced, Mode: config.EgressUnenforceableWarn,
+			},
+			declaration:   &egress.NetworkDeclaration{Default: egress.Deny, Allow: []egress.AllowEntry{udpAllow}},
+			wantEnforced:  true,
+			wantUnapplied: []string{"UDP constraints in the declared allowances"},
+			wantWarning:   []string{"applies the declaration, but not"},
+			wantLimitations: []string{
+				"UDP is not relayed through the forward proxy",
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			report, err := ReportAgentNetworkPolicy("worker", test.driver, test.declaration, test.options)
+			if err != nil {
+				t.Fatalf("ReportAgentNetworkPolicy() error = %v", err)
+			}
+			if report.Enforced != test.wantEnforced {
+				t.Fatalf("Enforced = %v, want %v (warning %q)", report.Enforced, test.wantEnforced, report.Warning)
+			}
+			unapplied := strings.Join(report.Unapplied, "\n")
+			for _, want := range test.wantUnapplied {
+				if !strings.Contains(unapplied, want) {
+					t.Fatalf("Unapplied = %v, want it to contain %q", report.Unapplied, want)
+				}
+			}
+			for _, want := range test.wantWarning {
+				if !strings.Contains(report.Warning, want) {
+					t.Fatalf("Warning = %q, want it to contain %q", report.Warning, want)
+				}
+			}
+			limitations := strings.Join(report.Limitations, "\n")
+			for _, want := range test.wantLimitations {
+				if !strings.Contains(limitations, want) {
+					t.Fatalf("Limitations = %v, want it to contain %q", report.Limitations, want)
+				}
+			}
+		})
 	}
 }
 

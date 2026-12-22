@@ -20,10 +20,11 @@ const legacyNetworkProtocolField = 3
 // LegacyNetworkProtocolIssues reports network entries that still carry the
 // removed entry protocol. The field is kept on the allow entry for wire
 // compatibility, but a named value would silently widen the entry because it
-// now matches any protocol, so the daemon rejects it instead of applying it.
-// The field's default, "any", is accepted because it leaves the entry
-// unchanged; that is also what keeps a client that never chose a protocol
-// working during an upgrade.
+// would now match every TCP scheme on that destination, so the daemon rejects
+// it instead of applying it. L4 transport is selected by the transport field,
+// not this removed protocol field. The removed field's default, "any", is
+// accepted because it leaves the entry unchanged; that is also what keeps a
+// client that never chose a protocol working during an upgrade.
 //
 // The issue paths use the YAML block name, "policy", so they match the path the
 // compose file and canonical spec errors use for the same field.
@@ -54,7 +55,7 @@ func LegacyNetworkProtocolIssues(agents []*agentcomposev2.AgentSpec) []*agentcom
 
 func legacyProtocolIssue(path, protocol string) *agentcomposev2.ProjectValidationIssue {
 	return ProjectValidationIssue(path, fmt.Sprintf(
-		"the client sent the removed network entry protocol %q; network entries match any protocol now, so upgrade the client or remove the field", protocol))
+		"the client sent the removed network entry protocol %q; L4 transport is now selected by the transport field (tcp, udp, or any), so upgrade the client or remove the field", protocol))
 }
 
 // legacyProtocolIsAny matches the value the removed field defaulted to. A client

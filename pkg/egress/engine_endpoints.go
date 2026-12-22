@@ -191,10 +191,11 @@ func EngineAllowRules(endpoints []EngineEndpoint) ([]Rule, error) {
 		}
 		seen[name] = struct{}{}
 		rules = append(rules, Rule{
-			ID:     "engine." + string(endpoint.Purpose),
-			Match:  MatchEndpoint,
-			Names:  []string{name},
-			Action: Allow,
+			ID:        "engine." + string(endpoint.Purpose),
+			Match:     MatchEndpoint,
+			Names:     []string{name},
+			Action:    Allow,
+			Transport: TransportTCP,
 		})
 	}
 	return rules, nil

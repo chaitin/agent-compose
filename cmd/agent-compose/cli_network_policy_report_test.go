@@ -181,6 +181,50 @@ func TestWriteComposeNetworkPolicyReportShowsMechanismsSourcesAndLimits(t *testi
 	}
 }
 
+// TestWriteComposeNetworkPolicyReportShowsTransport pins that the report
+// distinguishes same-host rules for different L4 transports. The endpoint
+// pattern alone cannot tell a TCP allowance from a UDP one, so a missing label
+// would make two different declarations look identical.
+func TestWriteComposeNetworkPolicyReportShowsTransport(t *testing.T) {
+	policies := composeNetworkPoliciesFromProto([]*agentcomposev2.AgentNetworkPolicyReport{{
+		Agent: "worker", Driver: "docker", Declared: true, Restricts: true, Default: "deny-all",
+		Allow: []*agentcomposev2.DeclaredNetworkAllowance{
+			{Endpoint: "api.example.com:443/*", Transport: "tcp", AllowedIps: []string{"203.0.113.0/24"}},
+			{Endpoint: "api.example.com:443/*", Transport: "udp"},
+		},
+		Deny: []*agentcomposev2.DeclaredNetworkDenial{
+			{Endpoint: "metadata.example.com:53/*", Transport: "udp"},
+		},
+		Mediated: true, Enforced: true, Strength: "allowlist", Mechanism: "forward_proxy",
+	}})
+
+	var out bytes.Buffer
+	if err := writeComposeNetworkPolicyReport(&out, policies); err != nil {
+		t.Fatalf("writeComposeNetworkPolicyReport() error = %v", err)
+	}
+	text := out.String()
+	for _, want := range []string{
+		"allow api.example.com:443/* (addresses 203.0.113.0/24)",
+		"allow api.example.com:443/* [udp]\n",
+		"deny  metadata.example.com:53/* [udp]\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("report text =\n%s\nwant it to contain %q", text, want)
+		}
+	}
+	if strings.Contains(text, "api.example.com:443/* [tcp]") {
+		t.Fatalf("report text =\n%s\nTCP must stay implicit as the default transport", text)
+	}
+
+	data, err := json.Marshal(policies)
+	if err != nil {
+		t.Fatalf("json.Marshal() error = %v", err)
+	}
+	if !strings.Contains(string(data), `"transport":"udp"`) {
+		t.Fatalf("JSON = %s, want the transport field", data)
+	}
+}
+
 // TestComposeNetworkPolicyJSONCarriesReportAuditFields pins that the machine
 // output exposes the same audit facts as the text report.
 func TestComposeNetworkPolicyJSONCarriesReportAuditFields(t *testing.T) {

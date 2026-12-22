@@ -42,6 +42,7 @@ type composeNetworkPolicyOutput struct {
 
 type composeNetworkAllowOutput struct {
 	Endpoint    string   `json:"endpoint"`
+	Transport   string   `json:"transport,omitempty"`
 	AllowedIPs  []string `json:"allowed_ips,omitempty"`
 	Binaries    []string `json:"binaries,omitempty"`
 	Enforcement string   `json:"enforcement,omitempty"`
@@ -49,9 +50,10 @@ type composeNetworkAllowOutput struct {
 }
 
 type composeNetworkDenyOutput struct {
-	Endpoint string   `json:"endpoint"`
-	Binaries []string `json:"binaries,omitempty"`
-	Sources  []string `json:"sources,omitempty"`
+	Endpoint  string   `json:"endpoint"`
+	Transport string   `json:"transport,omitempty"`
+	Binaries  []string `json:"binaries,omitempty"`
+	Sources   []string `json:"sources,omitempty"`
 }
 
 func composeNetworkPoliciesFromProto(reports []*agentcomposev2.AgentNetworkPolicyReport) []composeNetworkPolicyOutput {
@@ -64,6 +66,7 @@ func composeNetworkPoliciesFromProto(reports []*agentcomposev2.AgentNetworkPolic
 		for _, entry := range report.GetAllow() {
 			allow = append(allow, composeNetworkAllowOutput{
 				Endpoint:    entry.GetEndpoint(),
+				Transport:   entry.GetTransport(),
 				AllowedIPs:  append([]string(nil), entry.GetAllowedIps()...),
 				Binaries:    append([]string(nil), entry.GetBinaries()...),
 				Enforcement: entry.GetEnforcement(),
@@ -73,9 +76,10 @@ func composeNetworkPoliciesFromProto(reports []*agentcomposev2.AgentNetworkPolic
 		deny := make([]composeNetworkDenyOutput, 0, len(report.GetDeny()))
 		for _, entry := range report.GetDeny() {
 			deny = append(deny, composeNetworkDenyOutput{
-				Endpoint: entry.GetEndpoint(),
-				Binaries: append([]string(nil), entry.GetBinaries()...),
-				Sources:  append([]string(nil), entry.GetSources()...),
+				Endpoint:  entry.GetEndpoint(),
+				Transport: entry.GetTransport(),
+				Binaries:  append([]string(nil), entry.GetBinaries()...),
+				Sources:   append([]string(nil), entry.GetSources()...),
 			})
 		}
 		policies = append(policies, composeNetworkPolicyOutput{
@@ -171,7 +175,7 @@ func writeComposeAgentNetworkPolicy(out io.Writer, policy composeNetworkPolicyOu
 		return err
 	}
 	for _, entry := range policy.Deny {
-		if _, err := fmt.Fprintf(out, "      deny  %s%s%s\n", entry.Endpoint, networkPolicyBinariesSuffix(entry.Binaries), networkPolicySourcesSuffix(entry.Sources)); err != nil {
+		if _, err := fmt.Fprintf(out, "      deny  %s%s%s%s\n", entry.Endpoint, networkPolicyTransportSuffix(entry.Transport), networkPolicyBinariesSuffix(entry.Binaries), networkPolicySourcesSuffix(entry.Sources)); err != nil {
 			return err
 		}
 	}
@@ -242,6 +246,17 @@ func networkPolicyBinariesSuffix(binaries []string) string {
 	return " (binaries " + strings.Join(binaries, " ") + ")"
 }
 
+// networkPolicyTransportSuffix renders a non-default transport beside its
+// endpoint, matching the operator-facing allow/deny lines. TCP stays implicit
+// because it is the default and keeps existing report output stable.
+func networkPolicyTransportSuffix(transport string) string {
+	normalized := strings.ToLower(strings.TrimSpace(transport))
+	if normalized == "" || normalized == string(egress.TransportTCP) {
+		return ""
+	}
+	return " [" + normalized + "]"
+}
+
 func writeComposeNetworkAllowances(out io.Writer, allow []composeNetworkAllowOutput) error {
 	for _, entry := range allow {
 		details := make([]string, 0, 3)
@@ -255,12 +270,12 @@ func writeComposeNetworkAllowances(out io.Writer, allow []composeNetworkAllowOut
 			details = append(details, "audit only")
 		}
 		if len(details) > 0 {
-			if _, err := fmt.Fprintf(out, "      allow %s (%s)%s\n", entry.Endpoint, strings.Join(details, ", "), networkPolicySourcesSuffix(entry.Sources)); err != nil {
+			if _, err := fmt.Fprintf(out, "      allow %s%s (%s)%s\n", entry.Endpoint, networkPolicyTransportSuffix(entry.Transport), strings.Join(details, ", "), networkPolicySourcesSuffix(entry.Sources)); err != nil {
 				return err
 			}
 			continue
 		}
-		if _, err := fmt.Fprintf(out, "      allow %s%s\n", entry.Endpoint, networkPolicySourcesSuffix(entry.Sources)); err != nil {
+		if _, err := fmt.Fprintf(out, "      allow %s%s%s\n", entry.Endpoint, networkPolicyTransportSuffix(entry.Transport), networkPolicySourcesSuffix(entry.Sources)); err != nil {
 			return err
 		}
 	}
@@ -352,17 +367,17 @@ func writeDeclaredNetworkPolicy(out io.Writer, agent string, report egress.Netwo
 			details = append(details, "audit only")
 		}
 		if len(details) > 0 {
-			if _, err := fmt.Fprintf(out, "    allow %s (%s)\n", entry.Endpoint, strings.Join(details, ", ")); err != nil {
+			if _, err := fmt.Fprintf(out, "    allow %s%s (%s)\n", entry.Endpoint, networkPolicyTransportSuffix(string(entry.Transport)), strings.Join(details, ", ")); err != nil {
 				return err
 			}
 			continue
 		}
-		if _, err := fmt.Fprintf(out, "    allow %s\n", entry.Endpoint); err != nil {
+		if _, err := fmt.Fprintf(out, "    allow %s%s\n", entry.Endpoint, networkPolicyTransportSuffix(string(entry.Transport))); err != nil {
 			return err
 		}
 	}
 	for _, entry := range report.Deny {
-		if _, err := fmt.Fprintf(out, "    deny  %s%s\n", entry.Endpoint, networkPolicyBinariesSuffix(entry.Binaries)); err != nil {
+		if _, err := fmt.Fprintf(out, "    deny  %s%s%s\n", entry.Endpoint, networkPolicyTransportSuffix(string(entry.Transport)), networkPolicyBinariesSuffix(entry.Binaries)); err != nil {
 			return err
 		}
 	}

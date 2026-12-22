@@ -4,6 +4,7 @@ package sandboxinit
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -48,37 +49,94 @@ func execChildIndex(args []string) int {
 }
 
 func TestEgressFilterProgram(t *testing.T) {
-	program := buildEgressFilter(0x1234, egressFilterSyscalls{Connect: 42, IOUringSetup: 43, Sendto: 44, Sendmsg: 45, Recvfrom: 46, Getpeername: 47, Recvmsg: 48})
-	if len(program) != 23 {
-		t.Fatalf("filter length = %d, want 23", len(program))
+	const arch = uint32(0x1234)
+	syscalls := egressFilterSyscalls{
+		Connect:      42,
+		IOUringSetup: 43,
+		Sendto:       44,
+		Sendmsg:      45,
+		Sendmmsg:     49,
+		Recvfrom:     46,
+		Getpeername:  47,
+		Recvmsg:      48,
 	}
-	if program[0].K != seccompDataArch {
-		t.Fatalf("first load offset = %d, want %d", program[0].K, seccompDataArch)
+	notify := uint32(unix.SECCOMP_RET_USER_NOTIF)
+	allow := uint32(unix.SECCOMP_RET_ALLOW)
+	program := buildEgressFilter(arch, syscalls)
+	if len(program) != 25 {
+		t.Fatalf("filter length = %d, want 25", len(program))
 	}
-	if program[4].K != uint32(unix.SECCOMP_RET_USER_NOTIF) {
-		t.Fatalf("connect action = %#x, want SECCOMP_RET_USER_NOTIF", program[4].K)
+	cases := []struct {
+		name string
+		nr   int32
+		args [6]uint64
+		want uint32
+	}{
+		{name: "connect", nr: 42, want: notify},
+		{name: "io_uring_setup", nr: 43, want: uint32(unix.SECCOMP_RET_ERRNO) | uint32(unix.EPERM)},
+		{name: "sendmsg", nr: 45, want: notify},
+		{name: "sendmmsg", nr: 49, want: notify},
+		{name: "recvfrom", nr: 46, want: notify},
+		{name: "getpeername", nr: 47, want: notify},
+		{name: "recvmsg", nr: 48, want: notify},
+		{name: "sendto without destination", nr: 44, want: allow},
+		{name: "sendto with destination", nr: 44, args: [6]uint64{0, 0, 0, 0, 0x1000, 0}, want: notify},
+		{name: "sendto with high-word destination", nr: 44, args: [6]uint64{0, 0, 0, 0, 1 << 32, 0}, want: notify},
+		{name: "unrelated syscall", nr: 1, want: allow},
 	}
-	if program[6].K != uint32(unix.SECCOMP_RET_ERRNO)|uint32(unix.EPERM) {
-		t.Fatalf("io_uring action = %#x, want SECCOMP_RET_ERRNO(EPERM)", program[6].K)
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			action := seccompFilterAction(program, seccompData{NR: test.nr, Arch: arch, Args: test.args})
+			if action != test.want {
+				t.Fatalf("action = %#x, want %#x", action, test.want)
+			}
+		})
 	}
-	if program[8].K != uint32(unix.SECCOMP_RET_USER_NOTIF) {
-		t.Fatalf("sendmsg action = %#x, want SECCOMP_RET_USER_NOTIF", program[8].K)
+	if action := seccompFilterAction(program, seccompData{NR: 42, Arch: arch + 1}); action != uint32(unix.SECCOMP_RET_KILL_PROCESS) {
+		t.Fatalf("architecture mismatch action = %#x, want SECCOMP_RET_KILL_PROCESS", action)
 	}
-	if program[10].K != uint32(unix.SECCOMP_RET_USER_NOTIF) {
-		t.Fatalf("recvfrom action = %#x, want SECCOMP_RET_USER_NOTIF", program[10].K)
+
+	// The legacy SCM_RIGHTS handoff omits sendmmsg from the filter: notifying
+	// the handoff's own sendmmsg would deadlock before init has the listener.
+	legacy := buildEgressFilter(arch, egressFilterSyscalls{Connect: 42, IOUringSetup: 43, Sendto: 44, Sendmsg: 45, Recvfrom: 46, Getpeername: 47, Recvmsg: 48})
+	if len(legacy) != 23 {
+		t.Fatalf("legacy filter length = %d, want 23", len(legacy))
 	}
-	if program[12].K != uint32(unix.SECCOMP_RET_USER_NOTIF) {
-		t.Fatalf("getpeername action = %#x, want SECCOMP_RET_USER_NOTIF", program[12].K)
+	if action := seccompFilterAction(legacy, seccompData{NR: 49, Arch: arch}); action != allow {
+		t.Fatalf("legacy sendmmsg action = %#x, want allow", action)
 	}
-	if program[14].K != uint32(unix.SECCOMP_RET_USER_NOTIF) {
-		t.Fatalf("recvmsg action = %#x, want SECCOMP_RET_USER_NOTIF", program[14].K)
+	if action := seccompFilterAction(legacy, seccompData{NR: 45, Arch: arch}); action != notify {
+		t.Fatalf("legacy sendmsg action = %#x, want user notification", action)
 	}
-	if program[16].K != seccompDataArgs+4*8 || program[18].K != seccompDataArgs+4*8+4 {
-		t.Fatalf("sendto pointer offsets = %d/%d, want %d/%d", program[16].K, program[18].K, seccompDataArgs+4*8, seccompDataArgs+4*8+4)
+}
+
+// seccompFilterAction runs the classic BPF subset buildEgressFilter emits.
+func seccompFilterAction(program []unix.SockFilter, data seccompData) uint32 {
+	buffer := make([]byte, 64)
+	binary.NativeEndian.PutUint32(buffer[seccompDataNR:], uint32(data.NR))
+	binary.NativeEndian.PutUint32(buffer[seccompDataArch:], data.Arch)
+	for index, argument := range data.Args {
+		binary.NativeEndian.PutUint64(buffer[seccompDataArgs+index*8:], argument)
 	}
-	if program[22].K != uint32(unix.SECCOMP_RET_KILL_PROCESS) {
-		t.Fatalf("arch mismatch action = %#x, want SECCOMP_RET_KILL_PROCESS", program[22].K)
+	var accumulator uint32
+	for pc := 0; pc < len(program); pc++ {
+		instruction := program[pc]
+		switch instruction.Code {
+		case unix.BPF_LD | unix.BPF_W | unix.BPF_ABS:
+			accumulator = binary.NativeEndian.Uint32(buffer[instruction.K:])
+		case unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K:
+			if accumulator == instruction.K {
+				pc += int(instruction.Jt)
+			} else {
+				pc += int(instruction.Jf)
+			}
+		case unix.BPF_RET | unix.BPF_K:
+			return instruction.K
+		default:
+			panic(fmt.Sprintf("unexpected seccomp filter instruction %#x at %d", instruction.Code, pc))
+		}
 	}
+	panic("seccomp filter fell off the end")
 }
 
 func TestParseKernelRelease(t *testing.T) {
@@ -384,6 +442,151 @@ func TestEgressHelperProcess(t *testing.T) {
 			return
 		}
 		fmt.Println("sendmsg-ok")
+		return
+	}
+	if mode == "udp-sendmmsg-external" {
+		fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, 0)
+		if err != nil {
+			fmt.Printf("socket-error:%v\n", err)
+			os.Exit(1)
+		}
+		defer func() { _ = unix.Close(fd) }()
+		rawDestination, err := sockaddrFromTCPAddr(&net.TCPAddr{IP: net.IPv4(8, 8, 8, 8), Port: 9999})
+		if err != nil {
+			fmt.Printf("sockaddr-error:%v\n", err)
+			os.Exit(1)
+		}
+		sent, err := sendTestmmsg(fd, []testSendmmsg{{payload: []byte("probe"), name: rawDestination}})
+		if err != nil {
+			fmt.Printf("sendmmsg-error:%v\n", err)
+			return
+		}
+		fmt.Printf("sendmmsg-ok:%d\n", sent)
+		return
+	}
+	if mode == "udp-sendmmsg-connected-dns" {
+		query := buildDNSQuery(os.Getenv("INIT_EGRESS_HELPER_DNS_NAME"), dnsmessage.TypeA)
+		fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, 0)
+		if err != nil {
+			fmt.Printf("socket-error:%v\n", err)
+			os.Exit(1)
+		}
+		defer func() { _ = unix.Close(fd) }()
+		if err := unix.Connect(fd, &unix.SockaddrInet4{Addr: [4]byte{8, 8, 8, 8}, Port: 53}); err != nil {
+			fmt.Printf("connect-error:%v\n", err)
+			os.Exit(1)
+		}
+		sent, err := sendTestmmsg(fd, []testSendmmsg{{payload: query}, {payload: query}})
+		if err != nil {
+			fmt.Printf("sendmmsg-error:%v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("sendmmsg-sent:%d\n", sent)
+		response := make([]byte, 4096)
+		for index := 0; index < sent; index++ {
+			read, _, err := unix.Recvfrom(fd, response, 0)
+			if err != nil {
+				fmt.Printf("recvfrom-error:%v\n", err)
+				os.Exit(1)
+			}
+			if index != 0 {
+				continue
+			}
+			ip, err := firstAAnswer(response[:read])
+			if err != nil {
+				fmt.Printf("dns-parse-error:%v\n", err)
+				os.Exit(1)
+			}
+			fmt.Printf("synthetic %s\n", ip)
+		}
+		return
+	}
+	if mode == "udp-sendmmsg-local" {
+		server, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, 0)
+		if err != nil {
+			fmt.Printf("socket-error:%v\n", err)
+			os.Exit(1)
+		}
+		defer func() { _ = unix.Close(server) }()
+		if err := unix.Bind(server, &unix.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+			fmt.Printf("bind-error:%v\n", err)
+			os.Exit(1)
+		}
+		address, err := unix.Getsockname(server)
+		local, ok := address.(*unix.SockaddrInet4)
+		if err != nil || !ok {
+			fmt.Printf("getsockname-error:%v\n", err)
+			os.Exit(1)
+		}
+		rawDestination, err := sockaddrFromTCPAddr(&net.TCPAddr{IP: net.IP(local.Addr[:]), Port: local.Port})
+		if err != nil {
+			fmt.Printf("sockaddr-error:%v\n", err)
+			os.Exit(1)
+		}
+		client, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, 0)
+		if err != nil {
+			fmt.Printf("socket-error:%v\n", err)
+			os.Exit(1)
+		}
+		defer func() { _ = unix.Close(client) }()
+		sent, err := sendTestmmsg(client, []testSendmmsg{{payload: []byte("local"), name: rawDestination}})
+		if err != nil {
+			fmt.Printf("sendmmsg-error:%v\n", err)
+			os.Exit(1)
+		}
+		buffer := make([]byte, 16)
+		read, _, err := unix.Recvfrom(server, buffer, 0)
+		if err != nil {
+			fmt.Printf("recvfrom-error:%v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("sendmmsg-local:%d/%d\n", sent, read)
+		return
+	}
+	if mode == "udp-sendmmsg-mixed" {
+		// A safe local destination as the first message must not hide an
+		// external destination in a later message of the same sendmmsg call.
+		server, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, 0)
+		if err != nil {
+			fmt.Printf("socket-error:%v\n", err)
+			os.Exit(1)
+		}
+		defer func() { _ = unix.Close(server) }()
+		if err := unix.Bind(server, &unix.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+			fmt.Printf("bind-error:%v\n", err)
+			os.Exit(1)
+		}
+		address, err := unix.Getsockname(server)
+		local, ok := address.(*unix.SockaddrInet4)
+		if err != nil || !ok {
+			fmt.Printf("getsockname-error:%v\n", err)
+			os.Exit(1)
+		}
+		localDestination, err := sockaddrFromTCPAddr(&net.TCPAddr{IP: net.IP(local.Addr[:]), Port: local.Port})
+		if err != nil {
+			fmt.Printf("sockaddr-error:%v\n", err)
+			os.Exit(1)
+		}
+		externalDestination, err := sockaddrFromTCPAddr(&net.TCPAddr{IP: net.IPv4(8, 8, 8, 8), Port: 9999})
+		if err != nil {
+			fmt.Printf("sockaddr-error:%v\n", err)
+			os.Exit(1)
+		}
+		client, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, 0)
+		if err != nil {
+			fmt.Printf("socket-error:%v\n", err)
+			os.Exit(1)
+		}
+		defer func() { _ = unix.Close(client) }()
+		sent, err := sendTestmmsg(client, []testSendmmsg{
+			{payload: []byte("local"), name: localDestination},
+			{payload: []byte("external"), name: externalDestination},
+		})
+		if err != nil {
+			fmt.Printf("sendmmsg-error:%v\n", err)
+			return
+		}
+		fmt.Printf("sendmmsg-ok:%d\n", sent)
 		return
 	}
 	target := os.Getenv("INIT_EGRESS_HELPER_TARGET")

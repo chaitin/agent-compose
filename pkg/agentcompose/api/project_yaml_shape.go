@@ -194,6 +194,9 @@ func policyYAMLShape(policy *agentcomposev2.SandboxSpec) map[string]any {
 				"host": entry.GetHost(),
 				"port": entry.GetPort(),
 			}
+			if transport := entry.GetTransport(); transport != "" {
+				rendered["transport"] = transport
+			}
 			// The allowed addresses are part of the declaration the client
 			// hashed, so they have to survive the round trip: dropping them
 			// would make the daemon normalize a different spec than the one it
@@ -226,6 +229,9 @@ func policyYAMLShape(policy *agentcomposev2.SandboxSpec) map[string]any {
 			rendered := map[string]any{
 				"host": entry.GetHost(),
 				"port": entry.GetPort(),
+			}
+			if transport := entry.GetTransport(); transport != "" {
+				rendered["transport"] = transport
 			}
 			if binaries := entry.GetBinaries(); len(binaries) > 0 {
 				rendered["binaries"] = append([]string(nil), binaries...)

@@ -48,6 +48,11 @@ type Rule struct {
 	ID string
 	// Match selects how Names are interpreted. The zero value is MatchExact.
 	Match MatchMode
+	// Transport is the L4 transport this rule matches. An omitted value means
+	// TCP. TransportAny matches every transport. A non-network request is not
+	// filtered by transport, so rules for other resource kinds keep matching
+	// unchanged.
+	Transport Transport
 	// Names are the resource names this rule matches, interpreted according to
 	// Match. Empty matches any name.
 	Names []string
@@ -105,6 +110,7 @@ func NewPolicy(defaultAction Action, rules ...Rule) Policy {
 		copied[i] = rule
 		copied[i].Action = normalizeAction(rule.Action)
 		copied[i].Match = normalizeMatch(rule.Match)
+		copied[i].Transport = normalizeRuleTransport(rule.Transport)
 		copied[i].Names = append([]string(nil), rule.Names...)
 		copied[i].AllowedIPs = append([]string(nil), rule.AllowedIPs...)
 		copied[i].Binaries = append([]string(nil), rule.Binaries...)
@@ -178,6 +184,9 @@ func canonicalL7Constraint(value L7Constraint) L7Constraint {
 
 func (r Rule) matches(request Request) bool {
 	if !r.matchesBinary(request.Binary) {
+		return false
+	}
+	if !r.matchesTransport(request) {
 		return false
 	}
 	if r.Match == MatchEndpoint {
@@ -327,6 +336,13 @@ func (p Policy) contentGeneration() Generation {
 				writeField(h, path)
 			}
 			writeField(h, "\x00")
+		}
+		// Transport is written only when it differs from the TCP default, so
+		// a policy that predates transport keeps its generation. Any other
+		// transport changes what the rule matches and must change it.
+		if transport := normalizeRuleTransport(rule.Transport); transport != TransportTCP {
+			writeField(h, "\x00transport")
+			writeField(h, string(transport))
 		}
 	}
 	return Generation(h.Sum64())

@@ -163,9 +163,9 @@ func (s *networkDeclarationStoreStub) ListProjectAgentsByIDs(context.Context, []
 
 func TestResolveNetworkDeclarationRejectsRemovedProtocolInPersistedSpec(t *testing.T) {
 	// Canonical specs written before protocol was removed still contain it.
-	// Decoding such a spec as any protocol would silently widen a named
-	// protocol allowance, so resolution must fail closed and tell the operator
-	// which stored entry is stale.
+	// Decoding such a spec as a transport-default entry would silently change
+	// the scheme a named-protocol allowance covered, so resolution must fail
+	// closed and tell the operator which stored entry is stale.
 	tests := map[string]string{
 		"policy allow":    `{"name":"worker","policy":{"network":{"default":"deny-all","allow":[{"host":"api.example.com","port":80,"protocol":"https"}]}}}`,
 		"deprecated deny": `{"name":"worker","sandbox":{"network":{"deny":[{"host":"metadata.example.com","port":80,"protocol":"tcp"}]}}}`,
@@ -184,8 +184,9 @@ func TestResolveNetworkDeclarationRejectsRemovedProtocolInPersistedSpec(t *testi
 			if err == nil {
 				t.Fatal("ResolveNetworkDeclaration accepted a persisted spec with the removed protocol field")
 			}
-			if !strings.Contains(err.Error(), "protocol") || !strings.Contains(err.Error(), "removed network entry protocol") {
-				t.Fatalf("error = %q, want the protocol migration message", err)
+			if !strings.Contains(err.Error(), "protocol") || !strings.Contains(err.Error(), "removed network entry protocol") ||
+				!strings.Contains(err.Error(), "transport") || strings.Contains(err.Error(), "match any protocol") {
+				t.Fatalf("error = %q, want the protocol migration message to point at transport", err)
 			}
 		})
 	}
