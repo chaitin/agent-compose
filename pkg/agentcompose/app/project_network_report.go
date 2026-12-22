@@ -56,40 +56,14 @@ func agentNetworkPolicyReports(spec *compose.NormalizedProjectSpec, mediation sa
 			}
 			declaration = &compiled
 		}
-		// Explicit enforce mode (without the unified strict profile) is
-		// default-deny even when the agent declared no network policy. Report
-		// that synthetic declaration so admission does not omit the sandboxes
-		// the new default now restricts. The strict profile keeps undeclared
-		// agents on an allow-all mediated policy, so it stays silent about them
-		// just like the pre-enforce behavior did.
-		enforceWithoutDeclaration := config != nil &&
-			strings.TrimSpace(config.SandboxInitEgress) == string(sandboxinit.EgressModeEnforce) &&
-			strings.TrimSpace(config.SandboxEgressProfile) != "strict"
-		if declaration == nil && global == nil && enforceWithoutDeclaration {
-			declaration = &egress.NetworkDeclaration{Default: egress.Deny}
-		}
-		if declaration == nil && global == nil {
-			continue
-		}
-		effective, err := egress.LayerNetworkDeclarations(global, declaration)
+		effective, err := egress.AssembleEffectiveNetworkDeclaration(global, declaration, func() ([]egress.AllowEntry, error) {
+			return compose.DerivedRemoteMCPAllowances(agent)
+		}, config.EnforcesUndeclaredDefaultDeny())
 		if err != nil {
 			return nil, fmt.Errorf("agent %q: %w", agent.Name, err)
 		}
 		if effective == nil {
 			continue
-		}
-		// Derived allowances are the agent-side layer appended after daemon
-		// layering; they are never subject to the daemon outer-bound check, but
-		// explicit denials still win when the decision model compiles them. They
-		// matter only when the effective policy restricts, so an unrestricted
-		// policy keeps accepting a legacy spec whose remote MCP URL the engine
-		// never has to interpret.
-		if effective.Restricts() {
-			derived, err := compose.DerivedRemoteMCPAllowances(agent)
-			if err != nil {
-				return nil, fmt.Errorf("agent %q: %w", agent.Name, err)
-			}
-			effective.DerivedAllow = append(effective.DerivedAllow, derived...)
 		}
 		driver := driverForAgent(agent)
 		mediated := mediation != nil && mediation.MediatesDriver(driver)

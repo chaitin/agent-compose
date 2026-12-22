@@ -3,14 +3,12 @@ package adapters
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	"github.com/chaitin/agent-compose/pkg/egress"
 	"github.com/chaitin/agent-compose/pkg/llms"
 	domain "github.com/chaitin/agent-compose/pkg/model"
-	"github.com/chaitin/agent-compose/pkg/sandboxinit"
 )
 
 // SandboxNetworkDeclarationResolver resolves the outbound network policy a
@@ -64,36 +62,21 @@ func (d driverSandboxNetworkPolicy) inputs(ctx context.Context, session *domain.
 	if d.config != nil {
 		global = d.config.GlobalNetworkPolicy
 	}
-	// Explicit enforce mode is a default-deny posture: a sandbox that declared
-	// nothing must not silently keep unrestricted egress just because the policy
-	// compiler treats an absent declaration as allow (D3). The unified strict
-	// profile is deliberately different: it must be safe to enable on an
-	// existing deployment, so an undeclared agent keeps an allow-all policy that
-	// is still mediated through the engine proxy. Declared policies are
-	// unaffected.
-	enforceWithoutDeclaration := d.config != nil &&
-		strings.TrimSpace(d.config.SandboxInitEgress) == string(sandboxinit.EgressModeEnforce) &&
-		strings.TrimSpace(d.config.SandboxEgressProfile) != "strict"
-	if declaration == nil && global == nil && enforceWithoutDeclaration {
-		declaration = &egress.NetworkDeclaration{Default: egress.Deny}
-	}
-	if declaration == nil && global == nil {
-		return nil, nil, nil
-	}
-	layered, err := egress.LayerNetworkDeclarations(global, declaration)
-	if err != nil {
-		return nil, nil, fmt.Errorf("combine the daemon and agent network policies for %s: %w", session.Summary.ID, err)
-	}
-	// Derived allowances are an agent-side layer appended after daemon-policy
-	// layering: they are never subject to the daemon outer bound, but they still
-	// follow every declared denial. An unparsable remote MCP URL matters only
-	// when the effective policy restricts, so it fails closed here and is left
-	// alone under an unrestricted policy.
-	if layered != nil && layered.Restricts() && resolved != nil {
-		if resolved.DerivedAllowErr != nil {
-			return nil, nil, fmt.Errorf("derive remote MCP allowances for sandbox %s: %w", session.Summary.ID, resolved.DerivedAllowErr)
+	// The runtime seam and the admission report share this assembly: synthetic
+	// default deny for explicit enforce mode, declaration layering, and derived
+	// remote-MCP allowances appended only when the effective policy restricts.
+	derive := func() ([]egress.AllowEntry, error) {
+		if resolved == nil {
+			return nil, nil
 		}
-		layered.DerivedAllow = append(layered.DerivedAllow, resolved.DerivedAllow...)
+		return resolved.DerivedAllow, resolved.DerivedAllowErr
+	}
+	layered, err := egress.AssembleEffectiveNetworkDeclaration(global, declaration, derive, d.config.EnforcesUndeclaredDefaultDeny())
+	if err != nil {
+		return nil, nil, fmt.Errorf("assemble the network policy for sandbox %s: %w", session.Summary.ID, err)
+	}
+	if layered == nil {
+		return nil, nil, nil
 	}
 	// The engine-owned endpoints come from the same addresses the engine hands
 	// this sandbox, never a daemon-global or invented endpoint.

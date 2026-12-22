@@ -2,6 +2,27 @@ package config
 
 import "testing"
 
+func TestEnforcesUndeclaredDefaultDeny(t *testing.T) {
+	tests := []struct {
+		name   string
+		config *Config
+		want   bool
+	}{
+		{name: "nil config", config: nil},
+		{name: "off mode", config: &Config{}},
+		{name: "audit mode", config: &Config{SandboxInitEgress: "audit"}},
+		{name: "enforce mode", config: &Config{SandboxInitEgress: " enforce "}, want: true},
+		{name: "strict profile keeps undeclared agents permissive", config: &Config{SandboxInitEgress: "enforce", SandboxEgressProfile: "strict"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := test.config.EnforcesUndeclaredDefaultDeny(); got != test.want {
+				t.Fatalf("EnforcesUndeclaredDefaultDeny() = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
 func TestParseEgressUnenforceablePolicy(t *testing.T) {
 	tests := []struct {
 		name    string

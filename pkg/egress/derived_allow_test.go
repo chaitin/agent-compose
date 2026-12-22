@@ -1,6 +1,72 @@
 package egress
 
-import "testing"
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+func TestAssembleEffectiveNetworkDeclarationSkipsDerivationUnlessRestricting(t *testing.T) {
+	calls := 0
+	derive := func() ([]AllowEntry, error) {
+		calls++
+		return nil, errors.New("should not be derived")
+	}
+	if got, err := AssembleEffectiveNetworkDeclaration(nil, nil, derive, false); err != nil || got != nil {
+		t.Fatalf("AssembleEffectiveNetworkDeclaration(no policy) = %+v, %v; want nil, nil", got, err)
+	}
+	permissive := &NetworkDeclaration{Default: Allow}
+	got, err := AssembleEffectiveNetworkDeclaration(nil, permissive, derive, false)
+	if err != nil {
+		t.Fatalf("AssembleEffectiveNetworkDeclaration(permissive) error = %v", err)
+	}
+	if got == nil || got.Default != Allow || len(got.DerivedAllow) != 0 {
+		t.Fatalf("AssembleEffectiveNetworkDeclaration(permissive) = %+v, want the permissive declaration without derived entries", got)
+	}
+	if calls != 0 {
+		t.Fatalf("derive called %d times for a non-restricting policy, want 0", calls)
+	}
+}
+
+func TestAssembleEffectiveNetworkDeclarationFailsClosedOnDerivationError(t *testing.T) {
+	failure := errors.New(`remote MCP server "docs": url is empty`)
+	_, err := AssembleEffectiveNetworkDeclaration(
+		nil,
+		&NetworkDeclaration{Default: Deny},
+		func() ([]AllowEntry, error) { return nil, failure },
+		false,
+	)
+	if err == nil || !strings.Contains(err.Error(), "url is empty") {
+		t.Fatalf("AssembleEffectiveNetworkDeclaration() error = %v, want the derivation failure", err)
+	}
+}
+
+func TestAssembleEffectiveNetworkDeclarationAppliesDefaultDenyAndDerivedLayer(t *testing.T) {
+	got, err := AssembleEffectiveNetworkDeclaration(
+		nil,
+		nil,
+		func() ([]AllowEntry, error) {
+			return []AllowEntry{{Host: "mcp.example", Port: 443, Protocol: ProtocolAny}}, nil
+		},
+		true,
+	)
+	if err != nil {
+		t.Fatalf("AssembleEffectiveNetworkDeclaration() error = %v", err)
+	}
+	if got == nil || got.Default != Deny || len(got.DerivedAllow) != 1 {
+		t.Fatalf("AssembleEffectiveNetworkDeclaration() = %+v, want default deny with the derived allowance", got)
+	}
+	policy, err := EffectiveNetworkPolicy(got, nil)
+	if err != nil {
+		t.Fatalf("EffectiveNetworkPolicy() error = %v", err)
+	}
+	if decision := Decide(policy, NetworkRequest("sandbox-1", Endpoint{Host: "mcp.example", Port: 443, Protocol: ProtocolHTTPS})); !decision.Allowed() || decision.RuleID != DerivedAllowRuleID {
+		t.Fatalf("derived decision = %+v, want an allow by %s", decision, DerivedAllowRuleID)
+	}
+	if decision := Decide(policy, NetworkRequest("sandbox-1", Endpoint{Host: "other.example", Port: 443, Protocol: ProtocolHTTPS})); decision.Allowed() {
+		t.Fatalf("undeclared destination decision = %+v, want denied", decision)
+	}
+}
 
 func TestCompileNetworkPolicyEngineEndpointsBeatingDenials(t *testing.T) {
 	capEndpoint, err := NewEndpoint("agent-compose", 7420, ProtocolAny)

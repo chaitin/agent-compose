@@ -79,6 +79,43 @@ func LayerNetworkDeclarations(outer, inner *NetworkDeclaration) (*NetworkDeclara
 	return layered, nil
 }
 
+// AssembleEffectiveNetworkDeclaration builds the single effective declaration
+// shared by the runtime policy seam and the admission report. It applies the
+// synthetic default deny for explicit enforce mode when neither layer declared
+// a policy, layers the daemon-wide policy over the agent declaration, and
+// appends derived remote-MCP allowances only when the effective policy
+// restricts. derive is called only in that last case, so a legacy project with
+// an unparsable remote MCP URL keeps running under an unrestricted policy. A
+// nil result means neither layer declared a policy and no default deny applies
+// (D3).
+func AssembleEffectiveNetworkDeclaration(
+	global, agent *NetworkDeclaration,
+	derive func() ([]AllowEntry, error),
+	defaultDenyWithoutDeclaration bool,
+) (*NetworkDeclaration, error) {
+	if agent == nil && global == nil && defaultDenyWithoutDeclaration {
+		agent = &NetworkDeclaration{Default: Deny}
+	}
+	if agent == nil && global == nil {
+		return nil, nil
+	}
+	layered, err := LayerNetworkDeclarations(global, agent)
+	if err != nil {
+		return nil, fmt.Errorf("layer the daemon and agent network declarations: %w", err)
+	}
+	if layered == nil {
+		return nil, nil
+	}
+	if layered.Restricts() && derive != nil {
+		derived, err := derive()
+		if err != nil {
+			return nil, fmt.Errorf("derive remote MCP allowances: %w", err)
+		}
+		layered.DerivedAllow = append(layered.DerivedAllow, derived...)
+	}
+	return layered, nil
+}
+
 // mergeDerivedAllowances carries the engine-derived layer through layering. It
 // keeps one entry per endpoint, so two layers that somehow carry the same
 // derived destination do not produce duplicate report entries.
