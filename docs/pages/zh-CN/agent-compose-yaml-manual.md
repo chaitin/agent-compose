@@ -1151,9 +1151,34 @@ Daemon 还会记录每个 runtime 创建时所依据的出网策略。启动 san
 
 `transport` 选择条目覆盖的 L4 传输。`tcp`（省略时的默认值）覆盖 TCP，包括 HTTP 与 HTTPS；`udp` 覆盖 UDP；`any` 同时覆盖 TCP 与 UDP。其他取值会被拒绝。host、port 与 transport 共同构成条目身份（`ports` 会展开成每个端口一条），因此同一 host 和 port 可以同时存在 TCP 与 UDP 条目；只有 host、port 与 transport 全部相同才会被判为重复。UDP 与 `any` 条目只能做 **L4**：`methods`、`paths` 和 `inject_headers` 要求 `tcp`（包括省略时的默认值），在 `udp` 或 `any` 条目上声明它们会被拒绝。
 
-UDP 只通过 daemon 正向代理的 UDP-over-TCP 隧道按 L4 承载。在 Docker 和 Kubernetes 使用的 sandbox-init 中介路径上，`SANDBOX_INIT_EGRESS=enforce` 生效时，发往外部目标的已连接 UDP socket 会经隧道交给 daemon 正向代理：代理先认证请求、自行解析目标，执行与 TCP 相同的 host/port/transport 匹配、`allowed_ips`、阻塞地址/端口检查以及放行/拒绝判定，再通过隧道转发不透明的数据报。未连接外部目标的 UDP（显式指定远端地址的 `sendto`、`sendmsg` 或 `sendmmsg`）仍会被拒绝，只有经 sandbox 策略 DNS 解析器的 DNS 例外；DNS 继续由该解析器处理，不属于普通 UDP 放行规则。UDP 载荷不会被检查，不匹配方法或路径，也不会向 UDP 流注入任何 header。QUIC 与 HTTP/3 只作为不透明的 UDP 按 L4 处理：不存在 QUIC 中间人解密或 HTTP/3 内容检查，host/port/transport 规则只能整体放行或拒绝该 UDP 流。UDP 被拒绝时客户端可能回退到 TCP/HTTP2，但 daemon 既不强制也不保证这种回退。raw socket、raw IP 与 ICMP 不在 `transport` 规则的覆盖范围内。
+**UDP 需要显式启用。** 始终未声明 `transport: udp` 或 `transport: any` 的声明保持原有行为。在 `default: allow-all` 下，这类声明继续拒绝经中继的 UDP：编译后的策略带有一条规则 ID 为 `network.udp-not-enabled` 的隐式拒绝，因此新增 UDP 中继不会放宽在它出现之前编写的策略。声明任意一个 `udp` 或 `any` 条目——放行项或拒绝项——即把 UDP 纳入该声明；在 `allow-all` 下，allow-all 默认值随后也覆盖 UDP，因此请用 UDP 拒绝项约束它，或改用 `default: deny-all`。在 `default: deny-all` 下，即使没有任何 `udp` 或 `any` 条目，默认值也拒绝 UDP，而显式的 `transport: udp` 放行项只放行它点名的目标。准入报告会说明 UDP 是否被显式启用。
 
-通过隧道承载已连接 UDP 取决于 driver 路径是否安装了 sandbox-init UDP 中继。当前实现在 Docker 和 Kubernetes 使用的 sandbox-init 路径上、且 `SANDBOX_INIT_EGRESS=enforce` 时提供该中继；其他 driver 路径或模式（例如 Docker supervisor/no-NIC 模式与 BoxLite 仅配置代理的路径）可能尚未承载已连接 UDP，因此不要假设 UDP 规则在这些路径上会被执行。
+```yaml
+policy:
+  network:
+    default: allow-all
+    allow:
+      # udp 或 any 条目会把 UDP 纳入该声明。在 allow-all 下放行项不会收窄流量；
+      # 未命中规则的 UDP 跟随默认值。
+      - host: quic.example.com
+        port: 443
+        transport: udp
+    deny:
+      # 约束已被启用的 UDP 流量；拒绝项优先于默认值。
+      - host: 10.0.0.0/8
+        port: 443
+        transport: udp
+```
+
+UDP 只通过 daemon 正向代理的 UDP-over-TCP 隧道按 L4 承载。在 Docker 和 Kubernetes 使用的 sandbox-init 路径上，当出网强制执行开启（`SANDBOX_INIT_EGRESS=enforce`）时，发往外部目标的已连接与未连接 UDP socket 都会被中继到 daemon 正向代理：已连接 socket 在 connect 时被重定向，未连接 socket 上显式指定目标的 `sendto`、`sendmsg` 和 `sendmmsg` 会被中介为按目标划分的流。代理认证该请求、自行解析目标，执行与 TCP 相同的 host/port/transport 匹配、`allowed_ips`、阻塞地址/端口检查以及放行/拒绝判定，再通过隧道转发不透明的数据报。DNS 继续由 sandbox 的策略 DNS 解析器处理，不属于普通 UDP 放行规则。UDP 载荷不会被检查，不匹配方法或路径，也不会向 UDP 流注入任何 header。QUIC 与 HTTP/3 只作为不透明的 UDP 按 L4 处理：不存在 QUIC 中间人解密或 HTTP/3 内容检查，host/port/transport 规则只能整体放行或拒绝该 UDP 流。UDP 被拒绝时客户端可能回退到 TCP/HTTP2，但 daemon 既不强制也不保证这种回退。raw socket、raw IP 与 ICMP 不在 `transport` 规则的覆盖范围内。
+
+UDP 中继取决于具体路径。在 Docker 和 Kubernetes 使用、并开启 `SANDBOX_INIT_EGRESS=enforce` 的 sandbox-init 路径上提供该中继；在 Docker supervisor/no-NIC 模式下也提供，此时中继通过独立的 per-sandbox supervisor 到达同一个 daemon 正向代理。supervisor 从不解析数据报；判定与实际 UDP 上游仍由 daemon 负责。supervisor 路径要求支持该 UDP 中继操作的当前 supervisor 与 daemon 组合：旧 supervisor 会拒绝该操作，请求失败关闭，而不会退回 TCP 或直连出网。没有 sandbox-init UDP 中继的路径——未开启 `SANDBOX_INIT_EGRESS=enforce` 的 Docker 或 Kubernetes，以及 BoxLite 的仅配置代理路径——不承载 UDP，因此声明的 UDP 约束在这些路径上不会被应用。Microsandbox 会把 `udp` 与 `any` 条目映射到其 SDK 网络策略中，分别生成 TCP 与 UDP 规则（`any` 展开为两者），因此它不检查 L7 载荷；该 UDP 映射未在真实 KVM 验证运行中执行过。
+
+对于具有限制性的声明，当路径不应用 UDP 时，准入报告会把该路径遗留的 UDP 约束——UDP 放行项、UDP 拒绝项，或在 `default: deny-all` 且没有任何显式 UDP 条目时的隐式默认拒绝——列为 `partial`（未应用）。使用 `EGRESS_UNENFORCEABLE_POLICY=warn`（默认值）时 sandbox 仍会启动并报告该缺口；使用 `EGRESS_UNENFORCEABLE_POLICY=refuse` 时 sandbox 创建会被拒绝。在中继路径上，报告会说明 UDP 是否被显式启用，并注明不透明 L4、策略 DNS 与 supervisor 组合的限制；对 Microsandbox，报告会注明 UDP 规则执行未在真实 KVM 验证运行中执行过。在不承载 UDP 的路径上，没有 `deny` 项且没有 `udp`/`any` 条目的纯 `allow-all` 声明不增加任何 UDP 约束。在中继路径上，`default: allow-all` 且没有 `udp`/`any` 条目的限制性声明会以 `network.udp-not-enabled` 拒绝经中继的 UDP。daemon 侧对经中继 UDP 的资源限制（每个 sandbox 的活跃隧道数、每隧道的每秒数据报数与字节速率，以及 2 分钟空闲超时）见[命令行手册](command-line-manual.html)的“UDP 隧道限制”一节。
+
+当前 UDP 中继的限制：把外部目标与无名、本地或 DNS 消息混在一起的 `sendmmsg` 批次会被失败关闭地拒绝。对于指定了外部目标的发送，`sendmsg` 与 `sendmmsg` 的每条消息都会接受 ECN（`IP_TOS`/`IPV6_TCLASS`）与 UDP GSO（`UDP_SEGMENT`）控制消息；ECN 元数据会被校验并丢弃，因为隧道不携带 IP header，GSO 负载会在同一流上拆分为多个数据报（上限 64 段、总计 64 KiB），其他或格式错误的控制消息——以及超出这些上限的 GSO 负载——一律失败关闭地拒绝（对 `sendmmsg` 整个调用都会被拒绝）。`MSG_FASTOPEN` 会被拒绝。已连接 socket 上不带目标名称的 `send`/`sendmsg` 仍走内核路径到达中继；上述辅助数据处理只适用于指定外部目标的发送。批量接收（`recvmmsg`）对已映射的 UDP 中继 socket 会被拦截并恢复源地址；超过 64 条消息的批次、单条消息超过 64 个 iovec，或控制缓冲区超过 4096 字节时，会回退到内核路径且不重写源地址。已在 sandbox-init seccomp 路径上验证真实 quic-go v0.60.0 默认 HTTP/3 客户端（未连接 UDP、默认 ECN/GSO，不依赖公网）通过回环 HTTP/3 服务器与测试内 UDP-over-TCP 隧道代理完成交换；该验证不覆盖真实 daemon 代理、公网或任意 QUIC/HTTP3 实现。
+
+**兼容性。** 使用 `transport: udp` 或 `transport: any` 的声明需要理解该字段的 daemon。旧 daemon 会忽略这个未知字段，并按引入 transport 之前的模型评估该条目，因此不会保留 UDP/any 语义：仅限 UDP 的放行项可能变成 TCP 放行，UDP 拒绝项也可能拒绝 TCP。Docker supervisor 的 UDP 中继还需要支持 UDP 中继操作的 supervisor；当 sandbox-host 驱动的主机未声明 `network_transport` 特性时，该驱动会拒绝非 TCP transport。请先于声明 UDP 的客户端升级 daemon 与 supervisor，或将组件保持在匹配的版本；省略 `transport`（`tcp` 默认值）的声明保持其既有的 canonical JSON 与 spec hash。
 
 一旦声明 `methods` 或 `paths`，该放行项就是 **L7** 放行项，而 L7 放行项只能走 TCP：`methods`、`paths` 和 `inject_headers` 要求 `transport: tcp`（或省略）。`transport: udp` 与 `transport: any` 条目不能携带这些字段。明文 HTTP 由正向代理直接检查；HTTPS 需要可选的 TLS 终止：设置 `EGRESS_L7_TLS_MITM=true`，为 daemon 提供 CA（`EGRESS_L7_CA_CERT_FILE`/`EGRESS_L7_CA_KEY_FILE` 或内联 PEM 变量），并把该 CA 安装到 guest 镜像或挂载文件中。配置 `EGRESS_L7_CA_BUNDLE_GUEST_PATH` 后，引擎会注入 `SSL_CERT_FILE`、`CURL_CA_BUNDLE`、`REQUESTS_CA_BUNDLE`、`NODE_EXTRA_CA_CERTS` 和 `GIT_SSL_CAINFO`，但不会自行安装文件。未启用 TLS 终止时，带 L7 约束的 HTTPS 放行项会**失败关闭**（规则 `engine.l7-inspection-unavailable`），不会静默退化成仅按目标放行。没有 `methods`/`paths` 的放行项保持透明隧道行为。终止的 TLS 服务名必须与 CONNECT 目标一致；未知或不匹配的 SNI 会使握手失败。
 
@@ -1253,7 +1278,7 @@ daemon 策略是**应用到所有 sandbox 的外层边界**，包括没有声明
 - daemon 黑名单 + Agent 白名单：以 Agent 的放行集为准，daemon 的拒绝项仍然扣除。
 - daemon 黑名单 + Agent 黑名单：两边的拒绝集合并生效，其余放行。
 
-transport 也参与取交集：Agent 的 `udp` 放行项不能被 daemon 的 `tcp` 放行项覆盖，而 daemon 的 `any` 放行项可以覆盖两者；daemon 对某种 transport 的拒绝项不会移除另一种 transport 上的放行项。
+transport 也参与取交集：Agent 的 `udp` 放行项不能被 daemon 的 `tcp` 放行项覆盖，而 daemon 的 `any` 放行项可以覆盖两者；daemon 对某种 transport 的拒绝项不会移除另一种 transport 上的放行项。UDP 显式启用状态按分层后的最终声明计算：不含 `udp` 或 `any` 条目的分层声明继续保持 allow-all 的 UDP 拒绝；经交集保留的显式 `udp` 或 `any` 放行项（或显式 UDP 拒绝项）会使最终声明启用 UDP。
 
 两层中的 `deny` 始终优先；只要最终策略具有限制性，引擎端点仍然排在最前。由引擎派生的 remote MCP 放行项在分层之后追加，不参与分层：全局 `default: deny-all` 仍允许 Agent 访问其自身定义选中的 remote MCP 服务器，而 daemon 或 Agent 的显式 `deny` 仍然优先。最终策略与仅 Agent 声明走同一个 driver 边界和正向代理；准入报告也会为没有声明策略的 Agent 列出全局策略。修改该文件需要重启 daemon；Agent 自身的修改仍按下面的机制生效。
 
@@ -1272,15 +1297,15 @@ transport 也参与取交集：Agent 的 `udp` 放行项不能被 daemon 的 `tc
 
 该声明会被校验、进入 hash、经 API 往返，并编译进引擎统一的出网判定模型。它是否会限制流量取决于 runtime driver；driver 的能力报告会如实说明它实际执行的强度，而不会把部分机制呈现为完整机制：
 
-- 在 Microsandbox 上，SDK 的网络配置会应用该声明：引擎端点在前，`deny` 项随后，`allow` 项最后；未命中任何规则的流量回落到默认值。SDK 防火墙按每个条目声明的 `transport` 匹配（`any` 展开为 TCP 与 UDP），因此不具备 L7 检查能力。其能力报告在白名单模式下带有 `strength=allowlist`，在黑名单模式下带有 `strength=denylist`，并列出仍然存在的限制，同时注明真实 KVM 验证的结果：拒绝默认值与放行规则成立（未放行的名称无法解析，地址放行只对该地址和端口生效），`allowed_ips` 约束不会被应用，被放行的 HTTPS 目标未能完成 TLS 握手，因此当沙箱能访问守护进程时由引擎的正向代理承载 HTTPS 放行。当代理也处于流量路径时，准入报告会同时列出两种机制，并说明绕过代理的流量不受代理判定；若声明还带有 `allowed_ips`，报告会说明 SDK 过滤器不会对比流量应用该地址约束，而 `EGRESS_UNENFORCEABLE_POLICY=refuse` 会拒绝这样的 sandbox。
+- 在 Microsandbox 上，SDK 的网络配置会应用该声明：引擎端点在前，`deny` 项随后，`allow` 项最后；未命中任何规则的流量回落到默认值。SDK 防火墙按每个条目声明的 `transport` 匹配（`any` 展开为独立的 TCP 与 UDP 规则），因此不具备 L7 检查能力。每个 `udp` 条目映射为一条 UDP 规则，每个 `any` 条目映射为独立的 TCP 与 UDP 规则；带拒绝项但没有 `udp` 或 `any` 条目的 `allow-all` 声明会得到一条通配 UDP 拒绝规则，从而保持相同的 UDP 显式启用行为。真实 KVM 验证运行未执行 UDP 规则检查，报告会注明这一限制。其能力报告在白名单模式下带有 `strength=allowlist`，在黑名单模式下带有 `strength=denylist`，并列出仍然存在的限制，同时注明真实 KVM 验证的结果：拒绝默认值与放行规则成立（未放行的名称无法解析，地址放行只对该地址和端口生效），`allowed_ips` 约束不会被应用，被放行的 HTTPS 目标未能完成 TLS 握手，因此当沙箱能访问守护进程时由引擎的正向代理承载 HTTPS 放行。当代理也处于流量路径时，准入报告会同时列出两种机制，并说明绕过代理的流量不受代理判定；若声明还带有 `allowed_ips`，报告会说明 SDK 过滤器不会对比流量应用该地址约束，而 `EGRESS_UNENFORCEABLE_POLICY=refuse` 会拒绝这样的 sandbox。
 - Microsandbox 的 VM 内 DNS 代理会拒绝解析到私有地址的回答，这正是用于阻断 DNS rebinding 的机制。该保护默认开启，对所有 sandbox 生效（无论是否声明了网络策略）。如果部署中的 guest 必须解析内网名称（例如位于 `10/8` 地址段的内网服务），可设置 `MICROSANDBOX_DNS_REBIND_PROTECTION=false`；此时 daemon 会在启动 sandbox 时输出一条 warning，而该部署内的 guest 可能被任意可解析的域名指向内网地址。该开关没有按域名豁免的能力，作用范围是整个部署。
-- 对于**任何 sandbox 能访问到 daemon 的 driver**（包括 Docker、Kubernetes 与 BoxLite），引擎会在**自己的正向代理中执行该声明**。sandbox 会拿到代理作为它的出网路径（`HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY` 及其小写形式，项目无法覆盖），代理会认证该 sandbox，并对到达代理的每个连接做判定：命中 `deny` 条目的连接以 `403` 回复并附带拒绝它的规则；白名单模式下命中 `allow` 条目的连接被建立隧道；黑名单模式下未被任何 `deny` 命中的连接按默认放行建立隧道。明文 HTTP 直接转发（放行项声明 L7 约束时会被检查），HTTPS 使用 CONNECT 隧道；对由 sandbox-init 中继的已连接 UDP socket，中继会协商 UDP transport，代理在执行相同的 L4 判定后通过 UDP-over-TCP 隧道转发数据报，不做 UDP 内容检查，也不注入 header。因此在 Docker 上，即使 driver 自身不安装任何过滤器，声明也具有真实强度。
+- 对于**任何 sandbox 能访问到 daemon 的 driver**（包括 Docker、Kubernetes 与 BoxLite），引擎会在**自己的正向代理中执行该声明**。sandbox 会拿到代理作为它的出网路径（`HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY` 及其小写形式，项目无法覆盖），代理会认证该 sandbox，并对到达代理的每个连接做判定：命中 `deny` 条目的连接以 `403` 回复并附带拒绝它的规则（引擎资源限制，例如每 sandbox 的 UDP 隧道上限，以 `429` 与自己的规则回复）；白名单模式下命中 `allow` 条目的连接被建立隧道；黑名单模式下未被任何 `deny` 命中的连接按默认放行建立隧道。明文 HTTP 直接转发（放行项声明 L7 约束时会被检查），HTTPS 使用 CONNECT 隧道。在安装了 sandbox-init UDP 中继（直接或经 supervisor）的路径上，中继会协商 UDP transport，代理在执行相同的 L4 判定后通过 UDP-over-TCP 隧道转发数据报，不做 UDP 内容检查，也不注入 header；在没有该中继的仅代理路径上，UDP 不被承载，声明的 UDP 约束会报告为未应用。因此在 Docker 上，即使 driver 自身不安装任何过滤器，声明也具有真实强度。
 - 在 Docker 上，sandbox 默认加入 daemon 自身的网络。改用 `docker-compose.sandbox-network.yml` 这个叠加文件可把新建的 Docker sandbox 放进专用的 `agent-compose-sandbox` 网络：它会创建该网络、把 daemon 双挂到该网络，并注入 `DOCKER_SANDBOX_NETWORK`，因此只需启用这个叠加文件即可完成切换。该网络必须存在、不能是 Docker 内建网络（`host`/`none`/`bridge`/`default`），且容器化 daemon 必须已挂载到该网络，否则 daemon 会让 sandbox 创建失败；在启用叠加文件之前已创建的 sandbox 会保留原网络，直到被重建。若容器化 daemon 挂了多个非默认网络、却没有显式设置 `DOCKER_SANDBOX_NETWORK`，这种状态是歧义的，daemon 会直接失败关闭而不会去猜测。该叠加文件保留了 `container_name: agent-compose` 别名，因此默认的 `AGENT_COMPOSE_RUNTIME_BASE_URL`（`http://agent-compose:7410`）在该专用网络上仍能解析；只有手工拆分网络、且没有这个别名时，才需要把该 URL 指向 daemon 在该网络上的地址。只要该 URL 是非 loopback 地址，引擎就会注入正向代理，但并不会校验它是否真的可达，因此网络配置错误时执行会静默失效，而不会把声明报告为未执行。为了在网络命名空间层实现外层默认拒绝，该叠加文件还定义了 `internal: true` 的 `agent-compose-sandbox-strict` 网络；在 `SANDBOX_INIT_EGRESS=enforce` 下设置 `DOCKER_SANDBOX_NETWORK=agent-compose-sandbox-strict` 与 `DOCKER_SANDBOX_NETWORK_STRICT=true` 后，每个 sandbox 只加入该 internal 网络，因此即使进程不是由 sandbox init 启动的（例如 `docker exec`），也无法访问 daemon 端点、宿主机网桥网关和同网络容器之外的目标。strict 模式要求网络已存在且 `Internal=true`、容器化 daemon 已挂载到该网络，并且 `AGENT_COMPOSE_RUNTIME_BASE_URL` 指向 daemon 在该网络上的别名、地址或网关；否则 sandbox 启动失败关闭，不会回退到其他网络。该开关在 enforce 之外不生效；在启用之前创建的 sandbox 必须删除并重新创建。准入报告会以 `docker_internal_network` 机制披露该层及其放行范围。
 - **无论声明怎么写，代理都拒绝引擎永不转发的目标**：loopback、link-local（含 `169.254.169.254` 元数据地址）、unspecified、multicast 地址，以及集群暴露的控制面端口——`2379`/`2380`（etcd）、`6443`（API server）、`10250`/`10255`（kubelet）。每条拒绝都记录在各自的引擎规则名下（`engine.blocked-address`、`engine.blocked-port`），并写明它拒绝的角色。对有限制性的 sandbox 来说，这堵住了它本来能自己找到的一条路；对任何 sandbox 来说，这是防止代理变成通往 daemon 自身服务或承载它的平台的新通道。
 - 代理自行解析目标，并连接它做过判定的那个地址，因此名字无法在判定与建连之间被解析成别的东西。
-- **限制是明说的，而不是暗示的。** 依赖代理环境的路径上，忽略该环境的进程仍会直连外网、不被判定，直到透明捕获把所有连接都纳入代理。在 sandbox-init 路径上启用 `SANDBOX_INIT_EGRESS=enforce` 时，TCP 连接与已连接 UDP socket 会按上文所述被重定向，但未连接外部目标的 UDP 除策略 DNS 外仍会被拒绝；UDP 仅作为不透明 L4 经代理隧道处理，不检查载荷，也没有 HTTP/3 L7 检查或 QUIC 中间人。raw socket、raw IP 与 ICMP 不在支持范围内。已连接 UDP 中继并非所有 driver 路径都已提供（Docker supervisor/no-NIC 模式与 BoxLite 仅配置代理的路径可能尚未提供），因此不要假设 UDP 规则在这些路径上被执行。IPv4/IPv6 字面量、CIDR 目标和仅 IPv6 的名称都受支持；IPv6 目标还需要 sandbox 运行时网络具备 IPv6 连通性。
+- **限制是明说的，而不是暗示的。** 依赖代理环境的路径上，忽略该环境的进程仍会直连外网、不被判定，直到透明捕获把所有连接都纳入代理。在 sandbox-init 路径上启用 `SANDBOX_INIT_EGRESS=enforce`（直接或经 supervisor）时，TCP 连接以及已连接与未连接的外部 UDP 会按上文所述被重定向；UDP 仅作为不透明 L4 经代理隧道处理，不检查载荷，也没有 QUIC 中间人。并非所有路径都提供 UDP 中继：未开启 `SANDBOX_INIT_EGRESS=enforce` 的 Docker 或 Kubernetes，以及 BoxLite 的仅配置代理路径都不承载 UDP，声明的 UDP 约束（以及 `default: deny-all` 对 UDP 的隐式拒绝）会在这些路径上报告为未应用；Docker supervisor/no-NIC 路径要求当前的 supervisor 与 daemon 组合，否则失败关闭。部分 UDP 发送形态会被拒绝，接收/辅助数据限制如上所述；已针对回环服务器与测试内隧道代理验证真实 quic-go HTTP/3 客户端经 sandbox-init 路径的流量，但未针对真实 daemon 代理或公网验证。raw socket、raw IP 与 ICMP 不在支持范围内。IPv4/IPv6 字面量、CIDR 目标和仅 IPv6 的名称都受支持；IPv6 目标还需要 sandbox 运行时网络具备 IPv6 连通性。
 - 当 sandbox 没有任何可达的代理地址时（例如 daemon 在 sandbox 内部不可达的部署），声明无法被执行，此时会**报告该声明未被执行，sandbox 照常运行**——平台无法交付的限制不应该变成可用性故障。daemon 会记录一条 `declared network policy is not enforced` 日志，包含 sandbox、driver 与原因；能力报告也写明同样的限制，因此未执行的声明不会被呈现为一项控制。设置 `EGRESS_UNENFORCEABLE_POLICY=refuse` 可在这种情况下改为拒绝 sandbox；此时拒绝发生在创建 sandbox 时（一次运行中或一个 scheduler tick 中），因此要求约束必须为真的部署应把项目视为非法，而不是依赖这条报错。
-- `default: allow-all` 且没有 `deny` 项的声明（包括只写 `allow` 列表而不写 `default: deny-all`）不会限制流量，不会被注入代理环境变量，也不会导致 sandbox 启动失败。`allow-all` 下的 `deny` 项仍是限制，因此会进入代理并如实报告。
+- `default: allow-all` 且没有 `deny` 项的声明（包括只写 `allow` 列表而不写 `default: deny-all`）不会限制流量，不会被注入代理环境变量，也不会导致 sandbox 启动失败。`allow-all` 下的 `deny` 项仍是限制，因此会进入代理并如实报告。`udp` 或 `any` 放行项不会改变这一点：要让代理执行 UDP 规则，声明必须具有限制性（添加 `deny` 项或使用 `default: deny-all`）。
 
 **准入阶段会报告这些信息，你不必自行推断。**`config` 会把声明的策略（各条 allow 与 deny，以及声明的地址范围）打印到 stderr，同时保持 stdout 上的规范化 spec 不变。`up` 与 `apply` 则从 daemon 自身的视角回答准入阶段真正重要的问题——每条声明最终由哪种机制执行：
 
@@ -1296,9 +1321,9 @@ Network policy
     limit     sdk_network_policy applies the declared destinations but not allowed_ips; traffic that bypasses the forward proxy is not address-constrained
 ```
 
-配置了全局策略时，第一行给出启动时读入的文件路径与精确字节的 SHA-256。每条最终生效的 allow/deny 项都带来源标记：`[daemon]`、`[agent]`、`[daemon+agent]`，派生自 Agent remote MCP 的放行项标记为 `[derived]`。来源匹配按条目（包含其 transport）进行。transport 不是默认 `tcp` 的条目会在端点旁标出 `[udp]` 或 `[any]`；`tcp` 默认值保持隐含，`up --json` 则会在每条声明的 allow/deny 条目上携带 `transport`，供需要显式字段的消费方读取。`mechanisms` 按 driver 在前的顺序列出所有实际执行了部分声明的机制，因此同时启用 Microsandbox SDK 过滤器与正向代理时会列出两者，而不是用一个标签掩盖另一个。`limit` 行说明不构成“未执行”、但运维必须知道的限制，包括绕过代理的流量，以及 driver 未应用 `allowed_ips` 的情况。
+配置了全局策略时，第一行给出启动时读入的文件路径与精确字节的 SHA-256。每条最终生效的 allow/deny 项都带来源标记：`[daemon]`、`[agent]`、`[daemon+agent]`，派生自 Agent remote MCP 的放行项标记为 `[derived]`。来源匹配按条目（包含其 transport）进行。transport 不是默认 `tcp` 的条目会在端点旁标出 `[udp]` 或 `[any]`；`tcp` 默认值保持隐含，`up --json` 则会在每条声明的 allow/deny 条目上携带 `transport`，供需要显式字段的消费方读取。`mechanisms` 按 driver 在前的顺序列出所有实际执行了部分声明的机制，因此同时启用 Microsandbox SDK 过滤器与正向代理时会列出两者，而不是用一个标签掩盖另一个。`partial` 行列明机制未应用的约束，包括不承载 UDP 的路径上的 UDP 约束，以及 `default: deny-all` 对 UDP 的隐式拒绝。`limit` 行说明不构成“未执行”、但运维必须知道的限制，包括绕过代理的流量、driver 未应用 `allowed_ips` 的情况、UDP 是否被显式启用，以及路径如何处理 UDP。
 
-引擎不会执行的声明会打印为 `enforced  no:`，并给出原因以及本部署的处理方式（`EGRESS_UNENFORCEABLE_POLICY=warn` 或 `refuse`），同样的文本会作为 warning 写入 stderr。存在同一缺口的多个 agent 共用一条 warning。既未声明策略、又没有 daemon 全局策略的 agent 不会出现在报告中——未声明不等于拒绝，因此没有需要报告的内容。设置了 `EGRESS_GLOBAL_POLICY_FILE` 后，所有 agent 都会按最终生效的全局策略列出，包括自身没有声明策略的 agent。`agent-compose up --json` 会在 `network_policies` 下给出同样的信息，并包含 `sources`、`mechanisms`、`limitations`、`daemon_policy_source` 和 `daemon_policy_sha256` 字段。
+引擎不会执行的声明会打印为 `enforced  no:`，并给出原因以及本部署的处理方式（`EGRESS_UNENFORCEABLE_POLICY=warn` 或 `refuse`），同样的文本会作为 warning 写入 stderr。存在同一缺口的多个 agent 共用一条 warning。既未声明策略、又没有 daemon 全局策略的 agent 不会出现在报告中——未声明不等于拒绝，因此没有需要报告的内容。设置了 `EGRESS_GLOBAL_POLICY_FILE` 后，所有 agent 都会按最终生效的全局策略列出，包括自身没有声明策略的 agent。`agent-compose up --json` 会在 `network_policies` 下给出同样的信息，并包含 `sources`、`mechanisms`、`limitations`、`unapplied`、`warning`、`daemon_policy_source` 和 `daemon_policy_sha256` 字段。
 
 **声明何时生效。** 取决于由哪个机制执行它：
 

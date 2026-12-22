@@ -1133,6 +1133,20 @@ deny:
 
 daemon 策略对没有声明策略的 Agent 同样生效。Agent 声明只能收窄它，不能放宽：两个白名单取交集，超出 daemon 白名单的 Agent 放行项会被拒绝；daemon 的拒绝项始终保留。最终策略会进入 driver 边界和正向代理。启动日志与准入报告会给出读入的文件路径和 SHA-256，报告还会给每条最终条目标出 `[daemon]`/`[agent]` 来源。修改文件需要重启 daemon。组合规则见 [Agent Compose YAML 手册](agent-compose-yaml-manual.html)。
 
+## UDP 隧道限制
+
+daemon 的正向代理按 sandbox 与按隧道限制经中继的 UDP。daemon 在启动时读取一次这些环境变量；未设置时使用默认值，格式非法或非正值会回退到默认值并给出 warning。每隧道的 datagram 与字节预算按隧道双向合计。这些限制由 daemon 自身执行，不依赖 sandbox。
+
+| 环境变量 | 默认值 | 含义 |
+| --- | --- | --- |
+| `EGRESS_UDP_MAX_TUNNELS_PER_SANDBOX` | `256` | 一个 sandbox 可同时持有的活跃 UDP 隧道数。超过上限的新隧道会以 HTTP `429` 被拒绝，并作为 `engine.udp-tunnel-limit` 规则记录为拒绝，即使策略允许该目标；隧道结束或失败时会释放名额。 |
+| `EGRESS_UDP_DATAGRAM_RATE` | `10000` | 每条 UDP 隧道可中继的数据报数/秒，双向合计。 |
+| `EGRESS_UDP_DATAGRAM_BURST` | `20000` | 单条 UDP 隧道的数据报令牌桶突发容量。 |
+| `EGRESS_UDP_BYTE_RATE` | `67108864`（64 MiB/s） | 每条 UDP 隧道可中继的负载字节数/秒，双向合计。 |
+| `EGRESS_UDP_BYTE_BURST` | `67108864`（64 MiB） | 单条 UDP 隧道的负载字节令牌桶突发容量；大于该突发容量的数据报永远无法通过。 |
+
+超出预算的数据报会被丢弃，但隧道不会关闭，因此 QUIC 这类客户端可以通过普通丢包恢复继续使用已打开的连接。一条在任一方向都没有数据报达 2 分钟的隧道会被关闭并释放容量。这些限制只作用于经正向代理中继的 UDP；TCP 出网与 driver 侧网络策略不受影响。中继路径、UDP 显式启用语义与限制见 [Agent Compose YAML 手册](agent-compose-yaml-manual.html)。
+
 ## Agent 原生遥测
 
 在 daemon 环境（部署时的 `.env` 文件）中配置后重启 daemon。新的执行，包括恢复的

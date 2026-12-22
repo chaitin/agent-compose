@@ -1167,6 +1167,20 @@ deny:
 
 The daemon policy applies even to agents that declare no policy. An agent declaration can narrow it but cannot widen it: two allowlists are intersected and an agent allowance outside the daemon allowlist is refused; daemon denials always remain. The effective policy reaches the driver boundary and the forward proxy. The startup log and admission reports include the loaded file path and SHA-256, and reports attach `[daemon]`/`[agent]` provenance to every effective entry. Changing the file requires a daemon restart; the report keeps naming the bytes that were loaded. See [the Agent Compose YAML manual](agent-compose-yaml-manual.html) for the composition rules.
 
+## UDP Tunnel Limits
+
+The daemon's forward proxy bounds relayed UDP per sandbox and per tunnel. The daemon reads these variables once at startup; a missing value uses the default, and a malformed or non-positive value falls back to the default with a warning. The per-tunnel datagram and byte budgets count both directions of a tunnel together. The daemon enforces all of these limits itself rather than relying on the sandbox.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `EGRESS_UDP_MAX_TUNNELS_PER_SANDBOX` | `256` | Concurrent active UDP tunnels one sandbox may hold. A new tunnel over the cap is refused with HTTP `429` and recorded as a deny under `engine.udp-tunnel-limit`, even when the policy allows the destination; the slot is released when a tunnel ends or fails. |
+| `EGRESS_UDP_DATAGRAM_RATE` | `10000` | Datagrams per second one UDP tunnel may relay, both directions together. |
+| `EGRESS_UDP_DATAGRAM_BURST` | `20000` | Datagram token-bucket burst for one UDP tunnel. |
+| `EGRESS_UDP_BYTE_RATE` | `67108864` (64 MiB/s) | Payload bytes per second one UDP tunnel may relay, both directions together. |
+| `EGRESS_UDP_BYTE_BURST` | `67108864` (64 MiB) | Payload-byte token-bucket burst for one UDP tunnel; a datagram larger than the burst can never pass. |
+
+Over-budget datagrams are dropped without closing the tunnel, so a client such as QUIC can recover through ordinary loss detection while the connection stays open. A tunnel that carries no datagram in either direction for 2 minutes is closed and its capacity is released. These limits apply only to UDP relayed through the forward proxy; TCP egress and driver-side network policies are unaffected. The relay paths, UDP opt-in semantics, and limitations are described in the [Agent Compose YAML manual](agent-compose-yaml-manual.html).
+
 ## Native Agent Telemetry
 
 Configure the daemon environment (the deployed `.env` file), then restart the
