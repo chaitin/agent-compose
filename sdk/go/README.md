@@ -339,7 +339,7 @@ daemon release that serves that contract:
 
 | SDK | proto | daemon |
 | --- | --- | --- |
-| next release | v0.1.31 | v2609.2.0 or newer; `Log` and `RunLog` need the first release after v2612.1.0 |
+| v0.2.x | v0.1.31 | v2609.2.0 or newer; `Log` and `RunLog` need v2612.2.0 or newer, and unified log entries, `EndSeq`/`Turn`, and turn bounds need v2612.5.0 or newer |
 | v0.1.x | v0.1.0 | v2609.2.0 or newer |
 
 The client reports its version to the daemon in its `User-Agent`, taken from
