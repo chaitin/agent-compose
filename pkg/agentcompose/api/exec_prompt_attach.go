@@ -57,9 +57,9 @@ func (h *ExecHandler) execPromptAttach(ctx context.Context, start *agentcomposev
 		}},
 	}
 	receiver := newExecPromptRunAttachReceiver(initial, receive)
-	return h.runAttach.RunProjectCommandAttach(ctx, receiver.Receive, func(output runs.RunAttachOutput) error {
+	return runConnectError(h.runAttach.Attach(ctx, receiveRunAttachInput(receiver.Receive), func(output runs.RunAttachOutput) error {
 		return send(execAttachResponseFromRunAttach(RunAttachOutputToProto(output)))
-	})
+	}))
 }
 
 type execPromptRunAttachReceiver struct {

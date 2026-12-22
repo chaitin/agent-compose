@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+	"go/parser"
+	"go/token"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/chaitin/agent-compose/internal/projects"
 	"github.com/chaitin/agent-compose/pkg/agentcompose/adapters"
+	"github.com/chaitin/agent-compose/pkg/agentcompose/api"
 	"github.com/chaitin/agent-compose/pkg/cleanup"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
@@ -382,31 +385,8 @@ func TestCacheServiceRouteUsesRuntimeCacheController(t *testing.T) {
 	}
 }
 
-func TestRunAgentRequestFromProtoPreservesCommand(t *testing.T) {
-	req := runAgentRequestFromProto(&agentcomposev2.RunAgentRequest{
-		ProjectId:   "project-1",
-		AgentName:   "worker",
-		Prompt:      "prompt",
-		Command:     "echo hi",
-		TriggerId:   "trigger-1",
-		PayloadJson: `{"input":true}`,
-		Driver:      "microsandbox",
-		Jupyter:     &agentcomposev2.RunJupyterSpec{Enabled: true, Expose: true},
-		Volumes:     []*agentcomposev2.VolumeMountSpec{{Type: agentcomposev2.VolumeMountType_VOLUME_MOUNT_TYPE_BIND, Source: "./fixtures", Target: "/fixtures", ReadOnly: true}},
-	})
-	if req.ProjectID != "project-1" || req.AgentName != "worker" || req.Prompt != "prompt" || req.Command != "echo hi" || req.TriggerID != "trigger-1" || req.PayloadJSON != `{"input":true}` || req.Driver != "microsandbox" {
-		t.Fatalf("mapped request = %#v", req)
-	}
-	if req.Jupyter == nil || !req.Jupyter.GetEnabled() || !req.Jupyter.GetExpose() {
-		t.Fatalf("mapped jupyter request = %#v", req.Jupyter)
-	}
-	if len(req.Volumes) != 1 || req.Volumes[0].Source != "./fixtures" || !req.Volumes[0].ReadOnly {
-		t.Fatalf("mapped volumes = %#v", req.Volumes)
-	}
-}
-
 func TestApplyProjectValidationIssuesOmitProjectAndRevision(t *testing.T) {
-	handler := projectControllerDelegate{controller: projects.NewController(projects.ControllerDependencies{})}
+	handler := api.NewProjectHandler(projectControllerDelegate{controller: projects.NewController(projects.ControllerDependencies{})}, nil)
 	resp, err := handler.ApplyProject(context.Background(), connect.NewRequest(&agentcomposev2.ApplyProjectRequest{}))
 	if err != nil {
 		t.Fatalf("ApplyProject returned error: %v", err)
@@ -592,5 +572,57 @@ func TestRunServiceRouteServesSchedulerCellLogs(t *testing.T) {
 	}
 	if code := connect.CodeOf(stream.Err()); code != connect.CodeNotFound {
 		t.Fatalf("scheduler cell FollowRunLogs = %v (%s), want not_found", stream.Err(), code)
+	}
+}
+
+// TestAppPackageTransportBoundary enforces that transport and YAML wire
+// dependencies stay confined to pkg/agentcompose/api (and route composition in
+// app.go), rather than leaking back into app controllers or delegates.
+func TestAppPackageTransportBoundary(t *testing.T) {
+	forbiddenEverywhere := []string{
+		"connectrpc.com/connect",
+		"gopkg.in/yaml.v3",
+		"google.golang.org/protobuf",
+		"github.com/chaitin/agent-compose/proto/agentcompose/v2",
+	}
+	forbiddenOutsideComposition := []string{
+		"github.com/labstack/echo/v4",
+		"github.com/chaitin/agent-compose/pkg/agentcompose/api",
+	}
+	const appAllowedConnectImport = "github.com/chaitin/agent-compose/proto/agentcompose/v2/agentcomposev2connect"
+
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("read app directory: %v", err)
+	}
+	fset := token.NewFileSet()
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, filepath.Clean(name), nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		for _, imp := range file.Imports {
+			path := strings.Trim(imp.Path.Value, `"`)
+			if name == "app.go" && path == appAllowedConnectImport {
+				continue
+			}
+			for _, prefix := range forbiddenEverywhere {
+				if path == prefix || strings.HasPrefix(path, prefix+"/") {
+					t.Errorf("%s imports forbidden transport/wire package %q; move transport mapping into pkg/agentcompose/api", name, path)
+				}
+			}
+			if name == "app.go" {
+				continue
+			}
+			for _, prefix := range forbiddenOutsideComposition {
+				if path == prefix || strings.HasPrefix(path, prefix+"/") {
+					t.Errorf("%s imports forbidden composition/api package %q; keep route wiring in app.go", name, path)
+				}
+			}
+		}
 	}
 }

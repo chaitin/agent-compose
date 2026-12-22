@@ -19,6 +19,6 @@ func TestE2EAppSetupWorkflow(t *testing.T) {
 		TestAgentNetworkPolicyReportsRejectADeclarationTheEngineCannotRead(t)
 		TestAgentNetworkPolicyReportsIncludeTheDaemonGlobalPolicy(t)
 		TestAgentNetworkPolicyReportsCarryPolicyProvenance(t)
-		TestNetworkPolicyConnectErrorClassifiesTheDeclaration(t)
+		TestNetworkPolicyValidationAndAdmissionClassifyTheDeclaration(t)
 	})
 }
