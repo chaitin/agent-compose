@@ -47,7 +47,7 @@ func (e *AgentExecutor) PrepareSandboxAgentEnvironmentFromTags(ctx context.Conte
 }
 
 // GuestFileWriterFor exposes the runner's guest file push capability to
-// callers outside this package (e.g. runs.WriteCapabilityGuide) that only
+// callers outside this package (e.g. sandboxes.WriteCapabilityGuide) that only
 // hold an AgentExecutor. nil (safe to call as-is) if either is unset or
 // the sandbox's driver has a shared filesystem and needs no push.
 func (e *AgentExecutor) GuestFileWriterFor(session *domain.Sandbox) execution.GuestFileWriterFunc {

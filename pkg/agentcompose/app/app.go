@@ -104,6 +104,7 @@ func RegisterDependencies(di do.Injector) {
 	do.Provide(di, NewSandboxDriver)
 	do.Provide(di, NewAgentRunner)
 	do.Provide(di, NewAgentExecutor)
+	do.Provide(di, NewSandboxLifecycle)
 	do.Provide(di, NewSchedulerCommandExecutor)
 	do.Provide(di, NewSchedulerSandboxRunner)
 	do.Provide(di, NewSandboxRPCBridge)
@@ -604,6 +605,42 @@ func NewAgentExecutor(di do.Injector) (*adapters.AgentExecutor, error) {
 	), nil
 }
 
+// NewSandboxLifecycle builds the daemon-wide singleton sandbox lifecycle state
+// machine shared by runs, schedulers, RPC bridge, proxy readiness, and project
+// stop helpers.
+func NewSandboxLifecycle(di do.Injector) (*sandboxes.Lifecycle, error) {
+	config := do.MustInvoke[*appconfig.Config](di)
+	store := do.MustInvoke[*sandboxstore.Store](di)
+	streams := do.MustInvoke[*sandboxes.StreamBroker](di)
+	dashboardHub, _ := do.Invoke[*dashboard.Hub](di)
+	agentExecutor := do.MustInvoke[*adapters.AgentExecutor](di)
+	capProvider := do.MustInvoke[capabilities.Provider](di)
+	capTokens := do.MustInvoke[*adapters.CapabilitySandboxResolver](di)
+	runtimes := do.MustInvoke[adapters.RuntimeProvider](di)
+	return &sandboxes.Lifecycle{
+		Config:           config,
+		Store:            store,
+		WorkspaceEnsurer: do.MustInvoke[workspaces.WorkspaceEnsurer](di),
+		Driver:           do.MustInvoke[*adapters.SandboxDriver](di),
+		Liveness:         adapters.NewSandboxRuntimeLiveness(runtimes),
+		TokenRevoker:     do.MustInvoke[*configstore.ConfigStore](di),
+		AccessRevoker:    capTokens,
+		AccessIndexer:    capTokens,
+		Notifier:         adapters.NewSandboxLifecycleNotifier(streams, dashboardHub),
+		GuideWriter: func(ctx context.Context, session *domain.Sandbox, capsetIDs []string) {
+			sandboxes.WriteCapabilityGuide(ctx, sandboxes.CapabilityGuideDeps{
+				Provider:       capProvider,
+				Store:          store,
+				Streams:        streams,
+				Config:         config,
+				WriteGuestFile: agentExecutor.GuestFileWriterFor(session),
+			}, session, capsetIDs)
+		},
+		AgentPreparer: agentExecutor,
+		Locks:         do.MustInvoke[*sandboxes.LifecycleLocks](di),
+	}, nil
+}
+
 func NewSchedulerCommandExecutor(di do.Injector) (*adapters.SchedulerCommandExecutor, error) {
 	return adapters.NewSchedulerCommandExecutor(adapters.SchedulerCommandExecutorDeps{
 		Config:   do.MustInvoke[*appconfig.Config](di),
@@ -627,6 +664,7 @@ func NewSchedulerSandboxRunner(di do.Injector) (*adapters.SchedulerSandboxRunner
 		Publisher:        do.MustInvoke[*schedulers.Bus](di),
 		CapTokens:        do.MustInvoke[*adapters.CapabilitySandboxResolver](di),
 		AgentExecutor:    do.MustInvoke[*adapters.AgentExecutor](di),
+		Lifecycle:        do.MustInvoke[*sandboxes.Lifecycle](di),
 	}, do.MustInvoke[*sandboxes.LifecycleLocks](di)), nil
 }
 
@@ -645,6 +683,7 @@ func NewSandboxRPCBridge(di do.Injector) (*adapters.SandboxRPCBridge, error) {
 		CapTokens:        do.MustInvoke[*adapters.CapabilitySandboxResolver](di),
 		Dashboard:        dashboard,
 		AgentExecutor:    do.MustInvoke[*adapters.AgentExecutor](di),
+		Lifecycle:        do.MustInvoke[*sandboxes.Lifecycle](di),
 	}, do.MustInvoke[*sandboxes.LifecycleLocks](di)), nil
 }
 

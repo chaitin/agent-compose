@@ -276,7 +276,7 @@ func TestSchedulerSandboxRunnerLoadOrResumeUsesWorkspaceEnsurer(t *testing.T) {
 			t.Fatalf("CreateWorkspaceConfig returned error: %v", err)
 		}
 		workspace := &domain.SandboxWorkspace{ID: workspaceConfig.ID, Name: workspaceConfig.Name, Type: workspaceConfig.Type, ConfigJSON: workspaceConfig.ConfigJSON}
-		stopped, err := bridge.store.CreateSandbox(ctx, "stopped scheduler", "", driverpkg.RuntimeDriverBoxlite, "", workspace.ID, "scheduler", workspace, nil, []domain.SandboxTag{{Name: "capset", Value: "dev"}})
+		stopped, err := bridge.store.CreateSandbox(ctx, "stopped scheduler", "", driverpkg.RuntimeDriverDocker, "", workspace.ID, "scheduler", workspace, nil, []domain.SandboxTag{{Name: "capset", Value: "dev"}})
 		if err != nil {
 			t.Fatalf("CreateSandbox returned error: %v", err)
 		}
@@ -366,7 +366,7 @@ func TestSchedulerSandboxRunnerLoadOrResumeUsesWorkspaceEnsurer(t *testing.T) {
 	t.Run("workspace error preserves direct return and skips guide driver", func(t *testing.T) {
 		ctx := context.Background()
 		bridge, driver := newTestSandboxRPCBridge(t)
-		stopped, err := bridge.store.CreateSandbox(ctx, "stopped error", "", driverpkg.RuntimeDriverBoxlite, "", "", "scheduler", nil, nil, []domain.SandboxTag{{Name: "capset", Value: "dev"}})
+		stopped, err := bridge.store.CreateSandbox(ctx, "stopped error", "", driverpkg.RuntimeDriverDocker, "", "", "scheduler", nil, nil, []domain.SandboxTag{{Name: "capset", Value: "dev"}})
 		if err != nil {
 			t.Fatalf("CreateSandbox returned error: %v", err)
 		}
@@ -404,8 +404,8 @@ func TestSchedulerSandboxRunnerLoadOrResumeUsesWorkspaceEnsurer(t *testing.T) {
 			t.Fatalf("workspace/driver/guide calls = %d/%d/%d, want 1/0/0", len(ensurer.calls), len(driver.startCalls), guideCalls)
 		}
 		persisted, loadErr := bridge.store.GetSandbox(ctx, stopped.Summary.ID)
-		if loadErr != nil || persisted.Summary.VMStatus != domain.VMStatusStopped {
-			t.Fatalf("persisted sandbox after workspace error = %#v err=%v, want stopped", persisted, loadErr)
+		if loadErr != nil || persisted.Summary.VMStatus != domain.VMStatusFailed {
+			t.Fatalf("persisted sandbox after workspace error = %#v err=%v, want failed", persisted, loadErr)
 		}
 		if len(publisher.events) != 0 {
 			t.Fatalf("publisher events after workspace error = %#v, want none", publisher.events)
@@ -416,7 +416,7 @@ func TestSchedulerSandboxRunnerLoadOrResumeUsesWorkspaceEnsurer(t *testing.T) {
 		ctx := context.Background()
 		bridge, driver := newTestSandboxRPCBridge(t)
 		workspace := &domain.SandboxWorkspace{ID: "scheduler-resume-runtime-workspace", Name: "Resume Runtime Workspace", Type: "file", ConfigJSON: `{}`}
-		stopped, err := bridge.store.CreateSandbox(ctx, "stopped runtime error", "", driverpkg.RuntimeDriverBoxlite, "", workspace.ID, "scheduler", workspace, nil, nil)
+		stopped, err := bridge.store.CreateSandbox(ctx, "stopped runtime error", "", driverpkg.RuntimeDriverDocker, "", workspace.ID, "scheduler", workspace, nil, nil)
 		if err != nil {
 			t.Fatalf("CreateSandbox returned error: %v", err)
 		}
@@ -454,8 +454,8 @@ func TestSchedulerSandboxRunnerLoadOrResumeUsesWorkspaceEnsurer(t *testing.T) {
 		if loadErr != nil {
 			t.Fatalf("GetSandbox after runtime error returned error: %v", loadErr)
 		}
-		if persisted.Summary.VMStatus != domain.VMStatusStopped {
-			t.Fatalf("persisted VM status = %q, want existing stopped", persisted.Summary.VMStatus)
+		if persisted.Summary.VMStatus != domain.VMStatusFailed {
+			t.Fatalf("persisted VM status = %q, want failed", persisted.Summary.VMStatus)
 		}
 		if persisted.WorkspaceProvisioning == nil || persisted.WorkspaceProvisioning.Status != domain.SandboxWorkspaceProvisioningStatusReady {
 			t.Fatalf("persisted provisioning after runtime error = %#v, want ready", persisted.WorkspaceProvisioning)
