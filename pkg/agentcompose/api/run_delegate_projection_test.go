@@ -1,4 +1,4 @@
-package app
+package api
 
 import (
 	"testing"
@@ -147,5 +147,28 @@ func TestRunAgentStreamCompletedProjectionPreservesResponseFields(t *testing.T) 
 	}
 	if got := resp.GetRun().GetWarnings(); len(got) != 1 || got[0] != "done-warning" {
 		t.Fatalf("summary warnings = %#v", got)
+	}
+}
+
+func TestRunAgentRequestFromProtoPreservesCommand(t *testing.T) {
+	req := runAgentRequestFromProto(&agentcomposev2.RunAgentRequest{
+		ProjectId:   "project-1",
+		AgentName:   "worker",
+		Prompt:      "prompt",
+		Command:     "echo hi",
+		TriggerId:   "trigger-1",
+		PayloadJson: `{"input":true}`,
+		Driver:      "microsandbox",
+		Jupyter:     &agentcomposev2.RunJupyterSpec{Enabled: true, Expose: true},
+		Volumes:     []*agentcomposev2.VolumeMountSpec{{Type: agentcomposev2.VolumeMountType_VOLUME_MOUNT_TYPE_BIND, Source: "./fixtures", Target: "/fixtures", ReadOnly: true}},
+	})
+	if req.ProjectID != "project-1" || req.AgentName != "worker" || req.Prompt != "prompt" || req.Command != "echo hi" || req.TriggerID != "trigger-1" || req.PayloadJSON != `{"input":true}` || req.Driver != "microsandbox" {
+		t.Fatalf("mapped request = %#v", req)
+	}
+	if req.Jupyter == nil || !req.Jupyter.GetEnabled() || !req.Jupyter.GetExpose() {
+		t.Fatalf("mapped jupyter request = %#v", req.Jupyter)
+	}
+	if len(req.Volumes) != 1 || req.Volumes[0].Source != "./fixtures" || !req.Volumes[0].ReadOnly {
+		t.Fatalf("mapped volumes = %#v", req.Volumes)
 	}
 }

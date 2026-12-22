@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -12,6 +13,7 @@ import (
 	"github.com/chaitin/agent-compose/pkg/apierror"
 	"github.com/chaitin/agent-compose/pkg/images"
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/proto/agentcompose/v2/agentcomposev2connect"
 	"github.com/chaitin/agent-compose/proto/agentcompose/v2/errdetail"
 )
 
@@ -257,5 +259,78 @@ func TestConnectErrorForProjectDoesNotTrustUnmarkedNotApplied(t *testing.T) {
 	}
 	if connect.CodeOf(mapped) != connect.CodeNotFound {
 		t.Fatalf("code = %s, want not_found", connect.CodeOf(mapped))
+	}
+}
+
+func TestConnectErrorForProjectClassifiesNetworkPolicyRejectedFailure(t *testing.T) {
+	const causeText = `agent "worker": allowance api.example.com:443 is outside the daemon-wide policy`
+	cause := errors.New(causeText)
+	for _, tc := range []struct {
+		name       string
+		procedure  string
+		mapErr     func(error) error
+		err        error
+		wantEffect apierror.Effect
+	}{
+		{
+			name:       "read validate rejection",
+			procedure:  agentcomposev2connect.ProjectServiceValidateProjectProcedure,
+			mapErr:     connectErrorForProjectRead,
+			err:        apierror.NewFailure(apierror.ReasonNetworkPolicyRejected, cause),
+			wantEffect: apierror.EffectUnspecified,
+		},
+		{
+			name:       "not applied admission rejection on apply",
+			procedure:  agentcomposev2connect.ProjectServiceApplyProjectProcedure,
+			mapErr:     ConnectErrorForProject,
+			err:        apierror.NotApplied(apierror.NewNotAppliedFailure(apierror.ReasonNetworkPolicyRejected, cause)),
+			wantEffect: apierror.EffectNotApplied,
+		},
+		{
+			name:       "not applied dry run report failure on patch",
+			procedure:  agentcomposev2connect.ProjectServicePatchProjectProcedure,
+			mapErr:     ConnectErrorForProject,
+			err:        apierror.NewNotAppliedFailure(apierror.ReasonNetworkPolicyRejected, cause),
+			wantEffect: apierror.EffectNotApplied,
+		},
+		{
+			name:       "unknown post-apply report failure on apply",
+			procedure:  agentcomposev2connect.ProjectServiceApplyProjectProcedure,
+			mapErr:     ConnectErrorForProject,
+			err:        apierror.NewUnknownFailure(apierror.ReasonNetworkPolicyRejected, cause),
+			wantEffect: apierror.EffectUnknown,
+		},
+		{
+			name:       "unknown post-apply report failure on patch",
+			procedure:  agentcomposev2connect.ProjectServicePatchProjectProcedure,
+			mapErr:     ConnectErrorForProject,
+			err:        apierror.NewUnknownFailure(apierror.ReasonNetworkPolicyRejected, cause),
+			wantEffect: apierror.EffectUnknown,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mapped := tc.mapErr(tc.err)
+			translated := translateError(tc.procedure, mapped)
+			if got := connect.CodeOf(translated); got != connect.CodeInvalidArgument {
+				t.Fatalf("code = %s, want invalid_argument", got)
+			}
+			connectErr, ok := errors.AsType[*connect.Error](translated)
+			if !ok {
+				t.Fatalf("translated error = %T, want *connect.Error", translated)
+			}
+			if got := connectErr.Message(); got != causeText || strings.HasPrefix(got, "invalid_argument:") {
+				t.Fatalf("message = %q, want %q without duplicated code prefix", got, causeText)
+			}
+			detail, ok := errdetail.From(translated)
+			if !ok {
+				t.Fatal("translated error carries no detail")
+			}
+			if got := ReasonFromProto(detail.Reason); got != apierror.ReasonNetworkPolicyRejected {
+				t.Fatalf("reason = %d, want network_policy_rejected", got)
+			}
+			if got := EffectFromProto(detail.Effect); got != tc.wantEffect {
+				t.Fatalf("effect = %d, want %d", got, tc.wantEffect)
+			}
+		})
 	}
 }
