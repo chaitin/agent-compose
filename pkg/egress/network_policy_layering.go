@@ -33,16 +33,25 @@ func LayerNetworkDeclarations(outer, inner *NetworkDeclaration) (*NetworkDeclara
 	if err := inner.Validate(); err != nil {
 		return nil, fmt.Errorf("agent network policy: %w", err)
 	}
+	// Derived allowances are engine-side entries, not a declaration layer: they
+	// are carried through layering untouched and are never validated against the
+	// daemon outer bound or counted by Restricts.
+	derived := mergeDerivedAllowances(outer.DerivedAllow, inner.DerivedAllow)
 	if !outer.Restricts() {
-		return cloneNetworkDeclaration(inner), nil
+		layered := cloneNetworkDeclaration(inner)
+		layered.DerivedAllow = derived
+		return layered, nil
 	}
 	if !inner.Restricts() {
-		return cloneNetworkDeclaration(outer), nil
+		layered := cloneNetworkDeclaration(outer)
+		layered.DerivedAllow = derived
+		return layered, nil
 	}
 
 	layered := &NetworkDeclaration{
-		Default: Deny,
-		Deny:    mergeDenyEntries(outer.Deny, inner.Deny),
+		Default:      Deny,
+		Deny:         mergeDenyEntries(outer.Deny, inner.Deny),
+		DerivedAllow: derived,
 	}
 	switch {
 	case outer.Default == Allow:
@@ -68,6 +77,28 @@ func LayerNetworkDeclarations(outer, inner *NetworkDeclaration) (*NetworkDeclara
 		layered.Allow = cloneAllowEntries(outer.Allow)
 	}
 	return layered, nil
+}
+
+// mergeDerivedAllowances carries the engine-derived layer through layering. It
+// keeps one entry per endpoint, so two layers that somehow carry the same
+// derived destination do not produce duplicate report entries.
+func mergeDerivedAllowances(outer, inner []AllowEntry) []AllowEntry {
+	if len(outer) == 0 && len(inner) == 0 {
+		return nil
+	}
+	merged := make([]AllowEntry, 0, len(outer)+len(inner))
+	seen := make(map[string]struct{}, len(outer)+len(inner))
+	for _, entries := range [][]AllowEntry{outer, inner} {
+		for _, entry := range entries {
+			key := allowEntryEndpointKey(entry)
+			if _, duplicate := seen[key]; duplicate {
+				continue
+			}
+			seen[key] = struct{}{}
+			merged = append(merged, cloneAllowEntry(entry))
+		}
+	}
+	return merged
 }
 
 // restrictAllowances keeps the inner allowances that are provably covered by an
@@ -266,9 +297,10 @@ func cloneNetworkDeclaration(declaration *NetworkDeclaration) *NetworkDeclaratio
 		return nil
 	}
 	cloned := &NetworkDeclaration{
-		Default: declaration.Default,
-		Allow:   cloneAllowEntries(declaration.Allow),
-		Deny:    cloneDenyEntries(declaration.Deny),
+		Default:      declaration.Default,
+		Allow:        cloneAllowEntries(declaration.Allow),
+		Deny:         cloneDenyEntries(declaration.Deny),
+		DerivedAllow: cloneAllowEntries(declaration.DerivedAllow),
 	}
 	return cloned
 }

@@ -75,6 +75,22 @@ func agentNetworkPolicyReports(spec *compose.NormalizedProjectSpec, mediation sa
 		if err != nil {
 			return nil, fmt.Errorf("agent %q: %w", agent.Name, err)
 		}
+		if effective == nil {
+			continue
+		}
+		// Derived allowances are the agent-side layer appended after daemon
+		// layering; they are never subject to the daemon outer-bound check, but
+		// explicit denials still win when the decision model compiles them. They
+		// matter only when the effective policy restricts, so an unrestricted
+		// policy keeps accepting a legacy spec whose remote MCP URL the engine
+		// never has to interpret.
+		if effective.Restricts() {
+			derived, err := compose.DerivedRemoteMCPAllowances(agent)
+			if err != nil {
+				return nil, fmt.Errorf("agent %q: %w", agent.Name, err)
+			}
+			effective.DerivedAllow = append(effective.DerivedAllow, derived...)
+		}
 		driver := driverForAgent(agent)
 		mediated := mediation != nil && mediation.MediatesDriver(driver)
 		initMediated := mediated && config != nil && config.SandboxInitEgress == string(sandboxinit.EgressModeEnforce)
@@ -92,7 +108,7 @@ func agentNetworkPolicyReports(spec *compose.NormalizedProjectSpec, mediation sa
 			report.DaemonPolicySource = config.GlobalNetworkPolicyInfo.Path
 			report.DaemonPolicySHA256 = config.GlobalNetworkPolicyInfo.SHA256
 		}
-		annotateNetworkPolicySources(&report, global, declaration)
+		annotateNetworkPolicySources(&report, global, declaration, effective)
 		reports = append(reports, report)
 	}
 	sort.SliceStable(reports, func(i, j int) bool { return reports[i].Agent < reports[j].Agent })
@@ -113,16 +129,16 @@ func driverForAgent(agent compose.NormalizedAgentSpec) string {
 // entry. The effective declaration is a merged value, so the source cannot be
 // recovered from it; comparing the effective endpoint with the two inputs is
 // what lets an operator tell a daemon rule from an agent rule after admission.
-func annotateNetworkPolicySources(report *driverpkg.AgentNetworkPolicyReport, global, agent *egress.NetworkDeclaration) {
+func annotateNetworkPolicySources(report *driverpkg.AgentNetworkPolicyReport, global, agent, effective *egress.NetworkDeclaration) {
 	for index := range report.Allow {
-		report.Allow[index].Sources = allowanceSources(report.Allow[index].Endpoint, global, agent)
+		report.Allow[index].Sources = allowanceSources(report.Allow[index].Endpoint, global, agent, effective)
 	}
 	for index := range report.Deny {
 		report.Deny[index].Sources = denialSources(report.Deny[index].Endpoint, global, agent)
 	}
 }
 
-func allowanceSources(endpoint string, global, agent *egress.NetworkDeclaration) []string {
+func allowanceSources(endpoint string, global, agent, effective *egress.NetworkDeclaration) []string {
 	sources := make([]string, 0, 2)
 	if declarationHasAllowance(global, endpoint) {
 		sources = append(sources, "daemon")
@@ -130,7 +146,26 @@ func allowanceSources(endpoint string, global, agent *egress.NetworkDeclaration)
 	if declarationHasAllowance(agent, endpoint) {
 		sources = append(sources, "agent")
 	}
+	if len(sources) == 0 && declarationHasDerivedAllowance(effective, endpoint) {
+		sources = append(sources, "derived")
+	}
 	return sources
+}
+
+// declarationHasDerivedAllowance reports whether the derived layer names one
+// endpoint. Derived allowances are only labelled when no declared layer already
+// accounts for the same endpoint, so a project that wrote the destination by
+// hand keeps its declared provenance.
+func declarationHasDerivedAllowance(declaration *egress.NetworkDeclaration, endpoint string) bool {
+	if declaration == nil {
+		return false
+	}
+	for _, entry := range declaration.DerivedAllow {
+		if egress.FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol) == endpoint {
+			return true
+		}
+	}
+	return false
 }
 
 func denialSources(endpoint string, global, agent *egress.NetworkDeclaration) []string {

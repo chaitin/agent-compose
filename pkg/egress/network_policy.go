@@ -68,7 +68,20 @@ type NetworkDeclaration struct {
 	// every entry denies, but it is preserved so a report can echo the
 	// declaration.
 	Deny []DenyEntry
+	// DerivedAllow are exact allowances the engine derives from the agent's own
+	// effective declaration (currently its remote MCP servers). They are not
+	// user entries: compose cannot declare them, they never participate in
+	// daemon-policy layering or its outer-bound validation, and they are emitted
+	// after every declared denial and allowance, so an explicit denial still
+	// wins and engine-owned endpoints still precede them. They apply only when
+	// the declaration restricts; a permissive declaration ignores them.
+	DerivedAllow []AllowEntry
 }
+
+// DerivedAllowRuleID is the decision rule ID every engine-derived allowance is
+// recorded under, so an audit line distinguishes a derived allowance from a
+// user-declared network.allow entry.
+const DerivedAllowRuleID = "derived.allow"
 
 // Validate rejects a declaration the engine cannot compile. It exists so a
 // later Rego backend receives the same normalized input this pure Go
@@ -78,36 +91,13 @@ func (d NetworkDeclaration) Validate() error {
 		return fmt.Errorf("network default must be %q or %q, got %q", Allow, Deny, d.Default)
 	}
 	for i, entry := range d.Allow {
-		if err := ValidateHostPattern(entry.Host); err != nil {
+		if err := validateAllowEntry(entry); err != nil {
 			return fmt.Errorf("allow[%d]: %w", i, err)
 		}
-		if err := validatePort(entry.Port); err != nil {
-			return fmt.Errorf("allow[%d]: %w", i, err)
-		}
-		if _, err := ParseProtocol(string(entry.Protocol)); err != nil {
-			return fmt.Errorf("allow[%d]: %w", i, err)
-		}
-		for _, allowed := range entry.AllowedIPs {
-			if _, err := ParseAllowedIP(allowed); err != nil {
-				return fmt.Errorf("allow[%d]: %w", i, err)
-			}
-		}
-		if _, err := NormalizeBinaries(entry.Binaries); err != nil {
-			return fmt.Errorf("allow[%d]: %w", i, err)
-		}
-		l7, err := NormalizeL7Constraint(entry.L7.Methods, entry.L7.Paths)
-		if err != nil {
-			return fmt.Errorf("allow[%d]: %w", i, err)
-		}
-		injected, err := NormalizeInjectHeaders(entry.InjectHeaders)
-		if err != nil {
-			return fmt.Errorf("allow[%d]: %w", i, err)
-		}
-		if len(injected) > 0 && l7.Empty() {
-			return fmt.Errorf("allow[%d]: injected headers require methods or paths, because an opaque L4 tunnel cannot carry them", i)
-		}
-		if _, err := ParseEnforcement(string(entry.Enforcement)); err != nil {
-			return fmt.Errorf("allow[%d]: %w", i, err)
+	}
+	for i, entry := range d.DerivedAllow {
+		if err := validateAllowEntry(entry); err != nil {
+			return fmt.Errorf("derived_allow[%d]: %w", i, err)
 		}
 	}
 	for i, entry := range d.Deny {
@@ -127,6 +117,44 @@ func (d NetworkDeclaration) Validate() error {
 	return nil
 }
 
+// validateAllowEntry validates the fields shared by a declared and a derived
+// allowance. The caller adds the list and index prefix so the error names the
+// declaration path the operator must fix.
+func validateAllowEntry(entry AllowEntry) error {
+	if err := ValidateHostPattern(entry.Host); err != nil {
+		return err
+	}
+	if err := validatePort(entry.Port); err != nil {
+		return err
+	}
+	if _, err := ParseProtocol(string(entry.Protocol)); err != nil {
+		return err
+	}
+	for _, allowed := range entry.AllowedIPs {
+		if _, err := ParseAllowedIP(allowed); err != nil {
+			return err
+		}
+	}
+	if _, err := NormalizeBinaries(entry.Binaries); err != nil {
+		return err
+	}
+	l7, err := NormalizeL7Constraint(entry.L7.Methods, entry.L7.Paths)
+	if err != nil {
+		return err
+	}
+	injected, err := NormalizeInjectHeaders(entry.InjectHeaders)
+	if err != nil {
+		return err
+	}
+	if len(injected) > 0 && l7.Empty() {
+		return fmt.Errorf("injected headers require methods or paths, because an opaque L4 tunnel cannot carry them")
+	}
+	if _, err := ParseEnforcement(string(entry.Enforcement)); err != nil {
+		return err
+	}
+	return nil
+}
+
 // Restricts reports whether the declaration refuses any destination. It is true
 // for allowlist mode (default deny) and for any declared denial, but false for a
 // declaration whose default is allow and whose Deny list is empty: such a
@@ -135,10 +163,55 @@ func (d NetworkDeclaration) Restricts() bool {
 	return d.Default == Deny || len(d.Deny) > 0
 }
 
+// EffectiveAllows returns the allowance entries the declaration compiles in
+// evaluation order: declared allowances followed by derived allowances not
+// already named by a declared allowance. Derived allowances are included only
+// when the declaration restricts; a permissive declaration has no use for them.
+func (d NetworkDeclaration) EffectiveAllows() []AllowEntry {
+	allows := cloneAllowEntries(d.Allow)
+	return append(allows, d.derivedAllowEntries()...)
+}
+
+// derivedAllowEntries returns the derived allowances that add a destination no
+// declared allowance already names. Only a restricting declaration acts on them.
+func (d NetworkDeclaration) derivedAllowEntries() []AllowEntry {
+	if !d.Restricts() || len(d.DerivedAllow) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(d.Allow)+len(d.DerivedAllow))
+	for _, entry := range d.Allow {
+		seen[allowEntryEndpointKey(entry)] = struct{}{}
+	}
+	derived := make([]AllowEntry, 0, len(d.DerivedAllow))
+	for _, entry := range d.DerivedAllow {
+		key := allowEntryEndpointKey(entry)
+		if _, duplicate := seen[key]; duplicate {
+			continue
+		}
+		seen[key] = struct{}{}
+		derived = append(derived, cloneAllowEntry(entry))
+	}
+	return derived
+}
+
+// allowEntryEndpointKey is the canonical endpoint key used to decide whether a
+// derived allowance duplicates a declared one. An invalid entry falls back to
+// its raw pattern; validation rejects it before it reaches a decision.
+func allowEntryEndpointKey(entry AllowEntry) string {
+	endpoint, err := NewEndpoint(entry.Host, entry.Port, entry.Protocol)
+	if err != nil {
+		return FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol)
+	}
+	return endpoint.Name()
+}
+
 // CompileNetworkPolicy compiles a declared network policy into the single
 // egress decision model. Engine-owned endpoints are emitted first whenever the
 // declaration restricts, so no declared denial or allowance can shadow them and
 // a permissive declaration is not misreported as relying on them.
+// Derived allowances are emitted after every declared denial and allowance, so
+// an explicit denial still wins; they are emitted only when the declaration
+// restricts.
 //
 // This is the documented seam for a future Rego backend: a Rego compiler
 // produces the same Policy from the same validated NetworkDeclaration, so no
@@ -147,7 +220,7 @@ func CompileNetworkPolicy(declaration NetworkDeclaration, engine []EngineEndpoin
 	if err := declaration.Validate(); err != nil {
 		return Policy{}, err
 	}
-	rules := make([]Rule, 0, len(engine)+len(declaration.Allow)+len(declaration.Deny))
+	rules := make([]Rule, 0, len(engine)+len(declaration.Allow)+len(declaration.DerivedAllow)+len(declaration.Deny))
 	if declaration.Restricts() {
 		// Engine-owned endpoints precede every declared rule, including a
 		// denial: a project must not be able to cut off the facade or telemetry
@@ -175,42 +248,60 @@ func CompileNetworkPolicy(declaration NetworkDeclaration, engine []EngineEndpoin
 		})
 	}
 	for _, entry := range declaration.Allow {
-		allowed, err := canonicalAllowedIPs(entry.AllowedIPs)
+		rule, err := compileAllowRule("network.allow", "allow", entry)
 		if err != nil {
-			return Policy{}, fmt.Errorf("allow entry %q port %d: %w", entry.Host, entry.Port, err)
+			return Policy{}, err
 		}
-		binaries, err := NormalizeBinaries(entry.Binaries)
+		rules = append(rules, rule)
+	}
+	for _, entry := range declaration.derivedAllowEntries() {
+		rule, err := compileAllowRule(DerivedAllowRuleID, "derived", entry)
 		if err != nil {
-			return Policy{}, fmt.Errorf("allow entry %q port %d: %w", entry.Host, entry.Port, err)
+			return Policy{}, err
 		}
-		l7, err := NormalizeL7Constraint(entry.L7.Methods, entry.L7.Paths)
-		if err != nil {
-			return Policy{}, fmt.Errorf("allow entry %q port %d: %w", entry.Host, entry.Port, err)
-		}
-		injected, err := NormalizeInjectHeaders(entry.InjectHeaders)
-		if err != nil {
-			return Policy{}, fmt.Errorf("allow entry %q port %d: %w", entry.Host, entry.Port, err)
-		}
-		if len(injected) > 0 && l7.Empty() {
-			return Policy{}, fmt.Errorf("allow entry %q port %d: injected headers require methods or paths", entry.Host, entry.Port)
-		}
-		enforcement, err := ParseEnforcement(string(entry.Enforcement))
-		if err != nil {
-			return Policy{}, fmt.Errorf("allow entry %q port %d: %w", entry.Host, entry.Port, err)
-		}
-		rules = append(rules, Rule{
-			ID:            "network.allow",
-			Match:         MatchEndpoint,
-			Names:         []string{FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol)},
-			Action:        Allow,
-			AllowedIPs:    allowed,
-			Binaries:      binaries,
-			L7:            l7,
-			InjectHeaders: injected,
-			Enforcement:   enforcement,
-		})
+		rules = append(rules, rule)
 	}
 	return NewPolicy(declaration.Default, rules...), nil
+}
+
+// compileAllowRule renders one declared or derived allowance as a rule so the
+// two layers share canonicalization and validation. Only the rule ID and the
+// error label differ.
+func compileAllowRule(ruleID, label string, entry AllowEntry) (Rule, error) {
+	allowed, err := canonicalAllowedIPs(entry.AllowedIPs)
+	if err != nil {
+		return Rule{}, fmt.Errorf("%s entry %q port %d: %w", label, entry.Host, entry.Port, err)
+	}
+	binaries, err := NormalizeBinaries(entry.Binaries)
+	if err != nil {
+		return Rule{}, fmt.Errorf("%s entry %q port %d: %w", label, entry.Host, entry.Port, err)
+	}
+	l7, err := NormalizeL7Constraint(entry.L7.Methods, entry.L7.Paths)
+	if err != nil {
+		return Rule{}, fmt.Errorf("%s entry %q port %d: %w", label, entry.Host, entry.Port, err)
+	}
+	injected, err := NormalizeInjectHeaders(entry.InjectHeaders)
+	if err != nil {
+		return Rule{}, fmt.Errorf("%s entry %q port %d: %w", label, entry.Host, entry.Port, err)
+	}
+	if len(injected) > 0 && l7.Empty() {
+		return Rule{}, fmt.Errorf("%s entry %q port %d: injected headers require methods or paths", label, entry.Host, entry.Port)
+	}
+	enforcement, err := ParseEnforcement(string(entry.Enforcement))
+	if err != nil {
+		return Rule{}, fmt.Errorf("%s entry %q port %d: %w", label, entry.Host, entry.Port, err)
+	}
+	return Rule{
+		ID:            ruleID,
+		Match:         MatchEndpoint,
+		Names:         []string{FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol)},
+		Action:        Allow,
+		AllowedIPs:    allowed,
+		Binaries:      binaries,
+		L7:            l7,
+		InjectHeaders: injected,
+		Enforcement:   enforcement,
+	}, nil
 }
 
 // canonicalAllowedIPs returns address constraints in the canonical CIDR form

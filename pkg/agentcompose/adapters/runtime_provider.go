@@ -90,6 +90,9 @@ type runtimeProvider struct {
 	// resourceLimits is shared by every driver adapter; options fill in its
 	// resolver before the adapters are built.
 	resourceLimits driverSandboxResourceLimits
+	// capabilityGateway supplies the stored platform resource origin used as an
+	// engine-owned egress endpoint. Nil leaves the platform endpoint absent.
+	capabilityGateway CapabilityGatewayStore
 }
 
 type driverRuntimeAdapter struct {
@@ -158,6 +161,18 @@ func WithSandboxEgressProxy(mediation SandboxEgressProxy) RuntimeProviderOption 
 	return func(provider *runtimeProvider) {
 		mediation.config = provider.config
 		provider.egressProxy = mediation
+		if provider.capabilityGateway == nil {
+			provider.capabilityGateway = mediation.networkPolicies.gateway
+		}
+	}
+}
+
+// WithCapabilityGatewayStore attaches the store that supplies the platform
+// runtime-resource origin. It is the same stored capability gateway address the
+// daemon reads for capability and resource configuration.
+func WithCapabilityGatewayStore(gateway CapabilityGatewayStore) RuntimeProviderOption {
+	return func(provider *runtimeProvider) {
+		provider.capabilityGateway = gateway
 	}
 }
 
@@ -201,7 +216,7 @@ func NewRuntimeProvider(config *appconfig.Config, proxyStateGetter ProxyStateGet
 		return nil, err
 	}
 	executions := newSandboxExecutions()
-	networkPolicies := driverSandboxNetworkPolicy{config: config, declarations: networkDeclarations}
+	networkPolicies := driverSandboxNetworkPolicy{config: config, declarations: networkDeclarations, gateway: provider.capabilityGateway}
 	resourceLimits := provider.resourceLimits
 	// The mediation decides with the same resolved declaration and engine
 	// endpoints as the driver-boundary policy, so both read one seam.

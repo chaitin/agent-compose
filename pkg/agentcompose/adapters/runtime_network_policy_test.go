@@ -45,14 +45,27 @@ func (*capturingNetworkRuntime) ExecStream(context.Context, *driverpkg.Sandbox, 
 }
 
 // stubNetworkDeclarationResolver stands in for the project store: it returns
-// the declaration the sandbox's canonical agent spec holds.
+// the declaration and derived allowances the sandbox's canonical agent spec
+// holds.
 type stubNetworkDeclarationResolver struct {
 	declaration *egress.NetworkDeclaration
+	derived     []egress.AllowEntry
+	derivedErr  error
 	err         error
 }
 
-func (s stubNetworkDeclarationResolver) ResolveNetworkDeclaration(context.Context, *domain.Sandbox) (*egress.NetworkDeclaration, error) {
-	return s.declaration, s.err
+func (s stubNetworkDeclarationResolver) ResolveNetworkDeclaration(context.Context, *domain.Sandbox) (*egress.ResolvedNetworkDeclaration, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	if s.declaration == nil && len(s.derived) == 0 && s.derivedErr == nil {
+		return nil, nil
+	}
+	return &egress.ResolvedNetworkDeclaration{
+		Declaration:     s.declaration,
+		DerivedAllow:    s.derived,
+		DerivedAllowErr: s.derivedErr,
+	}, nil
 }
 
 // networkPolicyTestBaseURL is the guest-reachable address the network-policy

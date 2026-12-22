@@ -69,12 +69,13 @@ func NewSandboxEgressProxy(
 	credentials EgressProxyCredentialStore,
 	sandboxes SandboxByIDLoader,
 	declarations SandboxNetworkDeclarationResolver,
+	gateway CapabilityGatewayStore,
 ) SandboxEgressProxy {
 	return SandboxEgressProxy{
 		config:          config,
 		credentials:     credentials,
 		sandboxes:       sandboxes,
-		networkPolicies: driverSandboxNetworkPolicy{config: config, declarations: declarations},
+		networkPolicies: driverSandboxNetworkPolicy{config: config, declarations: declarations, gateway: gateway},
 		revisions:       newEgressPolicyRevisionCache(),
 	}
 }

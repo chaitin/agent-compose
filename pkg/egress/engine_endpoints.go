@@ -1,7 +1,10 @@
 package egress
 
 import (
+	"errors"
 	"fmt"
+	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -18,6 +21,15 @@ const (
 	// off under deny semantics silently removes observability and audit
 	// evidence.
 	PurposeTelemetry EndpointPurpose = "telemetry"
+	// PurposeCapabilityProxy is the guest-reachable capability proxy the guest
+	// calls for OctoBus capability gRPC. Cutting it off under deny semantics
+	// silently removes the ability to use declared capsets.
+	PurposeCapabilityProxy EndpointPurpose = "capability-proxy"
+	// PurposePlatformResources is the platform runtime-resource/knowledge
+	// archive origin the guest may download declared resources from. Cutting it
+	// off under deny semantics breaks declared resources without any user rule
+	// naming it.
+	PurposePlatformResources EndpointPurpose = "platform-resources"
 )
 
 // Sources name where an engine-owned endpoint came from, so a report can point
@@ -25,6 +37,8 @@ const (
 const (
 	SourceRuntimeBaseURL        = "runtime_base_url"
 	SourceAgentTelemetryOTLPEnd = "agent_telemetry_otlp_endpoint"
+	SourceCapabilityProxyTarget = "cap_grpc_target"
+	SourceCapabilityGatewayAddr = "capability_gateway_addr"
 )
 
 // EngineEndpoint is one engine-owned endpoint the engine auto-allows once a
@@ -42,9 +56,10 @@ type EngineEndpoint struct {
 // error rather than user input.
 func (e EngineEndpoint) Validate() error {
 	switch e.Purpose {
-	case PurposeLLMFacade, PurposeTelemetry:
+	case PurposeLLMFacade, PurposeTelemetry, PurposeCapabilityProxy, PurposePlatformResources:
 	default:
-		return fmt.Errorf("engine endpoint purpose must be %q or %q, got %q", PurposeLLMFacade, PurposeTelemetry, e.Purpose)
+		return fmt.Errorf("engine endpoint purpose must be %q, %q, %q, or %q, got %q",
+			PurposeLLMFacade, PurposeTelemetry, PurposeCapabilityProxy, PurposePlatformResources, e.Purpose)
 	}
 	if _, err := NewEndpoint(e.Endpoint.Host, e.Endpoint.Port, e.Endpoint.Protocol); err != nil {
 		return fmt.Errorf("engine endpoint %s: %w", e.Purpose, err)
@@ -55,28 +70,56 @@ func (e EngineEndpoint) Validate() error {
 	return nil
 }
 
+// EngineEndpointConfig names the daemon-supplied addresses the engine derives
+// its own non-overridable endpoints from. An empty field contributes no
+// endpoint, which is the correct behavior when that facility is not configured.
+type EngineEndpointConfig struct {
+	// RuntimeBaseURL is the guest-reachable runtime LLM facade base URL.
+	RuntimeBaseURL string
+	// TelemetryEndpoint is the guest-reachable OTLP endpoint.
+	TelemetryEndpoint string
+	// CapabilityProxyTarget is the guest-reachable capability proxy address,
+	// either a bare host:port or an http(s) URL.
+	CapabilityProxyTarget string
+	// PlatformResourceBaseURL is the platform runtime-resource archive origin,
+	// read from the daemon's stored capability gateway address.
+	PlatformResourceBaseURL string
+}
+
 // EngineEndpoints derives the engine-owned endpoints from the addresses the
-// daemon actually hands to a guest: the runtime LLM facade base URL and the
-// OTLP telemetry endpoint. An empty address contributes nothing, which is the
-// correct behavior when that facility is not configured. It is pure so the
-// auto-allow list can be tested without a live sandbox.
-func EngineEndpoints(runtimeBaseURL, telemetryEndpoint string) ([]EngineEndpoint, error) {
-	endpoints := make([]EngineEndpoint, 0, 2)
+// daemon actually hands to a guest: the runtime LLM facade base URL, the OTLP
+// telemetry endpoint, the capability proxy target (CAP_GRPC_TARGET), and the
+// platform resource origin stored as the capability gateway address. An empty
+// address contributes nothing, which is the correct behavior when that facility
+// is not configured. It is pure so the auto-allow list can be tested without a
+// live sandbox.
+//
+// The LLM facade and telemetry endpoints keep the scheme's protocol because the
+// daemon configures the guest to address them that way and can inspect their
+// traffic. The capability proxy and platform resource origin are reached over
+// opaque guest transports (gRPC, arbitrary archive downloads) and the forward
+// proxy classifies only ports 80 and 443 by scheme, so both endpoints cover the
+// exact host and port for any protocol.
+func EngineEndpoints(config EngineEndpointConfig) ([]EngineEndpoint, error) {
+	endpoints := make([]EngineEndpoint, 0, 4)
 	for _, declaration := range []struct {
-		rawURL  string
+		raw     string
 		purpose EndpointPurpose
 		source  string
+		derive  func(string) (Endpoint, error)
 	}{
-		{rawURL: runtimeBaseURL, purpose: PurposeLLMFacade, source: SourceRuntimeBaseURL},
-		{rawURL: telemetryEndpoint, purpose: PurposeTelemetry, source: SourceAgentTelemetryOTLPEnd},
+		{raw: config.RuntimeBaseURL, purpose: PurposeLLMFacade, source: SourceRuntimeBaseURL, derive: EndpointFromURL},
+		{raw: config.TelemetryEndpoint, purpose: PurposeTelemetry, source: SourceAgentTelemetryOTLPEnd, derive: EndpointFromURL},
+		{raw: config.CapabilityProxyTarget, purpose: PurposeCapabilityProxy, source: SourceCapabilityProxyTarget, derive: capabilityProxyEndpoint},
+		{raw: config.PlatformResourceBaseURL, purpose: PurposePlatformResources, source: SourceCapabilityGatewayAddr, derive: platformResourceEndpoint},
 	} {
-		raw := strings.TrimSpace(declaration.rawURL)
+		raw := strings.TrimSpace(declaration.raw)
 		if raw == "" {
 			continue
 		}
-		endpoint, err := EndpointFromURL(raw)
+		endpoint, err := declaration.derive(raw)
 		if err != nil {
-			return nil, fmt.Errorf("derive %s endpoint from %q: %w", declaration.purpose, declaration.source, err)
+			return nil, fmt.Errorf("derive %s endpoint from %s: %w", declaration.purpose, declaration.source, err)
 		}
 		candidate := EngineEndpoint{Purpose: declaration.purpose, Endpoint: endpoint, Source: declaration.source}
 		if err := candidate.Validate(); err != nil {
@@ -85,6 +128,51 @@ func EngineEndpoints(runtimeBaseURL, telemetryEndpoint string) ([]EngineEndpoint
 		endpoints = append(endpoints, candidate)
 	}
 	return endpoints, nil
+}
+
+// capabilityProxyEndpoint derives the exact host and port of the guest-reachable
+// capability proxy. CAP_GRPC_TARGET may be a bare host:port or an http(s) URL;
+// a URL without an explicit port uses its scheme's default. The resulting
+// endpoint matches any transport because the guest connects with gRPC over an
+// opaque proxy tunnel.
+func capabilityProxyEndpoint(raw string) (Endpoint, error) {
+	trimmed := strings.TrimSpace(raw)
+	if strings.Contains(trimmed, "://") {
+		endpoint, err := EndpointFromURL(trimmed)
+		if err != nil {
+			return Endpoint{}, err
+		}
+		return NewEndpoint(endpoint.Host, endpoint.Port, ProtocolAny)
+	}
+	parsed, err := url.Parse("//" + trimmed)
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return Endpoint{}, errors.New("address must be a bare host:port or an http(s) URL")
+	}
+	host := parsed.Hostname()
+	if host == "" {
+		return Endpoint{}, errors.New("address must name a host")
+	}
+	rawPort := parsed.Port()
+	if rawPort == "" {
+		return Endpoint{}, errors.New("bare host:port address must include a port")
+	}
+	port, err := strconv.Atoi(rawPort)
+	if err != nil {
+		return Endpoint{}, errors.New("address port must be a number")
+	}
+	return NewEndpoint(host, port, ProtocolAny)
+}
+
+// platformResourceEndpoint derives the exact host and port of the platform
+// runtime-resource origin from its http(s) URL. It covers any transport on that
+// endpoint because the guest may fetch resources with a client the proxy
+// classifies as opaque TCP on a non-standard port.
+func platformResourceEndpoint(raw string) (Endpoint, error) {
+	endpoint, err := EndpointFromURL(raw)
+	if err != nil {
+		return Endpoint{}, err
+	}
+	return NewEndpoint(endpoint.Host, endpoint.Port, ProtocolAny)
 }
 
 // EngineAllowRules converts engine-owned endpoints into rules that precede

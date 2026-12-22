@@ -79,7 +79,9 @@ type NetworkPolicyReport struct {
 	Restricts bool
 	// Default is the action applied to traffic no entry matches.
 	Default Action
-	// Allow lists the declared allowances.
+	// Allow lists the effective allowances in evaluation order: declared
+	// allowances followed by any derived allowances that apply when the policy
+	// restricts. It mirrors the compiled allow rules.
 	Allow []DeclaredAllowance
 	// Deny lists the declared refusals.
 	Deny []DeclaredDenial
@@ -104,7 +106,11 @@ func ReportNetworkPolicy(declaration *NetworkDeclaration, engine []EngineEndpoin
 		return NetworkPolicyReport{}, err
 	}
 	report := NetworkPolicyReport{Declared: true, Restricts: declaration.Restricts(), Default: declaration.Default}
-	for _, entry := range declaration.Allow {
+	// The report mirrors the compiled allow rules: declared allowances first,
+	// then the derived layer that only applies when the policy restricts. The
+	// Sources field stays empty here; admission annotates declaration layers so
+	// a pure report does not have to know which consumer reads it.
+	for _, entry := range declaration.EffectiveAllows() {
 		enforcement, err := ParseEnforcement(string(entry.Enforcement))
 		if err != nil {
 			return NetworkPolicyReport{}, err

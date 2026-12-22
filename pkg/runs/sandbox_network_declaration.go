@@ -11,16 +11,17 @@ import (
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
-// ResolveNetworkDeclaration returns the outbound network policy the sandbox's
-// agent declared, or nil when the agent declared none. It reads the managed
-// agent's own canonical spec, which is the same declaration the engine
-// compiles, so a report built from it cannot describe a policy the engine does
-// not have.
+// ResolveNetworkDeclaration returns the outbound network policy input the
+// sandbox's agent resolves to: its declared policy (nil when it declared none)
+// and the exact allowances derived from its effective remote MCP servers. It
+// reads the managed agent's own canonical spec, which is the same declaration
+// the engine compiles, so a report built from it cannot describe a policy the
+// engine does not have.
 //
 // A sandbox that is not associated with a managed agent has no project
 // declaration to report and returns nil, which a caller renders as undeclared
 // (D3), never as an enforced policy.
-func (r *SandboxRunTargetResolver) ResolveNetworkDeclaration(ctx context.Context, sandbox *domain.Sandbox) (*egress.NetworkDeclaration, error) {
+func (r *SandboxRunTargetResolver) ResolveNetworkDeclaration(ctx context.Context, sandbox *domain.Sandbox) (*egress.ResolvedNetworkDeclaration, error) {
 	agentID := sandboxTagValue(sandbox, domain.AgentSandboxTagID)
 	if agentID == "" {
 		return nil, nil
@@ -33,22 +34,27 @@ func (r *SandboxRunTargetResolver) ResolveNetworkDeclaration(ctx context.Context
 	if !found {
 		return nil, nil
 	}
-	declaration, err := networkDeclarationFromAgentSpecJSON(agent.SpecJSON)
+	resolved, err := networkDeclarationFromAgentSpecJSON(agent.SpecJSON)
 	if err != nil {
 		return nil, fmt.Errorf("agent %q: %w", agent.AgentName, err)
 	}
-	return declaration, nil
+	return resolved, nil
 }
 
-// networkDeclarationFromAgentSpecJSON decodes the declaration out of a managed
-// agent's canonical spec JSON. An absent policy block or network block is an
-// undeclared policy (nil), not an empty default-deny policy. The deprecated
-// `sandbox` key is still read so agents persisted before the rename keep their
-// declared policy.
-func networkDeclarationFromAgentSpecJSON(raw string) (*egress.NetworkDeclaration, error) {
+// networkDeclarationFromAgentSpecJSON decodes the declared policy and the
+// derived remote-MCP allowances out of a managed agent's canonical spec JSON.
+// An absent policy block or network block is an undeclared policy (nil), not an
+// empty default-deny policy. The deprecated `sandbox` key is still read so
+// agents persisted before the rename keep their declared policy.
+//
+// An unparsable remote MCP URL is recorded on the result instead of returned
+// as an error, because the derived layer only applies when the effective policy
+// restricts. A declaration decode error is still returned immediately: an
+// unreadable declaration is not an absent one under any policy.
+func networkDeclarationFromAgentSpecJSON(raw string) (*egress.ResolvedNetworkDeclaration, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return nil, nil
+		return &egress.ResolvedNetworkDeclaration{}, nil
 	}
 	if path, protocol, present := legacyNetworkProtocolIssue([]byte(trimmed)); present {
 		return nil, fmt.Errorf("decode agent network declaration: %s carries the removed network entry protocol %q; network entries match any protocol now, so remove it from the project and re-apply the stored spec", path, protocol)
@@ -57,15 +63,21 @@ func networkDeclarationFromAgentSpecJSON(raw string) (*egress.NetworkDeclaration
 	if err := json.Unmarshal([]byte(trimmed), &spec); err != nil {
 		return nil, fmt.Errorf("decode agent network declaration: %w", err)
 	}
-	policy := spec.PolicyBlock()
-	if policy == nil || policy.Network == nil {
-		return nil, nil
+	resolved := &egress.ResolvedNetworkDeclaration{}
+	if policy := spec.PolicyBlock(); policy != nil && policy.Network != nil {
+		declaration, err := policy.Network.EgressDeclaration()
+		if err != nil {
+			return nil, fmt.Errorf("decode agent network declaration: %w", err)
+		}
+		resolved.Declaration = &declaration
 	}
-	declaration, err := policy.Network.EgressDeclaration()
+	derived, err := compose.DerivedRemoteMCPAllowances(spec)
 	if err != nil {
-		return nil, fmt.Errorf("decode agent network declaration: %w", err)
+		resolved.DerivedAllowErr = err
+	} else {
+		resolved.DerivedAllow = derived
 	}
-	return &declaration, nil
+	return resolved, nil
 }
 
 // persistedNetworkProtocol mirrors only the parts of a persisted agent spec
