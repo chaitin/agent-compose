@@ -22,6 +22,8 @@ github.com/cenkalti/backoff/v5 v5.0.3 h1:ZN+IMa753KfX5hd8vVaMixjnqRZ3y8CuJKRKj1x
 github.com/cenkalti/backoff/v5 v5.0.3/go.mod h1:rkhZdG3JZukswDf7f0cwqPNk4K0sa+F97BxZthm/crw=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
+github.com/chaitin/agent-compose/proto v0.1.31 h1:Nkd1PUCRGqcz05bJ4iisqCS4aRTMkpvyMTB2gmXjT9I=
+github.com/chaitin/agent-compose/proto v0.1.31/go.mod h1:ctLhXiWw/iKsBeanJ6J0bllf+WCFFpY5rrcN7tm6bgU=
 github.com/chaitin/ai-api-protocol-bridge v1.2.1-0.20261014111939-58ae8a3baf41 h1:Q39Mx+mo/4KrQ8jJBK5c62LmGqM+chvGKllP80FYt8M=
 github.com/chaitin/ai-api-protocol-bridge v1.2.1-0.20261014111939-58ae8a3baf41/go.mod h1:hSbqFEyrkL/j6r4k9NooMaV3gkjXzMR96GddRH/AObA=
 github.com/chzyer/logex v1.2.1 h1:XHDu3E6q+gdHgsdTPH6ImJMIp436vR6MPtH8gP05QzM=
