@@ -4,6 +4,8 @@ package sandboxinit
 
 import (
 	"bytes"
+	"net/netip"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -249,4 +251,202 @@ func boundDNSReviewSocket(t *testing.T) int {
 		t.Fatal(err)
 	}
 	return fd
+}
+
+func testRawIPv4Destination(address [4]byte, port int) []byte {
+	return rawDNSReplySource(&unix.SockaddrInet4{Addr: address, Port: port})
+}
+
+func TestUpdateSocketDestinationResetsReusedInode(t *testing.T) {
+	s := &egressSupervisor{dnsSockets: make(map[uint64]dnsSocketDestination)}
+	fd := boundDNSReviewSocket(t)
+	inode, cookie, err := dnsSocketIdentity(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldRaw := testRawIPv4Destination([4]byte{203, 0, 113, 9}, 443)
+	oldPeer := testRawIPv4Destination([4]byte{127, 0, 0, 1}, 41234)
+	oldFlow := testRawIPv4Destination([4]byte{198, 51, 100, 7}, 8080)
+	flowSource := netip.MustParseAddrPort("127.0.0.1:42001")
+	if err := s.rememberSocketDestination(fd, oldRaw, oldPeer); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.rememberSocketFlow(fd, flowSource, oldFlow); err != nil {
+		t.Fatal(err)
+	}
+	staleCookie := cookie + 1
+	entry := s.dnsSockets[inode]
+	entry.cookie = staleCookie
+	s.dnsSockets[inode] = entry
+
+	newRaw := testRawIPv4Destination([4]byte{203, 0, 113, 10}, 8443)
+	newPeer := testRawIPv4Destination([4]byte{127, 0, 0, 1}, 41235)
+	if err := s.rememberSocketDestination(fd, newRaw, newPeer); err != nil {
+		t.Fatal(err)
+	}
+	entry = s.dnsSockets[inode]
+	if entry.cookie != cookie {
+		t.Fatalf("entry cookie = %d, want %d", entry.cookie, cookie)
+	}
+	if !bytes.Equal(entry.raw, newRaw) || !bytes.Equal(entry.peer, newPeer) {
+		t.Fatalf("reused inode raw/peer = %x/%x, want %x/%x", entry.raw, entry.peer, newRaw, newPeer)
+	}
+	if len(entry.flows) != 0 {
+		t.Fatalf("reused inode inherited %d flow mappings: %v", len(entry.flows), entry.flows)
+	}
+
+	// A DNS packet recorded on a later reuse must also drop the previous raw,
+	// peer, and flow mappings instead of merging with them.
+	if err := s.rememberSocketFlow(fd, flowSource, oldFlow); err != nil {
+		t.Fatal(err)
+	}
+	entry = s.dnsSockets[inode]
+	entry.cookie = staleCookie
+	s.dnsSockets[inode] = entry
+	newDNS := testRawIPv4Destination([4]byte{8, 8, 8, 8}, 53)
+	if err := s.rememberDNSPacket(fd, newDNS, unix.AF_INET); err != nil {
+		t.Fatal(err)
+	}
+	entry = s.dnsSockets[inode]
+	if !bytes.Equal(entry.raw, newDNS) || len(entry.peer) != 0 || len(entry.flows) != 0 {
+		t.Fatalf("reused inode DNS mapping = raw %x peer %x flows %v, want only the new raw destination", entry.raw, entry.peer, entry.flows)
+	}
+}
+
+func TestSocketReplyMappingSnapshotsImmutableFlows(t *testing.T) {
+	s := &egressSupervisor{dnsSockets: make(map[uint64]dnsSocketDestination)}
+	fd := boundDNSReviewSocket(t)
+	firstSource := netip.MustParseAddrPort("127.0.0.1:42001")
+	secondSource := netip.MustParseAddrPort("127.0.0.1:42002")
+	firstRaw := testRawIPv4Destination([4]byte{203, 0, 113, 9}, 443)
+	secondRaw := testRawIPv4Destination([4]byte{198, 51, 100, 7}, 8080)
+	if err := s.rememberSocketFlow(fd, firstSource, firstRaw); err != nil {
+		t.Fatal(err)
+	}
+	firstSnapshot, ok, err := s.socketReplyMapping(fd)
+	if err != nil || !ok {
+		t.Fatalf("socketReplyMapping() = %+v, %t, %v; want the first flow", firstSnapshot, ok, err)
+	}
+	if !bytes.Equal(firstSnapshot.flows[firstSource], firstRaw) {
+		t.Fatalf("first snapshot flow = %x, want %x", firstSnapshot.flows[firstSource], firstRaw)
+	}
+	if err := s.rememberSocketFlow(fd, secondSource, secondRaw); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := firstSnapshot.flows[secondSource]; exists {
+		t.Fatal("an earlier snapshot observed a flow added later")
+	}
+	live, ok, err := s.socketReplyMapping(fd)
+	if err != nil || !ok {
+		t.Fatalf("socketReplyMapping() = %+v, %t, %v; want both flows", live, ok, err)
+	}
+	if !bytes.Equal(live.flows[firstSource], firstRaw) || !bytes.Equal(live.flows[secondSource], secondRaw) {
+		t.Fatalf("live flows = %v, want both original destinations", live.flows)
+	}
+	inode, cookie, err := dnsSocketIdentity(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.forgetSocketFlowSource(inode, cookie, firstSource)
+	if _, exists := live.flows[firstSource]; !exists {
+		t.Fatal("a snapshot lost a flow when another flow was removed")
+	}
+	afterForget, ok, err := s.socketReplyMapping(fd)
+	if err != nil || !ok {
+		t.Fatalf("socketReplyMapping() after forgetting one flow = %+v, %t, %v", afterForget, ok, err)
+	}
+	if _, exists := afterForget.flows[firstSource]; exists {
+		t.Fatal("forgetSocketFlowSource did not remove the forgotten flow")
+	}
+	if _, exists := afterForget.flows[secondSource]; !exists {
+		t.Fatal("forgetSocketFlowSource removed the unrelated flow")
+	}
+	s.forgetSocketFlowSource(inode, cookie, secondSource)
+	if mapping, ok, err := s.socketReplyMapping(fd); err != nil || ok {
+		t.Fatalf("socketReplyMapping() after forgetting every flow = %+v, %t, %v; want no mapping", mapping, ok, err)
+	}
+}
+
+func TestRememberDNSPacketCopiesFlowMap(t *testing.T) {
+	s := &egressSupervisor{dnsSockets: make(map[uint64]dnsSocketDestination)}
+	fd := boundDNSReviewSocket(t)
+	raw := testRawIPv4Destination([4]byte{203, 0, 113, 9}, 443)
+	peer := testRawIPv4Destination([4]byte{127, 0, 0, 1}, 41234)
+	flowSource := netip.MustParseAddrPort("127.0.0.1:42001")
+	flowRaw := testRawIPv4Destination([4]byte{198, 51, 100, 7}, 8080)
+	if err := s.rememberSocketDestination(fd, raw, peer); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.rememberSocketFlow(fd, flowSource, flowRaw); err != nil {
+		t.Fatal(err)
+	}
+	before, ok, err := s.socketReplyMapping(fd)
+	if err != nil || !ok {
+		t.Fatalf("socketReplyMapping() = %+v, %t, %v", before, ok, err)
+	}
+	dnsRaw := testRawIPv4Destination([4]byte{8, 8, 8, 8}, 53)
+	if err := s.rememberDNSPacket(fd, dnsRaw, unix.AF_INET); err != nil {
+		t.Fatal(err)
+	}
+	stubKey := loopbackAddrPort(unix.AF_INET, 53)
+	if _, exists := before.flows[stubKey]; exists {
+		t.Fatal("an earlier snapshot observed the DNS stub flow added later")
+	}
+	after, ok, err := s.socketReplyMapping(fd)
+	if err != nil || !ok {
+		t.Fatalf("socketReplyMapping() after DNS packet = %+v, %t, %v", after, ok, err)
+	}
+	if !bytes.Equal(after.flows[stubKey], dnsRaw) {
+		t.Fatalf("DNS stub flow = %x, want %x", after.flows[stubKey], dnsRaw)
+	}
+	if !bytes.Equal(after.flows[flowSource], flowRaw) {
+		t.Fatalf("rememberDNSPacket dropped the existing flow: %v", after.flows)
+	}
+	if !bytes.Equal(after.raw, raw) || !bytes.Equal(after.peer, peer) {
+		t.Fatalf("rememberDNSPacket changed the primary mapping: %x/%x", after.raw, after.peer)
+	}
+}
+
+func TestSocketReplyMappingConcurrentFlowUpdates(t *testing.T) {
+	s := &egressSupervisor{dnsSockets: make(map[uint64]dnsSocketDestination)}
+	fd := boundDNSReviewSocket(t)
+	inode, cookie, err := dnsSocketIdentity(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := testRawIPv4Destination([4]byte{203, 0, 113, 9}, 443)
+	actual := testRawIPv4Destination([4]byte{127, 0, 0, 1}, 42000)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for index := 0; index < 200; index++ {
+			source := netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), uint16(42000+index%7))
+			if err := s.rememberSocketFlow(fd, source, raw); err != nil {
+				t.Errorf("rememberSocketFlow() error = %v", err)
+				return
+			}
+			s.forgetSocketFlowSource(inode, cookie, source)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for index := 0; index < 200; index++ {
+			mapping, ok, err := s.socketReplyMapping(fd)
+			if err != nil {
+				t.Errorf("socketReplyMapping() error = %v", err)
+				return
+			}
+			if !ok {
+				continue
+			}
+			for _, destination := range mapping.flows {
+				if len(destination) == 0 {
+					t.Error("snapshot contained an empty flow destination")
+				}
+			}
+			_ = restoreReplySource(mapping.raw, mapping.peer, mapping.flows, actual)
+		}
+	}()
+	wg.Wait()
 }

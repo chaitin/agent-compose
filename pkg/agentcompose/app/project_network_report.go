@@ -80,6 +80,15 @@ func agentNetworkPolicyReports(spec *compose.NormalizedProjectSpec, mediation sa
 		if err != nil {
 			return nil, err
 		}
+		if initMediated && driverpkg.ResolveRuntimeDriver(driver) == driverpkg.RuntimeDriverBoxlite && report.Restricts {
+			// BoxLite runs the same sandbox-init relay as Docker and Kubernetes,
+			// but that relay path has not been exercised on a live BoxLite KVM
+			// host yet. The admission report states the restriction the code
+			// installs and discloses that verification gap instead of implying a
+			// live run confirmed the UDP relay.
+			report.Limitations = append(report.Limitations,
+				"the BoxLite sandbox-init UDP relay path has not been verified on a live KVM run against a real daemon proxy; the driver and init capability handshake are verified in code and tests")
+		}
 		if config != nil {
 			report.DaemonPolicySource = config.GlobalNetworkPolicyInfo.Path
 			report.DaemonPolicySHA256 = config.GlobalNetworkPolicyInfo.SHA256
@@ -102,27 +111,22 @@ func driverForAgent(agent compose.NormalizedAgentSpec) string {
 }
 
 // projectSandboxUDPEnforcement derives how the selected driver path applies
-// declared UDP constraints. Docker and Kubernetes relay UDP only on the
+// declared UDP constraints. Docker, Kubernetes, and BoxLite relay UDP on the
 // sandbox-init path with egress enforcement and the daemon proxy; the Docker
-// supervisor/no-NIC mode relays through the supervisor to that proxy, which
-// requires a supervisor pair that supports the UDP relay operation and fails
-// closed against an older supervisor, while other proxy-only paths (including
-// BoxLite) do not carry UDP. Microsandbox maps UDP rules in its own SDK
-// network filter.
+// supervisor/no-NIC mode relays through the independent supervisor to that
+// proxy, which requires a supervisor pair that supports the UDP relay operation
+// and fails closed against an older supervisor. Other proxy-only paths,
+// including BoxLite without sandbox-init egress enforcement, do not carry UDP.
+// Microsandbox maps UDP rules in its own SDK network filter.
 func projectSandboxUDPEnforcement(driver string, config *appconfig.Config, initMediated bool) driverpkg.SandboxUDPEnforcement {
 	switch driverpkg.ResolveRuntimeDriver(driver) {
 	case driverpkg.RuntimeDriverMicrosandbox:
 		return driverpkg.SandboxUDPDriverPolicy
-	case driverpkg.RuntimeDriverDocker:
+	case driverpkg.RuntimeDriverDocker, driverpkg.RuntimeDriverK8s, driverpkg.RuntimeDriverBoxlite:
 		if !initMediated {
 			return driverpkg.SandboxUDPUnenforced
 		}
 		return driverpkg.SandboxUDPProxyRelay
-	case driverpkg.RuntimeDriverK8s:
-		if initMediated {
-			return driverpkg.SandboxUDPProxyRelay
-		}
-		return driverpkg.SandboxUDPUnenforced
 	default:
 		return driverpkg.SandboxUDPUnenforced
 	}
@@ -175,11 +179,23 @@ func declarationHasDerivedAllowance(declaration *egress.NetworkDeclaration, endp
 		if err != nil {
 			continue
 		}
-		if entryTransport == normalizedTransport {
+		if sourceTransportCoversEffective(entryTransport, normalizedTransport) {
 			return true
 		}
 	}
 	return false
+}
+
+// sourceTransportCoversEffective reports whether a layer's entry transport
+// accounts for an effective entry transport. UDP refusal during layering can
+// narrow a transport:any entry to tcp, so an any source still accounts for the
+// narrowed concrete entry. A concrete source never accounts for an any entry:
+// the effective transport is already the narrowest one the layers support.
+func sourceTransportCoversEffective(source, effective egress.Transport) bool {
+	if source == effective {
+		return true
+	}
+	return source == egress.TransportAny && effective != egress.TransportAny
 }
 
 func denialSources(endpoint string, transport egress.Transport, global, agent *egress.NetworkDeclaration) []string {
@@ -209,7 +225,7 @@ func declarationHasAllowance(declaration *egress.NetworkDeclaration, endpoint st
 		if err != nil {
 			continue
 		}
-		if entryTransport == normalizedTransport {
+		if sourceTransportCoversEffective(entryTransport, normalizedTransport) {
 			return true
 		}
 	}
@@ -232,7 +248,7 @@ func declarationHasDenial(declaration *egress.NetworkDeclaration, endpoint strin
 		if err != nil {
 			continue
 		}
-		if entryTransport == normalizedTransport {
+		if sourceTransportCoversEffective(entryTransport, normalizedTransport) {
 			return true
 		}
 	}

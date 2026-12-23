@@ -116,17 +116,26 @@ func ReportNetworkPolicy(declaration *NetworkDeclaration, engine []EngineEndpoin
 	if _, err := CompileNetworkPolicy(*declaration, engine); err != nil {
 		return NetworkPolicyReport{}, err
 	}
+	// The compiled policy narrows UDP coverage away from a default-allow
+	// declaration that did not opt into UDP; report the same effective entries
+	// so the report cannot describe a UDP allowance the policy refuses.
+	effective := *declaration
+	if effective.Default == Allow && !effective.UDPEnabled() {
+		if err := denyUDPInDeclaration(&effective); err != nil {
+			return NetworkPolicyReport{}, err
+		}
+	}
 	report := NetworkPolicyReport{
 		Declared:   true,
-		Restricts:  declaration.Restricts(),
-		Default:    declaration.Default,
-		UDPEnabled: declaration.UDPEnabled(),
+		Restricts:  effective.Restricts(),
+		Default:    effective.Default,
+		UDPEnabled: effective.UDPEnabled(),
 	}
 	// The report mirrors the compiled allow rules: declared allowances first,
 	// then the derived layer that only applies when the policy restricts. The
 	// Sources field stays empty here; admission annotates declaration layers so
 	// a pure report does not have to know which consumer reads it.
-	for _, entry := range declaration.EffectiveAllows() {
+	for _, entry := range effective.EffectiveAllows() {
 		enforcement, err := ParseEnforcement(string(entry.Enforcement))
 		if err != nil {
 			return NetworkPolicyReport{}, err
@@ -148,7 +157,7 @@ func ReportNetworkPolicy(declaration *NetworkDeclaration, engine []EngineEndpoin
 			InjectedHeaders: InjectedHeaderNames(entry.InjectHeaders),
 		})
 	}
-	for _, entry := range declaration.Deny {
+	for _, entry := range effective.Deny {
 		transport, err := ParseTransport(string(entry.Transport))
 		if err != nil {
 			return NetworkPolicyReport{}, err

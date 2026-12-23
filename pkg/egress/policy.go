@@ -110,16 +110,45 @@ type Policy struct {
 // rebuilding the same rules yields the same generation and any change to a
 // rule, the rule order, or the default action yields a new one.
 func NewPolicy(defaultAction Action, rules ...Rule) Policy {
-	copied := make([]Rule, len(rules))
+	normalized := normalizePolicyRules(rules)
 	udpEnabled := false
+	for _, rule := range normalized {
+		if TransportCoversUDP(rule.Transport) {
+			udpEnabled = true
+			break
+		}
+	}
+	return buildNormalizedPolicy(defaultAction, normalized, udpEnabled)
+}
+
+// buildPolicy is the single constructor for a decision Policy. It normalizes
+// every rule exactly as NewPolicy does, so a compiled declaration and a policy
+// rebuilt from its compiled rules hash and generate identically. The caller
+// decides udpEnabled explicitly because a compiled declaration derives it from
+// its declared entries, not from the synthetic refusal rule it also emits.
+func buildPolicy(defaultAction Action, rules []Rule, udpEnabled bool) Policy {
+	return buildNormalizedPolicy(defaultAction, normalizePolicyRules(rules), udpEnabled)
+}
+
+func buildNormalizedPolicy(defaultAction Action, rules []Rule, udpEnabled bool) Policy {
+	policy := Policy{
+		defaultAction: normalizeAction(defaultAction),
+		rules:         rules,
+		udpEnabled:    udpEnabled,
+	}
+	policy.generation = policy.contentGeneration()
+	return policy
+}
+
+// normalizePolicyRules copies and canonicalizes rules for a Policy. Both
+// NewPolicy and buildPolicy go through it so the two paths cannot drift.
+func normalizePolicyRules(rules []Rule) []Rule {
+	copied := make([]Rule, len(rules))
 	for i, rule := range rules {
 		copied[i] = rule
 		copied[i].Action = normalizeAction(rule.Action)
 		copied[i].Match = normalizeMatch(rule.Match)
 		copied[i].Transport = normalizeRuleTransport(rule.Transport)
-		if TransportCoversUDP(copied[i].Transport) {
-			udpEnabled = true
-		}
 		copied[i].Names = append([]string(nil), rule.Names...)
 		copied[i].AllowedIPs = append([]string(nil), rule.AllowedIPs...)
 		copied[i].Binaries = append([]string(nil), rule.Binaries...)
@@ -127,13 +156,7 @@ func NewPolicy(defaultAction Action, rules ...Rule) Policy {
 		copied[i].InjectHeaders = cloneInjectHeaders(rule.InjectHeaders)
 		copied[i].Enforcement = normalizeEnforcement(rule.Enforcement)
 	}
-	return buildPolicy(defaultAction, copied, udpEnabled)
-}
-
-func buildPolicy(defaultAction Action, rules []Rule, udpEnabled bool) Policy {
-	policy := Policy{defaultAction: normalizeAction(defaultAction), rules: rules, udpEnabled: udpEnabled}
-	policy.generation = policy.contentGeneration()
-	return policy
+	return copied
 }
 
 // WithGeneration returns a copy of the policy stamped with a revision the

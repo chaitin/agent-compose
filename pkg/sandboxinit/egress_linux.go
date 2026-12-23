@@ -40,6 +40,7 @@ type egressSupervisor struct {
 	dnsLastPrune      time.Time
 	dnsCapacityWarned bool
 	receives          *dnsRecvmsgQueue
+	recvmmsgs         *recvmmsgQueue
 	connectTimeout    time.Duration
 
 	// udpMu guards the connected UDP relay streams and their admission
@@ -113,6 +114,12 @@ func newEgressSupervisor(mode EgressMode, sandboxID string, sink EgressAuditSink
 		}
 		supervisor.receives, err = newDNSRecvmsgQueue()
 		if err != nil {
+			supervisor.dns.close()
+			return nil, err
+		}
+		supervisor.recvmmsgs, err = newRecvmmsgQueue()
+		if err != nil {
+			supervisor.receives.close()
 			supervisor.dns.close()
 			return nil, err
 		}
@@ -231,6 +238,9 @@ func (s *egressSupervisor) close() {
 	s.closeUDPStreams()
 	if s.receives != nil {
 		s.receives.close()
+	}
+	if s.recvmmsgs != nil {
+		s.recvmmsgs.close()
 	}
 	s.dns.close()
 }

@@ -20,73 +20,91 @@ import (
 // case, two allowlists, keeps only the inner allowances that are provably inside
 // an outer allowance; an allowance that is not provably inside is rejected
 // rather than silently widening the daemon boundary.
+//
+// UDP opt-in is part of the intersection. A layer whose default is allow and
+// which names no udp or any transport entry refuses UDP entirely through the
+// compiler's implicit opt-in denial, so when either layer is such a layer the
+// effective declaration refuses UDP too: transport:any entries keep only their
+// TCP half, udp-only entries are dropped, derived allowances are narrowed the
+// same way, and colliding TCP allowances are normalized. TCP permissions and
+// denials keep their intersection semantics.
 func LayerNetworkDeclarations(outer, inner *NetworkDeclaration) (*NetworkDeclaration, error) {
 	if outer == nil {
-		return cloneNetworkDeclaration(inner), nil
+		layered := cloneNetworkDeclaration(inner)
+		if layerDisallowsUDP(inner) {
+			if err := denyUDPInDeclaration(layered); err != nil {
+				return nil, err
+			}
+		}
+		return layered, nil
 	}
 	if err := outer.Validate(); err != nil {
 		return nil, fmt.Errorf("daemon network policy: %w", err)
 	}
 	if inner == nil {
-		return cloneNetworkDeclaration(outer), nil
+		layered := cloneNetworkDeclaration(outer)
+		if layerDisallowsUDP(outer) {
+			if err := denyUDPInDeclaration(layered); err != nil {
+				return nil, err
+			}
+		}
+		return layered, nil
 	}
 	if err := inner.Validate(); err != nil {
 		return nil, fmt.Errorf("agent network policy: %w", err)
 	}
 	// Derived allowances are engine-side entries, not a declaration layer: they
-	// are carried through layering untouched and are never validated against the
-	// daemon outer bound or counted by Restricts.
+	// are never validated against the daemon outer bound or counted by
+	// Restricts, though they follow the UDP-denial boundary applied below.
 	derived := mergeDerivedAllowances(outer.DerivedAllow, inner.DerivedAllow)
-	if !outer.Restricts() {
-		layered := cloneNetworkDeclaration(inner)
-		layered.DerivedAllow = derived
-		return layered, nil
-	}
-	if !inner.Restricts() {
-		if outer.Default != Allow {
-			layered := cloneNetworkDeclaration(outer)
-			layered.DerivedAllow = derived
-			return layered, nil
-		}
-		// An inner allow-all cannot narrow an outer allowlist, but when the
-		// outer layer is also allow-all the inner allowances carry the UDP
-		// opt-in and must survive the intersection. The switch below merges
-		// both allowance lists for that case.
-	}
+	udpDenied := layerDisallowsUDP(outer) || layerDisallowsUDP(inner)
 
-	layered := &NetworkDeclaration{
-		Default:      Deny,
-		Deny:         mergeDenyEntries(outer.Deny, inner.Deny),
-		DerivedAllow: derived,
-	}
+	var layered *NetworkDeclaration
 	switch {
-	case outer.Default == Allow:
-		// The daemon layer is a denylist. The agent may choose either mode;
-		// its allowlist becomes the positive set and the daemon denials still
-		// subtract from it. An agent allow-all layer with an explicit udp or
-		// any entry keeps that entry even though an allowance cannot narrow an
-		// allow-all default, because the entry is what opts UDP into the
-		// effective declaration; any outer allow-all allowances are kept for
-		// the same opt-in reason.
-		layered.Default = inner.Default
-		if inner.Default == Deny {
-			layered.Allow = cloneAllowEntries(inner.Allow)
-		} else {
-			layered.Allow = mergeAllowEntries(outer.Allow, inner.Allow)
+	case !outer.Restricts():
+		layered = cloneNetworkDeclaration(inner)
+	case !inner.Restricts() && outer.Default != Allow:
+		layered = cloneNetworkDeclaration(outer)
+	default:
+		layered = &NetworkDeclaration{
+			Default:      Deny,
+			Deny:         mergeDenyEntries(outer.Deny, inner.Deny),
+			DerivedAllow: derived,
 		}
-	case inner.Default == Deny:
-		// Both layers are allowlists: the agent's allowances must be inside
-		// the daemon's allowances.
-		allow, err := restrictAllowances(inner.Allow, outer.Allow)
-		if err != nil {
+		switch {
+		case outer.Default == Allow:
+			// The daemon layer is a denylist. The agent may choose either mode;
+			// its allowlist becomes the positive set and the daemon denials
+			// still subtract from it. When both layers default to allow, both
+			// allowance lists are merged so an explicit UDP opt-in survives
+			// when both layers opted in; the UDP-denial pass below removes
+			// UDP entries when either layer did not opt in.
+			layered.Default = inner.Default
+			if inner.Default == Deny {
+				layered.Allow = cloneAllowEntries(inner.Allow)
+			} else {
+				layered.Allow = mergeAllowEntries(outer.Allow, inner.Allow)
+			}
+		case inner.Default == Deny:
+			// Both layers are allowlists: the agent's allowances must be
+			// inside the daemon's allowances.
+			allow, err := restrictAllowances(inner.Allow, outer.Allow)
+			if err != nil {
+				return nil, err
+			}
+			layered.Allow = allow
+		default:
+			// The agent is a denylist inside a daemon allowlist. It cannot add
+			// a positive destination, so the daemon's allowances remain the
+			// set and the agent's denials subtract from it.
+			layered.Allow = cloneAllowEntries(outer.Allow)
+		}
+	}
+	layered.DerivedAllow = derived
+	if udpDenied {
+		if err := denyUDPInDeclaration(layered); err != nil {
 			return nil, err
 		}
-		layered.Allow = allow
-	default:
-		// The agent is a denylist inside a daemon allowlist. It cannot add a
-		// positive destination, so the daemon's allowances remain the set and
-		// the agent's denials subtract from it.
-		layered.Allow = cloneAllowEntries(outer.Allow)
 	}
 	return layered, nil
 }
@@ -124,6 +142,11 @@ func AssembleEffectiveNetworkDeclaration(
 			return nil, fmt.Errorf("derive remote MCP allowances: %w", err)
 		}
 		layered.DerivedAllow = append(layered.DerivedAllow, derived...)
+	}
+	if layerDisallowsUDP(layered) || layerDisallowsUDP(global) || layerDisallowsUDP(agent) {
+		if err := denyUDPInDeclaration(layered); err != nil {
+			return nil, fmt.Errorf("apply the UDP opt-in boundary: %w", err)
+		}
 	}
 	return layered, nil
 }

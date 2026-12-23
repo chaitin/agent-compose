@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/chaitin/agent-compose/pkg/egress"
@@ -36,6 +37,13 @@ const (
 	udpFrameHeaderSize = 4
 	udpMaxDatagramSize = 65507
 	udpConnectResponse = "HTTP/1.1 200 Connection Established\r\n\r\n"
+	// maxUDPIdleRefreshInterval caps how often an active tunnel extends its
+	// read deadline so the default two-minute idle timeout does not require a
+	// timer update per datagram.
+	maxUDPIdleRefreshInterval = time.Second
+	// minUDPIdleRefreshInterval keeps a very short idle timeout from refreshing
+	// its deadlines on every datagram while remaining well below the timeout.
+	minUDPIdleRefreshInterval = time.Millisecond
 )
 
 // egressTransportFromRequest reads the transport negotiation header. An absent
@@ -127,6 +135,36 @@ func (p *EgressProxy) forwardUDP(w http.ResponseWriter, r *http.Request, sandbox
 type udpRelayConfig struct {
 	idleTimeout time.Duration
 	limiter     *udpTunnelRateLimiter
+	// now is the timestamp source for idle deadline refreshes. nil uses
+	// time.Now; tests inject a clock to observe throttling deterministically.
+	now func() time.Time
+}
+
+// udpIdleRefreshInterval returns the shortest interval between idle-deadline
+// extensions for a tunnel with idleTimeout. Extending at most every quarter of
+// the timeout still moves both read deadlines before either can fire while
+// traffic flows. The one-second cap bounds timer churn for the default
+// multi-minute timeout, and the floor prevents a sub-second timeout from
+// refreshing on every packet; the floor is relaxed for tiny timeouts so it
+// cannot let an active tunnel reach its read deadline.
+func udpIdleRefreshInterval(idleTimeout time.Duration) time.Duration {
+	if idleTimeout <= 0 {
+		return 0
+	}
+	interval := idleTimeout / 4
+	if interval > maxUDPIdleRefreshInterval {
+		interval = maxUDPIdleRefreshInterval
+	}
+	if interval < minUDPIdleRefreshInterval {
+		interval = minUDPIdleRefreshInterval
+	}
+	if interval >= idleTimeout/2 {
+		interval = idleTimeout / 4
+	}
+	if interval <= 0 {
+		return time.Nanosecond
+	}
+	return interval
 }
 
 // relayUDPFrames copies datagrams in both directions until one side ends, the
@@ -137,6 +175,10 @@ type udpRelayConfig struct {
 // failures.
 func relayUDPFrames(ctx context.Context, client net.Conn, clientFrames io.Reader, upstream net.Conn, config udpRelayConfig) error {
 	idleTimeout := config.idleTimeout
+	now := config.now
+	if now == nil {
+		now = time.Now
+	}
 	relayCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var closeOnce sync.Once
@@ -153,12 +195,29 @@ func relayUDPFrames(ctx context.Context, client net.Conn, clientFrames io.Reader
 	// not cut off by the silent direction. Zero disables the idle bound.
 	refreshIdle := func() {}
 	if idleTimeout > 0 {
-		refreshIdle = func() {
-			deadline := time.Now().Add(idleTimeout)
+		interval := udpIdleRefreshInterval(idleTimeout)
+		started := now()
+		var lastRefresh atomic.Int64
+		setIdleDeadline := func(at time.Time) {
+			deadline := at.Add(idleTimeout)
 			_ = client.SetReadDeadline(deadline)
 			_ = upstream.SetReadDeadline(deadline)
 		}
-		refreshIdle()
+		setIdleDeadline(started)
+		refreshIdle = func() {
+			at := now()
+			elapsed := at.Sub(started).Nanoseconds()
+			for {
+				last := lastRefresh.Load()
+				if elapsed-last < int64(interval) {
+					return
+				}
+				if lastRefresh.CompareAndSwap(last, elapsed) {
+					setIdleDeadline(at)
+					return
+				}
+			}
+		}
 	}
 
 	stopWatch := make(chan struct{})
@@ -227,14 +286,15 @@ func clientFramesToDatagrams(frames io.Reader, upstream net.Conn, refreshIdle fu
 }
 
 // datagramsToClientFrames writes each upstream datagram as one frame. The
-// buffer is one byte larger than the frame limit so an oversized datagram is
-// detected and rejected instead of being truncated into a frame the client
-// would mistake for a complete datagram. A datagram refused by the tunnel
-// limiter is dropped; the relay keeps relaying within the shared budget.
+// buffer reserves the frame header ahead of the payload and is one byte larger
+// than the frame limit so an oversized datagram is detected and rejected
+// instead of being truncated into a frame the client would mistake for a
+// complete datagram. A datagram refused by the tunnel limiter is dropped; the
+// relay keeps relaying within the shared budget.
 func datagramsToClientFrames(upstream net.Conn, client io.Writer, refreshIdle func(), limiter *udpTunnelRateLimiter) error {
-	buffer := make([]byte, udpMaxDatagramSize+1)
+	buffer := make([]byte, udpFrameHeaderSize+udpMaxDatagramSize+1)
 	for {
-		n, err := upstream.Read(buffer)
+		n, err := upstream.Read(buffer[udpFrameHeaderSize:])
 		if err != nil {
 			return err
 		}
@@ -245,7 +305,7 @@ func datagramsToClientFrames(upstream net.Conn, client io.Writer, refreshIdle fu
 			refreshIdle()
 			continue
 		}
-		if err := writeUDPFrame(client, buffer[:n]); err != nil {
+		if err := writeBufferedUDPFrame(client, buffer[:udpFrameHeaderSize+n]); err != nil {
 			return fmt.Errorf("forward a UDP datagram frame to the client: %w", err)
 		}
 		refreshIdle()
@@ -253,8 +313,13 @@ func datagramsToClientFrames(upstream net.Conn, client io.Writer, refreshIdle fu
 }
 
 func readUDPFrame(reader io.Reader, scratch []byte) ([]byte, error) {
-	var header [udpFrameHeaderSize]byte
-	if _, err := io.ReadFull(reader, header[:]); err != nil {
+	if len(scratch) < udpFrameHeaderSize {
+		return nil, fmt.Errorf("UDP frame receive buffer of %d bytes is shorter than the %d-byte header", len(scratch), udpFrameHeaderSize)
+	}
+	// Reuse the payload scratch buffer for the header instead of allocating a
+	// per-frame header that escapes to the reader interface.
+	header := scratch[:udpFrameHeaderSize]
+	if _, err := io.ReadFull(reader, header); err != nil {
 		if errors.Is(err, io.EOF) {
 			return nil, err
 		}
@@ -288,6 +353,21 @@ func writeUDPFrame(writer io.Writer, payload []byte) error {
 		return nil
 	}
 	return writeAll(writer, payload)
+}
+
+// writeBufferedUDPFrame fills the reserved 4-byte header in frame and writes
+// header and payload together, so each datagram leaves in one Write instead of
+// splitting the header into its own TCP segment under TCP_NODELAY.
+func writeBufferedUDPFrame(writer io.Writer, frame []byte) error {
+	if len(frame) < udpFrameHeaderSize {
+		return fmt.Errorf("UDP frame buffer of %d bytes is shorter than the %d-byte header", len(frame), udpFrameHeaderSize)
+	}
+	payloadLen := len(frame) - udpFrameHeaderSize
+	if payloadLen > udpMaxDatagramSize {
+		return fmt.Errorf("UDP datagram of %d bytes exceeds the %d-byte frame limit", payloadLen, udpMaxDatagramSize)
+	}
+	binary.BigEndian.PutUint32(frame[:udpFrameHeaderSize], uint32(payloadLen))
+	return writeAll(writer, frame)
 }
 
 func writeAll(writer io.Writer, data []byte) error {

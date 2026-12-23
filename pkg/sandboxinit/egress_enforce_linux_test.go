@@ -671,6 +671,27 @@ func TestProcessBinaryReportsTheRunningExecutable(t *testing.T) {
 	}
 }
 
+func TestRecordAuditResolvesBinaryLazily(t *testing.T) {
+	events := make(chan EgressAuditEvent, 3)
+	s := &egressSupervisor{sink: func(event EgressAuditEvent) { events <- event }}
+	wantBinary := processBinary(os.Getpid())
+	if wantBinary == "" {
+		t.Fatal("processBinary(self) returned empty")
+	}
+	s.recordAudit(EgressAuditEvent{SandboxID: "sandbox-1", PID: os.Getpid(), Decision: "deny", Reason: "test"})
+	if event := <-events; event.Binary != wantBinary {
+		t.Fatalf("lazily recorded Binary = %q, want %q", event.Binary, wantBinary)
+	}
+	s.recordAudit(EgressAuditEvent{PID: os.Getpid(), Binary: "/already/set"})
+	if event := <-events; event.Binary != "/already/set" {
+		t.Fatalf("recordAudit overwrote Binary = %q, want the existing attribution", event.Binary)
+	}
+	s.recordAudit(EgressAuditEvent{PID: 0})
+	if event := <-events; event.Binary != "" {
+		t.Fatalf("recordAudit attributed PID 0 to Binary = %q, want empty", event.Binary)
+	}
+}
+
 func TestEgressBypassMatchesOnlyTheProxyEndpoint(t *testing.T) {
 	s := &egressSupervisor{
 		proxyHost: "10.0.0.1",

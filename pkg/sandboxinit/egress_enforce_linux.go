@@ -298,14 +298,14 @@ func (s *egressSupervisor) connectDirect(listenerFD int, id uint64, targetFD int
 	if errno := connectSockaddr(targetFD, rawAddress, s.connectTimeout); errno != 0 {
 		event.Decision = "deny"
 		event.Reason = fmt.Sprintf("direct connect failed: %v", errno)
-		s.record(event)
+		s.recordAudit(event)
 		replyConnect(listenerFD, id, errno)
 		return
 	}
 	s.forgetSocketDestination(targetFD)
 	event.Decision = "allow"
 	event.Reason = "bypass"
-	s.record(event)
+	s.recordAudit(event)
 	replyConnect(listenerFD, id, 0)
 }
 
@@ -337,7 +337,7 @@ func (s *egressSupervisor) redirectToDNS(redirect dnsRedirect) {
 	if errno := connectSockaddr(targetFD, rawAddress, s.connectTimeout); errno != 0 {
 		event.Decision = "deny"
 		event.Reason = fmt.Sprintf("connect to the sandbox DNS resolver failed: %v", errno)
-		s.record(event)
+		s.recordAudit(event)
 		replyConnect(listenerFD, id, errno)
 		return
 	}
@@ -347,7 +347,7 @@ func (s *egressSupervisor) redirectToDNS(redirect dnsRedirect) {
 	s.clearUDPFlowsForFD(targetFD)
 	event.Decision = "allow"
 	event.Reason = "dns-stub"
-	s.record(event)
+	s.recordAudit(event)
 	replyConnect(listenerFD, id, 0)
 }
 
@@ -379,14 +379,14 @@ func (s *egressSupervisor) mediateConnect(listenerFD int, id uint64, targetFD, d
 	}
 	event.Decision = "allow"
 	event.Reason = "proxied"
-	s.record(event)
+	s.recordAudit(event)
 	replyConnect(listenerFD, id, 0)
 }
 
 func (s *egressSupervisor) denyConnect(listenerFD int, id uint64, event EgressAuditEvent, reason string) {
 	event.Decision = "deny"
 	event.Reason = reason
-	s.record(event)
+	s.recordAudit(event)
 	replyConnect(listenerFD, id, denyErrno)
 }
 
@@ -460,6 +460,23 @@ func processBinary(pid int) string {
 		return ""
 	}
 	return target
+}
+
+// attributeBinary fills the executable attribution for a decision or tunnel
+// handshake that needs it. It is lazy so datagram hot paths that only continue
+// the kernel call or reuse an established flow never read /proc/<pid>/exe.
+func (s *egressSupervisor) attributeBinary(event *EgressAuditEvent) {
+	if event.Binary == "" && event.PID > 0 {
+		event.Binary = processBinary(event.PID)
+	}
+}
+
+// recordAudit records one audit event after resolving the process binary on
+// demand. Callers on per-datagram paths invoke it only for denials, partial
+// sends, errors, or new-flow decisions rather than every datagram.
+func (s *egressSupervisor) recordAudit(event EgressAuditEvent) {
+	s.attributeBinary(&event)
+	s.record(event)
 }
 
 // threadGroupID maps a seccomp notification's thread ID to its thread-group
@@ -683,7 +700,6 @@ func (s *egressSupervisor) handleEnforceDatagram(listenerFD int, request *seccom
 		SessionID: sessionID,
 		Marker:    marker,
 		PID:       int(request.PID),
-		Binary:    processBinary(int(request.PID)),
 	}
 	if !notificationIDValid(listenerFD, request.ID) {
 		return
@@ -913,10 +929,10 @@ func (s *egressSupervisor) mediateUnconnectedDatagram(listenerFD int, id uint64,
 		return
 	}
 	if created {
-		allowed := destination
+		allowed := flow.destination
 		allowed.Decision = "allow"
 		allowed.Reason = "udp-l4-proxy"
-		s.record(allowed)
+		s.recordAudit(allowed)
 	}
 	timeout := s.connectTimeout
 	if timeout <= 0 {
@@ -936,7 +952,7 @@ func (s *egressSupervisor) mediateUnconnectedDatagram(listenerFD int, id uint64,
 		partial := destination
 		partial.Decision = "deny"
 		partial.Reason = "sandbox UDP relay tunnel send failed after partial delivery"
-		s.record(partial)
+		s.recordAudit(partial)
 		_ = ioctlNotifSend(listenerFD, &seccompNotifResp{ID: id, Val: int64(sent)})
 		return
 	}
@@ -982,14 +998,10 @@ func (s *egressSupervisor) mediateConnectedDatagram(listenerFD int, id uint64, t
 		partial := destination
 		partial.Decision = "deny"
 		partial.Reason = "send through the sandbox UDP relay failed after partial delivery"
-		s.record(partial)
+		s.recordAudit(partial)
 		_ = ioctlNotifSend(listenerFD, &seccompNotifResp{ID: id, Val: int64(sent)})
 		return true
 	}
-	allowed := destination
-	allowed.Decision = "allow"
-	allowed.Reason = "udp-l4-proxy"
-	s.record(allowed)
 	_ = ioctlNotifSend(listenerFD, &seccompNotifResp{ID: id, Val: int64(spoofLen)})
 	return true
 }
@@ -1067,20 +1079,20 @@ func (s *egressSupervisor) mediateUnconnectedDNS(listenerFD int, id uint64, pid,
 	if errno := sendDatagram(targetFD, payload, stubAddress, s.connectTimeout); errno != 0 {
 		event.Decision = "deny"
 		event.Reason = fmt.Sprintf("send to the sandbox DNS resolver failed: %v", errno)
-		s.record(event)
+		s.recordAudit(event)
 		replyConnect(listenerFD, id, errno)
 		return
 	}
 	event.Decision = "allow"
 	event.Reason = "dns-stub-datagram"
-	s.record(event)
+	s.recordAudit(event)
 	_ = ioctlNotifSend(listenerFD, &seccompNotifResp{ID: id, Val: int64(spoofLen)})
 }
 
 func (s *egressSupervisor) denyDatagram(listenerFD int, id uint64, event EgressAuditEvent, reason string) {
 	event.Decision = "deny"
 	event.Reason = reason
-	s.record(event)
+	s.recordAudit(event)
 	replyConnect(listenerFD, id, denyErrno)
 }
 
@@ -1197,13 +1209,6 @@ func (s *egressSupervisor) handleEnforceRecvfrom(listenerFD int, request *seccom
 		replyContinue(listenerFD, request.ID)
 		return
 	}
-	event := EgressAuditEvent{
-		SandboxID: s.sandboxID,
-		SessionID: sessionID,
-		Marker:    marker,
-		PID:       pid,
-		Binary:    processBinary(pid),
-	}
 	length := int(request.Data.Args[2])
 	if length <= 0 {
 		replyContinue(listenerFD, request.ID)
@@ -1224,16 +1229,26 @@ func (s *egressSupervisor) handleEnforceRecvfrom(listenerFD int, request *seccom
 			replyConnect(listenerFD, request.ID, errno)
 			return
 		}
-		event.Decision = "deny"
-		event.Reason = fmt.Sprintf("receive from the sandbox mediated datagram socket failed: %v", errno)
-		s.record(event)
+		s.recordAudit(EgressAuditEvent{
+			SandboxID: s.sandboxID,
+			SessionID: sessionID,
+			Marker:    marker,
+			PID:       pid,
+			Decision:  "deny",
+			Reason:    fmt.Sprintf("receive from the sandbox mediated datagram socket failed: %v", errno),
+		})
 		replyConnect(listenerFD, request.ID, errno)
 		return
 	}
 	if err := writeTargetMemory(pid, request.Data.Args[1], buffer[:read]); err != nil {
-		event.Decision = "deny"
-		event.Reason = "cannot write the datagram response into the workload"
-		s.record(event)
+		s.recordAudit(EgressAuditEvent{
+			SandboxID: s.sandboxID,
+			SessionID: sessionID,
+			Marker:    marker,
+			PID:       pid,
+			Decision:  "deny",
+			Reason:    "cannot write the datagram response into the workload",
+		})
 		replyConnect(listenerFD, request.ID, unix.EIO)
 		return
 	}
@@ -1243,28 +1258,22 @@ func (s *egressSupervisor) handleEnforceRecvfrom(listenerFD int, request *seccom
 		restored = actual
 	}
 	if err := writeDatagramSource(pid, request.Data.Args[4], request.Data.Args[5], restored); err != nil {
-		event.Decision = "deny"
-		event.Reason = "cannot restore the datagram source address"
-		s.record(event)
+		s.recordAudit(EgressAuditEvent{
+			SandboxID: s.sandboxID,
+			SessionID: sessionID,
+			Marker:    marker,
+			PID:       pid,
+			Decision:  "deny",
+			Reason:    "cannot restore the datagram source address",
+		})
 		replyConnect(listenerFD, request.ID, unix.EFAULT)
 		return
 	}
-	event.Decision = "allow"
-	event.Reason = replyRestoreReason(mapping, actual)
-	s.record(event)
+	// Source restoration itself is not a new policy decision: the connect,
+	// flow creation, or DNS redirect that established this mapping was already
+	// audited. Recording every restored datagram would log at line rate for
+	// ordinary UDP/QUIC traffic.
 	_ = ioctlNotifSend(listenerFD, &seccompNotifResp{ID: request.ID, Val: int64(read)})
-}
-
-func replyRestoreReason(mapping socketReplyMapping, actual []byte) string {
-	if key, ok := replySourceAddrPort(actual); ok {
-		if _, ok := mapping.flows[key]; ok {
-			return "udp-l4-proxy-recvfrom"
-		}
-	}
-	if len(mapping.peer) > 0 && matchesExpectedPeer(mapping.peer, actual) {
-		return "udp-l4-proxy-recvfrom"
-	}
-	return "dns-stub-recvfrom"
 }
 
 // writeDatagramSource mirrors recvfrom's address output: the kernel copies

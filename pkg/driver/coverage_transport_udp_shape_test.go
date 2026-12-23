@@ -5,6 +5,8 @@ import "testing"
 func TestIntegrationDriverTransportAndUDPWorkflows(t *testing.T) {
 	t.Run("microsandbox protocols", TestMicrosandboxProtocols)
 	t.Run("microsandbox compose transport", TestPlanMicrosandboxNetworkFromComposeTransport)
+	t.Run("microsandbox network plan", TestPlanMicrosandboxNetwork)
+	t.Run("microsandbox empty default matches compiled", TestPlanMicrosandboxNetworkMatchesCompiledPolicyForEmptyDefault)
 	t.Run("policy preserves transport", TestSandboxNetworkPolicyPreservesTransport)
 	t.Run("policy rejects duplicate transport", TestSandboxNetworkPolicyRejectsDuplicateTransportAndInvalidTransport)
 	t.Run("transport feature gate", TestRequireTransportFeature)

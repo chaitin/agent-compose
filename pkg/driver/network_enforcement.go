@@ -48,9 +48,10 @@ type SandboxUDPEnforcement string
 
 const (
 	// SandboxUDPUnenforced means the path does not apply declared UDP
-	// constraints. Proxy-only paths, including BoxLite, do not relay UDP, so a
-	// declared UDP rule is left unapplied and UDP traffic is not decided by the
-	// declaration.
+	// constraints. A path without the sandbox-init UDP relay — a proxy-only
+	// path, or BoxLite without sandbox-init egress enforcement — does not relay
+	// UDP, so a declared UDP rule is left unapplied and UDP traffic is not
+	// decided by the declaration.
 	SandboxUDPUnenforced SandboxUDPEnforcement = ""
 	// SandboxUDPProxyRelay means sandbox init relays UDP through the engine's
 	// forward proxy, either directly or through the independent sandbox

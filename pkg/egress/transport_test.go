@@ -299,7 +299,13 @@ func TestLayerNetworkDeclarationsRespectsTransport(t *testing.T) {
 		t.Fatal("an agent TCP allowance was accepted outside a daemon UDP allowance")
 	}
 
-	outerDeny := &NetworkDeclaration{Default: Allow, Deny: []DenyEntry{{Host: "metadata.example.com", Port: 80, Protocol: ProtocolAny, Transport: TransportTCP, Binaries: []string{"/usr/bin/curl"}}}}
+	// Both layers explicitly opt into UDP, so the distinct-transport denials
+	// both survive layering and must not be collapsed into one entry.
+	outerDeny := &NetworkDeclaration{
+		Default: Allow,
+		Allow:   []AllowEntry{{Host: "dns.example.com", Port: 53, Protocol: ProtocolAny, Transport: TransportUDP}},
+		Deny:    []DenyEntry{{Host: "metadata.example.com", Port: 80, Protocol: ProtocolAny, Transport: TransportTCP, Binaries: []string{"/usr/bin/curl"}}},
+	}
 	innerDeny := &NetworkDeclaration{Default: Allow, Deny: []DenyEntry{{Host: "metadata.example.com", Port: 80, Protocol: ProtocolAny, Transport: TransportUDP, Binaries: []string{"/usr/bin/curl"}}}}
 	merged, err := LayerNetworkDeclarations(outerDeny, innerDeny)
 	if err != nil {

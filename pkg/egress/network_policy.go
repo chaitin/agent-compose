@@ -84,7 +84,9 @@ type NetworkDeclaration struct {
 	// daemon-policy layering or its outer-bound validation, and they are emitted
 	// after every declared denial and allowance, so an explicit denial still
 	// wins and engine-owned endpoints still precede them. They apply only when
-	// the declaration restricts; a permissive declaration ignores them.
+	// the declaration restricts; a permissive declaration ignores them. When
+	// UDP is refused entirely, a UDP-covering derived entry is narrowed to TCP
+	// or dropped like a declared allowance.
 	DerivedAllow []AllowEntry
 }
 
@@ -283,6 +285,15 @@ func CompileNetworkPolicy(declaration NetworkDeclaration, engine []EngineEndpoin
 		return Policy{}, err
 	}
 	udpEnabled := declaration.UDPEnabled()
+	if declaration.Default == Allow && !udpEnabled {
+		// A default-allow declaration that never names a udp or any transport
+		// entry refuses UDP entirely. Engine-derived allowances are not user
+		// entries and are not counted by UDPEnabled, so narrow or drop any UDP
+		// coverage they carry before it can shadow the implicit refusal.
+		if err := denyUDPInDeclaration(&declaration); err != nil {
+			return Policy{}, err
+		}
+	}
 	rules := make([]Rule, 0, len(engine)+len(declaration.Allow)+len(declaration.DerivedAllow)+len(declaration.Deny))
 	if declaration.Restricts() {
 		// Engine-owned endpoints precede every declared rule, including a

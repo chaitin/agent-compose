@@ -43,6 +43,10 @@ type dnsSocketDestination struct {
 	// without attributing a reply to another flow's destination. raw/peer keep
 	// the connected-relay or DNS mapping used by getpeername and existing DNS
 	// replies.
+	//
+	// raw, peer, and the flows map are immutable once stored: mutations replace
+	// the slices and copy the map under dnsMu, so reply snapshots can share them
+	// without copying or holding the lock after the snapshot is taken.
 	flows    map[netip.AddrPort][]byte
 	cookie   uint64
 	lastUsed uint64
@@ -62,10 +66,10 @@ func dnsSocketIdentity(fd int) (uint64, uint64, error) {
 	}
 	domain, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_DOMAIN)
 	if err != nil {
-		return 0, 0, err
+		return stat.Ino, 0, err
 	}
 	if domain != unix.AF_INET && domain != unix.AF_INET6 {
-		return 0, 0, unix.EAFNOSUPPORT
+		return stat.Ino, 0, unix.EAFNOSUPPORT
 	}
 	cookie, err := unix.GetsockoptUint64(fd, unix.SOL_SOCKET, unix.SO_COOKIE)
 	return stat.Ino, cookie, err
@@ -103,10 +107,12 @@ func (s *egressSupervisor) rememberDNSPacket(fd int, raw []byte, domain int) err
 	}
 	return s.updateSocketDestination(fd, func(entry *dnsSocketDestination) error {
 		if len(entry.peer) > 0 {
-			if entry.flows == nil {
-				entry.flows = make(map[netip.AddrPort][]byte)
+			flows := make(map[netip.AddrPort][]byte, len(entry.flows)+1)
+			for source, destination := range entry.flows {
+				flows[source] = destination
 			}
-			entry.flows[stubKey] = bytes.Clone(raw)
+			flows[stubKey] = bytes.Clone(raw)
+			entry.flows = flows
 			return nil
 		}
 		entry.raw = bytes.Clone(raw)
@@ -119,13 +125,18 @@ func (s *egressSupervisor) rememberDNSPacket(fd int, raw []byte, domain int) err
 // workload socket. It never replaces the primary connected/DNS mapping.
 func (s *egressSupervisor) rememberSocketFlow(fd int, source netip.AddrPort, raw []byte) error {
 	return s.updateSocketDestination(fd, func(entry *dnsSocketDestination) error {
-		if entry.flows == nil {
-			entry.flows = make(map[netip.AddrPort][]byte)
+		if existing, ok := entry.flows[source]; ok {
+			if !bytes.Equal(existing, raw) {
+				return errUDPFlowSourceCollision
+			}
+			return nil
 		}
-		if existing, ok := entry.flows[source]; ok && !bytes.Equal(existing, raw) {
-			return errUDPFlowSourceCollision
+		flows := make(map[netip.AddrPort][]byte, len(entry.flows)+1)
+		for existingSource, destination := range entry.flows {
+			flows[existingSource] = destination
 		}
-		entry.flows[source] = bytes.Clone(raw)
+		flows[source] = bytes.Clone(raw)
+		entry.flows = flows
 		return nil
 	})
 }
@@ -143,6 +154,11 @@ func (s *egressSupervisor) updateSocketDestination(fd int, apply func(entry *dns
 	}
 	entry, exists := s.dnsSockets[inode]
 	if exists || len(s.dnsSockets) < dnsSocketCacheLimit {
+		if exists && entry.cookie != cookie {
+			// The inode was reused by a different socket; a new mapping must not
+			// inherit the previous socket's destinations or flow sources.
+			entry = dnsSocketDestination{}
+		}
 		s.dnsSocketClock++
 		entry.cookie = cookie
 		entry.lastUsed = s.dnsSocketClock
@@ -174,6 +190,9 @@ func (s *egressSupervisor) updateSocketDestination(fd int, apply func(entry *dns
 	if !exists && len(s.dnsSockets) >= dnsSocketCacheLimit {
 		evicted = s.evictOldestDNSSocketLocked()
 	}
+	if exists && entry.cookie != cookie {
+		entry = dnsSocketDestination{}
+	}
 	s.dnsSocketClock++
 	entry.cookie = cookie
 	entry.lastUsed = s.dnsSocketClock
@@ -190,10 +209,11 @@ func (s *egressSupervisor) updateSocketDestination(fd int, apply func(entry *dns
 }
 
 // evictOldestDNSSocketLocked frees one slot for a new redirect after closed
-// sockets have been reclaimed. Policy DNS mappings (nil peer) are evicted
-// before any connected UDP relay mapping, so cache pressure cannot make a
-// relayed socket expose its loopback peer; if every entry is a relay mapping
-// the fallback still makes progress. The caller must hold dnsMu.
+// sockets have been reclaimed. Policy DNS mappings with no relay state (nil
+// peer, no flows) are evicted before any connected or unconnected UDP relay
+// mapping, so cache pressure cannot make a relayed socket lose or expose its
+// loopback peer; if every entry is a relay mapping the fallback still makes
+// progress. The caller must hold dnsMu.
 func (s *egressSupervisor) evictOldestDNSSocketLocked() bool {
 	var (
 		oldestInode   uint64
@@ -204,7 +224,7 @@ func (s *egressSupervisor) evictOldestDNSSocketLocked() bool {
 		fallbackFound bool
 	)
 	for inode, entry := range s.dnsSockets {
-		if len(entry.peer) > 0 {
+		if len(entry.peer) > 0 || len(entry.flows) > 0 {
 			if !fallbackFound || entry.lastUsed < fallbackUsed || entry.lastUsed == fallbackUsed && inode < fallbackInode {
 				fallbackInode, fallbackUsed, fallbackFound = inode, entry.lastUsed, true
 			}
@@ -353,19 +373,19 @@ func (m socketReplyMapping) empty() bool {
 // socketReplyMapping snapshots every original destination recorded for fd:
 // the primary connected/DNS mapping plus each unconnected flow's reply source.
 func (s *egressSupervisor) socketReplyMapping(fd int) (socketReplyMapping, bool, error) {
-	var stat unix.Stat_t
-	if err := unix.Fstat(fd, &stat); err != nil {
+	inode, cookie, err := dnsSocketIdentity(fd)
+	if inode == 0 && err != nil {
+		// dnsSocketIdentity only omits the inode when Fstat itself failed.
 		return socketReplyMapping{}, false, err
 	}
 	s.dnsMu.Lock()
 	defer s.dnsMu.Unlock()
-	entry, ok := s.dnsSockets[stat.Ino]
+	entry, ok := s.dnsSockets[inode]
 	if !ok {
 		return socketReplyMapping{}, false, nil
 	}
-	_, cookie, err := dnsSocketIdentity(fd)
 	if errors.Is(err, unix.EAFNOSUPPORT) || err == nil && cookie != entry.cookie {
-		delete(s.dnsSockets, stat.Ino)
+		delete(s.dnsSockets, inode)
 		return socketReplyMapping{}, false, nil
 	}
 	if err != nil {
@@ -373,18 +393,10 @@ func (s *egressSupervisor) socketReplyMapping(fd int) (socketReplyMapping, bool,
 	}
 	s.dnsSocketClock++
 	entry.lastUsed = s.dnsSocketClock
-	s.dnsSockets[stat.Ino] = entry
-	mapping := socketReplyMapping{
-		raw:  bytes.Clone(entry.raw),
-		peer: bytes.Clone(entry.peer),
-	}
-	if len(entry.flows) > 0 {
-		mapping.flows = make(map[netip.AddrPort][]byte, len(entry.flows))
-		for source, raw := range entry.flows {
-			mapping.flows[source] = bytes.Clone(raw)
-		}
-	}
-	return mapping, true, nil
+	s.dnsSockets[inode] = entry
+	// The stored slices and flow map are immutable, so the snapshot can share
+	// them safely after the lock is released.
+	return socketReplyMapping{raw: entry.raw, peer: entry.peer, flows: entry.flows}, true, nil
 }
 
 // clearSocketFlowMappings drops the unconnected flow mappings for fd while
@@ -418,7 +430,19 @@ func (s *egressSupervisor) forgetSocketFlowSource(inode, cookie uint64, source n
 	if !ok || entry.cookie != cookie {
 		return
 	}
-	delete(entry.flows, source)
+	if _, exists := entry.flows[source]; exists {
+		if len(entry.flows) <= 1 {
+			entry.flows = nil
+		} else {
+			remaining := make(map[netip.AddrPort][]byte, len(entry.flows)-1)
+			for key, value := range entry.flows {
+				if key != source {
+					remaining[key] = value
+				}
+			}
+			entry.flows = remaining
+		}
+	}
 	if len(entry.flows) == 0 && len(entry.raw) == 0 && len(entry.peer) == 0 {
 		delete(s.dnsSockets, inode)
 		return
@@ -430,19 +454,19 @@ func (s *egressSupervisor) forgetSocketFlowSource(inode, cookie uint64, source n
 // actual peer for a mapped socket. The caller must treat a missing mapping as
 // "leave the kernel path unchanged".
 func (s *egressSupervisor) socketDestination(fd int) ([]byte, []byte, error) {
-	var stat unix.Stat_t
-	if err := unix.Fstat(fd, &stat); err != nil {
+	inode, cookie, err := dnsSocketIdentity(fd)
+	if inode == 0 && err != nil {
+		// dnsSocketIdentity only omits the inode when Fstat itself failed.
 		return nil, nil, err
 	}
 	s.dnsMu.Lock()
 	defer s.dnsMu.Unlock()
-	entry, ok := s.dnsSockets[stat.Ino]
+	entry, ok := s.dnsSockets[inode]
 	if !ok {
 		return nil, nil, nil
 	}
-	_, cookie, err := dnsSocketIdentity(fd)
 	if errors.Is(err, unix.EAFNOSUPPORT) || err == nil && cookie != entry.cookie {
-		delete(s.dnsSockets, stat.Ino)
+		delete(s.dnsSockets, inode)
 		return nil, nil, nil
 	}
 	if err != nil {
@@ -450,8 +474,8 @@ func (s *egressSupervisor) socketDestination(fd int) ([]byte, []byte, error) {
 	}
 	s.dnsSocketClock++
 	entry.lastUsed = s.dnsSocketClock
-	s.dnsSockets[stat.Ino] = entry
-	return bytes.Clone(entry.raw), bytes.Clone(entry.peer), nil
+	s.dnsSockets[inode] = entry
+	return entry.raw, entry.peer, nil
 }
 
 func rawDNSReplySource(from unix.Sockaddr) []byte {

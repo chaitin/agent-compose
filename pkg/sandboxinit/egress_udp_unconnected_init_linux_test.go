@@ -135,12 +135,31 @@ func TestInitEgressUDPUnconnectedSendtoMultipleDestinations(t *testing.T) {
 	)
 	expectOutputNotContains(t, output, "peer-unexpected")
 	assertProxyRequestsFor(t, proxy, "203.0.113.9:443", "198.51.100.7:8080")
+	for _, request := range proxy.receivedRequests() {
+		if !strings.Contains(request, "X-Agent-Compose-Binary-B64: ") {
+			t.Fatalf("UDP CONNECT request lacks the binary attribution for a new flow:\n%s", request)
+		}
+	}
 	datagrams := proxy.receivedDatagrams()
 	if len(datagrams) != 2 || string(datagrams[0]) != "to-one" || string(datagrams[1]) != "to-two" {
 		t.Fatalf("proxy datagrams = %q, want [to-one to-two]", datagrams)
 	}
-	waitForAllowEvent(t, events, "203.0.113.9", 443)
-	waitForAllowEvent(t, events, "198.51.100.7", 8080)
+	auditEvents := drainUDPAuditEvents(events)
+	if len(auditEvents) != 2 {
+		t.Fatalf("audit events = %+v, want one allow per created flow", auditEvents)
+	}
+	allowed := make(map[string]bool, len(auditEvents))
+	for _, event := range auditEvents {
+		if event.Decision != "allow" || event.Reason != "udp-l4-proxy" {
+			t.Fatalf("unexpected audit event = %+v, want an allowed UDP flow", event)
+		}
+		allowed[net.JoinHostPort(event.Host, strconv.Itoa(event.Port))] = true
+	}
+	for _, target := range []string{"203.0.113.9:443", "198.51.100.7:8080"} {
+		if !allowed[target] {
+			t.Fatalf("audit events = %+v, missing the allowed flow for %s", auditEvents, target)
+		}
+	}
 }
 
 func TestInitEgressUDPUnconnectedSendmsgFromBoundSocket(t *testing.T) {
@@ -401,6 +420,9 @@ func TestInitEgressUDPUnconnectedSendmmsgReusesOneFlow(t *testing.T) {
 	}
 	assertProxyRequestsFor(t, proxy, "203.0.113.9:443")
 	waitForAllowEvent(t, events, "203.0.113.9", 443)
+	// Two messages reusing one new flow emit one flow-creation allow, not one
+	// event per message or per reply receive.
+	assertNoUDPAuditEvents(t, events)
 }
 
 func TestInitEgressUDPUnconnectedECNControl(t *testing.T) {
@@ -874,6 +896,9 @@ func TestInitEgressUDPConnectedExplicitSendReusesRelay(t *testing.T) {
 		return event.Decision == "allow" && event.Reason == "udp-l4-proxy" && event.Host == "203.0.113.9"
 	})
 	_ = event
+	// Explicit sends on the connected relay and their source restoration reuse
+	// the audited connect decision instead of logging every datagram.
+	assertNoUDPAuditEvents(t, events)
 }
 
 func TestInitEgressUDPUnconnectedConcurrentSessions(t *testing.T) {

@@ -253,6 +253,48 @@ func TestUDPUnconnectedFlowAndStreamLimits(t *testing.T) {
 	}
 }
 
+func TestReserveUDPStreamPrunesClosedUDPFlows(t *testing.T) {
+	s := &egressSupervisor{udpStreamLimit: 1}
+	dead, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		_ = unix.Close(dead)
+		t.Fatal(err)
+	}
+	defer func() { _ = unix.Close(live) }()
+	deadInode, _, err := dnsSocketIdentity(dead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	liveInode, _, err := dnsSocketIdentity(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deadInode == liveInode {
+		t.Fatal("closed and live test sockets shared an inode")
+	}
+	if err := unix.Close(dead); err != nil {
+		t.Fatal(err)
+	}
+	key := udpFlowKey{inode: deadInode}
+	s.udpMu.Lock()
+	s.ensureUDPStateLocked()
+	s.udpFlows[key] = &udpFlowSlot{key: key, flow: &udpFlow{inode: deadInode}}
+	s.udpMu.Unlock()
+
+	release, err := s.reserveUDPStream(liveInode)
+	if err != nil {
+		t.Fatalf("reserveUDPStream() error = %v; a closed unconnected UDP flow should be pruned at the shared limit", err)
+	}
+	release()
+	if got := testUDPFlowCount(s); got != 0 {
+		t.Fatalf("udp flows after reserve = %d, want 0", got)
+	}
+}
+
 func (s *egressSupervisor) establishUDPRelayForTest(t *testing.T, domain int, rawDestination []byte, destination EgressAuditEvent) (*udpRelayStream, string, error) {
 	t.Helper()
 	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)

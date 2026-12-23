@@ -21,6 +21,16 @@ func TestIntegrationEgressTransportAndUDPWorkflows(t *testing.T) {
 	t.Run("default deny UDP", TestCompileNetworkPolicyDefaultDenyUDP)
 	t.Run("transport covers UDP and status", TestTransportCoversUDPAndPolicyStatus)
 	t.Run("layered UDP opt-in compatibility", TestLayeredNetworkDeclarationUDPOptInKeepsAllowAllCompatibility)
+	t.Run("agent deny-all UDP needs daemon opt-in", TestLayeredNetworkDeclarationAgentDenyAllUDPNeedsDaemonOptIn)
+	t.Run("layering UDP intersection", TestLayerNetworkDeclarationsUDPIntersection)
+	t.Run("UDP-denied layering normalizes entries", TestLayerNetworkDeclarationsUDPDeniedNormalizesEntries)
+	t.Run("UDP-denied layering narrows derived allowances", TestLayerNetworkDeclarationsUDPDeniedNarrowsDerivedAllowances)
+	t.Run("compile narrows derived allowances", TestCompileNetworkPolicyDefaultAllowNarrowsDerivedAllowances)
+	t.Run("assemble narrows derived allowances", TestAssembleEffectiveNetworkDeclarationNarrowsDerivedAllowancesWhenUDPDisallowed)
+	t.Run("pinned legacy policy hashes", TestPinnedLegacyPolicyHashes)
+	t.Run("compiled policy hash matches rebuilt", TestCompiledPolicyHashMatchesRebuiltPolicy)
+	t.Run("compiled policy rules are canonical", TestCompiledPolicyRulesAreCanonical)
+	t.Run("old allow-all hashes UDP opt-in refusal", TestOldAllowAllCompiledPolicyHashesTheUDPOptInRefusal)
 }
 
 func TestE2EEgressTransportAndUDPWorkflows(t *testing.T) {

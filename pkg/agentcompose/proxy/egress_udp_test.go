@@ -821,8 +821,526 @@ func TestRelayUDPFramesIdleTimeoutReturnsNil(t *testing.T) {
 	}
 }
 
+// scriptedUDPConn is a net.Conn test double for relay and framing tests.
+// Queued datagrams are returned one per Read, Writes and SetReadDeadline calls
+// are recorded, and emptyReads signals that the relay is blocked waiting for
+// the next upstream datagram.
+type scriptedUDPConn struct {
+	mu            sync.Mutex
+	datagrams     [][]byte
+	eofAfterQueue bool
+	writes        [][]byte
+	deadlines     []time.Time
+	idleNotified  bool
+	closed        bool
+	wake          chan struct{}
+	closeCh       chan struct{}
+	emptyReads    chan struct{}
+}
+
+func newScriptedUDPConn() *scriptedUDPConn {
+	return &scriptedUDPConn{
+		wake:       make(chan struct{}, 1),
+		closeCh:    make(chan struct{}),
+		emptyReads: make(chan struct{}, 16),
+	}
+}
+
+func (c *scriptedUDPConn) queue(datagram []byte) {
+	c.mu.Lock()
+	c.datagrams = append(c.datagrams, append([]byte(nil), datagram...))
+	c.idleNotified = false
+	c.mu.Unlock()
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (c *scriptedUDPConn) Read(p []byte) (int, error) {
+	for {
+		c.mu.Lock()
+		if len(c.datagrams) > 0 {
+			datagram := c.datagrams[0]
+			c.datagrams = c.datagrams[1:]
+			n := copy(p, datagram)
+			c.mu.Unlock()
+			return n, nil
+		}
+		if c.eofAfterQueue {
+			c.mu.Unlock()
+			return 0, io.EOF
+		}
+		if c.closed {
+			c.mu.Unlock()
+			return 0, net.ErrClosed
+		}
+		notify := !c.idleNotified
+		c.idleNotified = true
+		c.mu.Unlock()
+		if notify {
+			select {
+			case c.emptyReads <- struct{}{}:
+			default:
+			}
+		}
+		select {
+		case <-c.wake:
+		case <-c.closeCh:
+			return 0, net.ErrClosed
+		}
+	}
+}
+
+func (c *scriptedUDPConn) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return 0, net.ErrClosed
+	}
+	c.writes = append(c.writes, append([]byte(nil), p...))
+	return len(p), nil
+}
+
+func (c *scriptedUDPConn) SetReadDeadline(t time.Time) error {
+	c.mu.Lock()
+	c.deadlines = append(c.deadlines, t)
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *scriptedUDPConn) SetDeadline(time.Time) error      { return nil }
+func (c *scriptedUDPConn) SetWriteDeadline(time.Time) error { return nil }
+func (c *scriptedUDPConn) LocalAddr() net.Addr              { return nil }
+func (c *scriptedUDPConn) RemoteAddr() net.Addr             { return nil }
+
+func (c *scriptedUDPConn) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.closed {
+		c.closed = true
+		close(c.closeCh)
+	}
+	return nil
+}
+
+func (c *scriptedUDPConn) writeSnapshot() [][]byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	writes := make([][]byte, len(c.writes))
+	for i, write := range c.writes {
+		writes[i] = append([]byte(nil), write...)
+	}
+	return writes
+}
+
+func (c *scriptedUDPConn) deadlineSnapshot() []time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]time.Time(nil), c.deadlines...)
+}
+
+// frameQueueReader feeds framed datagrams to the relay in batches. waiting
+// signals that every queued frame has been consumed and the relay is asking
+// for the next one, proving the batch finished processing and refreshed (or
+// throttled) its idle deadline.
+type frameQueueReader struct {
+	frames    chan []byte
+	waiting   chan struct{}
+	closed    chan struct{}
+	closeOnce sync.Once
+	current   []byte
+}
+
+func newFrameQueueReader() *frameQueueReader {
+	return &frameQueueReader{
+		frames:  make(chan []byte, 16),
+		waiting: make(chan struct{}, 4),
+		closed:  make(chan struct{}),
+	}
+}
+
+func (r *frameQueueReader) push(payload []byte) {
+	frame := make([]byte, udpFrameHeaderSize+len(payload))
+	binary.BigEndian.PutUint32(frame[:udpFrameHeaderSize], uint32(len(payload)))
+	copy(frame[udpFrameHeaderSize:], payload)
+	r.frames <- frame
+}
+
+func (r *frameQueueReader) Read(p []byte) (int, error) {
+	for {
+		if len(r.current) > 0 {
+			n := copy(p, r.current)
+			r.current = r.current[n:]
+			return n, nil
+		}
+		select {
+		case frame, ok := <-r.frames:
+			if !ok {
+				return 0, io.EOF
+			}
+			r.current = frame
+			continue
+		case <-r.closed:
+			return 0, io.EOF
+		default:
+		}
+		select {
+		case r.waiting <- struct{}{}:
+		default:
+		}
+		select {
+		case frame, ok := <-r.frames:
+			if !ok {
+				return 0, io.EOF
+			}
+			r.current = frame
+		case <-r.closed:
+			return 0, io.EOF
+		}
+	}
+}
+
+func (r *frameQueueReader) stop() {
+	r.closeOnce.Do(func() {
+		close(r.closed)
+		close(r.frames)
+	})
+}
+
+func encodeUDPFrame(payload []byte) []byte {
+	frame := make([]byte, udpFrameHeaderSize+len(payload))
+	binary.BigEndian.PutUint32(frame[:udpFrameHeaderSize], uint32(len(payload)))
+	copy(frame[udpFrameHeaderSize:], payload)
+	return frame
+}
+
+func TestUDPIdleRefreshInterval(t *testing.T) {
+	tests := []struct {
+		name        string
+		idleTimeout time.Duration
+		want        time.Duration
+	}{
+		{name: "disabled timeout", idleTimeout: 0, want: 0},
+		{name: "negative timeout", idleTimeout: -time.Second, want: 0},
+		{name: "default two-minute timeout is capped at one second", idleTimeout: 2 * time.Minute, want: time.Second},
+		{name: "one-second timeout refreshes at a quarter", idleTimeout: time.Second, want: 250 * time.Millisecond},
+		{name: "fifty-millisecond timeout refreshes at a quarter", idleTimeout: 50 * time.Millisecond, want: 12500 * time.Microsecond},
+		{name: "floor applies above half the timeout", idleTimeout: 4 * time.Millisecond, want: time.Millisecond},
+		{name: "floor relaxes below half the timeout", idleTimeout: 2 * time.Millisecond, want: 500 * time.Microsecond},
+		{name: "sub-millisecond timeout stays at a quarter", idleTimeout: time.Millisecond, want: 250 * time.Microsecond},
+		{name: "tiny timeout stays positive", idleTimeout: 2 * time.Nanosecond, want: time.Nanosecond},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := udpIdleRefreshInterval(test.idleTimeout)
+			if got != test.want {
+				t.Fatalf("udpIdleRefreshInterval(%v) = %v, want %v", test.idleTimeout, got, test.want)
+			}
+			if test.idleTimeout > 0 && got >= test.idleTimeout {
+				t.Fatalf("udpIdleRefreshInterval(%v) = %v, want an interval shorter than the idle timeout", test.idleTimeout, got)
+			}
+		})
+	}
+}
+
+func TestDatagramsToClientFramesWritesOneWritePerFrame(t *testing.T) {
+	payloads := [][]byte{
+		[]byte("first"),
+		nil,
+		bytes.Repeat([]byte{0x5a}, udpMaxDatagramSize),
+	}
+	upstream := newScriptedUDPConn()
+	upstream.eofAfterQueue = true
+	for _, payload := range payloads {
+		upstream.queue(payload)
+	}
+	var writes [][]byte
+	client := writerFunc(func(data []byte) (int, error) {
+		writes = append(writes, append([]byte(nil), data...))
+		return len(data), nil
+	})
+	refreshes := 0
+	if err := datagramsToClientFrames(upstream, client, func() { refreshes++ }, nil); !errors.Is(err, io.EOF) {
+		t.Fatalf("datagramsToClientFrames error = %v, want io.EOF", err)
+	}
+	if len(writes) != len(payloads) {
+		t.Fatalf("Write calls = %d, want one per datagram (%d)", len(writes), len(payloads))
+	}
+	for i, payload := range payloads {
+		want := encodeUDPFrame(payload)
+		if !bytes.Equal(writes[i], want) {
+			t.Fatalf("write %d = %d bytes, want the %d-byte header+payload frame", i, len(writes[i]), len(want))
+		}
+	}
+	if refreshes != len(payloads) {
+		t.Fatalf("refresh calls = %d, want %d", refreshes, len(payloads))
+	}
+}
+
+type chunkedWriter struct {
+	max   int
+	calls int
+	buf   bytes.Buffer
+}
+
+func (w *chunkedWriter) Write(data []byte) (int, error) {
+	w.calls++
+	if len(data) > w.max {
+		data = data[:w.max]
+	}
+	return w.buf.Write(data)
+}
+
+func TestDatagramsToClientFramesShortWrites(t *testing.T) {
+	payload := []byte("short")
+	wire := encodeUDPFrame(payload)
+
+	t.Run("partial writes complete the frame", func(t *testing.T) {
+		upstream := newScriptedUDPConn()
+		upstream.eofAfterQueue = true
+		upstream.queue(payload)
+		client := &chunkedWriter{max: 2}
+		if err := datagramsToClientFrames(upstream, client, func() {}, nil); !errors.Is(err, io.EOF) {
+			t.Fatalf("datagramsToClientFrames error = %v, want io.EOF", err)
+		}
+		if client.calls <= 1 {
+			t.Fatalf("Write calls = %d, want the short frame split across a few writes", client.calls)
+		}
+		if !bytes.Equal(client.buf.Bytes(), wire) {
+			t.Fatalf("client received %x, want %x", client.buf.Bytes(), wire)
+		}
+	})
+
+	t.Run("no progress is io.ErrShortWrite", func(t *testing.T) {
+		upstream := newScriptedUDPConn()
+		upstream.eofAfterQueue = true
+		upstream.queue(payload)
+		client := writerFunc(func([]byte) (int, error) { return 0, nil })
+		err := datagramsToClientFrames(upstream, client, func() {}, nil)
+		if !errors.Is(err, io.ErrShortWrite) {
+			t.Fatalf("datagramsToClientFrames error = %v, want io.ErrShortWrite", err)
+		}
+	})
+
+	t.Run("write error is preserved", func(t *testing.T) {
+		upstream := newScriptedUDPConn()
+		upstream.eofAfterQueue = true
+		upstream.queue(payload)
+		sentinel := errors.New("client write failed")
+		client := writerFunc(func([]byte) (int, error) { return 0, sentinel })
+		err := datagramsToClientFrames(upstream, client, func() {}, nil)
+		if !errors.Is(err, sentinel) {
+			t.Fatalf("datagramsToClientFrames error = %v, want the client write error", err)
+		}
+	})
+}
+
+func TestDatagramsToClientFramesRejectsOversizedUpstreamDatagram(t *testing.T) {
+	upstream := newScriptedUDPConn()
+	upstream.queue(make([]byte, udpMaxDatagramSize+1))
+	writes := 0
+	refreshes := 0
+	client := writerFunc(func(data []byte) (int, error) {
+		writes++
+		return len(data), nil
+	})
+	err := datagramsToClientFrames(upstream, client, func() { refreshes++ }, nil)
+	if err == nil || !strings.Contains(err.Error(), "exceeds the 65507-byte frame limit") {
+		t.Fatalf("datagramsToClientFrames error = %v, want an oversized datagram error", err)
+	}
+	if writes != 0 {
+		t.Fatalf("Write calls = %d, want none for an oversized datagram", writes)
+	}
+	if refreshes != 0 {
+		t.Fatalf("refresh calls = %d, want none for a rejected datagram", refreshes)
+	}
+}
+
+func TestDatagramsToClientFramesDropsRateLimitedDatagram(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	limiter := newUDPTunnelRateLimiter(func() time.Time { return now }, udpRateLimits{
+		datagramRate: 1, datagramBurst: 1, byteRate: 1000, byteBurst: 1000,
+	})
+	upstream := newScriptedUDPConn()
+	upstream.eofAfterQueue = true
+	upstream.queue([]byte("keep"))
+	upstream.queue([]byte("drop"))
+	var writes [][]byte
+	client := writerFunc(func(data []byte) (int, error) {
+		writes = append(writes, append([]byte(nil), data...))
+		return len(data), nil
+	})
+	refreshes := 0
+	if err := datagramsToClientFrames(upstream, client, func() { refreshes++ }, limiter); !errors.Is(err, io.EOF) {
+		t.Fatalf("datagramsToClientFrames error = %v, want io.EOF", err)
+	}
+	if len(writes) != 1 || !bytes.Equal(writes[0], encodeUDPFrame([]byte("keep"))) {
+		t.Fatalf("writes = %q, want only the allowed datagram's frame", writes)
+	}
+	if refreshes != 2 {
+		t.Fatalf("refresh calls = %d, want one per read including the dropped datagram", refreshes)
+	}
+	if got := limiter.dropped(); got != (udpDropCounts{datagrams: 1, bytes: 4}) {
+		t.Fatalf("dropped = %+v, want one dropped 4-byte datagram", got)
+	}
+}
+
+func TestUDPFrameEncodersAgree(t *testing.T) {
+	payloads := [][]byte{
+		nil,
+		[]byte("payload"),
+		bytes.Repeat([]byte{0x7f}, udpMaxDatagramSize),
+	}
+	for _, payload := range payloads {
+		var legacy bytes.Buffer
+		if err := writeUDPFrame(&legacy, payload); err != nil {
+			t.Fatalf("writeUDPFrame(%d bytes) error = %v", len(payload), err)
+		}
+		frame := make([]byte, udpFrameHeaderSize+len(payload))
+		copy(frame[udpFrameHeaderSize:], payload)
+		var buffered bytes.Buffer
+		if err := writeBufferedUDPFrame(&buffered, frame); err != nil {
+			t.Fatalf("writeBufferedUDPFrame(%d bytes) error = %v", len(payload), err)
+		}
+		if want := encodeUDPFrame(payload); !bytes.Equal(legacy.Bytes(), want) || !bytes.Equal(buffered.Bytes(), want) {
+			t.Fatalf("encoded frames for %d bytes = legacy %x, buffered %x; want %x", len(payload), legacy.Bytes(), buffered.Bytes(), want)
+		}
+	}
+
+	var sink bytes.Buffer
+	if err := writeUDPFrame(&sink, make([]byte, udpMaxDatagramSize+1)); err == nil {
+		t.Fatal("writeUDPFrame accepted an oversized datagram")
+	}
+	if err := writeBufferedUDPFrame(&sink, make([]byte, udpFrameHeaderSize+udpMaxDatagramSize+1)); err == nil {
+		t.Fatal("writeBufferedUDPFrame accepted an oversized datagram")
+	}
+	if err := writeBufferedUDPFrame(&sink, make([]byte, udpFrameHeaderSize-1)); err == nil {
+		t.Fatal("writeBufferedUDPFrame accepted a frame shorter than its header")
+	}
+}
+
+func TestRelayUDPFramesThrottlesIdleDeadlineRefresh(t *testing.T) {
+	const idleTimeout = time.Second
+	interval := udpIdleRefreshInterval(idleTimeout) // 250ms
+	clock := newFakeUDPClock()
+	client := newScriptedUDPConn()
+	upstream := newScriptedUDPConn()
+	frames := newFrameQueueReader()
+	defer frames.stop()
+	defer func() {
+		_ = client.Close()
+		_ = upstream.Close()
+	}()
+
+	result := make(chan error, 1)
+	go func() {
+		result <- relayUDPFrames(context.Background(), client, frames, upstream, udpRelayConfig{
+			idleTimeout: idleTimeout,
+			now:         clock.Now,
+		})
+	}()
+
+	// Both forwarding directions start idle: the frame reader and the upstream
+	// datagram reader report when the relay blocks waiting for their next input.
+	waitForSignal(t, frames.waiting, "the relay to wait for client frames")
+	waitForSignal(t, upstream.emptyReads, "the relay to wait for upstream datagrams")
+
+	conns := []struct {
+		name string
+		conn *scriptedUDPConn
+	}{
+		{name: "client", conn: client},
+		{name: "upstream", conn: upstream},
+	}
+	assertDeadlines := func(what string, wantCount int, wantDeadline time.Time) {
+		t.Helper()
+		for _, entry := range conns {
+			deadlines := entry.conn.deadlineSnapshot()
+			if len(deadlines) != wantCount {
+				t.Fatalf("%s: %s SetReadDeadline calls = %d, want %d", what, entry.name, len(deadlines), wantCount)
+			}
+			if last := deadlines[len(deadlines)-1]; !last.Equal(wantDeadline) {
+				t.Fatalf("%s: %s read deadline = %v, want %v", what, entry.name, last, wantDeadline)
+			}
+		}
+	}
+	waitForBatch := func(what string) {
+		t.Helper()
+		waitForSignal(t, frames.waiting, what+" (client frames)")
+		waitForSignal(t, upstream.emptyReads, what+" (upstream datagrams)")
+	}
+
+	initialDeadline := clock.Now().Add(idleTimeout)
+	assertDeadlines("initial", 1, initialDeadline)
+
+	// A burst within one refresh interval must not update either deadline.
+	for _, payload := range []string{"a", "b", "c"} {
+		frames.push([]byte(payload))
+	}
+	upstream.queue([]byte("u1"))
+	waitForBatch("after a burst inside one refresh interval")
+	assertDeadlines("after a burst inside one refresh interval", 1, initialDeadline)
+	if got := upstream.writeSnapshot(); len(got) != 3 || string(got[0]) != "a" || string(got[2]) != "c" {
+		t.Fatalf("upstream datagrams = %q, want a, b, c", got)
+	}
+	if got := client.writeSnapshot(); len(got) != 1 || !bytes.Equal(got[0], encodeUDPFrame([]byte("u1"))) {
+		t.Fatalf("client frames = %q, want one u1 frame", got)
+	}
+
+	// Just before the interval elapses, traffic in either direction is still
+	// throttled.
+	clock.advance(interval - time.Nanosecond)
+	frames.push([]byte("d"))
+	upstream.queue([]byte("u2"))
+	waitForBatch("just before the refresh interval elapses")
+	assertDeadlines("just before the refresh interval elapses", 1, initialDeadline)
+
+	// Once the interval elapses, a burst in both directions refreshes both
+	// deadlines exactly once.
+	clock.advance(time.Nanosecond)
+	refreshedAt := clock.Now()
+	for _, payload := range []string{"e", "f"} {
+		frames.push([]byte(payload))
+	}
+	for _, payload := range []string{"u3", "u4"} {
+		upstream.queue([]byte(payload))
+	}
+	waitForBatch("after the refresh interval elapses")
+	assertDeadlines("after the refresh interval elapses", 2, refreshedAt.Add(idleTimeout))
+
+	// A longer gap still yields one refresh for the whole burst, not one per
+	// datagram.
+	clock.advance(3 * interval)
+	refreshedAt = clock.Now()
+	for _, payload := range []string{"g", "h"} {
+		frames.push([]byte(payload))
+	}
+	for _, payload := range []string{"u5", "u6"} {
+		upstream.queue([]byte(payload))
+	}
+	waitForBatch("after a longer idle gap")
+	assertDeadlines("after a longer idle gap", 3, refreshedAt.Add(idleTimeout))
+
+	if got := len(upstream.writeSnapshot()); got != 8 {
+		t.Fatalf("upstream datagram count = %d, want 8", got)
+	}
+	if got := len(client.writeSnapshot()); got != 6 {
+		t.Fatalf("client frame count = %d, want 6", got)
+	}
+
+	frames.stop()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("relay error after the client frame stream ended = %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the UDP relay did not stop after the client frame stream ended")
+	}
+}
+
 func TestMeaningfulRelayErrorIgnoresIdleDeadline(t *testing.T) {
-	type timeoutError struct{}
 	tests := []struct {
 		name string
 		err  error

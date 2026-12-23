@@ -115,12 +115,15 @@ func planMicrosandboxNetwork(policy *SandboxNetworkPolicy, rebindProtection bool
 			return microsandboxNetworkPlan{}, err
 		}
 	}
-	if policy.Default == egress.Allow && !policy.UDPEnabled() {
+	if !policy.DenyByDefault() && !policy.UDPEnabled() {
 		// Preserve the UDP refusal of an allow-all denylist declaration that
 		// predates transport: the compiled policy refuses UDP unless a udp or
 		// any entry opts in, so the driver filter must not inherit the SDK's
-		// allow default for UDP. A pure allow-all declaration never reaches
-		// here because it does not restrict anything.
+		// allow default for UDP. The predicate is the normalized one
+		// (DenyByDefault treats an empty Default as Allow, which Validate
+		// accepts), so a zero Default with a denial cannot skip the refusal
+		// the compiled policy compiles into its rules. A pure allow-all
+		// declaration never reaches here because it does not restrict anything.
 		plan.Rules = append(plan.Rules, microsandboxNetworkRule{
 			Action:      "deny",
 			Destination: "*",

@@ -10,6 +10,7 @@ import (
 	"github.com/chaitin/agent-compose/pkg/apierror"
 	"github.com/chaitin/agent-compose/pkg/compose"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
+	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	"github.com/chaitin/agent-compose/pkg/egress"
 	"github.com/chaitin/agent-compose/proto/agentcompose/v2/errdetail"
 )
@@ -254,6 +255,11 @@ func TestNetworkPolicySourcesDistinguishTransport(t *testing.T) {
 		Allow:   append(append([]egress.AllowEntry(nil), tcpDecl.Allow...), udpDecl.Allow...),
 		Deny:    append(append([]egress.DenyEntry(nil), tcpDecl.Deny...), udpDecl.Deny...),
 	}
+	anyDecl := &egress.NetworkDeclaration{
+		Default: egress.Allow,
+		Allow:   []egress.AllowEntry{{Host: "api.example.com", Port: 443, Protocol: egress.ProtocolAny, Transport: egress.TransportAny}},
+		Deny:    []egress.DenyEntry{{Host: "blocked.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportAny}},
+	}
 	const (
 		allowEndpoint = "api.example.com:443/*"
 		denyEndpoint  = "blocked.example.com:53/*"
@@ -293,6 +299,11 @@ func TestNetworkPolicySourcesDistinguishTransport(t *testing.T) {
 			want: []string{},
 		},
 		{
+			name: "TCP allowance attributes a source any entry after narrowing", allowance: true,
+			endpoint: allowEndpoint, transport: egress.TransportTCP, global: anyDecl, agent: udpDecl,
+			want: []string{"daemon"},
+		},
+		{
 			name: "TCP denial matches the agent TCP entry", allowance: false,
 			endpoint: denyEndpoint, transport: egress.TransportTCP, global: udpDecl, agent: tcpDecl,
 			want: []string{"agent"},
@@ -306,6 +317,11 @@ func TestNetworkPolicySourcesDistinguishTransport(t *testing.T) {
 			name: "any-transport denial matches no concrete entry", allowance: false,
 			endpoint: denyEndpoint, transport: egress.TransportAny, global: bothDecl, agent: bothDecl,
 			want: []string{},
+		},
+		{
+			name: "TCP denial attributes a source any entry after narrowing", allowance: false,
+			endpoint: denyEndpoint, transport: egress.TransportTCP, global: anyDecl, agent: udpDecl,
+			want: []string{"daemon"},
 		},
 	}
 	for _, test := range tests {
@@ -326,11 +342,15 @@ func TestNetworkPolicySourcesDistinguishTransport(t *testing.T) {
 // TestAgentNetworkPolicyReportsKeepTransportProvenanceSeparate pins the
 // admission report end to end: the daemon denies port 80/UDP while the agent
 // denies the same endpoint over TCP, and each reported denial names only the
-// layer that declared that transport.
+// layer that declared that transport. Both allow-all layers opt into UDP so
+// the transport-specific denials survive the UDP intersection.
 func TestAgentNetworkPolicyReportsKeepTransportProvenanceSeparate(t *testing.T) {
 	spec := &compose.NormalizedProjectSpec{Agents: []compose.NormalizedAgentSpec{
 		normalizedAgentWithNetwork("worker", "docker", &compose.NormalizedSandboxNetworkSpec{
 			Default: compose.SandboxNetworkDefaultAllowAll,
+			Allow: []compose.NormalizedSandboxNetworkAllowSpec{{
+				Host: "dns.example.com", Port: 53, Transport: "udp",
+			}},
 			Deny: []compose.NormalizedSandboxNetworkDenySpec{{
 				Host: "metadata.example.com", Port: 80, Transport: "tcp",
 			}},
@@ -572,11 +592,13 @@ func TestAgentNetworkPolicyReportsOmitDockerInternalNetworkWithoutStrictSelectio
 }
 
 // TestAgentNetworkPolicyReportsDeriveUDPEnforcement pins that admission derives
-// the explicit UDP capability from the deployment: Docker and Kubernetes relay
-// UDP only on the sandbox-init proxy path, the Docker supervisor/no-NIC mode
-// relays through the independent supervisor to that proxy with a current-pair
-// requirement, BoxLite's proxy-only path and other proxy-only paths do not
-// carry UDP, and Microsandbox's SDK filter applies UDP rules.
+// the explicit UDP capability from the deployment: Docker, Kubernetes, and
+// BoxLite relay UDP on the sandbox-init proxy path, the Docker supervisor/no-NIC
+// mode relays through the independent supervisor to that proxy with a
+// current-pair requirement, proxy-only paths — including BoxLite without
+// sandbox-init egress enforcement — do not carry UDP, and Microsandbox's SDK
+// filter applies UDP rules. The BoxLite relay also discloses that its live KVM
+// verification remains absent.
 func TestAgentNetworkPolicyReportsDeriveUDPEnforcement(t *testing.T) {
 	network := &compose.NormalizedSandboxNetworkSpec{
 		Default: compose.SandboxNetworkDefaultDenyAll,
@@ -654,11 +676,27 @@ func TestAgentNetworkPolicyReportsDeriveUDPEnforcement(t *testing.T) {
 			},
 		},
 		{
-			name: "boxlite stays proxy-only for UDP", driver: "boxlite",
+			name: "boxlite init enforce relays UDP through the proxy", driver: "boxlite",
 			mediation: staticMediation{drivers: map[string]bool{"boxlite": true}}, config: initEnforce,
+			wantEnforced: true,
+			wantLimitations: []string{
+				"explicitly enables UDP",
+				"UDP is relayed through the forward proxy",
+				"not been verified on a live KVM run",
+			},
+		},
+		{
+			name: "boxlite proxy-only leaves UDP unapplied", driver: "boxlite",
+			mediation: staticMediation{drivers: map[string]bool{"boxlite": true}}, config: proxyOnly,
 			wantEnforced: true, wantUDPUnapplied: true,
 			wantWarning:     []string{"applies the declaration, but not"},
 			wantLimitations: []string{"UDP is not relayed through the forward proxy"},
+		},
+		{
+			name: "boxlite proxy-only refuses UDP rules in refuse mode", driver: "boxlite",
+			mediation: staticMediation{drivers: map[string]bool{"boxlite": true}}, config: proxyOnlyRefuse,
+			wantEnforced: false, wantUDPUnapplied: true,
+			wantWarning: []string{"refused", "EGRESS_UNENFORCEABLE_POLICY=refuse"},
 		},
 		{
 			name: "microsandbox SDK filter applies UDP without a proxy", driver: "microsandbox",
@@ -877,6 +915,120 @@ func TestAgentNetworkPolicyReportsImplicitUDPDefaultDeny(t *testing.T) {
 				if !strings.Contains(limitations, want) {
 					t.Fatalf("Limitations = %v, want it to contain %q", report.Limitations, want)
 				}
+			}
+		})
+	}
+}
+
+// TestAgentNetworkPolicyReportsBoxLiteInitUDPRelay pins the BoxLite half of the
+// UDP path capability: with sandbox-init egress enforcement configured, the
+// admission report treats the BoxLite path as the init proxy relay and reports
+// the implicit UDP default deny as applied (disclosing the absent live KVM
+// verification); without init enforcement the same declaration keeps the UDP
+// default-deny gap and is refused in refuse mode.
+func TestAgentNetworkPolicyReportsBoxLiteInitUDPRelay(t *testing.T) {
+	mediation := staticMediation{drivers: map[string]bool{"boxlite": true}}
+	network := &compose.NormalizedSandboxNetworkSpec{
+		Default: compose.SandboxNetworkDefaultDenyAll,
+		Allow: []compose.NormalizedSandboxNetworkAllowSpec{{
+			Host: "api.example.com", Port: 443,
+		}},
+	}
+	initEnforceRefuse := &appconfig.Config{
+		SandboxInitEnabled:        true,
+		SandboxInitEgress:         "enforce",
+		EgressUnenforceablePolicy: appconfig.EgressUnenforceableRefuse,
+	}
+	proxyOnlyRefuse := &appconfig.Config{EgressUnenforceablePolicy: appconfig.EgressUnenforceableRefuse}
+
+	tests := []struct {
+		name            string
+		config          *appconfig.Config
+		wantEnforced    bool
+		wantUDPGap      bool
+		wantLimitations []string
+		wantWarning     string
+	}{
+		{
+			name: "init enforce applies the implicit default deny over UDP", config: initEnforceRefuse,
+			wantEnforced: true, wantUDPGap: false,
+			wantLimitations: []string{
+				"not explicitly enabled",
+				"default deny covers UDP",
+				"UDP is relayed through the forward proxy",
+				"not been verified on a live KVM run",
+			},
+		},
+		{
+			name: "init disabled keeps the implicit default deny over UDP unapplied", config: proxyOnlyRefuse,
+			wantEnforced: false, wantUDPGap: true,
+			wantLimitations: []string{
+				"not explicitly enabled",
+				"default deny covers UDP",
+				"UDP is not relayed through the forward proxy",
+			},
+			wantWarning: "the default deny over UDP traffic",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			spec := &compose.NormalizedProjectSpec{Agents: []compose.NormalizedAgentSpec{
+				normalizedAgentWithNetwork("worker", "boxlite", network),
+			}}
+			reports, err := agentNetworkPolicyReports(spec, mediation, test.config)
+			if err != nil {
+				t.Fatalf("agentNetworkPolicyReports() error = %v", err)
+			}
+			if len(reports) != 1 {
+				t.Fatalf("reports = %+v, want one", reports)
+			}
+			report := reports[0]
+			if report.Enforced != test.wantEnforced {
+				t.Fatalf("Enforced = %v, want %v (warning %q, unapplied %v)", report.Enforced, test.wantEnforced, report.Warning, report.Unapplied)
+			}
+			unapplied := strings.Join(report.Unapplied, "\n")
+			if got := strings.Contains(unapplied, "the default deny over UDP traffic"); got != test.wantUDPGap {
+				t.Fatalf("Unapplied = %v, want default deny over UDP gap = %v", report.Unapplied, test.wantUDPGap)
+			}
+			if test.wantWarning != "" && !strings.Contains(report.Warning, test.wantWarning) {
+				t.Fatalf("Warning = %q, want it to contain %q", report.Warning, test.wantWarning)
+			}
+			limitations := strings.Join(report.Limitations, "\n")
+			for _, want := range test.wantLimitations {
+				if !strings.Contains(limitations, want) {
+					t.Fatalf("Limitations = %v, want it to contain %q", report.Limitations, want)
+				}
+			}
+		})
+	}
+}
+
+// TestProjectSandboxUDPEnforcement pins the path capability switch directly:
+// BoxLite follows the same init-mediated relay rule as Docker and Kubernetes,
+// so it relays UDP only when initMediated is true and stays unenforced on a
+// proxy-only path. Microsandbox keeps its own SDK network-policy capability.
+func TestProjectSandboxUDPEnforcement(t *testing.T) {
+	config := &appconfig.Config{SandboxInitEnabled: true, SandboxInitEgress: "enforce"}
+	tests := []struct {
+		name         string
+		driver       string
+		initMediated bool
+		want         driverpkg.SandboxUDPEnforcement
+	}{
+		{name: "docker init relay", driver: "docker", initMediated: true, want: driverpkg.SandboxUDPProxyRelay},
+		{name: "docker proxy-only", driver: "docker", initMediated: false, want: driverpkg.SandboxUDPUnenforced},
+		{name: "k8s init relay", driver: "k8s", initMediated: true, want: driverpkg.SandboxUDPProxyRelay},
+		{name: "k8s proxy-only", driver: "k8s", initMediated: false, want: driverpkg.SandboxUDPUnenforced},
+		{name: "boxlite init relay", driver: "boxlite", initMediated: true, want: driverpkg.SandboxUDPProxyRelay},
+		{name: "boxlite proxy-only", driver: "boxlite", initMediated: false, want: driverpkg.SandboxUDPUnenforced},
+		{name: "microsandbox driver filter", driver: "microsandbox", initMediated: false, want: driverpkg.SandboxUDPDriverPolicy},
+		{name: "unnamed driver falls back to unenforced", driver: "mystery", initMediated: true, want: driverpkg.SandboxUDPUnenforced},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := projectSandboxUDPEnforcement(test.driver, config, test.initMediated); got != test.want {
+				t.Fatalf("projectSandboxUDPEnforcement(%q, initMediated=%v) = %q, want %q",
+					test.driver, test.initMediated, got, test.want)
 			}
 		})
 	}

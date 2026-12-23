@@ -3,6 +3,7 @@ package driver
 import (
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/chaitin/agent-compose/pkg/compose"
@@ -157,6 +158,47 @@ func TestPlanMicrosandboxNetwork(t *testing.T) {
 			},
 		},
 		{
+			name: "empty default with a denial renders the normalized allow default and implicit UDP denial",
+			policy: &SandboxNetworkPolicy{
+				Default: "",
+				Deny:    []egress.DenyEntry{{Host: "metadata.example.com", Port: 80, Protocol: egress.ProtocolTCP}},
+			},
+			want: microsandboxNetworkPlan{
+				DefaultEgress: microsandboxPlanDefaultEgressAllow,
+				Rules: []microsandboxNetworkRule{
+					{Action: "deny", Destination: "metadata.example.com", Port: "80", Protocol: "tcp"},
+					// Validate accepts an empty default as Allow; the compiled
+					// policy normalizes it the same way and adds its implicit
+					// UDP refusal unless a udp or any entry opts in.
+					{Action: "deny", Destination: "*", Port: "1-65535", Protocol: "udp"},
+				},
+				RebindProtection: true,
+			},
+		},
+		{
+			name: "empty default with an explicit UDP opt-in omits the implicit UDP denial",
+			policy: &SandboxNetworkPolicy{
+				Default: "",
+				Allow:   []egress.AllowEntry{mustAllowTransport(t, "dns.example.com", 53, egress.ProtocolAny, egress.TransportUDP)},
+				Deny:    []egress.DenyEntry{{Host: "metadata.example.com", Port: 80, Protocol: egress.ProtocolTCP}},
+			},
+			want: microsandboxNetworkPlan{
+				DefaultEgress: microsandboxPlanDefaultEgressAllow,
+				Rules: []microsandboxNetworkRule{
+					{Action: "deny", Destination: "metadata.example.com", Port: "80", Protocol: "tcp"},
+				},
+				RebindProtection: true,
+			},
+		},
+		{
+			name:   "empty default alone renders the permissive plan",
+			policy: &SandboxNetworkPolicy{},
+			want: microsandboxNetworkPlan{
+				DefaultEgress:    microsandboxPlanDefaultEgressAllow,
+				RebindProtection: true,
+			},
+		},
+		{
 			name: "allowlist with a denial keeps engine endpoints first and denials before allowances",
 			policy: &SandboxNetworkPolicy{
 				Default:         egress.Deny,
@@ -201,6 +243,122 @@ func TestPlanMicrosandboxNetwork(t *testing.T) {
 			}
 			if !plan.RebindProtection {
 				t.Fatal("plan.RebindProtection = false, want true (DNS rebind protection must stay enabled)")
+			}
+		})
+	}
+}
+
+// planAllowsEndpoint evaluates one rendered plan for an exact endpoint the way
+// its ordered rules apply: the first matching rule decides and unmatched
+// traffic falls through to the plan's default. It is a test helper for
+// comparing the plan with the compiled decision model, not a second production
+// decision engine.
+func planAllowsEndpoint(plan microsandboxNetworkPlan, host string, port int, protocol egress.Protocol) bool {
+	ruleProtocol := "tcp"
+	if protocol == egress.ProtocolUDP {
+		ruleProtocol = "udp"
+	}
+	destination := strings.ToLower(host)
+	portText := strconv.Itoa(port)
+	for _, rule := range plan.Rules {
+		if rule.Protocol != ruleProtocol {
+			continue
+		}
+		if rule.Port != portText && rule.Port != "*" && rule.Port != "1-65535" {
+			continue
+		}
+		switch {
+		case rule.Destination == "*":
+		case rule.Destination == destination:
+		case strings.HasPrefix(rule.Destination, "."):
+			suffix := strings.TrimPrefix(rule.Destination, ".")
+			if destination == suffix || !strings.HasSuffix(destination, rule.Destination) {
+				continue
+			}
+		default:
+			continue
+		}
+		return rule.Action == "allow"
+	}
+	return plan.DefaultEgress == microsandboxPlanDefaultEgressAllow
+}
+
+// TestPlanMicrosandboxNetworkMatchesCompiledPolicyForEmptyDefault pins that a
+// zero/empty Default is the normalized Allow the compiled egress policy uses,
+// not a value that skips the implicit UDP refusal. Validate accepts the empty
+// string, so without this guard a denial under an empty default would render
+// an SDK plan that admits UDP while the compiled policy refuses it.
+func TestPlanMicrosandboxNetworkMatchesCompiledPolicyForEmptyDefault(t *testing.T) {
+	tcpDeny := egress.DenyEntry{Host: "metadata.example.com", Port: 80, Protocol: egress.ProtocolTCP}
+	udpAllow := egress.AllowEntry{Host: "dns.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP}
+	udpDeny := egress.DenyEntry{Host: "blocked.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP}
+	engine := mustEngineEndpoint(t, egress.PurposeLLMFacade, "facade.internal", 7410, egress.ProtocolHTTPS)
+	probes := []egress.Endpoint{
+		mustEndpoint(t, "api.example.com", 443, egress.ProtocolHTTPS),
+		mustEndpoint(t, "metadata.example.com", 80, egress.ProtocolTCP),
+		mustEndpoint(t, "other.example.com", 53, egress.ProtocolUDP),
+		mustEndpoint(t, "dns.example.com", 53, egress.ProtocolUDP),
+		mustEndpoint(t, "blocked.example.com", 53, egress.ProtocolUDP),
+		mustEndpoint(t, "facade.internal", 7410, egress.ProtocolHTTPS),
+	}
+	tests := []struct {
+		name   string
+		policy SandboxNetworkPolicy
+	}{
+		{
+			name: "empty default with a denial and engine endpoints",
+			policy: SandboxNetworkPolicy{
+				Default:         "",
+				Deny:            []egress.DenyEntry{tcpDeny},
+				EngineEndpoints: []egress.EngineEndpoint{engine},
+			},
+		},
+		{
+			name: "empty default with a UDP allowance opts UDP in",
+			policy: SandboxNetworkPolicy{
+				Default: "",
+				Allow:   []egress.AllowEntry{udpAllow},
+				Deny:    []egress.DenyEntry{tcpDeny},
+			},
+		},
+		{
+			name: "empty default with a UDP denial opts UDP in",
+			policy: SandboxNetworkPolicy{
+				Default: "",
+				Deny:    []egress.DenyEntry{tcpDeny, udpDeny},
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			policy := test.policy
+			if err := policy.Validate(); err != nil {
+				t.Fatalf("Validate() error = %v, want the empty default accepted", err)
+			}
+			compiled, err := SandboxNetworkEgressPolicy(policy)
+			if err != nil {
+				t.Fatalf("SandboxNetworkEgressPolicy() error = %v", err)
+			}
+			plan, err := planMicrosandboxNetwork(&policy, true)
+			if err != nil {
+				t.Fatalf("planMicrosandboxNetwork() error = %v", err)
+			}
+			wantDefault := microsandboxPlanDefaultEgressAllow
+			if compiled.Default() == egress.Deny {
+				wantDefault = microsandboxPlanDefaultEgressDeny
+			}
+			if plan.DefaultEgress != wantDefault {
+				t.Fatalf("DefaultEgress = %q, want %q from the compiled policy", plan.DefaultEgress, wantDefault)
+			}
+			for _, probe := range probes {
+				compiledResult, err := DecideSandboxNetworkEgress(policy, probe)
+				if err != nil {
+					t.Fatalf("DecideSandboxNetworkEgress(%s) error = %v", probe.Name(), err)
+				}
+				if got := planAllowsEndpoint(plan, probe.Host, probe.Port, probe.Protocol); got != compiledResult.Allowed() {
+					t.Fatalf("plan decision for %s = %v, compiled decision = %v (rule %q); plan %+v",
+						probe.Name(), got, compiledResult.Allowed(), compiledResult.RuleID, plan)
+				}
 			}
 		})
 	}

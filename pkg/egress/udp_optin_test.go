@@ -235,8 +235,10 @@ func TestTransportCoversUDPAndPolicyStatus(t *testing.T) {
 }
 
 // TestLayeredNetworkDeclarationUDPOptInKeepsAllowAllCompatibility pins that
-// layering two old allow-all denylist policies keeps UDP refused, while an
-// explicit agent UDP entry opts the effective declaration in.
+// layering two old allow-all denylist policies keeps UDP refused, that an
+// explicit UDP entry in one allow-all layer cannot opt UDP into a declaration
+// whose other allow-all layer did not opt in, and that both layers opting in
+// keeps UDP enabled.
 func TestLayeredNetworkDeclarationUDPOptInKeepsAllowAllCompatibility(t *testing.T) {
 	outer := &NetworkDeclaration{
 		Default: Allow,
@@ -261,27 +263,8 @@ func TestLayeredNetworkDeclarationUDPOptInKeepsAllowAllCompatibility(t *testing.
 		t.Fatalf("layered old allow-all denylists allowed UDP: %+v", got)
 	}
 
-	innerUDP := &NetworkDeclaration{
-		Default: Deny,
-		Allow:   []AllowEntry{{Host: "dns.example.com", Port: 53, Protocol: ProtocolAny, Transport: TransportUDP}},
-	}
-	layered, err = LayerNetworkDeclarations(outer, innerUDP)
-	if err != nil {
-		t.Fatalf("LayerNetworkDeclarations() error = %v", err)
-	}
-	policy, err = CompileNetworkPolicy(*layered, nil)
-	if err != nil {
-		t.Fatalf("CompileNetworkPolicy() error = %v", err)
-	}
-	if !policy.UDPEnabled() {
-		t.Fatal("layered declaration with an explicit agent UDP allowance did not report UDP enabled")
-	}
-	if got := Decide(policy, NetworkRequest("sandbox-1", Endpoint{Host: "dns.example.com", Port: 53, Protocol: ProtocolUDP})); !got.Allowed() {
-		t.Fatalf("declared UDP allowance under a daemon allow-all layer = %+v, want allow", got)
-	}
-
-	// An agent allow-all layer opts UDP in through its explicit allowance even
-	// though an allowance cannot narrow an allow-all default.
+	// An agent allow-all layer with an explicit UDP allowance cannot opt UDP
+	// in against a daemon allow-all layer that never opted in.
 	innerAllowAllUDP := &NetworkDeclaration{
 		Default: Allow,
 		Allow:   []AllowEntry{{Host: "quic.example.com", Port: 443, Protocol: ProtocolAny, Transport: TransportUDP}},
@@ -294,10 +277,106 @@ func TestLayeredNetworkDeclarationUDPOptInKeepsAllowAllCompatibility(t *testing.
 	if err != nil {
 		t.Fatalf("CompileNetworkPolicy() error = %v", err)
 	}
-	if !policy.UDPEnabled() {
-		t.Fatal("agent allow-all layer with an explicit UDP allowance did not opt the effective declaration into UDP")
+	if policy.UDPEnabled() {
+		t.Fatal("an agent allow-all UDP entry opted the effective declaration into UDP despite an unopted daemon allow-all layer")
 	}
-	if got := Decide(policy, NetworkRequest("sandbox-1", Endpoint{Host: "other.example.com", Port: 443, Protocol: ProtocolUDP})); !got.Allowed() {
-		t.Fatalf("UDP under effective allow-all with an agent UDP opt-in = %+v, want allow", got)
+	for name, request := range map[string]Request{
+		"agent-declared UDP destination":    NetworkRequest("sandbox-1", Endpoint{Host: "quic.example.com", Port: 443, Protocol: ProtocolUDP}),
+		"undeclared UDP destination":        NetworkRequest("sandbox-1", Endpoint{Host: "other.example.com", Port: 443, Protocol: ProtocolUDP}),
+		"UDP to the daemon-declared denial": NetworkRequest("sandbox-1", Endpoint{Host: "metadata.example.com", Port: 80, Protocol: ProtocolUDP}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := Decide(policy, request)
+			if got.Allowed() || got.RuleID != udpNotEnabledRuleID {
+				t.Fatalf("layered UDP decision = %+v, want the UDP opt-in refusal", got)
+			}
+		})
+	}
+	if got := Decide(policy, NetworkRequest("sandbox-1", Endpoint{Host: "api.example.com", Port: 443, Protocol: ProtocolHTTPS})); !got.Allowed() {
+		t.Fatalf("TCP request under the layered allow-all declaration = %+v, want allow", got)
+	}
+	if got := Decide(policy, NetworkRequest("sandbox-1", Endpoint{Host: "metadata.example.com", Port: 80, Protocol: ProtocolTCP})); got.Allowed() || got.RuleID != "network.deny" {
+		t.Fatalf("daemon TCP denial under layered allow-all = %+v, want network.deny", got)
+	}
+
+	// Both layers opting into UDP keeps UDP enabled, and each layer's denials
+	// still subtract from the destination they name.
+	outerUDP := &NetworkDeclaration{
+		Default: Allow,
+		Allow:   []AllowEntry{{Host: "dns.example.com", Port: 53, Protocol: ProtocolAny, Transport: TransportUDP}},
+		Deny:    []DenyEntry{{Host: "metadata.example.com", Port: 80, Protocol: ProtocolAny, Transport: TransportTCP}},
+	}
+	innerUDP := &NetworkDeclaration{
+		Default: Allow,
+		Deny:    []DenyEntry{{Host: "blocked.example.com", Port: 53, Protocol: ProtocolAny, Transport: TransportUDP}},
+	}
+	layered, err = LayerNetworkDeclarations(outerUDP, innerUDP)
+	if err != nil {
+		t.Fatalf("LayerNetworkDeclarations() error = %v", err)
+	}
+	policy, err = CompileNetworkPolicy(*layered, nil)
+	if err != nil {
+		t.Fatalf("CompileNetworkPolicy() error = %v", err)
+	}
+	if !policy.UDPEnabled() {
+		t.Fatal("two allow-all layers that both opt into UDP did not report UDP enabled")
+	}
+	if got := Decide(policy, NetworkRequest("sandbox-1", Endpoint{Host: "quic.example.com", Port: 443, Protocol: ProtocolUDP})); !got.Allowed() {
+		t.Fatalf("UDP under two opted-in allow-all layers = %+v, want allow", got)
+	}
+	if got := Decide(policy, NetworkRequest("sandbox-1", Endpoint{Host: "blocked.example.com", Port: 53, Protocol: ProtocolUDP})); got.Allowed() || got.RuleID != "network.deny" {
+		t.Fatalf("agent UDP denial under opted-in layers = %+v, want network.deny", got)
+	}
+}
+
+// TestLayeredNetworkDeclarationAgentDenyAllUDPNeedsDaemonOptIn pins that a
+// daemon allow-all layer that never opted into UDP refuses an agent's explicit
+// UDP allowance under a default-deny declaration too.
+func TestLayeredNetworkDeclarationAgentDenyAllUDPNeedsDaemonOptIn(t *testing.T) {
+	outer := &NetworkDeclaration{
+		Default: Allow,
+		Deny:    []DenyEntry{{Host: "metadata.example.com", Port: 80, Protocol: ProtocolTCP}},
+	}
+	innerUDP := &NetworkDeclaration{
+		Default: Deny,
+		Allow:   []AllowEntry{{Host: "dns.example.com", Port: 53, Protocol: ProtocolAny, Transport: TransportUDP}},
+	}
+	layered, err := LayerNetworkDeclarations(outer, innerUDP)
+	if err != nil {
+		t.Fatalf("LayerNetworkDeclarations() error = %v", err)
+	}
+	policy, err := CompileNetworkPolicy(*layered, nil)
+	if err != nil {
+		t.Fatalf("CompileNetworkPolicy() error = %v", err)
+	}
+	if policy.UDPEnabled() {
+		t.Fatal("an agent default-deny UDP allowance opted UDP into an effective declaration whose daemon allow-all layer did not opt in")
+	}
+	if got := Decide(policy, NetworkRequest("sandbox-1", Endpoint{Host: "dns.example.com", Port: 53, Protocol: ProtocolUDP})); got.Allowed() {
+		t.Fatalf("agent UDP allowance under unopted daemon allow-all = %+v, want deny", got)
+	}
+
+	// Once the daemon allow-all layer opts into UDP, the agent's UDP allowance
+	// is permitted and its TCP destination stays denied by the default deny.
+	optedInOuter := &NetworkDeclaration{
+		Default: Allow,
+		Allow:   []AllowEntry{{Host: "other.example.com", Port: 53, Protocol: ProtocolAny, Transport: TransportUDP}},
+	}
+	layered, err = LayerNetworkDeclarations(optedInOuter, innerUDP)
+	if err != nil {
+		t.Fatalf("LayerNetworkDeclarations() error = %v", err)
+	}
+	policy, err = CompileNetworkPolicy(*layered, nil)
+	if err != nil {
+		t.Fatalf("CompileNetworkPolicy() error = %v", err)
+	}
+	if !policy.UDPEnabled() {
+		t.Fatal("agent UDP allowance under daemon UDP opt-in did not report UDP enabled")
+	}
+	if got := Decide(policy, NetworkRequest("sandbox-1", Endpoint{Host: "dns.example.com", Port: 53, Protocol: ProtocolUDP})); !got.Allowed() || got.RuleID != "network.allow" {
+		t.Fatalf("agent UDP allowance under daemon UDP opt-in = %+v, want network.allow", got)
+	}
+	if got := Decide(policy, NetworkRequest("sandbox-1", Endpoint{Host: "dns.example.com", Port: 53, Protocol: ProtocolTCP})); got.Allowed() {
+		t.Fatalf("TCP request matched the agent UDP allowance = %+v, want deny", got)
 	}
 }

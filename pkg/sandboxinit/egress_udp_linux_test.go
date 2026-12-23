@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -228,6 +229,13 @@ func waitForUDPAuditEvent(t *testing.T, events <-chan EgressAuditEvent, match fu
 		case <-deadline:
 			t.Fatal("timed out waiting for the expected UDP audit event")
 		}
+	}
+}
+
+func assertNoUDPAuditEvents(t *testing.T, events <-chan EgressAuditEvent) {
+	t.Helper()
+	if extra := drainUDPAuditEvents(events); len(extra) > 0 {
+		t.Fatalf("unexpected extra UDP audit events: %+v", extra)
 	}
 }
 
@@ -523,6 +531,203 @@ func TestUDPTunnelFrameProtocol(t *testing.T) {
 	}
 }
 
+func TestEncodeUDPFrameMatchesWrittenFrames(t *testing.T) {
+	for _, payload := range [][]byte{
+		{},
+		[]byte("one"),
+		bytes.Repeat([]byte("x"), egressUDPDatagramLimit),
+	} {
+		var want bytes.Buffer
+		if err := writeUDPFrame(&want, payload); err != nil {
+			t.Fatalf("writeUDPFrame(%d bytes) error = %v", len(payload), err)
+		}
+		buffer := make([]byte, egressUDPFrameHeaderSize+len(payload))
+		got, err := encodeUDPFrame(buffer, payload)
+		if err != nil {
+			t.Fatalf("encodeUDPFrame(%d bytes) error = %v", len(payload), err)
+		}
+		if !bytes.Equal(got, want.Bytes()) {
+			t.Fatalf("encodeUDPFrame(%d bytes) = %x, want %x", len(payload), got, want.Bytes())
+		}
+		reused, err := encodeUDPFrame(buffer[:0], payload)
+		if err != nil {
+			t.Fatalf("encodeUDPFrame(%d bytes, reused buffer) error = %v", len(payload), err)
+		}
+		if len(reused) > 0 && &reused[0] != &got[0] {
+			t.Fatalf("encodeUDPFrame(%d bytes) allocated instead of reusing the buffer", len(payload))
+		}
+	}
+	if _, err := encodeUDPFrame(nil, make([]byte, egressUDPDatagramLimit+1)); err == nil {
+		t.Fatal("encodeUDPFrame() accepted an oversized datagram")
+	}
+}
+
+// recordingConn is a minimal net.Conn that records each tunnel Write so tests
+// can prove one datagram frame is written in a single call.
+type recordingConn struct {
+	mu      sync.Mutex
+	writes  int
+	data    bytes.Buffer
+	written chan []byte
+}
+
+func (c *recordingConn) Read([]byte) (int, error) { return 0, io.EOF }
+
+func (c *recordingConn) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	c.writes++
+	written, err := c.data.Write(p)
+	c.mu.Unlock()
+	if c.written != nil {
+		c.written <- append([]byte(nil), p...)
+	}
+	return written, err
+}
+
+func (c *recordingConn) Close() error                     { return nil }
+func (c *recordingConn) LocalAddr() net.Addr              { return nil }
+func (c *recordingConn) RemoteAddr() net.Addr             { return nil }
+func (c *recordingConn) SetDeadline(time.Time) error      { return nil }
+func (c *recordingConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *recordingConn) SetWriteDeadline(time.Time) error { return nil }
+
+func (c *recordingConn) writeCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.writes
+}
+
+func (c *recordingConn) recorded() []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]byte(nil), c.data.Bytes()...)
+}
+
+func TestUDPRelayStreamSendWritesOneFramePerWrite(t *testing.T) {
+	conn := &recordingConn{}
+	stream := &udpRelayStream{
+		idleTimeout: time.Second,
+		tunnel:      &udpTunnel{conn: conn},
+		stopped:     make(chan struct{}),
+	}
+	payloads := [][]byte{[]byte("one"), bytes.Repeat([]byte("two"), 32), {}}
+	var want bytes.Buffer
+	for _, payload := range payloads {
+		if err := writeUDPFrame(&want, payload); err != nil {
+			t.Fatal(err)
+		}
+		if err := stream.send(payload, time.Second); err != nil {
+			t.Fatalf("send(%d bytes) error = %v", len(payload), err)
+		}
+	}
+	if got := conn.writeCount(); got != len(payloads) {
+		t.Fatalf("send() made %d Write calls for %d frames, want one per frame", got, len(payloads))
+	}
+	if !bytes.Equal(conn.recorded(), want.Bytes()) {
+		t.Fatalf("send() wrote %x, want %x", conn.recorded(), want.Bytes())
+	}
+}
+
+func TestUDPRelayStreamSendSerializesConcurrentFrames(t *testing.T) {
+	conn := &recordingConn{}
+	stream := &udpRelayStream{
+		idleTimeout: time.Second,
+		tunnel:      &udpTunnel{conn: conn},
+		stopped:     make(chan struct{}),
+	}
+	const senders, perSender = 4, 8
+	var wg sync.WaitGroup
+	for sender := 0; sender < senders; sender++ {
+		wg.Add(1)
+		go func(sender int) {
+			defer wg.Done()
+			for index := 0; index < perSender; index++ {
+				payload := []byte(fmt.Sprintf("sender-%d-frame-%d", sender, index))
+				if err := stream.send(payload, time.Second); err != nil {
+					t.Errorf("send() error = %v", err)
+					return
+				}
+			}
+		}(sender)
+	}
+	wg.Wait()
+	total := senders * perSender
+	if got := conn.writeCount(); got != total {
+		t.Fatalf("concurrent send() made %d Write calls for %d frames, want one per frame", got, total)
+	}
+	reader := bytes.NewReader(conn.recorded())
+	scratch := make([]byte, egressUDPDatagramLimit)
+	seen := make(map[string]int, total)
+	for index := 0; index < total; index++ {
+		frame, err := readUDPFrame(reader, scratch)
+		if err != nil {
+			t.Fatalf("concurrent frame %d read error = %v", index, err)
+		}
+		seen[string(frame)]++
+	}
+	for sender := 0; sender < senders; sender++ {
+		for index := 0; index < perSender; index++ {
+			payload := fmt.Sprintf("sender-%d-frame-%d", sender, index)
+			if seen[payload] != 1 {
+				t.Fatalf("frame %q appeared %d times, want exactly once", payload, seen[payload])
+			}
+		}
+	}
+}
+
+func TestUDPRelayStreamWorkloadToTunnelWritesOneFramePerWrite(t *testing.T) {
+	relay, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = relay.Close() }()
+	client, err := net.DialUDP("udp4", nil, relay.LocalAddr().(*net.UDPAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	conn := &recordingConn{written: make(chan []byte, 4)}
+	stream := &udpRelayStream{
+		idleTimeout: time.Second,
+		relay:       relay,
+		tunnel:      &udpTunnel{conn: conn},
+		stopped:     make(chan struct{}),
+	}
+	done := make(chan struct{})
+	go func() {
+		stream.workloadToTunnel()
+		close(done)
+	}()
+	payloads := [][]byte{[]byte("first"), []byte("second-frame")}
+	scratch := make([]byte, egressUDPDatagramLimit)
+	for index, payload := range payloads {
+		if _, err := client.Write(payload); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case frame := <-conn.written:
+			decoded, err := readUDPFrame(bytes.NewReader(frame), scratch)
+			if err != nil {
+				t.Fatalf("workload frame %d decode error = %v", index, err)
+			}
+			if !bytes.Equal(decoded, payload) {
+				t.Fatalf("workload frame %d = %q, want %q", index, decoded, payload)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for workload frame %d", index)
+		}
+	}
+	if got := conn.writeCount(); got != len(payloads) {
+		t.Fatalf("workloadToTunnel made %d Write calls for %d frames, want one per frame", got, len(payloads))
+	}
+	_ = relay.Close()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("workloadToTunnel did not stop after the relay closed")
+	}
+}
+
 func TestUDPConnectRequestCarriesTransportAndAttribution(t *testing.T) {
 	target := &egressProxyTarget{authHeader: "Basic dGVzdA=="}
 	request := string(target.udpConnectRequest(EgressAuditEvent{
@@ -648,6 +853,40 @@ func TestDNSEvictionPrefersDNSMappingsOverRelayMappings(t *testing.T) {
 	}
 }
 
+func TestDNSEvictionProtectsUnconnectedFlowMappings(t *testing.T) {
+	flowMapping := dnsSocketDestination{
+		flows: map[netip.AddrPort][]byte{
+			netip.MustParseAddrPort("127.0.0.1:42001"): []byte("flow-destination"),
+		},
+		lastUsed: 1,
+	}
+	connected := dnsSocketDestination{raw: []byte("relay-destination"), peer: []byte("relay-peer"), lastUsed: 2}
+	dns := dnsSocketDestination{raw: []byte("dns-nameserver"), lastUsed: 3}
+	s := &egressSupervisor{dnsSockets: map[uint64]dnsSocketDestination{
+		1: flowMapping,
+		2: connected,
+		3: dns,
+	}}
+	if !s.evictOldestDNSSocketLocked() {
+		t.Fatal("evictOldestDNSSocketLocked() could not evict the DNS mapping")
+	}
+	if _, ok := s.dnsSockets[1]; !ok {
+		t.Fatal("eviction removed the unconnected UDP flow mapping while a DNS mapping existed")
+	}
+	if _, ok := s.dnsSockets[2]; !ok {
+		t.Fatal("eviction removed the connected relay mapping while a DNS mapping existed")
+	}
+	if _, ok := s.dnsSockets[3]; ok {
+		t.Fatal("eviction kept the DNS mapping instead of the older protected mappings")
+	}
+	if !s.evictOldestDNSSocketLocked() {
+		t.Fatal("evictOldestDNSSocketLocked() could not evict a protected mapping in fallback")
+	}
+	if len(s.dnsSockets) != 1 {
+		t.Fatalf("remaining mappings after fallback eviction = %d, want 1", len(s.dnsSockets))
+	}
+}
+
 func TestInitEgressUDPConnectedTunnelAllowsAndRestoresSource(t *testing.T) {
 	requireEnforceSupport(t)
 	proxy := startFakeUDPTunnelProxy(t, "200 Connection Established")
@@ -699,6 +938,9 @@ func TestInitEgressUDPConnectedTunnelAllowsAndRestoresSource(t *testing.T) {
 	if event.Host != "203.0.113.9" || event.Port != 443 || event.Family != "inet" {
 		t.Fatalf("audit event = %+v, want an allowed inet 203.0.113.9:443", event)
 	}
+	// Receive/send restoration on the already-mediated socket must not emit
+	// per-datagram allow events after the connect decision.
+	assertNoUDPAuditEvents(t, events)
 }
 
 func TestInitEgressUDPConnectedTunnelDenies(t *testing.T) {

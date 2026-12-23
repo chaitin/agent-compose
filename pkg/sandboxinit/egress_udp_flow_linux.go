@@ -322,6 +322,9 @@ func (s *egressSupervisor) setupUDPFlow(targetFD, domain int, rawDestination []b
 	if err != nil {
 		return nil, "cannot bind the workload UDP socket for UDP L4 egress", err
 	}
+	// A new flow carries its attribution to the tunnel handshake and its allow
+	// audit record; reused flows never pay for this lookup.
+	s.attributeBinary(&destination)
 	timeout := s.connectTimeout
 	if timeout <= 0 {
 		timeout = egressConnectTimeout

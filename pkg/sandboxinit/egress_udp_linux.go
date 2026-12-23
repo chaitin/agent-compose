@@ -65,11 +65,14 @@ type udpRelayStream struct {
 	relay         *net.UDPConn
 	relayToTunnel bool
 	writeMu       sync.Mutex
-	lastActivity  atomic.Int64
-	stopOnce      sync.Once
-	stopped       chan struct{}
-	done          chan struct{}
-	onClose       func(*udpRelayStream)
+	// frameBuf is reused by send under writeMu to encode the header and
+	// payload into one Write call instead of two.
+	frameBuf     []byte
+	lastActivity atomic.Int64
+	stopOnce     sync.Once
+	stopped      chan struct{}
+	done         chan struct{}
+	onClose      func(*udpRelayStream)
 }
 
 // establishUDPRelay creates the daemon tunnel, redirects the duplicated
@@ -114,6 +117,7 @@ func (s *egressSupervisor) establishUDPRelay(targetFD, domain int, rawDestinatio
 	}
 	defer release()
 
+	s.attributeBinary(&destination)
 	timeout := s.connectTimeout
 	if timeout <= 0 {
 		timeout = egressConnectTimeout
@@ -261,7 +265,7 @@ func (s *egressSupervisor) mediateUDPConnect(listenerFD int, id uint64, targetFD
 	}
 	event.Decision = "allow"
 	event.Reason = "udp-l4-proxy"
-	s.record(event)
+	s.recordAudit(event)
 	replyConnect(listenerFD, id, 0)
 }
 
@@ -510,7 +514,13 @@ func (st *udpRelayStream) send(payload []byte, timeout time.Duration) error {
 		st.stop()
 		return err
 	}
-	if err := writeUDPFrame(st.tunnel.conn, payload); err != nil {
+	frame, err := encodeUDPFrame(st.frameBuf, payload)
+	if err != nil {
+		st.stop()
+		return err
+	}
+	st.frameBuf = frame
+	if err := writeStreamAll(st.tunnel.conn, frame); err != nil {
 		st.stop()
 		return err
 	}
@@ -545,9 +555,11 @@ func (st *udpRelayStream) watchIdle() {
 // socket into the daemon tunnel. A datagram larger than the frame protocol's
 // limit ends the stream rather than being truncated or silently dropped.
 func (st *udpRelayStream) workloadToTunnel() {
-	buffer := make([]byte, egressUDPDatagramLimit+1)
+	// Keep the datagram buffer and its 4-byte frame header together so each
+	// datagram is forwarded in a single tunnel Write.
+	buffer := make([]byte, egressUDPFrameHeaderSize+egressUDPDatagramLimit+1)
 	for {
-		read, err := st.relay.Read(buffer)
+		read, err := st.relay.Read(buffer[egressUDPFrameHeaderSize:])
 		if err != nil {
 			return
 		}
@@ -555,10 +567,14 @@ func (st *udpRelayStream) workloadToTunnel() {
 			return
 		}
 		st.touch()
-		if err := st.tunnel.conn.SetWriteDeadline(time.Now().Add(st.idleTimeout)); err != nil {
-			return
+		binary.BigEndian.PutUint32(buffer[:egressUDPFrameHeaderSize], uint32(read))
+		st.writeMu.Lock()
+		err = st.tunnel.conn.SetWriteDeadline(time.Now().Add(st.idleTimeout))
+		if err == nil {
+			err = writeStreamAll(st.tunnel.conn, buffer[:egressUDPFrameHeaderSize+read])
 		}
-		if err := writeUDPFrame(st.tunnel.conn, buffer[:read]); err != nil {
+		st.writeMu.Unlock()
+		if err != nil {
 			return
 		}
 		st.touch()
@@ -618,6 +634,25 @@ func writeUDPFrame(writer io.Writer, payload []byte) error {
 	return writeStreamAll(writer, payload)
 }
 
+// encodeUDPFrame writes the 4-byte big-endian length header and payload into
+// buffer, reusing its capacity when possible. The returned slice aliases
+// buffer, so a caller with a buffer capacity of header+datagram forwards one
+// datagram in a single Write.
+func encodeUDPFrame(buffer, payload []byte) ([]byte, error) {
+	if len(payload) > egressUDPDatagramLimit {
+		return nil, fmt.Errorf("UDP datagram of %d bytes exceeds the %d-byte frame limit", len(payload), egressUDPDatagramLimit)
+	}
+	need := egressUDPFrameHeaderSize + len(payload)
+	if cap(buffer) < need {
+		buffer = make([]byte, need)
+	} else {
+		buffer = buffer[:need]
+	}
+	binary.BigEndian.PutUint32(buffer[:egressUDPFrameHeaderSize], uint32(len(payload)))
+	copy(buffer[egressUDPFrameHeaderSize:], payload)
+	return buffer, nil
+}
+
 func writeStreamAll(writer io.Writer, data []byte) error {
 	for len(data) > 0 {
 		written, err := writer.Write(data)
@@ -648,8 +683,8 @@ func (s *egressSupervisor) ensureUDPStateLocked() {
 
 // reserveUDPStream admits one stream attempt for inode. Reconnecting a socket
 // that already owns a stream reuses its slot; a new stream must fit the limit.
-// When the limit is reached, streams whose workload socket is gone are pruned
-// before giving up.
+// When the limit is reached, streams and unconnected flows whose workload
+// socket is gone are pruned before giving up.
 func (s *egressSupervisor) reserveUDPStream(inode uint64) (func(), error) {
 	for attempt := 0; attempt < 2; attempt++ {
 		s.udpMu.Lock()
@@ -678,6 +713,9 @@ func (s *egressSupervisor) reserveUDPStream(inode uint64) (func(), error) {
 		s.udpMu.Unlock()
 		if attempt == 0 {
 			if err := s.pruneUDPStreams(); err != nil {
+				return nil, fmt.Errorf("%w: %w", errUDPRelayLimit, err)
+			}
+			if err := s.pruneUDPFlows(); err != nil {
 				return nil, fmt.Errorf("%w: %w", errUDPRelayLimit, err)
 			}
 		}

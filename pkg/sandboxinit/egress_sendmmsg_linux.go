@@ -62,7 +62,6 @@ func (s *egressSupervisor) handleEnforceSendmmsg(listenerFD int, request *seccom
 		SessionID: sessionID,
 		Marker:    marker,
 		PID:       int(request.PID),
-		Binary:    processBinary(int(request.PID)),
 	}
 	if !notificationIDValid(listenerFD, request.ID) {
 		return
@@ -265,7 +264,7 @@ func (s *egressSupervisor) mediateExternalSendmmsg(listenerFD int, id uint64, pi
 		allowed := flow.destination
 		allowed.Decision = "allow"
 		allowed.Reason = "udp-l4-proxy"
-		s.record(allowed)
+		s.recordAudit(allowed)
 	}
 	rollbackUnused := func() {
 		for _, flow := range created {
@@ -424,5 +423,5 @@ func readSendmmsgPayloadLength(pid int, base uint64, index int) (int, error) {
 func (s *egressSupervisor) recordSendmmsgPartial(event EgressAuditEvent, reason string) {
 	event.Decision = "deny"
 	event.Reason = reason
-	s.record(event)
+	s.recordAudit(event)
 }
