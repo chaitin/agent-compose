@@ -35,7 +35,7 @@ const (
 	// workload connect is redirected through the daemon egress proxy.
 	CapabilityEgressMediate = "egress-mediate"
 	// CapabilityEgressDNS is the policy DNS stub that answers A queries with
-	// synthetic addresses and passes engine-owned names through.
+	// synthetic addresses and maps them back to hostnames for policy decisions.
 	CapabilityEgressDNS = "egress-dns"
 	// CapabilityEgressHardening is the listener-less deny filter installed
 	// after the notification listener is handed over.

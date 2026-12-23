@@ -194,8 +194,7 @@ func (s *egressSupervisor) handleEnforce(listenerFD int, request *seccompNotif, 
 	}
 	// Local IPC and sandbox-local services are not egress; they keep working
 	// for stream, datagram, and Unix sockets alike. This check runs before the
-	// DNS name mapping below so a passthrough engine hostname that resolves to
-	// a local address cannot turn local traffic into proxied egress.
+	// DNS name mapping below so local traffic stays on its direct path.
 	if destination.Family == "unix" || s.isLocalDestination(destination) {
 		s.connectDirect(listenerFD, request.ID, targetFD, rawAddress, event)
 		return
@@ -203,9 +202,6 @@ func (s *egressSupervisor) handleEnforce(listenerFD int, request *seccompNotif, 
 	// A synthetic answer is only meaningful as the name the workload asked
 	// for; map it back so the daemon policy is evaluated against the name. An
 	// unmapped synthetic address is refused rather than sent anywhere.
-	// Passthrough engine hostnames are mapped back the same way so a port that
-	// is not connected directly still reaches the proxy under the hostname the
-	// policy names instead of a bare IP.
 	if s.dns != nil {
 		if ip := net.ParseIP(destination.Host); ip != nil {
 			if hostname, ok := s.dns.hostnameForIP(ip); ok {
@@ -221,6 +217,12 @@ func (s *egressSupervisor) handleEnforce(listenerFD int, request *seccompNotif, 
 		s.denyConnect(listenerFD, request.ID, event, "datagram egress is not mediated")
 		return
 	}
+	// The proxy itself is reached directly by its configured address, not by
+	// the synthetic address the workload resolved for its hostname.
+	if s.proxy != nil && s.isProxyEndpoint(destination) {
+		s.connectDirect(listenerFD, request.ID, targetFD, s.proxy.rawAddr, event)
+		return
+	}
 	if s.isBypassed(destination) {
 		s.connectDirect(listenerFD, request.ID, targetFD, rawAddress, event)
 		return
@@ -232,16 +234,20 @@ func (s *egressSupervisor) isBypassed(destination EgressAuditEvent) bool {
 	if s.isLocalDestination(destination) {
 		return true
 	}
-	if s.proxyHost != "" && destination.Host == s.proxyHost && destination.Port == s.proxyPort {
-		return true
-	}
-	// A passthrough engine hostname maps back to its name before this check, so
-	// the proxy itself must also be recognized by its configured hostname.
-	if s.proxy != nil && s.proxy.authority != "" &&
-		strings.EqualFold(net.JoinHostPort(destination.Host, strconv.Itoa(destination.Port)), s.proxy.authority) {
+	if s.isProxyEndpoint(destination) {
 		return true
 	}
 	return s.ipInSet(destination.Host, s.bypassIPs)
+}
+
+// isProxyEndpoint reports whether destination names the daemon proxy itself,
+// either by its resolved address or by the hostname it was configured with.
+func (s *egressSupervisor) isProxyEndpoint(destination EgressAuditEvent) bool {
+	if s.proxyHost != "" && destination.Host == s.proxyHost && destination.Port == s.proxyPort {
+		return true
+	}
+	return s.proxy != nil && s.proxy.authority != "" &&
+		strings.EqualFold(net.JoinHostPort(destination.Host, strconv.Itoa(destination.Port)), s.proxy.authority)
 }
 
 // isLocalDestination reports a sandbox-local address: loopback or one of the

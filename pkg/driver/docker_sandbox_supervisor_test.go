@@ -2,7 +2,6 @@ package driver
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net"
 	"os"
@@ -81,7 +80,7 @@ func TestBuildSandboxSupervisorEndpointsResolvesEngineHosts(t *testing.T) {
 			return nil, errors.New("unexpected host " + host)
 		}
 	}
-	direct, hostsJSON, err := buildSandboxSupervisorEndpoints(
+	direct, err := buildSandboxSupervisorEndpoints(
 		"http://sandbox-1:secret@agent-compose:7410",
 		"http://otel:4318/v1/traces",
 		resolve,
@@ -101,32 +100,24 @@ func TestBuildSandboxSupervisorEndpointsResolvesEngineHosts(t *testing.T) {
 			t.Fatalf("direct endpoints %v do not contain %q", direct, want)
 		}
 	}
-	var hosts map[string][]string
-	if err := json.Unmarshal([]byte(hostsJSON), &hosts); err != nil {
-		t.Fatalf("decode hosts JSON %q: %v", hostsJSON, err)
-	}
-	if got := hosts["agent-compose"]; len(got) != 1 || got[0] != "10.0.0.2" {
-		t.Fatalf("hosts[agent-compose] = %v, want [10.0.0.2]", got)
-	}
 }
 
 func TestBuildSandboxSupervisorEndpointsFailsClosedOnUnresolvableHost(t *testing.T) {
 	resolve := func(string) ([]net.IP, error) { return nil, errors.New("no such host") }
-	if _, _, err := buildSandboxSupervisorEndpoints("http://user:pass@missing.example:7410", "", resolve); err == nil {
+	if _, err := buildSandboxSupervisorEndpoints("http://user:pass@missing.example:7410", "", resolve); err == nil {
 		t.Fatal("buildSandboxSupervisorEndpoints() = nil, want a refusal for an unresolvable engine host")
 	}
 }
 
 func TestSandboxSupervisorInitEnv(t *testing.T) {
-	env := sandboxSupervisorInitEnv(`{"agent-compose":["10.0.0.2"]}`)
+	env := sandboxSupervisorInitEnv()
 	joined := strings.Join(env, "\n")
-	for _, want := range []string{
-		sandboxinit.EgressRelaySocketEnvVar + "=" + sandboxSupervisorGuestSocket,
-		sandboxinit.EgressEngineHostsEnvVar + "=",
-	} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("init env %v does not contain %q", env, want)
-		}
+	want := sandboxinit.EgressRelaySocketEnvVar + "=" + sandboxSupervisorGuestSocket
+	if !strings.Contains(joined, want) {
+		t.Fatalf("init env %v does not contain %q", env, want)
+	}
+	if strings.Contains(joined, sandboxinit.EgressEngineHostsEnvVar) {
+		t.Fatalf("init env %v carries engine hostname answers; engine names use synthetic DNS now", env)
 	}
 	if strings.Contains(joined, "SANDBOX_INIT_EGRESS_RELAY_TOKEN") {
 		t.Fatalf("init env %v carries the supervisor token; it must travel over the control socket", env)

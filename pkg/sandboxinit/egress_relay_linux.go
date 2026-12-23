@@ -4,7 +4,6 @@ package sandboxinit
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -33,55 +32,24 @@ type egressRelayTarget struct {
 // variables from init's environment. A configured relay without a token or
 // socket is an error rather than a silent fallback to direct egress: the
 // workload has no path to the daemon proxy and must fail closed.
-func loadEgressRelayTarget(sandboxID string) (*egressRelayTarget, map[string][]net.IP, error) {
+func loadEgressRelayTarget(sandboxID string) (*egressRelayTarget, error) {
 	socketPath := strings.TrimSpace(os.Getenv(EgressRelaySocketEnvVar))
-	rawEngineHosts := strings.TrimSpace(os.Getenv(EgressEngineHostsEnvVar))
-	passthrough, err := parseEgressEngineHosts(rawEngineHosts)
-	if err != nil {
-		return nil, nil, err
-	}
-	// The socket path and engine answers are not secrets; the token is
-	// delivered later over the authenticated init control socket, so a Docker
-	// exec process cannot read it from the container configuration.
+	// The socket path is not a secret; the token is delivered later over the
+	// authenticated init control socket, so a Docker exec process cannot read
+	// it from the container configuration. Older daemons also set the legacy
+	// engine-hosts variable; strip it before any workload starts so it does
+	// not leak into the workload environment.
 	for _, name := range []string{EgressRelaySocketEnvVar, EgressEngineHostsEnvVar} {
 		_ = os.Unsetenv(name)
 	}
 	if socketPath == "" {
-		return nil, nil, fmt.Errorf("%s names no supervisor socket while %s=enforce", EgressRelaySocketEnvVar, EgressModeEnvVar)
+		return nil, fmt.Errorf("%s names no supervisor socket while %s=enforce", EgressRelaySocketEnvVar, EgressModeEnvVar)
 	}
 	return &egressRelayTarget{
 		socketPath: socketPath,
 		sandboxID:  sandboxID,
 		timeout:    egressConnectTimeout,
-	}, passthrough, nil
-}
-
-// parseEgressEngineHosts decodes the daemon-resolved engine hostnames. The
-// sandbox resolver can no longer resolve them itself because it has no
-// external interface, so the daemon supplies their addresses at creation.
-func parseEgressEngineHosts(raw string) (map[string][]net.IP, error) {
-	if strings.TrimSpace(raw) == "" {
-		return nil, nil
-	}
-	var values map[string][]string
-	if err := json.Unmarshal([]byte(raw), &values); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", EgressEngineHostsEnvVar, err)
-	}
-	passthrough := make(map[string][]net.IP, len(values))
-	for host, addresses := range values {
-		name, ok := normalizeDNSName(host)
-		if !ok {
-			return nil, fmt.Errorf("%s names an invalid engine host %q", EgressEngineHostsEnvVar, host)
-		}
-		for _, address := range addresses {
-			ip := net.ParseIP(strings.TrimSpace(address))
-			if ip == nil {
-				return nil, fmt.Errorf("%s gives engine host %q an invalid address %q", EgressEngineHostsEnvVar, host, address)
-			}
-			passthrough[name] = append(passthrough[name], ip)
-		}
-	}
-	return passthrough, nil
+	}, nil
 }
 
 // relayConnect redirects one mediated TCP connection to the independent

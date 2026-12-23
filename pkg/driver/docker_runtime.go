@@ -1054,7 +1054,7 @@ func (r *dockerRuntime) getOrCreateContainer(ctx context.Context, dockerClient *
 		if proxyURL == "" {
 			return containerapi.InspectResponse{}, false, nil, fmt.Errorf("sandbox supervisor for sandbox %s has no daemon proxy credential; the workload has no external network and cannot reach any destination", sandbox.Summary.ID)
 		}
-		direct, engineHostsJSON, endpointErr := buildSandboxSupervisorEndpoints(proxyURL, r.config.AgentTelemetry.Endpoint, nil)
+		direct, endpointErr := buildSandboxSupervisorEndpoints(proxyURL, r.config.AgentTelemetry.Endpoint, nil)
 		if endpointErr != nil {
 			return containerapi.InspectResponse{}, false, nil, endpointErr
 		}
@@ -1062,7 +1062,6 @@ func (r *dockerRuntime) getOrCreateContainer(ctx context.Context, dockerClient *
 			Token:           token,
 			ProxyURL:        proxyURL,
 			DirectEndpoints: direct,
-			EngineHostsJSON: engineHostsJSON,
 		}
 		clone := *sandbox
 		clone.ProxyEnv = nil
@@ -1077,7 +1076,7 @@ func (r *dockerRuntime) getOrCreateContainer(ctx context.Context, dockerClient *
 		dockerSandboxLabelDriver: RuntimeDriverDocker,
 	}
 	if supervisorMode {
-		env = append(env, sandboxSupervisorInitEnv(supervisorLaunch.EngineHostsJSON)...)
+		env = append(env, sandboxSupervisorInitEnv()...)
 		labels[dockerSandboxSupervisorLabel] = "true"
 	}
 	entrypoint := []string{"sh", "-lc"}
