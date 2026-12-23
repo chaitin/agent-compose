@@ -78,3 +78,20 @@ func TestSandboxSupervisorIdentityReadsAndValidates(t *testing.T) {
 		t.Fatal("loadSandboxInitConfig() accepted uid without gid")
 	}
 }
+
+func TestSandboxSupervisorRejectsOverlongRuntimeRootAtStartup(t *testing.T) {
+	// 23 bytes fits init.sock (99 bytes with a 64-byte sandbox ID) but not
+	// supervisor.sock (104 bytes), so only the supervisor check rejects it.
+	root := "/" + strings.Repeat("x", 22)
+	t.Setenv("SANDBOX_INIT_ENABLED", "true")
+	t.Setenv("SANDBOX_INIT_SOCKET_DIR", root)
+	t.Setenv("SANDBOX_INIT_EGRESS", "enforce")
+	t.Setenv("SANDBOX_SUPERVISOR", "enforce")
+	if _, err := loadSandboxInitConfig(); err == nil || !strings.Contains(err.Error(), "sandbox supervisor") {
+		t.Fatalf("loadSandboxInitConfig() error = %v, want a supervisor socket length refusal", err)
+	}
+	t.Setenv("SANDBOX_SUPERVISOR", "off")
+	if _, err := loadSandboxInitConfig(); err != nil {
+		t.Fatalf("loadSandboxInitConfig() without the supervisor rejected the root: %v", err)
+	}
+}

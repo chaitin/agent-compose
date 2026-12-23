@@ -1185,6 +1185,16 @@ func loadSandboxInitConfig() (sandboxInitConfig, error) {
 	if err := loadSandboxSupervisorConfig(&config, config.EgressProfile == "strict"); err != nil {
 		return sandboxInitConfig{}, err
 	}
+	// The independent supervisor places its socket next to init.sock in the
+	// same per-sandbox control directory. Its longer file name can exceed the
+	// limit even when the init socket fits, so reject that root at startup
+	// instead of failing every sandbox creation.
+	if config.Enabled && config.Supervisor {
+		worstSupervisorSocket := filepath.Join(socketDir, strings.Repeat("0", sandboxIDHexLength), "supervisor.sock")
+		if len(worstSupervisorSocket) > MaxSandboxInitSocketPathLength {
+			return sandboxInitConfig{}, fmt.Errorf("SANDBOX_INIT_SOCKET_DIR is too long for the sandbox supervisor: the longest supervisor socket %q is %d bytes (limit %d); set a shorter runtime directory", worstSupervisorSocket, len(worstSupervisorSocket), MaxSandboxInitSocketPathLength)
+		}
+	}
 	return config, nil
 }
 

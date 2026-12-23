@@ -45,7 +45,7 @@ services:
     depends_on:
       - netns
     environment:
-      SANDBOX_INIT_SOCKET_DIR: ${SANDBOX_INIT_SOCKET_DIR:-/data/run/agent-compose}
+      SANDBOX_INIT_SOCKET_DIR: ${SANDBOX_INIT_SOCKET_DIR:-/data/run/agent}
     privileged: true
     devices:
       - /dev/kvm:/dev/kvm
