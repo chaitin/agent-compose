@@ -20,6 +20,7 @@ func TestAgentEffort(t *testing.T) {
 		{"claude-code", "max", false}, {"deepseek", "high", false}, {"claude", "typo", true},
 		{"pi", "low", false}, {"pi-agent", "max", false}, {"opencode", "high", false},
 		{"open_code", "xhigh", false}, {"codex", "off", false}, {"pi", "none", true},
+		{"dsh", "minimal", false}, {"codex", "ultra", true}, {"opencode", "persistent", true},
 	} {
 		t.Run(tc.provider+"/"+tc.effort, func(t *testing.T) {
 			source := "name: test\nagents:\n  a:\n    provider: " + tc.provider + "\n"

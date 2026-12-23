@@ -15,7 +15,7 @@ export interface AgentResult {
   stderr: string;
 }
 
-export const effortLevels = ["off", "low", "medium", "high", "xhigh", "max"] as const;
+export const effortLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = typeof effortLevels[number];
 
 export function parseEffort(value: unknown): Effort | undefined {

@@ -438,16 +438,18 @@ describe("OpenCodeRunner", () => {
     });
   });
 
-  it.each(["off", "max"] as const)("adapts %s to declared variants or omits it", async (effort) => {
+  it.each([
+    ["off", undefined], ["max", "xhigh"], ["minimal", "minimal"],
+  ] as const)("selects the declared variant for %s or omits it", async (effort, variant) => {
     await withTempSession(async (root) => {
       const file = path.join(root, "config.json");
       vi.stubEnv("OPENCODE_CONFIG", file);
-      await fs.writeFile(file, JSON.stringify({ provider: { custom: { models: { m: { variants: { xhigh: {} } } } } } }));
+      await fs.writeFile(file, JSON.stringify({ provider: { custom: { models: { m: { variants: { xhigh: {}, minimal: {} } } } } } }));
       const runner = new OpenCodeRunner({ ...runnerOptions(root, "", "opencode"), model: "custom/m", effort });
       await runner.environment();
       const args = runner.buildArgs("hello", null);
-      if (effort === "off") expect(args).not.toContain("--variant");
-      else expect(args.slice(-2)).toEqual(["--variant", "xhigh"]);
+      if (variant === undefined) expect(args).not.toContain("--variant");
+      else expect(args.slice(-2)).toEqual(["--variant", variant]);
       await runner.cleanupSkillsConfig();
     });
   });

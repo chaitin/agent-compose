@@ -17,7 +17,7 @@ import (
 )
 
 func TestPromptAttachEffort(t *testing.T) {
-	for _, effort := range []string{"", "high"} {
+	for _, effort := range []string{"", "high", "minimal"} {
 		interaction := &closingRuntimeInteraction{}
 		input := &promptWrapperInput{interaction: interaction}
 		if err := input.Start(promptStartFrame{Agent: execution.AgentConfig{Provider: "codex", Effort: effort}, Config: &appconfig.Config{}}); err != nil {

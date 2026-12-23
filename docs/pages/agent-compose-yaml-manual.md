@@ -573,7 +573,7 @@ agents:
 | `description` | string | Empty | Human-readable explanation of the agent's role. |
 | `provider` | string | `codex` | Agent provider: `codex`, `claude`, `opencode`, `pi`, or `dsh`. Compatibility aliases are normalized at persistence boundaries. |
 | `model` | string | Daemon default model | Opaque model name. Omitting it selects the daemon's default model. Supports `${NAME}` interpolation. |
-| `effort` | string | Runner default | One of `off`, `low`, `medium`, `high`, `xhigh`, or `max`. `off` requests that reasoning be disabled; omitting the field leaves the runner and upstream defaults unchanged. The upstream model must support the requested setting. The runtime maps the level to the runner's capabilities and ignores it if unsupported. For example, DSH maps `medium` to `high` and `xhigh` to `max`. |
+| `effort` | string | Runner default | One of `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. `off` requests that reasoning be disabled; omitting the field keeps the default. Verify the selected runner, model, and API support the level before using it. DSH receives the level unchanged. |
 | `system_prompt` | string | Empty | Additional system instructions; YAML block scalars are recommended for multiline text. |
 | `image` | string | Daemon default image | Guest image reference and an output tag when `build` is used. |
 | `build` | string/object | None | Image build configuration used by `agent-compose build`. |

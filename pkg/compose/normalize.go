@@ -394,9 +394,9 @@ func normalizeAgent(name string, agent AgentSpec, options NormalizeOptions, proj
 	if effort != "" {
 		path := joinPath("agents", name) + ".effort"
 		switch effort {
-		case "off", "low", "medium", "high", "xhigh", "max":
+		case "off", "minimal", "low", "medium", "high", "xhigh", "max":
 		default:
-			return NormalizedAgentSpec{}, &ValidationError{Path: path, Message: "expected off, low, medium, high, xhigh or max"}
+			return NormalizedAgentSpec{}, &ValidationError{Path: path, Message: "expected off, minimal, low, medium, high, xhigh or max"}
 		}
 	}
 	model, err := interpolateEnvValue(joinPath("agents", name)+".model", strings.TrimSpace(agent.Model), options)
