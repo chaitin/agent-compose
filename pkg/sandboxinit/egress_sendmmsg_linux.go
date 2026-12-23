@@ -237,26 +237,44 @@ func (s *egressSupervisor) mediateExternalSendmmsg(listenerFD int, id uint64, pi
 		s.denyDatagram(listenerFD, id, baseEvent, "cannot identify the workload UDP socket")
 		return
 	}
-	flows := make(map[udpDestinationKey]*udpFlow, len(messages))
-	for _, message := range messages {
-		if flow := flows[message.addressKey]; flow != nil {
-			message.flow = flow
-			continue
-		}
-		key := udpFlowKey{inode: inode, destination: message.addressKey}
-		flow, created, reason, _ := s.acquireUDPFlow(targetFD, domain, message.rawDestination, message.destination, key, inode, cookie)
-		if flow == nil {
-			s.denyDatagram(listenerFD, id, message.destination, reason)
+	flows, created, failed, reason := s.acquireSendmmsgFlows(targetFD, domain, messages, inode, cookie)
+	_ = flows
+	if failed != nil {
+		s.denyDatagram(listenerFD, id, failed.destination, reason)
+		return
+	}
+	// An allow audit record is written only once a message on that flow has
+	// actually been delivered (or partially delivered). A batch refused while
+	// acquiring flows has sent nothing, so it records only the denial and rolls
+	// back every flow it opened.
+	createdSet := make(map[*udpFlow]struct{}, len(created))
+	for _, flow := range created {
+		createdSet[flow] = struct{}{}
+	}
+	delivered := make(map[*udpFlow]struct{}, len(created))
+	audited := make(map[*udpFlow]struct{}, len(created))
+	markDelivered := func(flow *udpFlow) {
+		delivered[flow] = struct{}{}
+		if _, ok := createdSet[flow]; !ok {
 			return
 		}
-		if created {
-			allowed := message.destination
-			allowed.Decision = "allow"
-			allowed.Reason = "udp-l4-proxy"
-			s.record(allowed)
+		if _, ok := audited[flow]; ok {
+			return
 		}
-		flows[message.addressKey] = flow
-		message.flow = flow
+		audited[flow] = struct{}{}
+		allowed := flow.destination
+		allowed.Decision = "allow"
+		allowed.Reason = "udp-l4-proxy"
+		s.record(allowed)
+	}
+	rollbackUnused := func() {
+		for _, flow := range created {
+			if _, ok := delivered[flow]; ok {
+				continue
+			}
+			flow.stream.stop()
+			s.removeUDPFlow(flow)
+		}
 	}
 	timeout := s.connectTimeout
 	if timeout <= 0 {
@@ -267,24 +285,29 @@ func (s *egressSupervisor) mediateExternalSendmmsg(listenerFD int, id uint64, pi
 		messageHeader, err := readTargetMsghdr(pid, base+uint64(message.index)*egressMmsghdrSize)
 		if err != nil {
 			s.denyDatagram(listenerFD, id, message.destination, "cannot read the sendmmsg header")
+			rollbackUnused()
 			return
 		}
 		payload, err := readTargetIovecs(pid, messageHeader.Iov, messageHeader.Iovlen)
 		if err != nil {
 			if sent == 0 {
 				s.denyDatagram(listenerFD, id, message.destination, "cannot read the sendmmsg payload")
+				rollbackUnused()
 				return
 			}
 			s.recordSendmmsgPartial(message.destination, "cannot read a later sendmmsg payload")
+			rollbackUnused()
 			break
 		}
 		sentBytes, sendErr := sendUDPControlPayload(message.flow, payload, message.control, timeout)
 		if errors.Is(sendErr, errUDPControlInvalidGSO) {
 			if sent == 0 {
 				s.denyDatagram(listenerFD, id, message.destination, controlDenialReason(sendErr))
+				rollbackUnused()
 				return
 			}
 			s.recordSendmmsgPartial(message.destination, controlDenialReason(sendErr))
+			rollbackUnused()
 			break
 		}
 		if sendErr != nil {
@@ -292,34 +315,77 @@ func (s *egressSupervisor) mediateExternalSendmmsg(listenerFD int, id uint64, pi
 				message.flow.stream.stop()
 				if sent == 0 {
 					s.denyDatagram(listenerFD, id, message.destination, "sandbox UDP relay tunnel send failed")
+					rollbackUnused()
 					return
 				}
 				s.recordSendmmsgPartial(message.destination, "sandbox UDP relay tunnel send failed after partial send")
+				rollbackUnused()
 				break
 			}
+			markDelivered(message.flow)
 			if err := writeSendmmsgLength(pid, base, message.index, sentBytes); err != nil {
 				if sent == 0 {
 					s.denyDatagram(listenerFD, id, message.destination, "cannot write the sendmmsg message length")
+					rollbackUnused()
 					return
 				}
 				s.recordSendmmsgPartial(message.destination, "cannot write a later sendmmsg message length")
+				rollbackUnused()
 				break
 			}
 			sent++
 			s.recordSendmmsgPartial(message.destination, "sandbox UDP relay tunnel send failed after partial send")
+			rollbackUnused()
 			break
 		}
+		markDelivered(message.flow)
 		if err := writeSendmmsgLength(pid, base, message.index, sentBytes); err != nil {
 			if sent == 0 {
 				s.denyDatagram(listenerFD, id, message.destination, "cannot write the sendmmsg message length")
+				rollbackUnused()
 				return
 			}
 			s.recordSendmmsgPartial(message.destination, "cannot write a later sendmmsg message length")
+			rollbackUnused()
 			break
 		}
 		sent++
 	}
 	_ = ioctlNotifSend(listenerFD, &seccompNotifResp{ID: id, Val: int64(sent)})
+}
+
+// acquireSendmmsgFlows opens one flow per distinct destination before any
+// payload is read. On failure it rolls back every flow this call created so a
+// refused batch leaves no tunnel, reply mapping or stream slot behind; the
+// caller records no allow audit for a batch that sent nothing.
+func (s *egressSupervisor) acquireSendmmsgFlows(targetFD, domain int, messages []*sendmmsgExternal, inode, cookie uint64) (map[udpDestinationKey]*udpFlow, []*udpFlow, *sendmmsgExternal, string) {
+	flows := make(map[udpDestinationKey]*udpFlow, len(messages))
+	created := make([]*udpFlow, 0, len(messages))
+	rollback := func() {
+		for _, flow := range created {
+			flow.stream.stop()
+			s.removeUDPFlow(flow)
+		}
+	}
+	for _, message := range messages {
+		if flow := flows[message.addressKey]; flow != nil {
+			message.flow = flow
+			continue
+		}
+		key := udpFlowKey{inode: inode, destination: message.addressKey}
+		flow, isCreated, reason, _ := s.acquireUDPFlow(targetFD, domain, message.rawDestination, message.destination, key, inode, cookie)
+		if flow == nil {
+			message.flow = nil
+			rollback()
+			return nil, nil, message, reason
+		}
+		if isCreated {
+			created = append(created, flow)
+		}
+		flows[message.addressKey] = flow
+		message.flow = flow
+	}
+	return flows, created, nil, ""
 }
 
 func writeSendmmsgLength(pid int, base uint64, index, length int) error {

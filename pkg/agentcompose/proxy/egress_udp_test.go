@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -733,7 +735,15 @@ func TestEgressProxyUDPTunnelClosesIdleTunnel(t *testing.T) {
 	policies := &proxyTestPolicies{policies: []egress.Policy{allowUDPEndpointPolicy("udp.example:5353/udp")}}
 	upstreamServer := listenLocalUDPServer(t)
 	upstreams := make(chan *closeTrackingConn, 1)
+	var logs bytes.Buffer
+	var logsMu sync.Mutex
+	logger := slog.New(slog.NewTextHandler(writerFunc(func(data []byte) (int, error) {
+		logsMu.Lock()
+		defer logsMu.Unlock()
+		return logs.Write(data)
+	}), &slog.HandlerOptions{Level: slog.LevelWarn}))
 	proxyServer, recorder := newTestEgressProxy(t, policies, func(options *EgressProxyOptions) {
+		options.Logger = logger
 		options.UDPIdleTimeout = 100 * time.Millisecond
 		options.Dial = func(context.Context, string, string) (net.Conn, error) {
 			conn, err := net.DialUDP("udp4", nil, upstreamServer.LocalAddr().(*net.UDPAddr))
@@ -777,7 +787,68 @@ func TestEgressProxyUDPTunnelClosesIdleTunnel(t *testing.T) {
 	if len(records) != 1 || !records[0].Allowed() || records[0].Request.Transport != egress.TransportUDP {
 		t.Fatalf("records = %+v, want one allowed UDP decision", records)
 	}
+	// An idle close is normal tunnel termination, not a forwarding failure.
+	logsMu.Lock()
+	idleLogs := logs.String()
+	logsMu.Unlock()
+	if strings.Contains(idleLogs, "egress proxy forward failed") {
+		t.Fatalf("an idle UDP tunnel logged a forwarding failure:\n%s", idleLogs)
+	}
 }
+
+// writerFunc adapts a function to io.Writer so a test can capture slog output
+// without another buffered writer wrapper.
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(data []byte) (int, error) { return f(data) }
+
+func TestRelayUDPFramesIdleTimeoutReturnsNil(t *testing.T) {
+	clientRelay, clientPeer := net.Pipe()
+	upstreamRelay, upstreamPeer := net.Pipe()
+	defer func() { _ = clientPeer.Close() }()
+	defer func() { _ = upstreamPeer.Close() }()
+	result := make(chan error, 1)
+	go func() {
+		result <- relayUDPFrames(context.Background(), clientRelay, clientRelay, upstreamRelay, udpRelayConfig{idleTimeout: 50 * time.Millisecond})
+	}()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("idle relay returned error = %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the idle UDP relay did not close")
+	}
+}
+
+func TestMeaningfulRelayErrorIgnoresIdleDeadline(t *testing.T) {
+	type timeoutError struct{}
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "os deadline exceeded", err: os.ErrDeadlineExceeded, want: false},
+		{name: "wrapped os deadline", err: &net.OpError{Op: "read", Net: "udp", Err: os.ErrDeadlineExceeded}, want: false},
+		{name: "timeout net error", err: timeoutNetError{}, want: false},
+		{name: "context deadline", err: context.DeadlineExceeded, want: false},
+		{name: "real failure", err: errors.New("upstream failed"), want: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := meaningfulRelayError(test.err)
+			if (got != nil) != test.want {
+				t.Fatalf("meaningfulRelayError(%v) = %v, want failure=%t", test.err, got, test.want)
+			}
+		})
+	}
+}
+
+type timeoutNetError struct{}
+
+func (timeoutNetError) Error() string   { return "timeout" }
+func (timeoutNetError) Timeout() bool   { return true }
+func (timeoutNetError) Temporary() bool { return false }
 
 func TestEgressProxyRejectsInvalidUDPNegotiation(t *testing.T) {
 	tests := []struct {

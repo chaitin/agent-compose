@@ -216,3 +216,71 @@ func TestInitEgressEnforceDeniesMixedSendmmsg(t *testing.T) {
 		t.Fatalf("proxy received %d requests for a datagram", len(requests))
 	}
 }
+
+// TestSendmmsgBatchRollsBackFlowsWhenLaterDestinationIsRefused pins the
+// all-or-nothing acquisition contract: a batch that cannot open a flow for a
+// later destination must stop and remove the flows already opened for earlier
+// destinations, release their admission quota, and record no allow audit for
+// a batch that sent nothing.
+func TestSendmmsgBatchRollsBackFlowsWhenLaterDestinationIsRefused(t *testing.T) {
+	proxy := startFakeUDPTunnelProxy(t, "200 Connection Established")
+	s := newUDPTestSupervisor(proxy, time.Hour, 4)
+	s.udpFlowSocketLimit = 1
+	events := make(chan EgressAuditEvent, 4)
+	s.sink = func(event EgressAuditEvent) { events <- event }
+	defer s.close()
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = unix.Close(fd) }()
+	makeMessage := func(host string, port int) *sendmmsgExternal {
+		t.Helper()
+		raw := rawUDPDestination(t, host, port)
+		destination, err := decodeConnectAddress(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		destination.SandboxID = "sandbox-1"
+		key, ok := udpFlowDestinationKey(unix.AF_INET, destination)
+		if !ok {
+			t.Fatalf("udpFlowDestinationKey(%s:%d) failed", host, port)
+		}
+		return &sendmmsgExternal{rawDestination: raw, destination: destination, addressKey: key}
+	}
+	inode, cookie, err := dnsSocketIdentity(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := makeMessage("203.0.113.9", 443)
+	second := makeMessage("198.51.100.7", 8080)
+	flows, created, failed, reason := s.acquireSendmmsgFlows(fd, unix.AF_INET, []*sendmmsgExternal{first, second}, inode, cookie)
+	if failed != second {
+		t.Fatalf("failed message = %+v, want the second destination", failed)
+	}
+	if !strings.Contains(reason, "flow limit for this socket") {
+		t.Fatalf("failure reason = %q, want the per-socket flow limit refusal", reason)
+	}
+	if flows != nil || len(created) != 0 {
+		t.Fatalf("flows = %v created = %d, want the partial batch rolled back", flows, len(created))
+	}
+	if got := testUDPFlowCount(s); got != 0 {
+		t.Fatalf("flow count after failed batch = %d, want 0", got)
+	}
+	select {
+	case event := <-events:
+		t.Fatalf("failed batch recorded an audit event: %+v", event)
+	default:
+	}
+	// The flow opened for the first destination was stopped, so its tunnel
+	// closes and the quota is free for a later send.
+	waitForProxyActive(t, proxy, 0)
+	next := makeMessage("203.0.113.9", 443)
+	flows, created, failed, reason = s.acquireSendmmsgFlows(fd, unix.AF_INET, []*sendmmsgExternal{next}, inode, cookie)
+	if failed != nil || flows == nil || len(created) != 1 {
+		t.Fatalf("batch after rollback = flows=%v created=%d failed=%+v reason=%q, want one new flow", flows, len(created), failed, reason)
+	}
+	if got := testUDPFlowCount(s); got != 1 {
+		t.Fatalf("flow count after retry = %d, want 1", got)
+	}
+}

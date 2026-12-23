@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -330,7 +331,15 @@ func meaningfulRelayError(err error) error {
 		errors.Is(err, net.ErrClosed) ||
 		errors.Is(err, io.ErrClosedPipe) ||
 		errors.Is(err, context.Canceled) ||
-		errors.Is(err, context.DeadlineExceeded) {
+		errors.Is(err, context.DeadlineExceeded) ||
+		// An idle tunnel ends through SetReadDeadline, whose timeout is
+		// os.ErrDeadlineExceeded rather than a context deadline. It is a
+		// normal close and must not be reported as a forwarding failure.
+		errors.Is(err, os.ErrDeadlineExceeded) {
+		return nil
+	}
+	var timeout net.Error
+	if errors.As(err, &timeout) && timeout.Timeout() {
 		return nil
 	}
 	return err
