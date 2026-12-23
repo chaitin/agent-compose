@@ -48,12 +48,10 @@ func newTrustedHeaderSchedulerRunner(t *testing.T, status string) (*SchedulerSan
 	return runner, resolver, sandbox, token
 }
 
-// Characterizes that resuming a sandbox through the scheduler runner indexes
-// its capability token with no trusted headers, even when the request context
-// carries some.
-func TestSchedulerSandboxRunnerResumeIgnoresRequestTrustedHeaders(t *testing.T) {
+func TestSchedulerSandboxRunnerResumeBindsRequestTrustedHeaders(t *testing.T) {
 	runner, resolver, sandbox, token := newTrustedHeaderSchedulerRunner(t, domain.VMStatusStopped)
 	ctx := domain.NewContextWithTrustedHeaders(context.Background(), []domain.TrustedHeader{{Name: "x-mpi-user", Value: "bob"}})
+	ctx = domain.WithRootExecution(ctx, domain.ExecutionScheduler, "s1")
 
 	if _, eventType, err := runner.LoadOrResume(ctx, sandbox.Summary.ID); err != nil || eventType != "scheduler.sandbox.resumed" {
 		t.Fatalf("LoadOrResume event=%q err=%v", eventType, err)
@@ -62,16 +60,15 @@ func TestSchedulerSandboxRunnerResumeIgnoresRequestTrustedHeaders(t *testing.T) 
 	if !ok {
 		t.Fatal("resumed sandbox token was not indexed")
 	}
-	if len(binding.TrustedHeaders) != 0 {
-		t.Fatalf("resumed binding headers = %#v, want none", binding.TrustedHeaders)
+	if len(binding.TrustedHeaders) != 1 || binding.TrustedHeaders[0].Value != "bob" || binding.Execution.ClientRequestID != "s1" {
+		t.Fatalf("missing execution metadata: %+v", binding)
 	}
 }
 
-// Characterizes that LoadOrResume on an already running sandbox returns early
-// and leaves whatever binding a previous caller indexed untouched.
-func TestSchedulerSandboxRunnerRunningSandboxKeepsExistingTrustedHeaders(t *testing.T) {
+func TestSchedulerSandboxRunnerRunningSandboxClearsExistingTrustedHeaders(t *testing.T) {
 	runner, resolver, sandbox, token := newTrustedHeaderSchedulerRunner(t, domain.VMStatusRunning)
-	resolver.IndexSandbox(sandbox, []domain.TrustedHeader{{Name: "x-mpi-user", Value: "bob"}})
+	ctx := domain.WithRootExecution(context.Background(), domain.ExecutionScheduler, "s1")
+	resolver.IndexSandbox(domain.NewContextWithTrustedHeaders(ctx, []domain.TrustedHeader{{Name: "x-mpi-user", Value: "bob"}}), sandbox)
 	before := resolver.tokens[token].TrustedHeaders
 	if len(before) != 1 {
 		t.Fatalf("setup binding headers = %#v, want one", before)
@@ -81,7 +78,7 @@ func TestSchedulerSandboxRunnerRunningSandboxKeepsExistingTrustedHeaders(t *test
 		t.Fatalf("LoadOrResume event=%q err=%v, want early return", eventType, err)
 	}
 	after := resolver.tokens[token].TrustedHeaders
-	if len(after) != 1 || after[0] != before[0] {
-		t.Fatalf("binding headers changed: before=%#v after=%#v", before, after)
+	if len(after) != 0 || resolver.tokens[token].Execution.ClientRequestID != "" {
+		t.Fatal("previous execution binding survived reuse")
 	}
 }

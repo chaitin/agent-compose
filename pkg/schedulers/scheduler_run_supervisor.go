@@ -204,7 +204,11 @@ func (s *SchedulerRunSupervisor) start(ctx context.Context, request SchedulerRun
 		return prepared.Run, nil, nil
 	}
 
-	runCtx, cancel := context.WithCancelCause(s.deps.RootCtx)
+	// Execution outlives the RPC, but not its authority. A replay returns the
+	// existing run above, never replacing the original caller's binding.
+	parent := domain.NewContextWithRequestMetadata(s.deps.RootCtx, domain.RequestMetadataFromContext(ctx))
+	parent = domain.WithRootExecution(parent, domain.ExecutionScheduler, request.ClientRequestID)
+	runCtx, cancel := context.WithCancelCause(parent)
 	cleanup := func() { cancel(context.Canceled) }
 	if timeout := effectiveSchedulerRunTimeout(scheduler, request.Timeout, s.deps.RunTimeout); timeout > 0 {
 		var timeoutCancel context.CancelFunc

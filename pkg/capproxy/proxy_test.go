@@ -537,3 +537,17 @@ func startTestRawGRPC(t *testing.T, handler grpc.StreamHandler) (string, func())
 		}
 	}
 }
+func TestGatewayRootExecutionOnly(t *testing.T) {
+	const kind, id = "x-octobus-execution-type", "x-octobus-client-request-id"
+	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(kind, "agent", id, "guest", id, "guest-2"))
+	binding := SandboxBinding{ProjectID: "p", Execution: domain.RootExecution{Type: "scheduler", ClientRequestID: "s1"}}
+	out := buildOutgoingMetadata(ctx, "cap", binding, true)
+	if !reflect.DeepEqual(out.Get(kind), []string{"scheduler"}) || !reflect.DeepEqual(out.Get(id), []string{"s1"}) {
+		t.Fatalf("gateway scope: %v", out)
+	}
+	for _, md := range []metadata.MD{buildOutgoingMetadata(ctx, "cap", binding, false), buildOutgoingMetadata(ctx, "cap", SandboxBinding{ProjectID: "p"}, true)} {
+		if len(md.Get(id)) != 0 || len(md.Get(kind)) != 0 {
+			t.Fatalf("unexpected execution scope: %v", md)
+		}
+	}
+}

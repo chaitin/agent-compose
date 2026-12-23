@@ -37,6 +37,7 @@ const (
 )
 
 type SandboxBinding struct {
+	Execution domain.RootExecution
 	SandboxID string
 	// ProjectID and AgentID scope project capability configuration. They remain
 	// empty for manually created sandboxes.
@@ -178,8 +179,14 @@ func buildOutgoingMetadata(ctx context.Context, capset string, binding SandboxBi
 	// daemon-wide gateway path (the platform egress); project-scoped
 	// octobus_servers entries neither need it nor receive it.
 	outgoing.Delete(projectScopeMetadata)
+	outgoing.Delete(capability.ExecutionTypeHeader)
+	outgoing.Delete(capability.ClientRequestIDHeader)
 	if gateway && binding.ProjectID != "" {
 		outgoing.Set(projectScopeMetadata, binding.ProjectID)
+		if binding.Execution.ClientRequestID != "" && binding.Execution.Type != "" {
+			outgoing.Set(capability.ExecutionTypeHeader, binding.Execution.Type)
+			outgoing.Set(capability.ClientRequestIDHeader, binding.Execution.ClientRequestID)
+		}
 	}
 
 	return outgoing

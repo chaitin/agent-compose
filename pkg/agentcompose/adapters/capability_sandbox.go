@@ -46,7 +46,7 @@ func (r *CapabilitySandboxResolver) Rebuild(ctx context.Context) error {
 			return err
 		}
 		for _, sandbox := range result.Sandboxes {
-			indexCapabilitySandbox(tokens, tokensBySandbox, sandbox, nil)
+			indexCapabilitySandbox(tokens, tokensBySandbox, sandbox, domain.RequestMetadata{})
 		}
 		if !result.HasMore {
 			break
@@ -63,8 +63,8 @@ func (r *CapabilitySandboxResolver) Rebuild(ctx context.Context) error {
 
 // IndexSandbox replaces a sandbox binding with request-scoped trusted headers.
 // The headers live only in this resolver and are lost on rebuild or daemon
-// restart. Passing nil explicitly clears headers from an earlier binding.
-func (r *CapabilitySandboxResolver) IndexSandbox(sandbox *domain.Sandbox, headers []domain.TrustedHeader) {
+// restart. A new execution replaces the entire previous identity.
+func (r *CapabilitySandboxResolver) IndexSandbox(ctx context.Context, sandbox *domain.Sandbox) {
 	if r == nil || sandbox == nil {
 		return
 	}
@@ -72,7 +72,7 @@ func (r *CapabilitySandboxResolver) IndexSandbox(sandbox *domain.Sandbox, header
 	defer r.mu.Unlock()
 	r.ensureMapsLocked()
 	r.revokeSandboxLocked(sandbox.Summary.ID)
-	indexCapabilitySandbox(r.tokens, r.tokensBySandbox, sandbox, headers)
+	indexCapabilitySandbox(r.tokens, r.tokensBySandbox, sandbox, domain.RequestMetadataFromContext(ctx))
 }
 
 func (r *CapabilitySandboxResolver) RevokeSandbox(sandboxID string) {
@@ -136,7 +136,7 @@ func (r *CapabilitySandboxResolver) revokeSandboxLocked(sandboxID string) {
 	delete(r.tokensBySandbox, sandboxID)
 }
 
-func indexCapabilitySandbox(tokens map[string]capproxy.SandboxBinding, tokensBySandbox map[string]map[string]struct{}, sandbox *domain.Sandbox, headers []domain.TrustedHeader) {
+func indexCapabilitySandbox(tokens map[string]capproxy.SandboxBinding, tokensBySandbox map[string]map[string]struct{}, sandbox *domain.Sandbox, metadata domain.RequestMetadata) {
 	if sandbox == nil || sandbox.Summary.VMStatus != domain.VMStatusRunning {
 		return
 	}
@@ -154,7 +154,8 @@ func indexCapabilitySandbox(tokens map[string]capproxy.SandboxBinding, tokensByS
 		ProjectID:      scope.ProjectID,
 		AgentID:        scope.AgentID,
 		CapsetIDs:      capsetIDs,
-		TrustedHeaders: translateTrustedHeaders(headers),
+		TrustedHeaders: translateTrustedHeaders(metadata.TrustedHeaders),
+		Execution:      metadata.Execution,
 	}
 	tokens[token] = binding
 	tokenSet := tokensBySandbox[sandbox.Summary.ID]

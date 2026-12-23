@@ -247,10 +247,12 @@ func TestSandboxRPCBridgeCreateSandboxInheritsSchedulerAgentEnvironment(t *testi
 		EnvItems:     []domain.SandboxEnvVar{{Name: "AGENT_ENV", Value: "from-agent"}},
 	})
 	ctx = schedulers.WithSandboxCreationContext(ctx, schedulers.SandboxCreationContext{
+		ProjectID:         "own-project",
 		AgentDefinitionID: definition.ID,
 		Provider:          "claude",
 	})
-	responseJSON, err := bridge.CallJSONWithSource(ctx, "CreateSandbox", `{"title":"scheduler child","envItems":[{"name":"REQUEST_ENV","value":"from-script"}]}`, domain.SandboxTypeScript+":scheduler-1")
+	ctx = domain.WithRootExecution(ctx, domain.ExecutionScheduler, "run-id")
+	responseJSON, err := bridge.CallJSONWithSource(ctx, "CreateSandbox", `{"title":"scheduler child","tags":[{"name":"project","value":"other"}],"envItems":[{"name":"REQUEST_ENV","value":"from-script"}]}`, domain.SandboxTypeScript+":scheduler-1")
 	if err != nil {
 		t.Fatalf("CreateSandbox returned error: %v", err)
 	}
@@ -261,6 +263,13 @@ func TestSandboxRPCBridgeCreateSandboxInheritsSchedulerAgentEnvironment(t *testi
 	loaded, err := bridge.store.GetSandbox(ctx, response.Sandbox.Summary.SandboxID)
 	if err != nil {
 		t.Fatalf("GetSandbox returned error: %v", err)
+	}
+	if got := capabilities.GuideScopeFromSandbox(loaded).ProjectID; got != "own-project" {
+		t.Fatalf("unexpected callback project: %q", got)
+	}
+	other := schedulers.WithSandboxCreationContext(ctx, schedulers.SandboxCreationContext{ProjectID: "other"})
+	if _, err := bridge.resumeSandbox(other, loaded.Summary.ID, domain.SandboxTypeScript+":scheduler-2"); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("cross-project resume: %v", err)
 	}
 	env := domain.SandboxEnvMap(loaded.EnvItems)
 	if env["AGENT_ENV"] != "from-agent" || env["REQUEST_ENV"] != "from-script" {
@@ -332,7 +341,7 @@ func TestSandboxRPCBridgeRuntimeReleaseFailureRevokesCapabilityAfterConfirmedSto
 	if err := bridge.store.UpdateSandbox(ctx, sandbox); err != nil {
 		t.Fatalf("UpdateSandbox returned error: %v", err)
 	}
-	resolver.IndexSandbox(sandbox, nil)
+	resolver.IndexSandbox(context.Background(), sandbox)
 	if _, ok := resolver.tokens[capabilityToken]; !ok {
 		t.Fatal("capability token was not indexed before stop")
 	}

@@ -1,6 +1,10 @@
 package capability
 
-import "time"
+import (
+	"time"
+
+	"github.com/chaitin/agent-compose/pkg/model"
+)
 
 const (
 	ProtocolGRPC    = "grpc"
@@ -13,7 +17,9 @@ const (
 	// the daemon-wide capability gateway, so an upstream gateway can attribute
 	// a directory read that arrives without a caller identity. It mirrors the
 	// header capproxy forwards on the gateway data path.
-	ProjectScopeHeader = "x-octobus-project-id"
+	ProjectScopeHeader    = "x-octobus-project-id"
+	ExecutionTypeHeader   = "x-octobus-execution-type"
+	ClientRequestIDHeader = "x-octobus-client-request-id"
 	// ExtUsernameHeader carries the user a directory read runs on behalf of.
 	// Its trusted-ingress form is x-mpi-username.
 	ExtUsernameHeader = "x-octobus-ext-username"
@@ -23,6 +29,7 @@ const (
 // its request. The zero value sends no context headers, which keeps legacy
 // gateways and direct OctoBus deployments on their existing behavior.
 type Scope struct {
+	Execution model.RootExecution
 	ProjectID string
 	Username  string
 }

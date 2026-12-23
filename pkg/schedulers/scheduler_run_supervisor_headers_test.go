@@ -29,6 +29,7 @@ func testSchedulerRunSupervisorTrustedHeaders(t *testing.T, start func(*Schedule
 	store := newSupervisorRunStore()
 	var prepareHeaders, executeHeaders []domain.TrustedHeader
 	var prepareSource string
+	var execution domain.RootExecution
 	executed := make(chan struct{})
 	supervisor := newSchedulerRunSupervisor(schedulerRunSupervisorDependencies{
 		RootCtx: context.Background(),
@@ -43,6 +44,7 @@ func testSchedulerRunSupervisorTrustedHeaders(t *testing.T, start func(*Schedule
 		},
 		Execute: func(ctx context.Context, prepared PreparedRun) (domain.SchedulerRunSummary, error) {
 			executeHeaders = domain.TrustedHeadersFromContext(ctx)
+			execution = domain.RootExecutionFromContext(ctx)
 			run := prepared.Run
 			run.Status = domain.SchedulerRunStatusSucceeded
 			store.set(run)
@@ -52,7 +54,7 @@ func testSchedulerRunSupervisorTrustedHeaders(t *testing.T, start func(*Schedule
 	})
 
 	ctx := domain.NewContextWithTrustedHeaders(context.Background(), []domain.TrustedHeader{{Name: "x-mpi-user", Value: "bob"}})
-	if err := start(supervisor, ctx, SchedulerRunRequest{SchedulerID: "scheduler-1", TriggerID: "trigger-1"}); err != nil {
+	if err := start(supervisor, ctx, SchedulerRunRequest{SchedulerID: "scheduler-1", TriggerID: "trigger-1", ClientRequestID: "root-1"}); err != nil {
 		t.Fatalf("start returned error: %v", err)
 	}
 	<-executed
@@ -63,7 +65,7 @@ func testSchedulerRunSupervisorTrustedHeaders(t *testing.T, start func(*Schedule
 	if len(prepareHeaders) != 1 {
 		t.Fatalf("Prepare headers = %#v, want the request headers", prepareHeaders)
 	}
-	if len(executeHeaders) != 0 {
-		t.Fatalf("Execute headers = %#v; request headers unexpectedly reach scheduler execution", executeHeaders)
+	if len(executeHeaders) != 1 || executeHeaders[0] != prepareHeaders[0] || execution.Type != "scheduler" || execution.ClientRequestID != "root-1" {
+		t.Fatalf("Execute headers = %#v, execution = %+v", executeHeaders, execution)
 	}
 }

@@ -383,7 +383,7 @@ func (r *SchedulerSandboxRunner) Ensure(ctx context.Context, scheduler domain.Sc
 		return nil, "", err
 	}
 	domain.RestoreSandboxTransientFields(loaded, session)
-	r.indexCapabilitySandbox(loaded)
+	r.indexCapabilitySandbox(ctx, loaded)
 	r.publish(ctx, "agent-compose.session.created", map[string]any{
 		"sandboxId":     loaded.Summary.ID,
 		"title":         loaded.Summary.Title,
@@ -418,6 +418,7 @@ func (r *SchedulerSandboxRunner) loadOrResumeLocked(ctx context.Context, session
 		return nil, "", fmt.Errorf("sandbox %s is being deleted", sessionID)
 	}
 	if session.Summary.VMStatus == domain.VMStatusRunning {
+		r.indexCapabilitySandbox(ctx, session)
 		return session, "", nil
 	}
 	if validator, ok := r.Driver.(sandboxes.SandboxRuntimeValidator); ok {
@@ -470,7 +471,7 @@ func (r *SchedulerSandboxRunner) loadOrResumeLocked(ctx context.Context, session
 		return nil, "", err
 	}
 	domain.RestoreSandboxTransientFields(loaded, session)
-	r.indexCapabilitySandbox(loaded)
+	r.indexCapabilitySandbox(ctx, loaded)
 	r.publish(ctx, "agent-compose.session.resumed", map[string]any{
 		"sandboxId": loaded.Summary.ID,
 		"title":     loaded.Summary.Title,
@@ -480,9 +481,9 @@ func (r *SchedulerSandboxRunner) loadOrResumeLocked(ctx context.Context, session
 	return loaded, "scheduler.sandbox.resumed", nil
 }
 
-func (r *SchedulerSandboxRunner) indexCapabilitySandbox(session *domain.Sandbox) {
+func (r *SchedulerSandboxRunner) indexCapabilitySandbox(ctx context.Context, session *domain.Sandbox) {
 	if r != nil && r.CapTokens != nil {
-		r.CapTokens.IndexSandbox(session, nil)
+		r.CapTokens.IndexSandbox(ctx, session)
 	}
 }
 

@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/chaitin/agent-compose/pkg/model"
 )
 
 func TestClientOmitsScopeHeadersWhenScopeEmpty(t *testing.T) {
@@ -77,5 +79,15 @@ func TestClientSkipsUnsendableScopeValues(t *testing.T) {
 	}
 	if username != "alice" {
 		t.Fatalf("username header = %q, want alice", username)
+	}
+}
+func TestExecutionScopeDoesNotFollowRedirects(t *testing.T) {
+	external := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("execution forwarded to a redirect target") }))
+	defer external.Close()
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, external.URL, http.StatusFound) }))
+	defer gateway.Close()
+	client := NewClient(Config{Addr: gateway.URL, Scope: Scope{ProjectID: "p", Execution: model.RootExecution{Type: "agent", ClientRequestID: "turn"}}})
+	if _, err := client.CatalogMarkdown(t.Context(), "dev"); err == nil {
+		t.Fatal("redirect reported success")
 	}
 }

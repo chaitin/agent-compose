@@ -40,7 +40,8 @@ func TestCapabilitySandboxTrustedHeadersAreTransient(t *testing.T) {
 		{Name: "x-mpi-role", Value: "admin"},
 		{Name: "x-other", Value: "ignored"},
 	}
-	resolver.IndexSandbox(sandbox, trusted)
+	ctx := domain.WithRootExecution(domain.NewContextWithTrustedHeaders(context.Background(), trusted), domain.ExecutionAgent, "turn-1")
+	resolver.IndexSandbox(ctx, sandbox)
 	binding, err := resolver.ResolveCapabilitySandbox(context.Background(), "sandbox-token")
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +54,10 @@ func TestCapabilitySandboxTrustedHeadersAreTransient(t *testing.T) {
 		t.Fatalf("trusted headers = %#v, want %#v", binding.TrustedHeaders, want)
 	}
 
-	resolver.IndexSandbox(sandbox, nil)
+	if binding.Execution.ClientRequestID != "turn-1" {
+		t.Fatal("execution not indexed")
+	}
+	resolver.IndexSandbox(context.Background(), sandbox)
 	binding, err = resolver.ResolveCapabilitySandbox(context.Background(), "sandbox-token")
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +66,7 @@ func TestCapabilitySandboxTrustedHeadersAreTransient(t *testing.T) {
 		t.Fatalf("ordinary re-index retained trusted headers: %#v", binding.TrustedHeaders)
 	}
 
-	resolver.IndexSandbox(sandbox, trusted)
+	resolver.IndexSandbox(ctx, sandbox)
 	if err := resolver.Rebuild(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +74,7 @@ func TestCapabilitySandboxTrustedHeadersAreTransient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(binding.TrustedHeaders) != 0 {
+	if len(binding.TrustedHeaders) != 0 || binding.Execution.ClientRequestID != "" {
 		t.Fatalf("resolver rebuild retained trusted headers: %#v", binding.TrustedHeaders)
 	}
 }

@@ -204,6 +204,17 @@ func (b *SandboxRPCBridge) resolveSandboxCreateAgentConfig(ctx context.Context, 
 		agentConfig.Provider = domain.DefaultAgentProvider
 	}
 	tags := sandboxTagsWithoutAgentIdentity(req.Tags)
+	// The script may provide descriptive tags, but it does not select the
+	// deployment whose authority is attached to the gateway callback.
+	if creation.ProjectID != "" {
+		kept := tags[:0]
+		for _, tag := range tags {
+			if name := strings.TrimSpace(tag.Name); name != "project" && name != "project_id" {
+				kept = append(kept, tag)
+			}
+		}
+		tags = append(kept, domain.SandboxTag{Name: "project", Value: creation.ProjectID}, domain.SandboxTag{Name: "project_id", Value: creation.ProjectID})
+	}
 	tags = append(tags, domain.SandboxTag{Name: domain.AgentSandboxTagProvider, Value: agentConfig.Provider})
 	providerEnvItems := append([]domain.SandboxEnvVar(nil), req.EnvItems...)
 	globalEnvItems, err := b.configDB.ListGlobalEnv(ctx)
@@ -317,7 +328,7 @@ func (b *SandboxRPCBridge) createSandboxWithAgent(ctx context.Context, req sandb
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	domain.RestoreSandboxTransientFields(loaded, session)
-	b.indexCapabilitySandbox(loaded)
+	b.indexCapabilitySandbox(ctx, loaded)
 	b.publishSandboxLifecycle(ctx, "agent-compose.session.created", loaded, source)
 	return loaded, nil
 }
@@ -344,11 +355,17 @@ func (b *SandboxRPCBridge) resumeSandbox(ctx context.Context, sandboxID, source 
 	if err != nil {
 		return nil, api.ConnectErrorForDomainWrite(apierror.NotApplied(connect.NewError(connect.CodeNotFound, err)), api.ResourceSandbox)
 	}
+	if domain.RootExecutionFromContext(ctx).Type == domain.ExecutionScheduler {
+		owner := schedulers.SandboxCreationContextFromContext(ctx).ProjectID
+		if owner == "" || owner != capabilities.GuideScopeFromSandbox(session).ProjectID {
+			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("sandbox project does not match scheduler"))
+		}
+	}
 	loaded, err := b.sessionLifecycle().ResumeLoaded(ctx, session, capabilities.SandboxCapsets(session))
 	if err != nil {
 		return nil, api.ConnectErrorForDomainWrite(err, api.ResourceSandbox)
 	}
-	b.indexCapabilitySandbox(loaded)
+	b.indexCapabilitySandbox(ctx, loaded)
 	b.publishSandboxLifecycle(ctx, "agent-compose.session.resumed", loaded, source)
 	return loaded, nil
 }
@@ -400,9 +417,13 @@ func (b *SandboxRPCBridge) stopSandboxWithOptions(ctx context.Context, sandboxID
 	return outcome, nil
 }
 
-func (b *SandboxRPCBridge) indexCapabilitySandbox(session *domain.Sandbox) {
+func (b *SandboxRPCBridge) indexCapabilitySandbox(ctx context.Context, session *domain.Sandbox) {
 	if b != nil && b.capTokens != nil {
-		b.capTokens.IndexSandbox(session, nil)
+		// A standalone sandbox lifecycle RPC is not a scheduler execution.
+		if domain.RootExecutionFromContext(ctx).Type != domain.ExecutionScheduler {
+			ctx = domain.NewContextWithRequestMetadata(ctx, domain.RequestMetadata{})
+		}
+		b.capTokens.IndexSandbox(ctx, session)
 	}
 }
 

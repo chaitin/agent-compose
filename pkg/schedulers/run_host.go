@@ -54,6 +54,7 @@ type HostSandboxRPC interface {
 }
 
 type SandboxCreationContext struct {
+	ProjectID         string
 	AgentDefinitionID string
 	Provider          string
 }
@@ -176,6 +177,7 @@ func (h *RuntimeHost) CallSandboxRPC(ctx context.Context, method, requestJSON st
 	method = strings.TrimSpace(method)
 	requestJSON = strings.TrimSpace(requestJSON)
 	ctx = WithSandboxCreationContext(ctx, SandboxCreationContext{
+		ProjectID:         strings.TrimSpace(h.scheduler.Summary.ProjectID),
 		AgentDefinitionID: strings.TrimSpace(h.scheduler.Summary.AgentID),
 		Provider:          domain.NormalizeAgentKind(h.scheduler.Summary.DefaultAgent),
 	})
@@ -206,12 +208,20 @@ func (h *RuntimeHost) CallSandboxRPC(ctx context.Context, method, requestJSON st
 // Agent runs one agent turn as an Agent Run of the scheduler's project agent;
 // see ProjectAgent.
 func (h *RuntimeHost) Agent(ctx context.Context, prompt string, request domain.SchedulerAgentRequest) (domain.SchedulerAgentResult, error) {
+	if domain.RootExecutionFromContext(ctx).ClientRequestID != "" {
+		request.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+	}
 	request.BindingTriggerID = h.execution.TriggerID
 	request.RunID = h.execution.ID
 	return h.ProjectAgent(ctx, prompt, request)
 }
 
 func (h *RuntimeHost) Command(ctx context.Context, request domain.SchedulerCommandRequest) (domain.SchedulerCommandResult, error) {
+	// Sticky bindings are shared by trigger, not by execution. Command steps
+	// may still share this host's private sandbox until the execution ends.
+	if domain.RootExecutionFromContext(ctx).ClientRequestID != "" {
+		request.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+	}
 	cleanupSession := h.commandRequiresCleanup(request)
 	agentRequest := domain.SchedulerAgentRequest{
 		SandboxPolicy:    CommandSandboxPolicy(request),

@@ -17,12 +17,14 @@ import (
 type recordingCapabilitySandboxIndexer struct {
 	indexed        []*domain.Sandbox
 	trustedHeaders [][]domain.TrustedHeader
+	executions     []domain.RootExecution
 	revoked        []string
 }
 
-func (i *recordingCapabilitySandboxIndexer) IndexSandbox(sandbox *domain.Sandbox, headers []domain.TrustedHeader) {
+func (i *recordingCapabilitySandboxIndexer) IndexSandbox(ctx context.Context, sandbox *domain.Sandbox) {
 	i.indexed = append(i.indexed, sandbox)
-	i.trustedHeaders = append(i.trustedHeaders, append([]domain.TrustedHeader(nil), headers...))
+	i.trustedHeaders = append(i.trustedHeaders, domain.TrustedHeadersFromContext(ctx))
+	i.executions = append(i.executions, domain.RootExecutionFromContext(ctx))
 }
 
 func (i *recordingCapabilitySandboxIndexer) RevokeSandbox(sandboxID string) {
@@ -49,7 +51,7 @@ func TestProjectRunCapabilityTokenLifecycle(t *testing.T) {
 		fixture.controller.capTokens = indexer
 		sandbox := newProjectRunCapabilitySandbox(t, fixture, domain.VMStatusStopped)
 
-		if err := fixture.controller.startProjectRunSandbox(fixture.ctx, sandbox, sandboxStartEvent{Type: "sandbox.resumed", Message: "resumed"}, nil); err != nil {
+		if err := fixture.controller.startProjectRunSandbox(fixture.ctx, sandbox, sandboxStartEvent{Type: "sandbox.resumed", Message: "resumed"}); err != nil {
 			t.Fatalf("startProjectRunSandbox: %v", err)
 		}
 		if len(indexer.indexed) != 1 {
@@ -75,7 +77,7 @@ func TestProjectRunCapabilityTokenLifecycle(t *testing.T) {
 		fixture.driver.startErr = errors.New("start failed")
 		sandbox := newProjectRunCapabilitySandbox(t, fixture, domain.VMStatusStopped)
 
-		if err := fixture.controller.startProjectRunSandbox(fixture.ctx, sandbox, sandboxStartEvent{Type: "sandbox.resumed", Message: "resumed"}, nil); !errors.Is(err, fixture.driver.startErr) {
+		if err := fixture.controller.startProjectRunSandbox(fixture.ctx, sandbox, sandboxStartEvent{Type: "sandbox.resumed", Message: "resumed"}); !errors.Is(err, fixture.driver.startErr) {
 			t.Fatalf("startProjectRunSandbox error = %v", err)
 		}
 		if len(indexer.indexed) != 0 || len(indexer.revoked) != 0 {
@@ -236,7 +238,7 @@ func TestProjectRunTrustedHeadersRemainTransientAndClearOnReuse(t *testing.T) {
 
 	trusted := []domain.TrustedHeader{{Name: "x-mpi-user-id", Value: "user-1"}}
 	ctx := domain.NewContextWithTrustedHeaders(fixture.ctx, trusted)
-	result, err := fixture.controller.ensureProjectRunSandbox(ctx, run, Preparation{}, RunAgentRequest{SandboxID: sandbox.Summary.ID})
+	result, err := fixture.controller.ensureProjectRunSandbox(ctx, run, Preparation{}, RunAgentRequest{SandboxID: sandbox.Summary.ID, ClientRequestID: "turn-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,6 +266,14 @@ func TestProjectRunTrustedHeadersRemainTransientAndClearOnReuse(t *testing.T) {
 	if len(indexer.trustedHeaders) != 2 || len(indexer.trustedHeaders[1]) != 0 {
 		t.Fatalf("reused sandbox retained prior trusted headers: %#v", indexer.trustedHeaders)
 	}
+	parent := domain.WithRootExecution(ctx, domain.ExecutionScheduler, "parent")
+	if _, err := fixture.controller.ensureProjectRunSandbox(parent, run, Preparation{}, RunAgentRequest{SandboxID: sandbox.Summary.ID, SchedulerRunID: "ac-scheduler", ClientRequestID: "child"}); err != nil {
+		t.Fatal(err)
+	}
+	want := []domain.RootExecution{{Type: "agent", ClientRequestID: "turn-1"}, {}, {Type: "scheduler", ClientRequestID: "parent"}}
+	if !reflect.DeepEqual(indexer.executions, want) {
+		t.Fatalf("unexpected execution scopes: %+v", indexer.executions)
+	}
 }
 
 func TestStartProjectRunPreservesTrustedHeadersForDetachedExecution(t *testing.T) {
@@ -274,9 +284,10 @@ func TestStartProjectRunPreservesTrustedHeadersForDetachedExecution(t *testing.T
 	requestCtx := domain.NewContextWithTrustedHeaders(fixture.ctx, trusted)
 
 	started, err := fixture.controller.StartProjectRun(requestCtx, RunAgentRequest{
-		ProjectID: "project-1",
-		AgentName: "worker",
-		Prompt:    "do work",
+		ClientRequestID: "detached",
+		ProjectID:       "project-1",
+		AgentName:       "worker",
+		Prompt:          "do work",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -290,6 +301,9 @@ func TestStartProjectRunPreservesTrustedHeadersForDetachedExecution(t *testing.T
 
 	if len(indexer.trustedHeaders) == 0 {
 		t.Fatal("sandbox was not indexed")
+	}
+	if indexer.executions[0].ClientRequestID != "detached" {
+		t.Fatalf("lost detached scope: %+v", indexer.executions)
 	}
 	if !reflect.DeepEqual(indexer.trustedHeaders[0], trusted) {
 		t.Fatalf("indexed trusted headers = %#v, want %#v", indexer.trustedHeaders[0], trusted)

@@ -18,8 +18,7 @@ import (
 
 // trustedUsernameHeader is the trusted-ingress form of the user identity that
 // a capability guide request forwards downstream as x-octobus-ext-username.
-// It is best-effort: internal triggers have no caller identity and leave the
-// scope empty, so the upstream gateway falls back to the project owner.
+// The username is optional. It does not replace the root execution scope.
 const trustedUsernameHeader = "x-mpi-username"
 
 // CapabilityGuideDeps groups the dependencies WriteCapabilityGuide and

@@ -69,7 +69,7 @@ type RunObserver interface {
 }
 
 type CapabilitySandboxIndexer interface {
-	IndexSandbox(*domain.Sandbox, []domain.TrustedHeader)
+	IndexSandbox(context.Context, *domain.Sandbox)
 	RevokeSandbox(string)
 }
 

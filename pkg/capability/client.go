@@ -26,14 +26,20 @@ func NewClient(config Config) *Client {
 	if timeout <= 0 {
 		timeout = defaultTimeout
 	}
+	httpClient := &http.Client{Timeout: timeout}
+	if config.Scope.Execution.ClientRequestID != "" {
+		// Never carry private gateway headers onto a redirect target.
+		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 	return &Client{
 		addr:  strings.TrimRight(strings.TrimSpace(config.Addr), "/"),
 		token: strings.TrimSpace(config.Token),
 		scope: Scope{
+			Execution: config.Scope.Execution,
 			ProjectID: strings.TrimSpace(config.Scope.ProjectID),
 			Username:  strings.TrimSpace(config.Scope.Username),
 		},
-		httpClient: &http.Client{Timeout: timeout},
+		httpClient: httpClient,
 	}
 }
 
@@ -131,12 +137,13 @@ func (c *Client) newRequest(ctx context.Context, path, accept string) (*http.Req
 	}
 	setScopeHeader(req.Header, ProjectScopeHeader, c.scope.ProjectID)
 	setScopeHeader(req.Header, ExtUsernameHeader, c.scope.Username)
+	setScopeHeader(req.Header, ExecutionTypeHeader, c.scope.Execution.Type)
+	setScopeHeader(req.Header, ClientRequestIDHeader, c.scope.Execution.ClientRequestID)
 	return req, nil
 }
 
 // setScopeHeader sets a context header unless the value is missing or is not a
-// valid HTTP field value. Skipping an invalid value degrades to the gateway's
-// project-owner fallback instead of failing guide rendering.
+// valid HTTP field value. The gateway decides whether the context is sufficient.
 func setScopeHeader(header http.Header, name, value string) {
 	if value == "" || !validHeaderFieldValue(value) {
 		return
