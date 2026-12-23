@@ -133,7 +133,7 @@ func EngineEndpoints(config EngineEndpointConfig) ([]EngineEndpoint, error) {
 // capabilityProxyEndpoint derives the exact host and port of the guest-reachable
 // capability proxy. CAP_GRPC_TARGET may be a bare host:port or an http(s) URL;
 // a URL without an explicit port uses its scheme's default. The resulting
-// endpoint matches any transport because the guest connects with gRPC over an
+// endpoint matches any protocol over TCP because the guest connects with gRPC over an
 // opaque proxy tunnel.
 func capabilityProxyEndpoint(raw string) (Endpoint, error) {
 	trimmed := strings.TrimSpace(raw)
@@ -164,7 +164,7 @@ func capabilityProxyEndpoint(raw string) (Endpoint, error) {
 }
 
 // platformResourceEndpoint derives the exact host and port of the platform
-// runtime-resource origin from its http(s) URL. It covers any transport on that
+// runtime-resource origin from its http(s) URL. It covers any protocol over TCP on that
 // endpoint because the guest may fetch resources with a client the proxy
 // classifies as opaque TCP on a non-standard port.
 func platformResourceEndpoint(raw string) (Endpoint, error) {

@@ -312,7 +312,7 @@ func TestNetworkPolicySourcesDistinguishTransport(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			var got []string
 			if test.allowance {
-				got = allowanceSources(test.endpoint, test.transport, test.global, test.agent)
+				got = allowanceSources(test.endpoint, test.transport, test.global, test.agent, test.agent)
 			} else {
 				got = denialSources(test.endpoint, test.transport, test.global, test.agent)
 			}
