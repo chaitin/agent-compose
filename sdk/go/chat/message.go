@@ -29,8 +29,15 @@ type Message struct {
 	// Time is when the daemon recorded the message.
 	Time time.Time
 	// RunID is the run that recorded the message, for a message read back
-	// from history.
+	// from history or returned by a completed turn.
 	RunID string
+	// Turn is the 1-based turn number in the run's log when reported by the
+	// daemon. Zero when unavailable.
+	Turn uint32
+	// StartLogSeq is the first [LogPosition.Seq] belonging to the turn that
+	// produced this message (inclusive). Together with LogSeq, it bounds the
+	// turn's entries in the run's log. Zero when unavailable.
+	StartLogSeq uint64
 	// LogSeq is the [LogPosition.Seq] of the entry the message was taken
 	// from: a user message's input, or the end of the turn that produced an
 	// assistant message. Reading the log with [LogOptions.After] at a user

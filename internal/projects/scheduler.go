@@ -6,12 +6,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chaitin/agent-compose/pkg/compose"
 	domain "github.com/chaitin/agent-compose/pkg/model"
-	"github.com/chaitin/agent-compose/pkg/projectdef"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
 )
 
-func ProjectSchedulerTriggersAndScript(projectID, agentName, schedulerName string, scheduler *projectdef.NormalizedSchedulerSpec) ([]domain.SchedulerTrigger, string, error) {
+func ProjectSchedulerTriggersAndScript(projectID, agentName, schedulerName string, scheduler *compose.NormalizedSchedulerSpec) ([]domain.SchedulerTrigger, string, error) {
 	if scheduler == nil {
 		return nil, "", fmt.Errorf("scheduler is required")
 	}
@@ -50,7 +50,7 @@ func ProjectSchedulerTriggersAndScript(projectID, agentName, schedulerName strin
 	return triggers, script.String(), nil
 }
 
-func ProjectSchedulerTriggerAndRegistration(id, agentName string, trigger projectdef.NormalizedTriggerSpec) (domain.SchedulerTrigger, string, error) {
+func ProjectSchedulerTriggerAndRegistration(id, agentName string, trigger compose.NormalizedTriggerSpec) (domain.SchedulerTrigger, string, error) {
 	// Normalize rejects a trigger without a prompt, so reaching this branch
 	// means an unnormalized spec bypassed validation. Refuse to synthesize a
 	// message: a placeholder would be handed to the model as if a caller wrote

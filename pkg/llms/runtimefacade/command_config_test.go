@@ -34,9 +34,7 @@ func TestEnsureSessionCommandFacadeConfigConfiguresSelectedAgentAndLegacyAliases
 	if err != nil {
 		t.Fatalf("EnsureSessionCommandFacadeConfig returned error: %v", err)
 	}
-	// Both families are published by the startup facade, because the command's
-	// image decides which one it reads. The selected agent's own configuration
-	// then overwrites the family it addresses.
+	// The compatibility facade publishes only the family not covered by Codex.
 	if result.Env["ANTHROPIC_API_KEY"] == "" || !strings.HasSuffix(result.Env["ANTHROPIC_BASE_URL"], "/llm/anthropic") {
 		t.Fatalf("command environment is missing the Anthropic facade = %#v", result.Env)
 	}
@@ -52,15 +50,15 @@ func TestEnsureSessionCommandFacadeConfigConfiguresSelectedAgentAndLegacyAliases
 	if result.Env["LLM_API_PROTOCOL"] != llms.APIProtocolResponses {
 		t.Fatalf("LLM_API_PROTOCOL = %q, want responses", result.Env["LLM_API_PROTOCOL"])
 	}
-	if len(result.TokenHashes) != 3 {
-		t.Fatalf("command token hashes = %#v, want both startup aliases and the selected Codex token", result.TokenHashes)
+	if len(result.TokenHashes) != 2 {
+		t.Fatalf("command token hashes = %#v, want the Anthropic alias and selected Codex token", result.TokenHashes)
 	}
 	selectedHash, _ := llms.HashFacadeToken(result.Env["AGENT_COMPOSE_SANDBOX_TOKEN"])
-	if result.TokenHashes[len(result.TokenHashes)-1] != selectedHash {
-		t.Fatalf("command token hash ordering = %#v, want selected token last", result.TokenHashes)
+	if result.TokenHashes[0] != selectedHash {
+		t.Fatalf("command token hash ordering = %#v, want selected token first", result.TokenHashes)
 	}
-	if got := countCommandFacadeTokens(t, ctx, store, "run-command"); got != 3 {
-		t.Fatalf("persisted command facade tokens = %d, want 3", got)
+	if got := countCommandFacadeTokens(t, ctx, store, "run-command"); got != 2 {
+		t.Fatalf("persisted command facade tokens = %d, want 2", got)
 	}
 }
 
@@ -282,11 +280,11 @@ func TestEnsureSessionCommandFacadeConfigProxiesADeclaredUpstream(t *testing.T) 
 	if result.Env["CODEX_MODEL"] != "declared-model" || result.Env["LLM_API_PROTOCOL"] != llms.APIProtocolResponses {
 		t.Fatalf("declared command model/protocol = %#v", result.Env)
 	}
-	if len(result.TokenHashes) != 3 {
-		t.Fatalf("command token hashes = %#v, want both startup aliases and the selected token", result.TokenHashes)
+	if len(result.TokenHashes) != 2 {
+		t.Fatalf("command token hashes = %#v, want the compatibility alias and selected token", result.TokenHashes)
 	}
-	if got := countCommandFacadeTokens(t, ctx, store, "run-declared-upstream"); got != 3 {
-		t.Fatalf("persisted command facade tokens for a declared upstream = %d, want 3", got)
+	if got := countCommandFacadeTokens(t, ctx, store, "run-declared-upstream"); got != 2 {
+		t.Fatalf("persisted command facade tokens for a declared upstream = %d, want 2", got)
 	}
 	// The declaration was imported into the daemon's own connection
 	// configuration, which is what leaves the guest with nothing but a token.

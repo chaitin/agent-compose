@@ -82,6 +82,7 @@ func egressProxyTestMediation(store *egressProxyTestStore, sandboxes SandboxByID
 		store,
 		sandboxes,
 		stubNetworkDeclarationResolver{declaration: declaration},
+		nil,
 	)
 }
 
@@ -140,6 +141,7 @@ func TestSandboxEgressProxyProviderIsInertWithoutAReachableAddress(t *testing.T)
 		store,
 		egressProxyTestSandboxes{session: session},
 		stubNetworkDeclarationResolver{declaration: denyDeclaration()},
+		nil,
 	)
 
 	env, err := mediation.proxyEnvProvider(session)(context.Background())
@@ -344,6 +346,7 @@ func TestDriverSandboxMediatesOnlyWhenTheProxyIsAvailable(t *testing.T) {
 				newEgressProxyTestStore(),
 				egressProxyTestSandboxes{session: session},
 				stubNetworkDeclarationResolver{declaration: denyDeclaration()},
+				nil,
 			),
 		}
 		driverSandbox, record, err := adapter.driverSandbox(context.Background(), session)
@@ -385,6 +388,7 @@ func TestDriverSandboxMediatesOnlyWhenTheProxyIsAvailable(t *testing.T) {
 					newEgressProxyTestStore(),
 					egressProxyTestSandboxes{session: session},
 					stubNetworkDeclarationResolver{declaration: denyDeclaration()},
+					nil,
 				),
 			}
 			driverSandbox, _, err := adapter.driverSandbox(context.Background(), session)
@@ -413,6 +417,7 @@ func TestDriverSandboxMediatesOnlyWhenTheProxyIsAvailable(t *testing.T) {
 				newEgressProxyTestStore(),
 				egressProxyTestSandboxes{session: boxlite},
 				stubNetworkDeclarationResolver{declaration: denyDeclaration()},
+				nil,
 			),
 		}
 		driverSandbox, _, err := adapter.driverSandbox(context.Background(), boxlite)
@@ -435,7 +440,7 @@ func TestDriverSandboxMediatesOnlyWhenTheProxyIsAvailable(t *testing.T) {
 		applying.Summary.Driver = driverpkg.RuntimeDriverMicrosandbox
 		adapter := driverRuntimeAdapter{
 			networkPolicies: driverSandboxNetworkPolicy{config: networkPolicyTestConfig(), declarations: stubNetworkDeclarationResolver{declaration: denyDeclaration()}},
-			egressProxy:     NewSandboxEgressProxy(nil, nil, nil, stubNetworkDeclarationResolver{declaration: denyDeclaration()}),
+			egressProxy:     NewSandboxEgressProxy(nil, nil, nil, stubNetworkDeclarationResolver{declaration: denyDeclaration()}, nil),
 		}
 		_, record, err := adapter.driverSandbox(context.Background(), applying)
 		if err != nil {

@@ -256,23 +256,34 @@ type TodoEvent struct {
 // Kind reports [KindTodo].
 func (*TodoEvent) Kind() EventKind { return KindTodo }
 
+// TokenUsage holds normalized OTel counters. Nil means not reported.
+type TokenUsage struct {
+	InputTokens              *int64   `json:"inputTokens,omitempty"`
+	OutputTokens             *int64   `json:"outputTokens,omitempty"`
+	TotalTokens              *int64   `json:"totalTokens,omitempty"`
+	ReasoningOutputTokens    *int64   `json:"reasoningOutputTokens,omitempty"`
+	CacheReadInputTokens     *int64   `json:"cacheReadInputTokens,omitempty"`
+	CacheCreationInputTokens *int64   `json:"cacheCreationInputTokens,omitempty"`
+	CostUSD                  *float64 `json:"costUsd,omitempty"`
+}
+
 // UsageEvent reports token accounting.
 //
-// Sum only records sharing a Scope. InputTokens always excludes cached tokens,
-// and OutputTokens always includes reasoning tokens.
+// Sum only records sharing a Scope. Prefer TokenUsage for normalized accounting.
+// The flat fields keep provider-specific v2 semantics and are deprecated.
 type UsageEvent struct {
 	eventAt
-	Step  *int       `json:"step,omitempty"`
-	Scope UsageScope `json:"scope"`
-	Model string     `json:"model,omitempty"`
-	// InputTokens always excludes cached tokens.
-	InputTokens int64 `json:"inputTokens"`
-	// OutputTokens includes reasoning tokens.
-	OutputTokens     int64    `json:"outputTokens"`
-	ReasoningTokens  *int64   `json:"reasoningTokens,omitempty"`
-	CachedTokens     *int64   `json:"cachedTokens,omitempty"`
-	CacheWriteTokens *int64   `json:"cacheWriteTokens,omitempty"`
-	CostUSD          *float64 `json:"costUsd,omitempty"`
+	Step             *int       `json:"step,omitempty"`
+	Scope            UsageScope `json:"scope"`
+	Model            string     `json:"model,omitempty"`
+	InputTokens      int64      `json:"inputTokens"`
+	OutputTokens     int64      `json:"outputTokens"`
+	ReasoningTokens  *int64     `json:"reasoningTokens,omitempty"`
+	CachedTokens     *int64     `json:"cachedTokens,omitempty"`
+	CacheWriteTokens *int64     `json:"cacheWriteTokens,omitempty"`
+	CostUSD          *float64   `json:"costUsd,omitempty"`
+	// TokenUsage is absent on events from older Guests. Prefer it to the legacy counters above.
+	TokenUsage *TokenUsage `json:"tokenUsage,omitempty"`
 }
 
 // Kind reports [KindUsage].

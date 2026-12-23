@@ -3,7 +3,7 @@ package egress
 import "testing"
 
 func TestReportNetworkPolicy(t *testing.T) {
-	engine, err := EngineEndpoints("http://host.docker.internal:7410", "https://otel.example.com")
+	engine, err := EngineEndpoints(EngineEndpointConfig{RuntimeBaseURL: "http://host.docker.internal:7410", TelemetryEndpoint: "https://otel.example.com"})
 	if err != nil {
 		t.Fatalf("EngineEndpoints returned error: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestReportNetworkPolicy(t *testing.T) {
 // that render to the same pattern collapse to one rule, so the report must list
 // one exemption too rather than describing an exemption that does not exist.
 func TestReportNetworkPolicyMatchesCompiledEngineRules(t *testing.T) {
-	shared, err := EngineEndpoints("http://host.docker.internal:7410", "")
+	shared, err := EngineEndpoints(EngineEndpointConfig{RuntimeBaseURL: "http://host.docker.internal:7410"})
 	if err != nil {
 		t.Fatalf("EngineEndpoints returned error: %v", err)
 	}

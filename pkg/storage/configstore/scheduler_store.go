@@ -30,23 +30,15 @@ type schedulerStore struct {
 }
 
 func (s *schedulerStore) ListSchedulerSummaries(ctx context.Context) ([]domain.SchedulerSummary, error) {
-	entities, err := s.client.ProjectScheduler.Query().
-		Select(projectscheduler.FieldID).
-		Order(dao.Desc(projectscheduler.FieldUpdatedAt, projectscheduler.FieldCreatedAt, projectscheduler.FieldID)).
-		All(ctx)
+	items, err := s.ListSchedulers(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("query schedulers: %w", err)
+		return nil, err
 	}
-
-	items := make([]domain.SchedulerSummary, 0, len(entities))
-	for _, entity := range entities {
-		item, err := s.GetScheduler(ctx, entity.ID)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, item.Summary)
+	summaries := make([]domain.SchedulerSummary, 0, len(items))
+	for _, item := range items {
+		summaries = append(summaries, item.Summary)
 	}
-	return items, nil
+	return summaries, nil
 }
 
 func (s *schedulerStore) GetScheduler(ctx context.Context, schedulerID string) (Scheduler, error) {
@@ -54,44 +46,45 @@ func (s *schedulerStore) GetScheduler(ctx context.Context, schedulerID string) (
 }
 
 func (s *schedulerStore) ListSchedulers(ctx context.Context) ([]Scheduler, error) {
-	summaries, err := s.ListSchedulerSummaries(ctx)
-	if err != nil {
-		return nil, err
-	}
-	items := make([]Scheduler, 0, len(summaries))
-	for _, summary := range summaries {
-		item, err := s.GetScheduler(ctx, summary.ID)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, item)
-	}
-	return items, nil
+	return s.loadSchedulerDefinitions(ctx, "")
 }
 
-// Kept as SQL: aggregate counts and MAX across scheduler_trigger, scheduler_run,
-// and a join with scheduler_event; ent cannot express this as one consistent read.
-func (s *schedulerStore) hydrateSchedulerSummaryCounts(ctx context.Context, summary *domain.SchedulerSummary) error {
-	if summary == nil || strings.TrimSpace(summary.ID) == "" {
-		return nil
+// Kept as SQL: aggregate counts and MAX across scheduler_trigger,
+// scheduler_run, and scheduler_event in one query; ent cannot express this.
+func (s *schedulerStore) loadSchedulerSummaryCounts(ctx context.Context, schedulerID string) (map[string]schedulerSummaryCounts, error) {
+	query := `SELECT
+		s.id,
+		(SELECT COUNT(*) FROM scheduler_trigger t WHERE t.scheduler_id = s.id),
+		(SELECT COUNT(*) FROM scheduler_run r WHERE r.scheduler_id = s.id AND r.trigger_id <> ''),
+		(SELECT COUNT(*) FROM scheduler_event e JOIN scheduler_run r ON r.scheduler_id = e.scheduler_id AND r.run_id = e.scheduler_run_id WHERE e.scheduler_id = s.id AND r.trigger_id <> ''),
+		(SELECT MAX(r.started_at) FROM scheduler_run r WHERE r.scheduler_id = s.id AND r.trigger_id <> '')
+		FROM project_scheduler s`
+	var args []any
+	if schedulerID != "" {
+		query += ` WHERE s.id = ?`
+		args = []any{schedulerID}
 	}
-	row := s.db.QueryRowContext(ctx, `SELECT
-		(SELECT COUNT(*) FROM scheduler_trigger WHERE scheduler_id = ?),
-		(SELECT COUNT(*) FROM scheduler_run WHERE scheduler_id = ? AND trigger_id <> ''),
-		(SELECT COUNT(*) FROM scheduler_event e JOIN scheduler_run r ON r.scheduler_id = e.scheduler_id AND r.run_id = e.scheduler_run_id WHERE e.scheduler_id = ? AND r.trigger_id <> ''),
-		(SELECT MAX(started_at) FROM scheduler_run WHERE scheduler_id = ? AND trigger_id <> '')`, summary.ID, summary.ID, summary.ID, summary.ID)
-	var triggerCount int
-	var runCount int
-	var eventCount int
-	var latestRunAtRaw any
-	if err := row.Scan(&triggerCount, &runCount, &eventCount, &latestRunAtRaw); err != nil {
-		return fmt.Errorf("load scheduler summary counts: %w", err)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("load scheduler summary counts: %w", err)
 	}
-	summary.TriggerCount = triggerCount
-	summary.RunCount = runCount
-	summary.EventCount = eventCount
-	summary.LatestRunAt = storedtime.ParseStoredTime(latestRunAtRaw)
-	return nil
+	defer func() { _ = rows.Close() }()
+
+	result := make(map[string]schedulerSummaryCounts)
+	for rows.Next() {
+		var id string
+		var counts schedulerSummaryCounts
+		var latestRunAtRaw any
+		if err := rows.Scan(&id, &counts.triggerCount, &counts.runCount, &counts.eventCount, &latestRunAtRaw); err != nil {
+			return nil, fmt.Errorf("scan scheduler summary counts: %w", err)
+		}
+		counts.latestRunAt = storedtime.ParseStoredTime(latestRunAtRaw)
+		result[id] = counts
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate scheduler summary counts: %w", err)
+	}
+	return result, nil
 }
 
 func (s *schedulerStore) ReplaceSchedulerTriggers(ctx context.Context, schedulerID string, triggers []domain.SchedulerTrigger) ([]domain.SchedulerTrigger, error) {
@@ -219,6 +212,23 @@ func replaceSchedulerTriggers(ctx context.Context, client *dao.Client, scheduler
 
 func (s *schedulerStore) listSchedulerTriggers(ctx context.Context, schedulerID string) ([]domain.SchedulerTrigger, error) {
 	return listSchedulerTriggersByScheduler(ctx, s.client, schedulerID)
+}
+
+func (s *schedulerStore) listSchedulerTriggersMap(ctx context.Context, schedulerID string) (map[string][]domain.SchedulerTrigger, error) {
+	query := s.client.SchedulerTrigger.Query().
+		Order(schedulertrigger.ByKind(), schedulertrigger.ByTriggerID())
+	if schedulerID != "" {
+		query = query.Where(schedulertrigger.IDEQ(schedulerID))
+	}
+	entities, err := query.All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("query scheduler triggers: %w", err)
+	}
+	grouped := make(map[string][]domain.SchedulerTrigger)
+	for _, entity := range entities {
+		grouped[entity.ID] = append(grouped[entity.ID], schedulerTriggerFromEntity(entity))
+	}
+	return grouped, nil
 }
 
 func listSchedulerTriggersByScheduler(ctx context.Context, client *dao.Client, schedulerID string) ([]domain.SchedulerTrigger, error) {
@@ -429,6 +439,7 @@ func createSchedulerRun(ctx context.Context, tx *dao.Tx, run domain.SchedulerRun
 		SetResultJSON(run.ResultJSON).
 		SetPayloadJSON(run.PayloadJSON).
 		SetSourceScriptSha256(run.SourceScriptHash).
+		SetClientRequestID(run.ClientRequestID).
 		SetArtifactsDir(strings.TrimSpace(run.ArtifactsDir)).
 		SetChangeSeq(changeSeq).
 		OnConflict(entsql.ConflictColumns(schedulerrun.FieldID), entsql.DoNothing()).
@@ -825,6 +836,7 @@ func schedulerRunFromEntity(entity *dao.SchedulerRun) domain.SchedulerRunSummary
 		ResultJSON:       entity.ResultJSON,
 		PayloadJSON:      entity.PayloadJSON,
 		SourceScriptHash: entity.SourceScriptSha256,
+		ClientRequestID:  entity.ClientRequestID,
 		ArtifactsDir:     entity.ArtifactsDir,
 		ChangeSeq:        entity.ChangeSeq,
 	}

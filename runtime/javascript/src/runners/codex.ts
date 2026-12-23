@@ -8,7 +8,7 @@ import { readStoredThread, writeStoredThread } from "../session-state.js";
 import { extractText, jsonString } from "../text.js";
 import { appendDelta, TranscriptWriter, type TextWriter } from "../transcript.js";
 import type { AgentEvent, AgentEventSink } from "../agent-event.js";
-import { toolOutputText } from "../agent-event.js";
+import { finiteNumber, toolOutputText } from "../agent-event.js";
 import type { AgentResult, RunnerOptions } from "../types.js";
 import { cancellationRequested } from "../shutdown.js";
 
@@ -305,25 +305,32 @@ export class CodexRunner {
     }
     if (event.type === "turn.completed") {
       this.turnCompleted = true;
-      // Codex accounts usage per turn, not per model call, and reports input
-      // tokens inclusive of the cached prefix; subtract so `inputTokens` means
-      // the same thing across providers. `cache_write_input_tokens` is on the
-      // wire and declared by @openai/codex-sdk 0.174.0, but keep reading it
-      // defensively because an older guest CLI still controls the payload.
-      const usage = event.usage as Record<string, number | undefined> | undefined;
+      // Codex already reports inclusive input and output totals per turn.
+      const usage = event.usage as Record<string, unknown> | null | undefined;
       if (!usage) {
         return;
       }
-      const input = usage.input_tokens ?? 0;
-      const cached = usage.cached_input_tokens ?? 0;
+      const input = finiteNumber(usage.input_tokens);
+      const output = finiteNumber(usage.output_tokens);
+      const cached = finiteNumber(usage.cached_input_tokens);
+      const reasoning = finiteNumber(usage.reasoning_output_tokens);
+      const cacheWrite = finiteNumber(usage.cache_write_input_tokens);
       this.emit({
         kind: "usage",
         scope: "turn",
-        inputTokens: Math.max(input - cached, 0),
-        outputTokens: usage.output_tokens ?? 0,
-        reasoningTokens: usage.reasoning_output_tokens,
-        cachedTokens: cached,
-        cacheWriteTokens: usage.cache_write_input_tokens,
+        // The v2 flat fields default missing counts to zero; OTel does not.
+        inputTokens: Math.max((input ?? 0) - (cached ?? 0), 0),
+        outputTokens: output ?? 0,
+        cachedTokens: cached ?? 0,
+        reasoningTokens: reasoning,
+        cacheWriteTokens: cacheWrite,
+        tokenUsage: {
+          inputTokens: input,
+          outputTokens: output,
+          reasoningOutputTokens: reasoning,
+          cacheReadInputTokens: cached,
+          cacheCreationInputTokens: cacheWrite,
+        },
       });
       return;
     }

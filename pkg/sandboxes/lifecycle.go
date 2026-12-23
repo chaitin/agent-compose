@@ -6,7 +6,6 @@ import (
 	"fmt"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
-	"github.com/chaitin/agent-compose/pkg/execution"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/workspaces"
 	"io/fs"
@@ -547,11 +546,11 @@ func (l Lifecycle) publishEventAdded(sessionID string, event domain.SandboxEvent
 }
 
 func JupyterTargetReachable(proxyState domain.ProxyState, timeout time.Duration) bool {
-	_, port := driverpkg.JupyterConnectTarget(execution.ToDriverProxyState(proxyState))
+	_, port := driverpkg.JupyterConnectTarget(proxyState)
 	if port <= 0 {
 		return false
 	}
-	conn, err := net.DialTimeout("tcp", driverpkg.JupyterConnectAddress(execution.ToDriverProxyState(proxyState)), timeout)
+	conn, err := net.DialTimeout("tcp", driverpkg.JupyterConnectAddress(proxyState), timeout)
 	if err != nil {
 		return false
 	}

@@ -924,7 +924,7 @@ func (r *k8sRuntime) execWithInput(ctx context.Context, request k8sExecRequest, 
 		return ExecResult{}, err
 	}
 
-	collector := &dockerExecCollector{stream: stream, filter: newExecOutputFilter()}
+	collector := &dockerExecCollector{stream: stream, securityObserver: newSecurityFactsObserver()}
 	streamErr := executor.StreamWithContext(ctx, remotecommand.StreamOptions{
 		Stdin:  stdin,
 		Stdout: &dockerExecWriter{collector: collector, stream: StdioStdout},
@@ -946,7 +946,7 @@ func (r *k8sRuntime) execWithInput(ctx context.Context, request k8sExecRequest, 
 		Stdout:        collector.stdout.String(),
 		Stderr:        collector.stderr.String(),
 		Output:        collector.output.String(),
-		SecurityFacts: collector.filter.SecurityFacts(),
+		SecurityFacts: collector.securityObserver.SecurityFacts(),
 	}
 	result.Success = result.ExitCode == 0
 	return result, nil

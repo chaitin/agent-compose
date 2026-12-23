@@ -480,6 +480,7 @@ var (
 	SchedulerRunColumns = []*schema.Column{
 		{Name: "run_id", Type: field.TypeString},
 		{Name: "scheduler_id", Type: field.TypeString},
+		{Name: "client_request_id", Type: field.TypeString, Nullable: true},
 		{Name: "trigger_id", Type: field.TypeString, Nullable: true},
 		{Name: "trigger_kind", Type: field.TypeString, Nullable: true},
 		{Name: "trigger_source", Type: field.TypeString, Nullable: true},

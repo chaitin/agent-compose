@@ -56,24 +56,14 @@ func agentNetworkPolicyReports(spec *compose.NormalizedProjectSpec, mediation sa
 			}
 			declaration = &compiled
 		}
-		// Explicit enforce mode (without the unified strict profile) is
-		// default-deny even when the agent declared no network policy. Report
-		// that synthetic declaration so admission does not omit the sandboxes
-		// the new default now restricts. The strict profile keeps undeclared
-		// agents on an allow-all mediated policy, so it stays silent about them
-		// just like the pre-enforce behavior did.
-		enforceWithoutDeclaration := config != nil &&
-			strings.TrimSpace(config.SandboxInitEgress) == string(sandboxinit.EgressModeEnforce) &&
-			strings.TrimSpace(config.SandboxEgressProfile) != "strict"
-		if declaration == nil && global == nil && enforceWithoutDeclaration {
-			declaration = &egress.NetworkDeclaration{Default: egress.Deny}
-		}
-		if declaration == nil && global == nil {
-			continue
-		}
-		effective, err := egress.LayerNetworkDeclarations(global, declaration)
+		effective, err := egress.AssembleEffectiveNetworkDeclaration(global, declaration, func() ([]egress.AllowEntry, error) {
+			return compose.DerivedRemoteMCPAllowances(agent)
+		}, config.EnforcesUndeclaredDefaultDeny())
 		if err != nil {
 			return nil, fmt.Errorf("agent %q: %w", agent.Name, err)
+		}
+		if effective == nil {
+			continue
 		}
 		driver := driverForAgent(agent)
 		mediated := mediation != nil && mediation.MediatesDriver(driver)
@@ -92,7 +82,7 @@ func agentNetworkPolicyReports(spec *compose.NormalizedProjectSpec, mediation sa
 			report.DaemonPolicySource = config.GlobalNetworkPolicyInfo.Path
 			report.DaemonPolicySHA256 = config.GlobalNetworkPolicyInfo.SHA256
 		}
-		annotateNetworkPolicySources(&report, global, declaration)
+		annotateNetworkPolicySources(&report, global, declaration, effective)
 		reports = append(reports, report)
 	}
 	sort.SliceStable(reports, func(i, j int) bool { return reports[i].Agent < reports[j].Agent })
@@ -113,16 +103,16 @@ func driverForAgent(agent compose.NormalizedAgentSpec) string {
 // entry. The effective declaration is a merged value, so the source cannot be
 // recovered from it; comparing the effective endpoint with the two inputs is
 // what lets an operator tell a daemon rule from an agent rule after admission.
-func annotateNetworkPolicySources(report *driverpkg.AgentNetworkPolicyReport, global, agent *egress.NetworkDeclaration) {
+func annotateNetworkPolicySources(report *driverpkg.AgentNetworkPolicyReport, global, agent, effective *egress.NetworkDeclaration) {
 	for index := range report.Allow {
-		report.Allow[index].Sources = allowanceSources(report.Allow[index].Endpoint, global, agent)
+		report.Allow[index].Sources = allowanceSources(report.Allow[index].Endpoint, global, agent, effective)
 	}
 	for index := range report.Deny {
 		report.Deny[index].Sources = denialSources(report.Deny[index].Endpoint, global, agent)
 	}
 }
 
-func allowanceSources(endpoint string, global, agent *egress.NetworkDeclaration) []string {
+func allowanceSources(endpoint string, global, agent, effective *egress.NetworkDeclaration) []string {
 	sources := make([]string, 0, 2)
 	if declarationHasAllowance(global, endpoint) {
 		sources = append(sources, "daemon")
@@ -130,7 +120,26 @@ func allowanceSources(endpoint string, global, agent *egress.NetworkDeclaration)
 	if declarationHasAllowance(agent, endpoint) {
 		sources = append(sources, "agent")
 	}
+	if len(sources) == 0 && declarationHasDerivedAllowance(effective, endpoint) {
+		sources = append(sources, "derived")
+	}
 	return sources
+}
+
+// declarationHasDerivedAllowance reports whether the derived layer names one
+// endpoint. Derived allowances are only labelled when no declared layer already
+// accounts for the same endpoint, so a project that wrote the destination by
+// hand keeps its declared provenance.
+func declarationHasDerivedAllowance(declaration *egress.NetworkDeclaration, endpoint string) bool {
+	if declaration == nil {
+		return false
+	}
+	for _, entry := range declaration.DerivedAllow {
+		if egress.FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol) == endpoint {
+			return true
+		}
+	}
+	return false
 }
 
 func denialSources(endpoint string, global, agent *egress.NetworkDeclaration) []string {

@@ -3,15 +3,10 @@
 package driver
 
 import (
-	"archive/tar"
-	"bufio"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -159,16 +154,8 @@ func extractOCILayoutRootfs(layoutDir, dstDir, imageRef string) error {
 		return err
 	}
 	for _, layer := range manifest.Layers {
-		reader, err := openOCILayoutBlobTarReader(layoutDir, layer.Digest)
-		if err != nil {
-			return fmt.Errorf("open layer %s: %w", layer.Digest, err)
-		}
-		if err := applyLayerTarArchive(reader, dstDir); err != nil {
-			_ = reader.Close()
+		if err := extractOCILayer(dstDir, ociLayoutBlobPath(layoutDir, layer.Digest)); err != nil {
 			return fmt.Errorf("apply layer %s: %w", layer.Digest, err)
-		}
-		if err := reader.Close(); err != nil {
-			return fmt.Errorf("close layer %s: %w", layer.Digest, err)
 		}
 	}
 	return nil
@@ -210,169 +197,12 @@ func loadOCILayoutManifest(layoutDir, imageRef string) (ociManifest, error) {
 	return manifest, nil
 }
 
-func openOCILayoutBlobTarReader(layoutDir, digest string) (io.ReadCloser, error) {
-	blobPath := ociLayoutBlobPath(layoutDir, digest)
-	file, err := os.Open(blobPath)
-	if err != nil {
-		return nil, err
-	}
-
-	buffered := bufio.NewReader(file)
-	magic, err := buffered.Peek(4)
-	if err != nil && !errors.Is(err, io.EOF) {
-		_ = file.Close()
-		return nil, err
-	}
-	if len(magic) >= 2 && magic[0] == 0x1f && magic[1] == 0x8b {
-		gzipReader, err := gzip.NewReader(buffered)
-		if err != nil {
-			_ = file.Close()
-			return nil, err
-		}
-		return &compoundReadCloser{Reader: gzipReader, closers: []io.Closer{gzipReader, file}}, nil
-	}
-	return &compoundReadCloser{Reader: buffered, closers: []io.Closer{file}}, nil
-}
-
 func ociLayoutBlobPath(layoutDir, digest string) string {
 	parts := strings.SplitN(strings.TrimSpace(digest), ":", 2)
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		return filepath.Join(layoutDir, "blobs", "invalid", sanitizeRuntimeName(digest))
 	}
 	return filepath.Join(layoutDir, "blobs", parts[0], parts[1])
-}
-
-type compoundReadCloser struct {
-	io.Reader
-	closers []io.Closer
-}
-
-func (r *compoundReadCloser) Close() error {
-	var firstErr error
-	for _, closer := range r.closers {
-		if closer == nil {
-			continue
-		}
-		if err := closer.Close(); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	return firstErr
-}
-
-func applyLayerTarArchive(src io.Reader, dstDir string) error {
-	reader := tar.NewReader(src)
-	for {
-		header, err := reader.Next()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if header == nil {
-			continue
-		}
-
-		relPath := filepath.Clean(strings.TrimPrefix(header.Name, "./"))
-		if relPath == "." || relPath == "" {
-			continue
-		}
-		if filepath.IsAbs(relPath) {
-			return fmt.Errorf("tar entry %q must be relative", header.Name)
-		}
-		if err := ensureTarRelativePath(relPath); err != nil {
-			return fmt.Errorf("invalid tar entry %q: %w", header.Name, err)
-		}
-
-		base := filepath.Base(relPath)
-		dir := filepath.Dir(relPath)
-		if base == ".wh..wh..opq" {
-			if dir == "." {
-				dir = ""
-			}
-			if err := clearDirectory(filepath.Join(dstDir, dir)); err != nil {
-				return fmt.Errorf("apply opaque whiteout for %s: %w", header.Name, err)
-			}
-			continue
-		}
-		if strings.HasPrefix(base, ".wh.") {
-			whiteoutTarget := strings.TrimPrefix(base, ".wh.")
-			if whiteoutTarget == "" {
-				continue
-			}
-			targetPath := filepath.Join(dstDir, dir, whiteoutTarget)
-			if err := os.RemoveAll(targetPath); err != nil && !os.IsNotExist(err) {
-				return fmt.Errorf("apply whiteout for %s: %w", header.Name, err)
-			}
-			continue
-		}
-
-		targetPath := filepath.Join(dstDir, relPath)
-		if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
-			return fmt.Errorf("prepare parent dir for %s: %w", relPath, err)
-		}
-
-		switch header.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(targetPath, header.FileInfo().Mode().Perm()); err != nil {
-				return fmt.Errorf("create dir %s: %w", relPath, err)
-			}
-		case tar.TypeReg:
-			if err := os.RemoveAll(targetPath); err != nil && !os.IsNotExist(err) {
-				return fmt.Errorf("remove existing file %s: %w", relPath, err)
-			}
-			file, err := os.OpenFile(targetPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, header.FileInfo().Mode().Perm())
-			if err != nil {
-				return fmt.Errorf("create file %s: %w", relPath, err)
-			}
-			if _, err := io.Copy(file, reader); err != nil {
-				_ = file.Close()
-				return fmt.Errorf("write file %s: %w", relPath, err)
-			}
-			if err := file.Close(); err != nil {
-				return fmt.Errorf("close file %s: %w", relPath, err)
-			}
-		case tar.TypeSymlink:
-			if err := os.RemoveAll(targetPath); err != nil && !os.IsNotExist(err) {
-				return fmt.Errorf("remove existing path %s: %w", relPath, err)
-			}
-			if err := os.Symlink(header.Linkname, targetPath); err != nil {
-				return fmt.Errorf("create symlink %s -> %s: %w", relPath, header.Linkname, err)
-			}
-		case tar.TypeLink:
-			linkTarget := filepath.Clean(strings.TrimPrefix(header.Linkname, "./"))
-			if err := ensureTarRelativePath(linkTarget); err != nil {
-				return fmt.Errorf("invalid hardlink target for %s: %w", relPath, err)
-			}
-			if err := os.RemoveAll(targetPath); err != nil && !os.IsNotExist(err) {
-				return fmt.Errorf("remove existing hardlink path %s: %w", relPath, err)
-			}
-			if err := os.Link(filepath.Join(dstDir, linkTarget), targetPath); err != nil {
-				return fmt.Errorf("create hardlink %s -> %s: %w", relPath, linkTarget, err)
-			}
-		case tar.TypeXGlobalHeader, tar.TypeXHeader, tar.TypeGNULongLink, tar.TypeGNULongName:
-			continue
-		default:
-			return fmt.Errorf("unsupported tar entry type %q for %s", string(header.Typeflag), relPath)
-		}
-	}
-}
-
-func clearDirectory(dir string) error {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return os.MkdirAll(dir, 0o755)
-		}
-		return err
-	}
-	for _, entry := range entries {
-		if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 type ociDescriptor struct {
@@ -421,94 +251,11 @@ func buildOCILayoutFromLocalImage(ctx context.Context, dockerClient *client.Clie
 	}
 	defer func() { _ = saveStream.Close() }()
 
-	if err := extractTarArchive(saveStream, dstDir); err != nil {
+	if err := extractOCITarStream(dstDir, saveStream); err != nil {
 		return fmt.Errorf("extract saved docker image %s: %w", imageRef, err)
 	}
 	if err := normalizeSavedOCILayout(dstDir, inspect, imageRef); err != nil {
 		return fmt.Errorf("normalize saved oci layout for %s: %w", imageRef, err)
-	}
-	return nil
-}
-
-func extractTarArchive(src io.Reader, dstDir string) error {
-	reader := tar.NewReader(src)
-	for {
-		header, err := reader.Next()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if header == nil {
-			continue
-		}
-
-		relPath := filepath.Clean(strings.TrimPrefix(header.Name, "./"))
-		if relPath == "." || relPath == "" {
-			continue
-		}
-		if filepath.IsAbs(relPath) {
-			return fmt.Errorf("tar entry %q must be relative", header.Name)
-		}
-		if err := ensureTarRelativePath(relPath); err != nil {
-			return fmt.Errorf("invalid tar entry %q: %w", header.Name, err)
-		}
-
-		targetPath := filepath.Join(dstDir, relPath)
-		if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
-			return fmt.Errorf("prepare parent dir for %s: %w", relPath, err)
-		}
-
-		switch header.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(targetPath, header.FileInfo().Mode().Perm()); err != nil {
-				return fmt.Errorf("create dir %s: %w", relPath, err)
-			}
-		case tar.TypeReg:
-			file, err := os.OpenFile(targetPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, header.FileInfo().Mode().Perm())
-			if err != nil {
-				return fmt.Errorf("create file %s: %w", relPath, err)
-			}
-			if _, err := io.Copy(file, reader); err != nil {
-				_ = file.Close()
-				return fmt.Errorf("write file %s: %w", relPath, err)
-			}
-			if err := file.Close(); err != nil {
-				return fmt.Errorf("close file %s: %w", relPath, err)
-			}
-		case tar.TypeSymlink:
-			if err := os.RemoveAll(targetPath); err != nil && !os.IsNotExist(err) {
-				return fmt.Errorf("remove existing path %s: %w", relPath, err)
-			}
-			if err := os.Symlink(header.Linkname, targetPath); err != nil {
-				return fmt.Errorf("create symlink %s -> %s: %w", relPath, header.Linkname, err)
-			}
-		case tar.TypeLink:
-			linkTarget := filepath.Clean(strings.TrimPrefix(header.Linkname, "./"))
-			if err := ensureTarRelativePath(linkTarget); err != nil {
-				return fmt.Errorf("invalid hardlink target for %s: %w", relPath, err)
-			}
-			if err := os.RemoveAll(targetPath); err != nil && !os.IsNotExist(err) {
-				return fmt.Errorf("remove existing hardlink path %s: %w", relPath, err)
-			}
-			if err := os.Link(filepath.Join(dstDir, linkTarget), targetPath); err != nil {
-				return fmt.Errorf("create hardlink %s -> %s: %w", relPath, linkTarget, err)
-			}
-		case tar.TypeXGlobalHeader, tar.TypeXHeader, tar.TypeGNULongLink, tar.TypeGNULongName:
-			continue
-		default:
-			return fmt.Errorf("unsupported tar entry type %q for %s", string(header.Typeflag), relPath)
-		}
-	}
-}
-
-func ensureTarRelativePath(relPath string) error {
-	if relPath == "." || relPath == "" {
-		return nil
-	}
-	if relPath == ".." || strings.HasPrefix(relPath, ".."+string(os.PathSeparator)) {
-		return fmt.Errorf("path escapes destination")
 	}
 	return nil
 }

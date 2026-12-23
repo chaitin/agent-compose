@@ -88,14 +88,14 @@ type dockerContainerInspector func(context.Context, string) (containerapi.Inspec
 // stderr/output below (and on filter's internal state), caught by
 // TestK8sExecConcurrentStdoutStderrRace under -race.
 type dockerExecCollector struct {
-	mu            sync.Mutex
-	stream        ExecStreamWriter
-	filter        *execOutputFilter
-	stdoutDecoder utf8StreamDecoder
-	stderrDecoder utf8StreamDecoder
-	stdout        bytes.Buffer
-	stderr        bytes.Buffer
-	output        bytes.Buffer
+	mu               sync.Mutex
+	stream           ExecStreamWriter
+	securityObserver *securityFactsObserver
+	stdoutDecoder    utf8StreamDecoder
+	stderrDecoder    utf8StreamDecoder
+	stdout           bytes.Buffer
+	stderr           bytes.Buffer
+	output           bytes.Buffer
 }
 
 type dockerExecWriter struct {
@@ -131,10 +131,10 @@ type dockerCommandInteraction struct {
 }
 
 type dockerInteractionWriter struct {
-	interaction *dockerCommandInteraction
-	stream      StdioStream
-	filter      *execOutputFilter
-	decoder     utf8StreamDecoder
+	interaction      *dockerCommandInteraction
+	stream           StdioStream
+	securityObserver *securityFactsObserver
+	decoder          utf8StreamDecoder
 }
 
 func newDockerRuntime(config *appconfig.Config) (SandboxRuntime, error) {
@@ -145,11 +145,8 @@ func (c *dockerExecCollector) writeChunk(chunk ExecChunk) {
 	if chunk.Text == "" {
 		return
 	}
-	if c.filter == nil {
-		c.appendChunk(chunk)
-		return
-	}
-	c.filter.Write(chunk, c.appendChunk)
+	c.appendChunk(chunk)
+	c.securityObserver.Observe(chunk)
 }
 
 func (c *dockerExecCollector) finish() {
@@ -157,10 +154,7 @@ func (c *dockerExecCollector) finish() {
 	defer c.mu.Unlock()
 	c.writeChunk(ExecChunk{Text: c.stdoutDecoder.Finish(), Stream: StdioStdout})
 	c.writeChunk(ExecChunk{Text: c.stderrDecoder.Finish(), Stream: StdioStderr})
-	if c.filter == nil {
-		return
-	}
-	c.filter.Finish(c.appendChunk)
+	c.securityObserver.Finish()
 }
 
 func (c *dockerExecCollector) writeBytes(data []byte, stream StdioStream) {
@@ -676,7 +670,7 @@ func (r *dockerRuntime) execWithStream(ctx context.Context, request dockerExecRe
 		}
 	}()
 
-	collector := &dockerExecCollector{stream: stream, filter: newExecOutputFilter()}
+	collector := &dockerExecCollector{stream: stream, securityObserver: newSecurityFactsObserver()}
 	_, copyErr := stdcopy.StdCopy(&dockerExecWriter{collector: collector, stream: StdioStdout}, &dockerExecWriter{collector: collector, stream: StdioStderr}, attachResp.Reader)
 	collector.finish()
 	if ctx.Err() != nil {
@@ -701,7 +695,7 @@ func (r *dockerRuntime) execWithStream(ctx context.Context, request dockerExecRe
 		Stdout:        collector.stdout.String(),
 		Stderr:        collector.stderr.String(),
 		Output:        collector.output.String(),
-		SecurityFacts: collector.filter.SecurityFacts(),
+		SecurityFacts: collector.securityObserver.SecurityFacts(),
 	}
 	result.Success = result.ExitCode == 0
 	return result, nil
@@ -858,9 +852,9 @@ func (i *dockerCommandInteraction) copyOutput() error {
 	}
 	stdoutWriter := &dockerInteractionWriter{interaction: i, stream: StdioStdout}
 	stderrWriter := &dockerInteractionWriter{
-		interaction: i,
-		stream:      StdioStderr,
-		filter:      newExecOutputFilter(),
+		interaction:      i,
+		stream:           StdioStderr,
+		securityObserver: newSecurityFactsObserver(),
 	}
 	_, err := stdcopy.StdCopy(
 		stdoutWriter,
@@ -869,7 +863,7 @@ func (i *dockerCommandInteraction) copyOutput() error {
 	)
 	stdoutWriter.finish()
 	stderrWriter.finish()
-	i.securityFacts = i.securityFacts.Merge(stderrWriter.filter.SecurityFacts())
+	i.securityFacts = i.securityFacts.Merge(stderrWriter.securityObserver.SecurityFacts())
 	return err
 }
 
@@ -893,11 +887,8 @@ func (w *dockerInteractionWriter) writeText(text string) {
 		return
 	}
 	chunk := ExecChunk{Text: text, Stream: w.stream}
-	if w.filter != nil {
-		w.filter.Write(chunk, w.emitChunk)
-		return
-	}
 	w.emitChunk(chunk)
+	w.securityObserver.Observe(chunk)
 }
 
 func (w *dockerInteractionWriter) finish() {
@@ -905,9 +896,7 @@ func (w *dockerInteractionWriter) finish() {
 		return
 	}
 	w.writeText(w.decoder.Finish())
-	if w.filter != nil {
-		w.filter.Finish(w.emitChunk)
-	}
+	w.securityObserver.Finish()
 }
 
 func (w *dockerInteractionWriter) emitChunk(chunk ExecChunk) {
@@ -1065,7 +1054,7 @@ func (r *dockerRuntime) getOrCreateContainer(ctx context.Context, dockerClient *
 		if proxyURL == "" {
 			return containerapi.InspectResponse{}, false, nil, fmt.Errorf("sandbox supervisor for sandbox %s has no daemon proxy credential; the workload has no external network and cannot reach any destination", sandbox.Summary.ID)
 		}
-		direct, engineHostsJSON, endpointErr := buildSandboxSupervisorEndpoints(proxyURL, r.config.AgentTelemetry.Endpoint, nil)
+		direct, endpointErr := buildSandboxSupervisorEndpoints(proxyURL, r.config.AgentTelemetry.Endpoint, nil)
 		if endpointErr != nil {
 			return containerapi.InspectResponse{}, false, nil, endpointErr
 		}
@@ -1073,7 +1062,6 @@ func (r *dockerRuntime) getOrCreateContainer(ctx context.Context, dockerClient *
 			Token:           token,
 			ProxyURL:        proxyURL,
 			DirectEndpoints: direct,
-			EngineHostsJSON: engineHostsJSON,
 		}
 		clone := *sandbox
 		clone.ProxyEnv = nil
@@ -1088,7 +1076,7 @@ func (r *dockerRuntime) getOrCreateContainer(ctx context.Context, dockerClient *
 		dockerSandboxLabelDriver: RuntimeDriverDocker,
 	}
 	if supervisorMode {
-		env = append(env, sandboxSupervisorInitEnv(supervisorLaunch.EngineHostsJSON)...)
+		env = append(env, sandboxSupervisorInitEnv()...)
 		labels[dockerSandboxSupervisorLabel] = "true"
 	}
 	entrypoint := []string{"sh", "-lc"}

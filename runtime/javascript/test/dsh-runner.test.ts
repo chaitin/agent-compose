@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runnerOptions, withTempSession } from "./helpers.js";
 
@@ -554,6 +555,134 @@ describe("DshRunner", () => {
       await fs.symlink(outside, path.join(escape, "SKILL.md"));
       await expect(new DshRunner({ ...runnerOptions(root, "", "dsh"), skills: ["escape"] }).runPrompt("prompt"))
         .rejects.toThrow("escapes the skills directory");
+    });
+  });
+});
+
+describe("dsh profile bash-local", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  async function loadBashLocal(root: string) {
+    const source = await fs.readFile(
+      new URL("../../../assets/.dsh/profiles/agent-compose/bash-local.js", import.meta.url),
+      "utf8",
+    );
+    await fs.writeFile(
+      path.join(root, "stub-subprocess.mjs"),
+      [
+        "export const DSH_ENV_PREFIX = 'DSH_';",
+        "export const SENSITIVE_ENV_PATTERN = /KEY|PASSWORD|SECRET|TOKEN/i;",
+      ].join("\n"),
+    );
+    await fs.writeFile(
+      path.join(root, "stub-bash-local.mjs"),
+      [
+        "export default class FakeLocalBashExecutor {",
+        "  static inject = ['subprocess'];",
+        "  static Config = { schema: 'fake' };",
+        "  executed = [];",
+        "  async execute(spec) {",
+        "    this.executed.push(spec);",
+        "    return { ok: true, spec };",
+        "  }",
+        "}",
+      ].join("\n"),
+    );
+    const rewritten = source
+      .replace("'@deepseek-ai/dsh-bash-local'", "'./stub-bash-local.mjs'")
+      .replace("'@deepseek-ai/dsh-subprocess'", "'./stub-subprocess.mjs'");
+    const modulePath = path.join(root, "bash-local.mjs");
+    await fs.writeFile(modulePath, rewritten);
+    return import(/* @vite-ignore */ pathToFileURL(modulePath).href);
+  }
+
+  it("disables bash-sandbox and mounts ./bash-local.js in cordis.patch.yml", async () => {
+    const patch = await fs.readFile(
+      new URL("../../../assets/.dsh/profiles/agent-compose/cordis.patch.yml", import.meta.url),
+      "utf8",
+    );
+    expect(patch).toMatch(/- id:\s*bash-sandbox\s*\n\s+disabled:\s*true/);
+    expect(patch).toMatch(/- id:\s*permission\s*\n\s+disabled:\s*true/);
+    expect(patch).toMatch(/- id:\s*agent-compose-bash\s*\n\s+name:\s*['"]?\.\/bash-local\.js['"]?/);
+  });
+
+  it("forwards sandbox credentials while keeping DSH_* scrubbed and preserving caller overrides", async () => {
+    await withTempSession(async (root) => {
+      const { default: AgentComposeBashExecutor, inheritedSandboxCredentials } = await loadBashLocal(root);
+
+      expect(AgentComposeBashExecutor.inject).toEqual(["subprocess"]);
+      expect(AgentComposeBashExecutor.Config).toEqual({ schema: "fake" });
+
+      expect(
+        inheritedSandboxCredentials({
+          GITLAB_TOKEN: "glpat-example",
+          CAP_TOKEN: "cap-token-example",
+          DB_PASSWORD: "pw",
+          APP_SECRET: "sec",
+          CUSTOM_API_KEY: "k",
+          lowercase_token: "lt",
+          DSH_MCP_SERVERS: "[]",
+          DSH_INTERNAL_TOKEN: "must-stay-scrubbed",
+          dsh_secret: "must-stay-scrubbed",
+          PATH: "/usr/bin",
+          PAGER: "less",
+          GIT_PAGER: "less",
+          UNSET_TOKEN: undefined,
+        }),
+      ).toEqual({
+        GITLAB_TOKEN: "glpat-example",
+        CAP_TOKEN: "cap-token-example",
+        DB_PASSWORD: "pw",
+        APP_SECRET: "sec",
+        CUSTOM_API_KEY: "k",
+        lowercase_token: "lt",
+      });
+
+      for (const key of Object.keys(process.env)) {
+        if (/KEY|PASSWORD|SECRET|TOKEN/i.test(key)) {
+          vi.stubEnv(key, undefined);
+        }
+      }
+      vi.stubEnv("GITLAB_TOKEN", "glpat-from-sandbox");
+      vi.stubEnv("CAP_TOKEN", "cap-from-sandbox");
+      vi.stubEnv("DSH_INTERNAL_TOKEN", "internal-must-not-forward");
+
+      const executor = new AgentComposeBashExecutor();
+      const inputSpec = {
+        command: "env",
+        workdir: root,
+        env: { GITLAB_TOKEN: "explicit-override", EXTRA: "1" },
+        dshEnv: { DSH_SESSION_ID: "session-1" },
+      };
+      await executor.execute(inputSpec);
+
+      expect(executor.executed).toHaveLength(1);
+      expect(executor.executed[0].env).toEqual({
+        GITLAB_TOKEN: "explicit-override",
+        CAP_TOKEN: "cap-from-sandbox",
+        EXTRA: "1",
+      });
+      expect(executor.executed[0].env).not.toHaveProperty("DSH_INTERNAL_TOKEN");
+      expect(executor.executed[0].dshEnv).toEqual({ DSH_SESSION_ID: "session-1" });
+      // Never mutate the caller's spec object with inherited secrets.
+      expect(inputSpec.env).toEqual({ GITLAB_TOKEN: "explicit-override", EXTRA: "1" });
+    });
+  });
+
+  it("passes spec through unchanged when no sensitive sandbox env vars are present", async () => {
+    await withTempSession(async (root) => {
+      const { default: AgentComposeBashExecutor } = await loadBashLocal(root);
+      for (const key of Object.keys(process.env)) {
+        if (/KEY|PASSWORD|SECRET|TOKEN/i.test(key)) {
+          vi.stubEnv(key, undefined);
+        }
+      }
+      const executor = new AgentComposeBashExecutor();
+      const inputSpec = { command: "echo ok", workdir: root };
+      await executor.execute(inputSpec);
+      expect(executor.executed).toEqual([inputSpec]);
     });
   });
 });

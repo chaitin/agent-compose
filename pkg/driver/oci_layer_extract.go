@@ -43,7 +43,11 @@ func extractOCILayer(root, blob string) error {
 		return err
 	}
 
-	tarReader := tar.NewReader(reader)
+	return extractOCITarStream(root, reader)
+}
+
+func extractOCITarStream(root string, src io.Reader) error {
+	tarReader := tar.NewReader(src)
 	for {
 		entry, err := tarReader.Next()
 		if err == io.EOF {

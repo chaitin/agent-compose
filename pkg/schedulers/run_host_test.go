@@ -180,12 +180,12 @@ func TestRuntimeHostLLMModelPriorityAndEnvironmentPropagation(t *testing.T) {
 			if test.envModel != "" {
 				env = append(env, domain.SandboxEnvVar{Name: "LLM_MODEL", Value: test.envModel})
 			}
-			scheduler := domain.Scheduler{Summary: domain.SchedulerSummary{ID: "scheduler-priority"}, Model: test.schedulerModel, AgentModel: test.agentModel, EnvItems: env}
+			scheduler := domain.Scheduler{Summary: domain.SchedulerSummary{ID: "scheduler-priority", DefaultAgent: "claude"}, Model: test.schedulerModel, AgentModel: test.agentModel, EnvItems: env}
 			host := schedulers.NewRuntimeHost(schedulers.RunHostDependencies{LLM: runner}, scheduler, schedulers.RuntimeExecutionContext{}, schedulers.TriggerEventMetadata{})
 			if _, err := host.LLM(context.Background(), "prompt", domain.SchedulerLLMRequest{Model: test.requestModel}); err != nil {
 				t.Fatal(err)
 			}
-			if runner.request.Model != test.want || runner.request.SchedulerID != scheduler.Summary.ID || len(runner.request.EnvItems) != len(env) {
+			if runner.request.Model != test.want || runner.request.SchedulerID != scheduler.Summary.ID || runner.request.AgentKind != "claude" || len(runner.request.EnvItems) != len(env) {
 				t.Fatalf("request = %#v, want model %q", runner.request, test.want)
 			}
 		})

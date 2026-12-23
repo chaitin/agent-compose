@@ -9,8 +9,8 @@
  * - A provider that structurally cannot produce a kind emits no event of that
  *   kind at all. Never emit a placeholder with empty fields: consumers cannot
  *   distinguish "did not happen" from "this provider never reports it".
- * - `inputTokens` always EXCLUDES cached tokens. Providers that report an
- *   inclusive count (codex) subtract before emitting.
+ * - Token usage follows OpenTelemetry GenAI: input includes cache reads and
+ *   creation; output includes reasoning. Breakdowns are not additive.
  * - A tool call may be announced more than once. claude and codex report a
  *   call twice (`in_progress` then `completed`), the others once, so anything
  *   counting or listing tool calls must de-duplicate by `id` — the number of
@@ -38,6 +38,15 @@ export type ToolCallStatus = "pending" | "in_progress" | "completed" | "failed";
  * reports per turn, the rest per step. Consumers must not sum
  * records of differing scope.
  */
+export interface TokenUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  reasoningOutputTokens?: number;
+  cacheReadInputTokens?: number;
+  cacheCreationInputTokens?: number;
+  costUsd?: number;
+}
+
 export type UsageScope = "step" | "turn" | "run";
 
 export interface FileChange {
@@ -89,15 +98,17 @@ export type AgentEvent =
     kind: "usage";
     step?: number;
     scope: UsageScope;
+    /** Legacy SDK label, not the daemon-resolved model ID. */
     model?: string;
-    /** Always excludes cached tokens; see the module comment. */
-    inputTokens: number;
-    /** Includes reasoning tokens, matching every provider's own convention. */
-    outputTokens: number;
+    /** Deprecated provider-specific counters. Keep the v2 values from the SDK; never derive them from tokenUsage. */
+    inputTokens?: number;
+    outputTokens?: number;
     reasoningTokens?: number;
     cachedTokens?: number;
     cacheWriteTokens?: number;
     costUsd?: number;
+    /** Preferred OTel counters; legacy fields will be removed in a future incompatible API version. */
+    tokenUsage: TokenUsage;
   }
   | {
     kind: "retry";
@@ -194,4 +205,37 @@ export function dominantUsageModel(
     }
   }
   return name;
+}
+
+// Add a provider's separately reported breakdowns to its base counter without
+// turning an unreported base counter into zero.
+export function addTokenBreakdown(base: unknown, ...breakdowns: unknown[]): number | undefined {
+  if (typeof base !== "number") return undefined;
+  let total = base;
+  for (const value of breakdowns) {
+    if (typeof value === "number") total += value;
+  }
+  return total;
+}
+
+export function finiteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/** Preserve runner-provided legacy counters and serialize independent OTel totals. */
+export function agentEventPayload(event: AgentEvent) {
+  if (event.kind !== "usage") return event;
+  const inputTokens = finiteNumber(event.tokenUsage.inputTokens);
+  const outputTokens = finiteNumber(event.tokenUsage.outputTokens);
+  return {
+    ...event,
+    tokenUsage: {
+      inputTokens, outputTokens,
+      cacheReadInputTokens: finiteNumber(event.tokenUsage.cacheReadInputTokens),
+      cacheCreationInputTokens: finiteNumber(event.tokenUsage.cacheCreationInputTokens),
+      reasoningOutputTokens: finiteNumber(event.tokenUsage.reasoningOutputTokens),
+      costUsd: finiteNumber(event.tokenUsage.costUsd),
+      totalTokens: inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined,
+    },
+  };
 }

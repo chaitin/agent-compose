@@ -212,9 +212,9 @@ func TestDockerInteractionWriterProjectsFramesAndReportsStderr(t *testing.T) {
 	}
 
 	stderrWriter := &dockerInteractionWriter{
-		interaction: interaction,
-		stream:      StdioStderr,
-		filter:      newExecOutputFilter(),
+		interaction:      interaction,
+		stream:           StdioStderr,
+		securityObserver: newSecurityFactsObserver(),
 	}
 	warning := "libcontainer::process::init::process seccomp not available, unable to set seccomp privileges!\n"
 	if _, err := stderrWriter.Write([]byte(warning)); err != nil {
@@ -223,8 +223,8 @@ func TestDockerInteractionWriterProjectsFramesAndReportsStderr(t *testing.T) {
 	if _, err := stderrWriter.Write([]byte("err")); err != nil {
 		t.Fatalf("stderr Write() error = %v", err)
 	}
-	stderrWriter.finish()
-	// The isolation warning is no longer dropped: it is a real stderr frame.
+	// The isolation warning and newline-less stderr prompt must be emitted
+	// immediately without waiting for finish().
 	frame = mustRecvDockerInteractionFrame(t, interaction)
 	if frame.Type != RuntimeOutputStderr || string(frame.Data) != warning {
 		t.Fatalf("isolation warning frame = %#v", frame)
@@ -233,7 +233,8 @@ func TestDockerInteractionWriterProjectsFramesAndReportsStderr(t *testing.T) {
 	if frame.Type != RuntimeOutputStderr || string(frame.Data) != "err" {
 		t.Fatalf("stderr frame = %#v", frame)
 	}
-	if facts := stderrWriter.filter.SecurityFacts(); facts.SeccompUnavailable != 1 {
+	stderrWriter.finish()
+	if facts := stderrWriter.securityObserver.SecurityFacts(); facts.SeccompUnavailable != 1 {
 		t.Fatalf("SecurityFacts() = %+v, want the warning counted", facts)
 	}
 	select {

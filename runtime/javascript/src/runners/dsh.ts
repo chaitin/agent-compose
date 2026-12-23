@@ -10,7 +10,7 @@ import { flattenEnvMap, type RuntimeMCPServer } from "../mcp-config.js";
 import { readStoredThread, writeStoredThread } from "../session-state.js";
 import { TranscriptWriter, type TranscriptTextWriter } from "../transcript.js";
 import type { AgentEvent } from "../agent-event.js";
-import { toolKindForName } from "../agent-event.js";
+import { addTokenBreakdown, toolKindForName } from "../agent-event.js";
 import type { AgentResult, RunnerOptions } from "../types.js";
 import { cancellationRequested } from "../shutdown.js";
 import { waitForChildExit } from "../child-process.js";
@@ -295,6 +295,13 @@ export class DshRunner {
           outputTokens: Number(usage.outputTokens ?? 0),
           reasoningTokens: typeof usage.reasoningTokens === "number" ? usage.reasoningTokens : undefined,
           cachedTokens: typeof usage.cacheReadTokens === "number" ? usage.cacheReadTokens : undefined,
+          tokenUsage: {
+            inputTokens: addTokenBreakdown(usage.inputTokens, usage.cacheReadTokens, usage.cacheWriteTokens),
+            outputTokens: typeof usage.outputTokens === "number" ? usage.outputTokens : undefined,
+            reasoningOutputTokens: typeof usage.reasoningTokens === "number" ? usage.reasoningTokens : undefined,
+            cacheReadInputTokens: typeof usage.cacheReadTokens === "number" ? usage.cacheReadTokens : undefined,
+            cacheCreationInputTokens: typeof usage.cacheWriteTokens === "number" ? usage.cacheWriteTokens : undefined,
+          },
         });
       }
       return;

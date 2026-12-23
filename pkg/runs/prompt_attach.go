@@ -31,6 +31,7 @@ type preparedPromptInteraction struct {
 	SkillNames         []string
 	Env                map[string]string
 	ManagedEnv         map[string]string
+	ModelID            string
 	VMState            domain.VMState
 	InteractionRuntime InteractionRuntime
 	// GuestFileWriter is non-nil for drivers without a shared filesystem
@@ -104,11 +105,14 @@ func (c *Controller) preparePromptInteractionRuntime(ctx context.Context, runCtx
 	env := execution.BuildSandboxExecEnv(ctx, c.config, sandbox, c.config.GuestHomePath)
 	env["AGENT_COMPOSE_RUN_ID"] = run.RunID
 	env["AGENT_COMPOSE_PROJECT_ID"] = run.ProjectID
-	managedEnv, err := c.ensurePromptAttachLLMFacadeEnv(ctx, sandbox, agentConfig, run.RunID)
+	managed, err := c.preparePromptAttachLLMFacade(ctx, sandbox, agentConfig, run.RunID)
 	if err != nil {
 		return preparedPromptInteraction{}, err
 	}
-	if len(managedEnv) > 0 {
+	var managedEnv map[string]string
+	var modelID string
+	if managed != nil {
+		managedEnv, modelID = managed.Env, managed.Model
 		env = llms.MergeManagedExecEnv(env, managedEnv)
 		agentConfig.Model = promptAttachRuntimeModel(agentConfig, managedEnv)
 	}
@@ -129,6 +133,7 @@ func (c *Controller) preparePromptInteractionRuntime(ctx context.Context, runCtx
 		SkillNames:         skillNames,
 		Env:                env,
 		ManagedEnv:         managedEnv,
+		ModelID:            modelID,
 		VMState:            vmState,
 		GuestFileWriter:    guestFileWriter,
 		InteractionRuntime: interactionRuntime,
@@ -159,6 +164,8 @@ func (c *Controller) runPromptInteractionSession(ctx context.Context, runCtx int
 	run := prepared.Run
 	sandbox := runCtx.Sandbox
 	logsPath := prepared.LogsPath
+	projector := newPersistentPromptAttachProjector(context.WithoutCancel(ctx), persistentPromptAttachProjectorDeps{Run: run, Sandbox: sandbox, LogsPath: logsPath, Hub: c.runLogs, EventStore: c.configDB})
+	projector.projection.recordModelID(prepared.ModelID)
 	transition := TransitionRequest{RunID: run.RunID, SandboxID: sandbox.Summary.ID, LogsPath: logsPath}
 	command := strings.Join([]string{
 		"set -e",
@@ -212,7 +219,6 @@ func (c *Controller) runPromptInteractionSession(ctx context.Context, runCtx int
 		return transition, err
 	}
 	defer func() { _ = interaction.CloseSend() }()
-	projector := newPersistentPromptAttachProjector(context.WithoutCancel(ctx), persistentPromptAttachProjectorDeps{Run: run, Sandbox: sandbox, LogsPath: logsPath, Hub: c.runLogs, EventStore: c.configDB})
 	input := &promptWrapperInput{interaction: interaction}
 	if err := input.Start(promptStartFrame{Agent: prepared.AgentConfig, Config: c.config, SchemaPath: prepared.SchemaPath, SkillNames: prepared.SkillNames}); err != nil {
 		transition.ExitCode = 1

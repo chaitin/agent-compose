@@ -12,7 +12,6 @@ import (
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	"github.com/chaitin/agent-compose/pkg/egress"
-	"github.com/chaitin/agent-compose/pkg/execution"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/chaitin/agent-compose/pkg/storage/configstore"
@@ -122,11 +121,6 @@ func (d *SandboxDriver) StartSandboxVM(ctx context.Context, session *domain.Sand
 	if err != nil {
 		return err
 	}
-	// The driver-boundary VMState is an explicit projection, so preparing the
-	// start replaces vmState with a value that does not carry the egress record.
-	// It is a fact about the runtime, not about the driver's view of it, so it is
-	// held here and written back below.
-	previousEgressPolicy := vmState.EgressPolicy
 	runtimeStarted := false
 	freshRuntime := vmState.StartedAt.IsZero() || sandboxes.RuntimeReleaseIntentional(session)
 	if freshRuntime && d.ConfigDB != nil {
@@ -163,12 +157,6 @@ func (d *SandboxDriver) StartSandboxVM(ctx context.Context, session *domain.Sand
 		_ = d.Store.SaveVMState(session.Summary.ID, vmState)
 		return err
 	}
-	// prepareSandboxStart replaces vmState with the driver-boundary projection,
-	// which does not carry the egress record. Put it back before the save below:
-	// that start-attempt fence and the EnsureSandbox failure path both persist
-	// this value, and a start that never reaches recordEgressRuntimePolicy must
-	// not erase the fact about the runtime that is still running.
-	vmState.EgressPolicy = previousEgressPolicy
 	// Persist a start-attempt fence before asking the runtime to start. Runtime
 	// creation can partially succeed before returning an error; retaining the
 	// stop timestamp preserves resume semantics, while the newer attempt time
@@ -215,7 +203,7 @@ func (d *SandboxDriver) StartSandboxVM(ctx context.Context, session *domain.Sand
 	// covered for their first runtime, and every later start of a runtime with
 	// no record is reported instead of assumed.
 	runtimeHasCurrentPolicy := freshRuntime || info.RuntimeCreated
-	if err := d.recordEgressRuntimePolicy(ctx, session, &vmState, previousEgressPolicy, info.EgressPolicy, runtimeHasCurrentPolicy); err != nil {
+	if err := d.recordEgressRuntimePolicy(ctx, session, &vmState, info.EgressPolicy, runtimeHasCurrentPolicy); err != nil {
 		return err
 	}
 
@@ -253,15 +241,13 @@ func (d *SandboxDriver) StartSandboxVM(ctx context.Context, session *domain.Sand
 // driver reports whether it built the runtime in this call
 // (SandboxVMInfo.RuntimeCreated), and the start path knows whether there was a
 // runtime to reuse at all.
-//
-//nolint:revive // the policy snapshot is a positional boundary value with named fields
-func (d *SandboxDriver) recordEgressRuntimePolicy(ctx context.Context, session *domain.Sandbox, vmState *domain.VMState, previousRecord, current domain.SandboxEgressPolicy, runtimeHasCurrentPolicy bool) error {
+func (d *SandboxDriver) recordEgressRuntimePolicy(ctx context.Context, session *domain.Sandbox, vmState *domain.VMState, current domain.SandboxEgressPolicy, runtimeHasCurrentPolicy bool) error {
 	// The start path only *ensures* a runtime: a retained one is started again
 	// with the configuration it was created with. Without a fact saying the
 	// runtime was built now, the record keeps the policy the runtime has rather
 	// than the one the engine would install, which is the direction that cannot
 	// claim enforcement that is not there.
-	vmState.EgressPolicy = previousRecord
+	previousRecord := vmState.EgressPolicy
 	if !current.Recorded() {
 		return nil
 	}
@@ -480,13 +466,13 @@ func (d *SandboxDriver) prepareSandboxStart(ctx context.Context, driver string, 
 	defer func() { endSpan(err) }()
 	prepared, err := driverpkg.PrepareSandboxStart(ctx, d.Config, driverpkg.SandboxStartTarget{
 		Driver:  driver,
-		Session: execution.ToDriverSandbox(session),
-		VMState: execution.ToDriverVMState(*vmState),
+		Session: driverpkg.SandboxFromModel(session),
+		VMState: *vmState,
 	})
 	if err != nil {
 		return err
 	}
-	*vmState = execution.FromDriverVMState(prepared)
+	*vmState = prepared
 	return nil
 }
 

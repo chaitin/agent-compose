@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/chaitin/agent-compose/pkg/sandboxinit"
 )
 
 // EgressUnenforceablePolicy selects what the engine does when a sandbox declares
@@ -43,6 +45,17 @@ func ParseEgressUnenforceablePolicy(raw string) (EgressUnenforceablePolicy, erro
 	default:
 		return "", fmt.Errorf("expected %q or %q, got %q", EgressUnenforceableWarn, EgressUnenforceableRefuse, raw)
 	}
+}
+
+// EnforcesUndeclaredDefaultDeny reports whether an agent that declared no
+// network policy must still be treated as default-deny. Explicit enforce mode
+// is default-deny, while the unified strict profile keeps undeclared agents on
+// an allow-all policy so enabling it on an existing deployment does not remove
+// their egress.
+func (c *Config) EnforcesUndeclaredDefaultDeny() bool {
+	return c != nil &&
+		strings.TrimSpace(c.SandboxInitEgress) == string(sandboxinit.EgressModeEnforce) &&
+		strings.TrimSpace(c.SandboxEgressProfile) != "strict"
 }
 
 func loadEgressUnenforceablePolicy() (EgressUnenforceablePolicy, error) {

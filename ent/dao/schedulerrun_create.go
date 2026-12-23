@@ -28,6 +28,20 @@ func (_c *SchedulerRunCreate) SetSchedulerID(v string) *SchedulerRunCreate {
 	return _c
 }
 
+// SetClientRequestID sets the "client_request_id" field.
+func (_c *SchedulerRunCreate) SetClientRequestID(v string) *SchedulerRunCreate {
+	_c.mutation.SetClientRequestID(v)
+	return _c
+}
+
+// SetNillableClientRequestID sets the "client_request_id" field if the given value is not nil.
+func (_c *SchedulerRunCreate) SetNillableClientRequestID(v *string) *SchedulerRunCreate {
+	if v != nil {
+		_c.SetClientRequestID(*v)
+	}
+	return _c
+}
+
 // SetTriggerID sets the "trigger_id" field.
 func (_c *SchedulerRunCreate) SetTriggerID(v string) *SchedulerRunCreate {
 	_c.mutation.SetTriggerID(v)
@@ -288,6 +302,10 @@ func (_c *SchedulerRunCreate) createSpec() (*SchedulerRun, *sqlgraph.CreateSpec)
 		_spec.SetField(schedulerrun.FieldSchedulerID, field.TypeString, value)
 		_node.SchedulerID = value
 	}
+	if value, ok := _c.mutation.ClientRequestID(); ok {
+		_spec.SetField(schedulerrun.FieldClientRequestID, field.TypeString, value)
+		_node.ClientRequestID = value
+	}
 	if value, ok := _c.mutation.TriggerID(); ok {
 		_spec.SetField(schedulerrun.FieldTriggerID, field.TypeString, value)
 		_node.TriggerID = value
@@ -401,6 +419,24 @@ func (u *SchedulerRunUpsert) SetSchedulerID(v string) *SchedulerRunUpsert {
 // UpdateSchedulerID sets the "scheduler_id" field to the value that was provided on create.
 func (u *SchedulerRunUpsert) UpdateSchedulerID() *SchedulerRunUpsert {
 	u.SetExcluded(schedulerrun.FieldSchedulerID)
+	return u
+}
+
+// SetClientRequestID sets the "client_request_id" field.
+func (u *SchedulerRunUpsert) SetClientRequestID(v string) *SchedulerRunUpsert {
+	u.Set(schedulerrun.FieldClientRequestID, v)
+	return u
+}
+
+// UpdateClientRequestID sets the "client_request_id" field to the value that was provided on create.
+func (u *SchedulerRunUpsert) UpdateClientRequestID() *SchedulerRunUpsert {
+	u.SetExcluded(schedulerrun.FieldClientRequestID)
+	return u
+}
+
+// ClearClientRequestID clears the value of the "client_request_id" field.
+func (u *SchedulerRunUpsert) ClearClientRequestID() *SchedulerRunUpsert {
+	u.SetNull(schedulerrun.FieldClientRequestID)
 	return u
 }
 
@@ -715,6 +751,27 @@ func (u *SchedulerRunUpsertOne) SetSchedulerID(v string) *SchedulerRunUpsertOne 
 func (u *SchedulerRunUpsertOne) UpdateSchedulerID() *SchedulerRunUpsertOne {
 	return u.Update(func(s *SchedulerRunUpsert) {
 		s.UpdateSchedulerID()
+	})
+}
+
+// SetClientRequestID sets the "client_request_id" field.
+func (u *SchedulerRunUpsertOne) SetClientRequestID(v string) *SchedulerRunUpsertOne {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.SetClientRequestID(v)
+	})
+}
+
+// UpdateClientRequestID sets the "client_request_id" field to the value that was provided on create.
+func (u *SchedulerRunUpsertOne) UpdateClientRequestID() *SchedulerRunUpsertOne {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.UpdateClientRequestID()
+	})
+}
+
+// ClearClientRequestID clears the value of the "client_request_id" field.
+func (u *SchedulerRunUpsertOne) ClearClientRequestID() *SchedulerRunUpsertOne {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.ClearClientRequestID()
 	})
 }
 
@@ -1237,6 +1294,27 @@ func (u *SchedulerRunUpsertBulk) SetSchedulerID(v string) *SchedulerRunUpsertBul
 func (u *SchedulerRunUpsertBulk) UpdateSchedulerID() *SchedulerRunUpsertBulk {
 	return u.Update(func(s *SchedulerRunUpsert) {
 		s.UpdateSchedulerID()
+	})
+}
+
+// SetClientRequestID sets the "client_request_id" field.
+func (u *SchedulerRunUpsertBulk) SetClientRequestID(v string) *SchedulerRunUpsertBulk {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.SetClientRequestID(v)
+	})
+}
+
+// UpdateClientRequestID sets the "client_request_id" field to the value that was provided on create.
+func (u *SchedulerRunUpsertBulk) UpdateClientRequestID() *SchedulerRunUpsertBulk {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.UpdateClientRequestID()
+	})
+}
+
+// ClearClientRequestID clears the value of the "client_request_id" field.
+func (u *SchedulerRunUpsertBulk) ClearClientRequestID() *SchedulerRunUpsertBulk {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.ClearClientRequestID()
 	})
 }
 

@@ -4,7 +4,7 @@ import { codexModelConfig } from "./codex-model-config.js";
 import { codexThreadStateMetadata, hashSystemContext } from "./codex-thread-state.js";
 import { providerEnv, stringEnv } from "./env.js";
 import { buildPromptRuntimeOptions } from "./prompt.js";
-import type { AgentEvent } from "./agent-event.js";
+import { agentEventPayload, type AgentEvent } from "./agent-event.js";
 import { ClaudeRunner } from "./runners/claude.js";
 import { CodexRunner } from "./runners/codex.js";
 import { DshRunner } from "./runners/dsh.js";
@@ -151,7 +151,7 @@ export class CodexInteractiveSession implements InteractiveSession {
  */
 function agentEventEmitter(emit: EmitInteractiveFrame): (event: AgentEvent) => void {
   return (event) => {
-    emit("agent_event", { event });
+    emit("agent_event", { event: agentEventPayload(event) });
   };
 }
 

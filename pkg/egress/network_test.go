@@ -145,7 +145,7 @@ func TestProtocolInspectable(t *testing.T) {
 }
 
 func TestEngineEndpointsFromURLs(t *testing.T) {
-	endpoints, err := EngineEndpoints("http://host.docker.internal:7410", "https://otel.example.com")
+	endpoints, err := EngineEndpoints(EngineEndpointConfig{RuntimeBaseURL: "http://host.docker.internal:7410", TelemetryEndpoint: "https://otel.example.com"})
 	if err != nil {
 		t.Fatalf("EngineEndpoints returned error: %v", err)
 	}
@@ -162,7 +162,7 @@ func TestEngineEndpointsFromURLs(t *testing.T) {
 		t.Fatalf("endpoint sources = %q, %q", endpoints[0].Source, endpoints[1].Source)
 	}
 
-	empty, err := EngineEndpoints("  ", "")
+	empty, err := EngineEndpoints(EngineEndpointConfig{})
 	if err != nil {
 		t.Fatalf("EngineEndpoints(empty) returned error: %v", err)
 	}
@@ -170,13 +170,13 @@ func TestEngineEndpointsFromURLs(t *testing.T) {
 		t.Fatalf("EngineEndpoints(empty) = %+v, want none", empty)
 	}
 
-	if _, err := EngineEndpoints("ftp://example.com", ""); err == nil {
+	if _, err := EngineEndpoints(EngineEndpointConfig{RuntimeBaseURL: "ftp://example.com"}); err == nil {
 		t.Fatal("EngineEndpoints accepted a non-HTTP scheme")
 	}
 }
 
 func TestCompileNetworkPolicyDenyAllowsDeclaredAndEngineEndpoints(t *testing.T) {
-	endpoints, err := EngineEndpoints("http://host.docker.internal:7410", "https://otel.example.com")
+	endpoints, err := EngineEndpoints(EngineEndpointConfig{RuntimeBaseURL: "http://host.docker.internal:7410", TelemetryEndpoint: "https://otel.example.com"})
 	if err != nil {
 		t.Fatalf("EngineEndpoints returned error: %v", err)
 	}

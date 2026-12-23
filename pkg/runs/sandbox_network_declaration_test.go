@@ -21,10 +21,11 @@ func TestResolveNetworkDeclarationFromManagedAgentSpec(t *testing.T) {
 	}
 	sandbox := sandboxWithTags("sandbox-1", domain.SandboxTag{Name: domain.AgentSandboxTagID, Value: "agent-1"})
 
-	declaration, err := resolver.ResolveNetworkDeclaration(context.Background(), sandbox)
+	resolved, err := resolver.ResolveNetworkDeclaration(context.Background(), sandbox)
 	if err != nil {
 		t.Fatalf("ResolveNetworkDeclaration returned error: %v", err)
 	}
+	declaration := resolved.Declaration
 	if declaration == nil || declaration.Default != egress.Deny {
 		t.Fatalf("declaration = %#v, want a declared deny policy", declaration)
 	}
@@ -47,10 +48,11 @@ func TestResolveNetworkDeclarationAcceptsDeprecatedSandboxKey(t *testing.T) {
 	}
 	sandbox := sandboxWithTags("sandbox-1", domain.SandboxTag{Name: domain.AgentSandboxTagID, Value: "agent-1"})
 
-	declaration, err := resolver.ResolveNetworkDeclaration(context.Background(), sandbox)
+	resolved, err := resolver.ResolveNetworkDeclaration(context.Background(), sandbox)
 	if err != nil {
 		t.Fatalf("ResolveNetworkDeclaration returned error: %v", err)
 	}
+	declaration := resolved.Declaration
 	if declaration == nil || declaration.Default != egress.Deny {
 		t.Fatalf("declaration = %#v, want the deny policy stored under the deprecated key", declaration)
 	}
@@ -78,10 +80,11 @@ func TestResolveNetworkDeclarationPermissiveDefaultFromPersistedSpec(t *testing.
 			}
 			sandbox := sandboxWithTags("sandbox-1", domain.SandboxTag{Name: domain.AgentSandboxTagID, Value: "agent-1"})
 
-			declaration, err := resolver.ResolveNetworkDeclaration(context.Background(), sandbox)
+			resolved, err := resolver.ResolveNetworkDeclaration(context.Background(), sandbox)
 			if err != nil {
 				t.Fatalf("ResolveNetworkDeclaration returned error: %v", err)
 			}
+			declaration := resolved.Declaration
 			if declaration == nil || declaration.Default != egress.Allow {
 				t.Fatalf("declaration = %#v, want a declared allow policy", declaration)
 			}
@@ -120,12 +123,12 @@ func TestResolveNetworkDeclarationUndeclaredCases(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewSandboxRunTargetResolver returned error: %v", err)
 			}
-			declaration, err := resolver.ResolveNetworkDeclaration(context.Background(), tt.sandbox)
+			resolved, err := resolver.ResolveNetworkDeclaration(context.Background(), tt.sandbox)
 			if err != nil {
 				t.Fatalf("ResolveNetworkDeclaration returned error: %v", err)
 			}
-			if declaration != nil {
-				t.Fatalf("declaration = %#v, want nil for an undeclared policy", declaration)
+			if resolved != nil && resolved.Declaration != nil {
+				t.Fatalf("declaration = %#v, want nil for an undeclared policy", resolved.Declaration)
 			}
 		})
 	}
@@ -207,10 +210,11 @@ func TestResolveNetworkDeclarationAcceptsAnyProtocolInPersistedSpec(t *testing.T
 			}
 			sandbox := sandboxWithTags("sandbox-1", domain.SandboxTag{Name: domain.AgentSandboxTagID, Value: "agent-1"})
 
-			declaration, err := resolver.ResolveNetworkDeclaration(context.Background(), sandbox)
+			resolved, err := resolver.ResolveNetworkDeclaration(context.Background(), sandbox)
 			if err != nil {
 				t.Fatalf("ResolveNetworkDeclaration returned error: %v", err)
 			}
+			declaration := resolved.Declaration
 			if declaration == nil || len(declaration.Allow) != 1 || declaration.Allow[0].Protocol != egress.ProtocolAny {
 				t.Fatalf("declaration = %#v, want the entry with any protocol", declaration)
 			}

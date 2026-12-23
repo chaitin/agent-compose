@@ -10,10 +10,10 @@ import (
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
-// ensurePromptAttachLLMFacadeEnv prepares the managed LLM configuration for an
+// preparePromptAttachLLMFacade prepares the managed LLM configuration for an
 // attached prompt. It shares the runtime facade's single entry point, so the
 // two paths cannot drift apart.
-func (c *Controller) ensurePromptAttachLLMFacadeEnv(ctx context.Context, sandbox *domain.Sandbox, agent execution.AgentConfig, runID string) (map[string]string, error) {
+func (c *Controller) preparePromptAttachLLMFacade(ctx context.Context, sandbox *domain.Sandbox, agent execution.AgentConfig, runID string) (*llms.AgentLLM, error) {
 	store, ok := c.configDB.(llmFacadeStore)
 	if !ok || c.config == nil || sandbox == nil {
 		return nil, nil
@@ -41,7 +41,7 @@ func (c *Controller) ensurePromptAttachLLMFacadeEnv(ctx context.Context, sandbox
 		}
 		return nil, err
 	}
-	return prepared.Env, nil
+	return prepared, nil
 }
 
 func (c *Controller) deletePromptAttachLLMFacadeToken(ctx context.Context, token string) {

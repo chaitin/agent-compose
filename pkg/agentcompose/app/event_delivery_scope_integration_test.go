@@ -32,8 +32,6 @@ func TestIntegrationEventDeliveryScope(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
-			t.Cleanup(cancel)
 			root := t.TempDir()
 			database, err := sqlite.Open(filepath.Join(root, "data.db"), time.Second)
 			if err != nil {
@@ -44,6 +42,8 @@ func TestIntegrationEventDeliveryScope(t *testing.T) {
 					t.Errorf("close database: %v", err)
 				}
 			})
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
 			store := configstore.FromDB(database.DB())
 			subscriberA := seedWebhookStopSchedulerNamed(t, ctx, store, "scope-project-a", "scope-agent-a", "scope-a-sub", "workflow.x.ready")
 			subscriberB := seedWebhookStopSchedulerNamed(t, ctx, store, "scope-project-b", "scope-agent-b", "scope-b-sub", "workflow.x.ready")
@@ -65,6 +65,26 @@ func TestIntegrationEventDeliveryScope(t *testing.T) {
 					subscriberB.Summary.ID: subscriberB,
 				},
 				RunTimeout: func(time.Duration) time.Duration { return time.Minute },
+			})
+
+			// The engine reports invocations before the controller finishes writing
+			// run artifacts and delivery status. Drain both subscribers, including
+			// any unexpectedly matched subscriber, before closing SQLite or TempDir.
+			t.Cleanup(func() {
+				waitCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+				defer stop()
+				tick := time.NewTicker(10 * time.Millisecond)
+				defer tick.Stop()
+				for _, id := range []string{subscriberA.Summary.ID, subscriberB.Summary.ID} {
+					for controller.WithIdleScheduler(waitCtx, id, func(context.Context) error { return nil }) != nil {
+						select {
+						case <-tick.C:
+						case <-waitCtx.Done():
+							t.Errorf("waiting for scheduler %q to finish: %v", id, waitCtx.Err())
+							return
+						}
+					}
+				}
 			})
 
 			publisher := schedulers.NewRuntimeHost(schedulers.RunHostDependencies{Store: store}, subscriberA,

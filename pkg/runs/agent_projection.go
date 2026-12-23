@@ -41,6 +41,9 @@ type agentRunProjector struct {
 	hasLoggedText      bool
 	logEndsWithNewline bool
 	humanIndex         uint64
+	turn               uint32
+	turnStartSeq       uint64
+	prevTurnEndSeq     uint64
 	turnEnded          bool
 	turnNotified       bool
 	turnEndSeq         uint64
@@ -68,13 +71,21 @@ type agentProjection struct {
 	Text          string
 	Payload       []byte
 	TurnCompleted bool
+	Turn          uint32
+	StartLogSeq   uint64
+	EndLogSeq     uint64
 	Terminal      *TransitionRequest
 	Ignored       bool
 }
 
 func newAgentRunProjector(ctx context.Context, run domain.ProjectRunRecord, sandbox *domain.Sandbox, logsPath string, hub *RunLogHub) *agentRunProjector {
-	return &agentRunProjector{eventCtx: ctx, run: run, sandbox: sandbox, logsPath: logsPath, runLogs: hub,
+	p := &agentRunProjector{eventCtx: ctx, run: run, sandbox: sandbox, logsPath: logsPath, runLogs: hub,
 		itemTexts: map[string]string{}, serial: make(chan struct{}, 1), health: runLogHealth{ctx: ctx, runID: run.RunID, incomplete: run.LogIncomplete}}
+	if usesRunLog(run) && strings.TrimSpace(run.Prompt) != "" {
+		p.turn = 1
+		p.turnStartSeq = initialPromptLogSeq
+	}
+	return p
 }
 
 func (p *agentRunProjector) ProjectFrame(frame execution.AgentFrame) (agentProjection, error) {
@@ -158,6 +169,9 @@ func (p *agentRunProjector) projectFrame(frame execution.AgentFrame) (agentProje
 			}
 			p.mu.Lock()
 			p.turnNotified = true
+			if p.turnEndSeq > 0 {
+				out.Turn, out.StartLogSeq, out.EndLogSeq = p.turn, p.turnStartSeq, p.turnEndSeq
+			}
 			p.mu.Unlock()
 			out.TurnCompleted = true
 			return out, nil
@@ -236,6 +250,7 @@ func (p *agentRunProjector) endTurn(stopReason, finalText string, source domain.
 	if closed {
 		return seq, nil
 	}
+	var turn uint32
 	if usesRunLog(p.run) {
 		p.writeLog(func(w *runlog.Writer) error {
 			// The runtime may deliver the answer only on the terminal frame.
@@ -264,6 +279,7 @@ func (p *agentRunProjector) endTurn(stopReason, finalText string, source domain.
 			entry, err := w.EndTurn(stopReason, finalText, control)
 			if err == nil {
 				seq = entry.Seq
+				turn = entry.Turn
 			}
 			return err
 		})
@@ -274,6 +290,19 @@ func (p *agentRunProjector) endTurn(stopReason, finalText string, source domain.
 	}
 	p.mu.Lock()
 	p.turnEnded, p.turnEndSeq = true, seq
+	if turn > 0 {
+		p.turn = turn
+	}
+	if p.turnStartSeq == 0 && seq > 0 {
+		if p.prevTurnEndSeq > 0 && seq > p.prevTurnEndSeq {
+			p.turnStartSeq = p.prevTurnEndSeq + 1
+		} else {
+			p.turnStartSeq = 1
+		}
+	}
+	if seq > 0 {
+		p.prevTurnEndSeq = seq
+	}
 	p.mu.Unlock()
 	return seq, nil
 }

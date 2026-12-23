@@ -218,7 +218,7 @@ func (s *schedulerStore) BatchGetLatestSchedulerRunsBySandboxIDs(ctx context.Con
 		SELECT a.sandbox_id,
 			r.scheduler_id, r.run_id, r.trigger_id, r.trigger_kind, r.trigger_source, r.status,
 			r.started_at, r.completed_at, r.duration_ms, r.error, r.result_json, r.payload_json,
-			r.source_script_sha256, r.artifacts_dir,
+			r.source_script_sha256, r.artifacts_dir, r.client_request_id,
 			ROW_NUMBER() OVER (
 				PARTITION BY a.sandbox_id
 				ORDER BY CASE WHEN r.completed_at > 0 THEN r.completed_at ELSE r.started_at END DESC,
@@ -230,7 +230,7 @@ func (s *schedulerStore) BatchGetLatestSchedulerRunsBySandboxIDs(ctx context.Con
 	)
 	SELECT sandbox_id, scheduler_id, run_id, trigger_id, trigger_kind, trigger_source, status,
 		started_at, completed_at, duration_ms, error, result_json, payload_json,
-		source_script_sha256, artifacts_dir
+		source_script_sha256, artifacts_dir, client_request_id
 	FROM ranked
 	WHERE association_rank = 1
 	ORDER BY sandbox_id ASC`

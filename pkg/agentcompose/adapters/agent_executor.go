@@ -161,6 +161,7 @@ func (e *AgentExecutor) ExecuteAgentRequest(ctx context.Context, session *domain
 		Message:           message,
 		Input:             request.Input,
 		OutputSchemaJSON:  request.OutputSchemaJSON,
+		OnModelResolved:   request.Stream.OnModelResolved,
 		Detach:            detach,
 	}, run.writeChunk)
 	return run.finish(execResult, result, err)

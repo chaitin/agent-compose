@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -364,7 +365,7 @@ func TestSummaryChoosesTheUsageScopePerTurn(t *testing.T) {
 	if s.InputTokens != 127 || s.OutputTokens != 19 || s.CostUSD != 1 || s.Turns != 3 {
 		t.Fatalf("summary = %#v", s)
 	}
-	if got, err := SummarizeLog(path); err != nil || got != s {
+	if got, err := SummarizeLog(path); err != nil || !reflect.DeepEqual(got, s) {
 		t.Fatalf("SummarizeLog = %#v, %v", got, err)
 	}
 }

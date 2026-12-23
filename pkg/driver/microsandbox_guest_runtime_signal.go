@@ -20,7 +20,11 @@ func (r *microsandboxRuntime) SignalGuestRuntime(ctx context.Context, session *S
 		if err := r.ensureReady(ctx); err != nil {
 			return err
 		}
-		result, err := runSandboxInitExec(ctx, r.sandboxInitClient(session, vmState), session.Summary.ID, "/", ExecSpec{Command: command[0], Args: command[1:]}, nil)
+		result, err := runSandboxInitExec(ctx, sandboxInitExecTarget{
+			client:     r.sandboxInitClient(session, vmState),
+			sandboxID:  session.Summary.ID,
+			defaultCwd: "/",
+		}, ExecSpec{Command: command[0], Args: command[1:]}, nil)
 		if err != nil {
 			return err
 		}

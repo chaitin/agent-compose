@@ -1,4 +1,4 @@
-package webhooks
+package events
 
 import (
 	"encoding/json"
@@ -6,8 +6,6 @@ import (
 	"strings"
 	"sync"
 
-	appconfig "github.com/chaitin/agent-compose/pkg/config"
-	"github.com/chaitin/agent-compose/pkg/events"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
@@ -65,13 +63,8 @@ func NoopReservations(count int) []*Reservation {
 	return reservations
 }
 
-func NewRunQueueFromConfig(config *appconfig.Config) (*RunQueue, error) {
-	defaultWorkers := 8
-	rulesJSON := ""
-	if config != nil {
-		defaultWorkers = config.WebhookQueueDefaultWorkers
-		rulesJSON = strings.TrimSpace(config.WebhookQueueRulesJSON)
-	}
+func NewRunQueueFromConfig(defaultWorkers int, rulesJSON string) (*RunQueue, error) {
+	rulesJSON = strings.TrimSpace(rulesJSON)
 	queue := NewRunQueue(defaultWorkers)
 	if rulesJSON == "" {
 		return queue, nil
@@ -109,7 +102,7 @@ func normalizeQueueRule(raw queueRuleConfig) (queueRule, error) {
 		if pattern == "" {
 			return queueRule{}, fmt.Errorf("match.topic must not be only wildcard")
 		}
-		if err := events.ValidateTopicName(pattern); err != nil {
+		if err := ValidateTopicName(pattern); err != nil {
 			return queueRule{}, fmt.Errorf("match.topic is invalid: %w", err)
 		}
 	}
@@ -169,7 +162,7 @@ func (q *RunQueue) Match(event domain.SchedulerTopicEvent) (string, int) {
 }
 
 func (r queueRule) matches(event domain.SchedulerTopicEvent) bool {
-	if r.Match.Topic != "" && !events.TriggerTopicMatches(r.Match.Topic, event.Topic) {
+	if r.Match.Topic != "" && !TriggerTopicMatches(r.Match.Topic, event.Topic) {
 		return false
 	}
 	if r.Match.Provider != "" && r.Match.Provider != event.Provider {

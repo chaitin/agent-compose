@@ -37,6 +37,9 @@ type RunAttachOutput struct {
 	ExitCode    int
 	Success     bool
 	Terminal    bool
+	Turn        uint32
+	StartLogSeq uint64
+	EndLogSeq   uint64
 }
 
 type RunAttachSender func(RunAttachOutput) error
@@ -53,8 +56,18 @@ func runAttachAgentEventResponse(name, text, payloadJSON string) RunAttachOutput
 	return RunAttachOutput{Kind: RunAttachOutputAgentEvent, CreatedAt: time.Now().UTC(), Name: name, Text: text, PayloadJSON: payloadJSON}
 }
 
-func runAttachAgentTurnCompletedResponse(run domain.ProjectRunRecord, resultJSON string, warnings []string) RunAttachOutput {
-	return RunAttachOutput{Kind: RunAttachOutputAgentTurnCompleted, CreatedAt: time.Now().UTC(), Run: run, ResultJSON: resultJSON, Warnings: append([]string(nil), warnings...)}
+type turnLogBounds struct {
+	Turn        uint32
+	StartLogSeq uint64
+	EndLogSeq   uint64
+}
+
+func runAttachAgentTurnCompletedResponse(run domain.ProjectRunRecord, resultJSON string, warnings []string, bounds turnLogBounds) RunAttachOutput {
+	return RunAttachOutput{
+		Kind: RunAttachOutputAgentTurnCompleted, CreatedAt: time.Now().UTC(), Run: run,
+		ResultJSON: resultJSON, Warnings: append([]string(nil), warnings...),
+		Turn: bounds.Turn, StartLogSeq: bounds.StartLogSeq, EndLogSeq: bounds.EndLogSeq,
+	}
 }
 
 func runAttachResultResponse(run domain.ProjectRunRecord, transition TransitionRequest, success bool) RunAttachOutput {

@@ -18,24 +18,11 @@ type globalEnvStore interface {
 	ListGlobalEnv(context.Context) ([]domain.SandboxEnvVar, error)
 }
 
-// startupFacadeFamilies is the fixed pair of provider families the startup
-// compatibility facade publishes.
-//
-// Which family an image reads is a property of the image's entrypoint, not of
-// the agent the daemon selected: a sandbox whose agent is codex can run an image
-// whose entrypoint reads ANTHROPIC_API_KEY, and a facade keyed on the selected
-// agent leaves that image without the variables it needs to start. Both families
-// are therefore resolved independently, and one is skipped only when it has no
-// enabled provider or no model to bind.
-//
-// Publishing both is deliberate and widens what a sandbox start does. Each
-// family gets its own token, so a run mints one it will not use, and a
-// credential declared for the family the selected agent does not address is
-// imported as a daemon connection too. This facade's tokens record no model, so
-// the upstream each one names decides which models it serves — see
-// llms.FacadeToken.ResolveUpstreamModel. The managed path is unaffected: the
-// selected agent's own configuration overwrites its family's names, and that is
-// what a run the daemon configures actually reads.
+// startupFacadeFamilies lists the provider families older image entrypoints may
+// read. That choice does not depend on the selected agent (a Codex sandbox can
+// run an image whose entrypoint reads ANTHROPIC_API_KEY). Each family needs an
+// alias only if the managed agent did not already publish it and a provider and
+// model are available for it.
 var startupFacadeFamilies = []string{llms.ProviderFamilyAnthropic, llms.ProviderFamilyOpenAI}
 
 // EnsureSessionStartupFacadeConfig restores the provider-specific startup
@@ -45,17 +32,9 @@ var startupFacadeFamilies = []string{llms.ProviderFamilyAnthropic, llms.Provider
 // family, because the image's entrypoint decides which family it reads and the
 // daemon does not configure that image. See startupFacadeFamilies.
 //
-// The returned variables are published before the managed environment, so the
-// selected agent's own configuration overwrites every name it writes. Only the
-// names an agent does not write survive: for an agent like dsh that publishes no
-// provider-specific name, this facade's whole set does, which is its purpose. A
-// dialect writer that publishes one family name therefore publishes that
-// family's whole set — see llms.ProviderFamilyEnv.
-//
-// The families are fixed (see startupFacadeFamilies) because the image, not the
-// selected agent, decides which family it reads, so the request's Agent field is
-// not consulted at all. Model is read only to decide whether a declaration names
-// enough to import as a connection.
+// Managed dialects publish either all or none of a family's variables (see
+// llms.ProviderFamilyEnv). Reuse those variables instead of persisting an alias
+// token that would be overwritten before reaching the guest.
 func EnsureSessionStartupFacadeConfig(ctx context.Context, req SessionFacadeConfigRequest) (map[string]string, error) {
 	if req.Config == nil || req.Store == nil || req.Session == nil {
 		return nil, nil
@@ -65,7 +44,21 @@ func EnsureSessionStartupFacadeConfig(ctx context.Context, req SessionFacadeConf
 		return nil, nil
 	}
 
-	providerEnv := append([]domain.SandboxEnvVar(nil), req.AgentEnv...)
+	var families []string
+	for _, family := range startupFacadeFamilies {
+		credential := "OPENAI_API_KEY"
+		if family == llms.ProviderFamilyAnthropic {
+			credential = "ANTHROPIC_API_KEY"
+		}
+		// Dialect writers that set the credential publish the entire family.
+		if req.Managed.Env[credential] == "" {
+			families = append(families, family)
+		}
+	}
+	if len(families) == 0 {
+		return nil, nil
+	}
+	providerEnv := req.AgentEnv
 	if globals, ok := req.Store.(globalEnvStore); ok {
 		items, err := globals.ListGlobalEnv(ctx)
 		if err != nil {
@@ -73,20 +66,15 @@ func EnsureSessionStartupFacadeConfig(ctx context.Context, req SessionFacadeConf
 		}
 		providerEnv = domain.MergeEnvItems(items, providerEnv)
 	}
-	// Both families are imported, because both are published: an image may read
-	// either one's credential. A declaration that names no model is skipped
-	// inside, so a credential that cannot be bound to a model does not become a
-	// connection.
-	if err := ensureDeclaredStartupProviders(ctx, req.Store, req, providerEnv, startupFacadeFamilies); err != nil {
+	if err := ensureDeclaredStartupProviders(ctx, req.Store, req, providerEnv, families); err != nil {
 		return nil, err
 	}
-
 	providers, err := req.Store.ListEnabledLLMProviders(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list startup facade providers: %w", err)
 	}
 	env := make(map[string]string)
-	for _, family := range startupFacadeFamilies {
+	for _, family := range families {
 		provider, ok := startupProvider(providers, req.Session.Summary.ID, family)
 		if !ok {
 			continue
@@ -257,18 +245,12 @@ func startupProvider(providers []llms.Provider, sandboxID, family string) (llms.
 // name, because that is what llms.PrepareAgentLLM passes. It is also what keeps
 // a stray credential for a family nothing declares from becoming a connection.
 func ensureDeclaredStartupProviders(ctx context.Context, store FacadeStore, req SessionFacadeConfigRequest, providerEnv []domain.SandboxEnvVar, families []string) error {
-	sandboxID := req.Session.Summary.ID
 	for _, family := range families {
-		dialect, err := startupFamilyDialect(family)
+		declared, ok, err := declaredStartupUpstream(req, providerEnv, family)
 		if err != nil {
 			return err
 		}
-		filtered := startupFamilyEnv(providerEnv, family)
-		if len(filtered) == 0 {
-			continue
-		}
-		declared, ok := llms.DeclaredUpstreamFromAgentEnv(sandboxID, filtered, dialect, req.Model)
-		if !ok || strings.TrimSpace(declared.Model) == "" {
+		if !ok || declared.Provider.ID == req.Managed.ConnectionID {
 			continue
 		}
 		if err := store.UpsertDeclaredConnection(ctx, declared.Provider); err != nil {
@@ -276,6 +258,15 @@ func ensureDeclaredStartupProviders(ctx context.Context, store FacadeStore, req 
 		}
 	}
 	return nil
+}
+
+func declaredStartupUpstream(req SessionFacadeConfigRequest, providerEnv []domain.SandboxEnvVar, family string) (llms.DeclaredUpstream, bool, error) {
+	dialect, err := startupFamilyDialect(family)
+	if err != nil {
+		return llms.DeclaredUpstream{}, false, err
+	}
+	declared, ok := llms.DeclaredUpstreamFromAgentEnv(req.Session.Summary.ID, startupFamilyEnv(providerEnv, family), dialect, req.Model)
+	return declared, ok && declared.Model != "", nil
 }
 
 // startupFamilyDialect returns the agent dialect that reads one provider

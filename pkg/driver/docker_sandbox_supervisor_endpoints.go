@@ -2,7 +2,6 @@ package driver
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/url"
@@ -42,14 +41,14 @@ func sandboxSupervisorProxyURL(items []SandboxEnvVar) string {
 type supervisorHostResolver func(host string) ([]net.IP, error)
 
 // buildSandboxSupervisorEndpoints derives the engine-owned destinations the
-// supervisor connects directly, plus the DNS answers init needs because it can
-// no longer resolve names itself.
-func buildSandboxSupervisorEndpoints(proxyURL, telemetryURL string, resolve supervisorHostResolver) ([]string, string, error) {
+// supervisor connects directly. Init resolves every engine hostname to its own
+// synthetic address like any other policy subject and sends the hostname to the
+// supervisor, which dials a direct endpoint by that name.
+func buildSandboxSupervisorEndpoints(proxyURL, telemetryURL string, resolve supervisorHostResolver) ([]string, error) {
 	if resolve == nil {
 		resolve = net.LookupIP
 	}
 	direct := make(map[string]struct{})
-	hosts := make(map[string][]string)
 	add := func(raw string) error {
 		raw = strings.TrimSpace(raw)
 		if raw == "" {
@@ -95,43 +94,30 @@ func buildSandboxSupervisorEndpoints(proxyURL, telemetryURL string, resolve supe
 		if len(values) == 0 {
 			return fmt.Errorf("engine hostname %q resolved to no address", host)
 		}
-		hosts[host] = append(hosts[host], values...)
 		return nil
 	}
 	if err := add(proxyURL); err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	if err := add(telemetryURL); err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	endpoints := make([]string, 0, len(direct))
 	for endpoint := range direct {
 		endpoints = append(endpoints, endpoint)
 	}
 	sort.Strings(endpoints)
-	encoded := ""
-	if len(hosts) > 0 {
-		data, err := json.Marshal(hosts)
-		if err != nil {
-			return nil, "", fmt.Errorf("encode engine hostname answers: %w", err)
-		}
-		encoded = string(data)
-	}
-	return endpoints, encoded, nil
+	return endpoints, nil
 }
 
 // sandboxSupervisorInitEnv is the non-secret init environment for supervisor
 // mode. The relay token is not here: Docker exec inherits the container
 // environment, so the token travels over the authenticated init control socket
 // instead.
-func sandboxSupervisorInitEnv(engineHostsJSON string) []string {
-	env := []string{
+func sandboxSupervisorInitEnv() []string {
+	return []string{
 		sandboxinit.EgressRelaySocketEnvVar + "=" + sandboxSupervisorGuestSocket,
 	}
-	if strings.TrimSpace(engineHostsJSON) != "" {
-		env = append(env, sandboxinit.EgressEngineHostsEnvVar+"="+engineHostsJSON)
-	}
-	return env
 }
 
 // validateDockerSandboxSupervisorNetwork fails closed when a reused container

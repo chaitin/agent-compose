@@ -512,13 +512,41 @@ func TestEgressHelperProcess(t *testing.T) {
 		fmt.Printf("synthetic %s\n", addresses[0])
 		target = net.JoinHostPort(addresses[0], "443")
 	}
+	if mode == "policy-dns-proxy" {
+		name := os.Getenv("INIT_EGRESS_HELPER_DNS_NAME")
+		query := buildDNSQuery(name, dnsmessage.TypeA)
+		conn, err := net.ListenPacket("udp", "0.0.0.0:0")
+		if err != nil {
+			fmt.Printf("udp-error:%v\n", err)
+			os.Exit(1)
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		if _, err := conn.WriteTo(query, &net.UDPAddr{IP: net.IPv4(8, 8, 8, 8), Port: 53}); err != nil {
+			fmt.Printf("sendto-error:%v\n", err)
+			os.Exit(1)
+		}
+		buffer := make([]byte, 4096)
+		read, _, err := conn.ReadFrom(buffer)
+		if err != nil {
+			fmt.Printf("recvfrom-error:%v\n", err)
+			os.Exit(1)
+		}
+		ip, err := firstAAnswer(buffer[:read])
+		if err != nil {
+			fmt.Printf("dns-parse-error:%v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("synthetic %s\n", ip)
+		target = net.JoinHostPort(ip.String(), os.Getenv("INIT_EGRESS_HELPER_TARGET"))
+	}
 	conn, err := net.DialTimeout("tcp", target, 5*time.Second)
 	if err != nil {
 		fmt.Printf("dial-error:%v\n", err)
 		os.Exit(1)
 	}
 	defer func() { _ = conn.Close() }()
-	if mode == "echo" || mode == "dns-echo" {
+	if mode == "echo" || mode == "dns-echo" || mode == "policy-dns-proxy" {
 		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 		if _, err := conn.Write([]byte("ping")); err != nil {
 			fmt.Printf("write-error:%v\n", err)

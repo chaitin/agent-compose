@@ -33,12 +33,14 @@ import (
 // supplies them.
 type SandboxNetworkPolicy struct {
 	Default egress.Action
-	// Allow is the declared allowance list in declaration order. Order does not
-	// change the outcome because every entry allows, but it is preserved so a
-	// report can echo the declaration. It is the declaration layer's own entry
-	// type rather than a narrowed endpoint so an entry's allowed address range
-	// survives the seam: a boundary policy that quietly dropped a constraint
-	// would let a driver enforce less than the project declared.
+	// Allow is the effective allowance list in evaluation order: declared
+	// allowances followed by derived allowances (when the policy restricts).
+	// Order does not change the outcome because every entry allows, but it is
+	// preserved so a report can echo the declaration. It is the declaration
+	// layer's own entry type rather than a narrowed endpoint so an entry's
+	// allowed address range survives the seam: a boundary policy that quietly
+	// dropped a constraint would let a driver enforce less than the project
+	// declared.
 	Allow []egress.AllowEntry
 	// Deny is the declared refusal list in declaration order. A denial wins over
 	// an allowance that matches the same destination.
@@ -109,7 +111,7 @@ func SandboxNetworkPolicyFromDeclaration(declaration *egress.NetworkDeclaration,
 	if err := declaration.Validate(); err != nil {
 		return SandboxNetworkPolicy{}, err
 	}
-	allow := append([]egress.AllowEntry(nil), declaration.Allow...)
+	allow := declaration.EffectiveAllows()
 	deny := append([]egress.DenyEntry(nil), declaration.Deny...)
 	return NewSandboxNetworkPolicy(declaration.Default, allow, deny, engineEndpoints, denyDomains)
 }

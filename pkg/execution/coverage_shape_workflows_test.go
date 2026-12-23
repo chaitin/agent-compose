@@ -3,7 +3,7 @@ package execution
 import "testing"
 
 func TestIntegrationExecutionHelperWorkflows(t *testing.T) {
-	TestDriverConversionWorkflows(t)
+	TestCommandRuntimeHelperWorkflows(t)
 	TestWriteAgentMCPConfigFile(t)
 	TestWriteAgentSkillsPushesToGuestWhenPresent(t)
 	TestWriteAgentSkillsSkipsPushWhenNeverConfigured(t)

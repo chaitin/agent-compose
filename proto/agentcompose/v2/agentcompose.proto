@@ -916,6 +916,10 @@ message StartSchedulerRunRequest {
   string agent_name = 2;
   string trigger_id = 3;
   string payload_json = 4;
+  // Optional opaque idempotency key, scoped to this project, Agent and trigger.
+  // Retrying a key returns the original Run (and keeps its original payload)
+  // while that Run is retained. An empty key starts a new Run each time.
+  string client_request_id = 5;
 }
 
 message StartSchedulerRunResponse {
@@ -1018,6 +1022,8 @@ message SchedulerRun {
   // already the registered name, and for runs whose trigger is no longer
   // declared; clients fall back to trigger_id in both cases.
   string trigger_name = 18;
+  // Key from StartSchedulerRun, preserved in reads and status events.
+  string client_request_id = 19;
 }
 
 message SetSchedulerEnabledRequest {
@@ -1533,6 +1539,10 @@ message FollowRunLogsRequest {
   // follow is ignored.
   string scheduler_run_id = 10;
   string cell_id = 11;
+  // With structured, stop once seq reaches end_seq (inclusive). 0 means unbounded.
+  uint64 end_seq = 12;
+  // With structured, return only entries of this 1-based turn. 0 means all turns.
+  uint32 turn = 13;
 }
 
 message RunLogChunk {
@@ -1563,6 +1573,8 @@ message RunLogEntry {
   uint64 text_offset = 4;
   // SDK agent invocation inside a shell/exec cell; empty for Agent Runs.
   string invocation_id = 14;
+  // Provider-reported step within the turn, when present.
+  optional uint32 step = 16;
 
   oneof entry {
     RunLogUserInput user_input = 5;
@@ -1575,6 +1587,10 @@ message RunLogEntry {
     RunLogTurnEnd turn_end = 12;
     RunLogTruncated truncated = 13;
     RunLogReasoning reasoning = 15;
+    RunLogTodo todo = 17;
+    RunLogRetry retry = 18;
+    RunLogCompaction compaction = 19;
+    RunLogRawEvent raw_event = 20;
   }
 }
 
@@ -1638,14 +1654,18 @@ message RunLogToolResult {
 message RunLogUsage {
   // cell, turn or run. Records of different scopes must not be summed.
   string scope = 1;
-  string model = 2;
-  // Excludes cached tokens.
-  int64 input_tokens = 3;
-  int64 output_tokens = 4;
-  int64 reasoning_tokens = 5;
-  int64 cached_tokens = 6;
-  int64 cache_write_tokens = 7;
-  double cost_usd = 8;
+  // Legacy SDK-reported label, not a resolved request model ID. Prefer RunLogSummary.model_id.
+  string model = 2 [deprecated = true];
+  // Deprecated provider-specific counters, preserving v2 semantics. Prefer the
+  // normalized counters below. Removal requires a future incompatible API version.
+  int64 input_tokens = 3 [deprecated = true];
+  int64 output_tokens = 4 [deprecated = true];
+  int64 reasoning_tokens = 5 [deprecated = true];
+  int64 cached_tokens = 6 [deprecated = true];
+  int64 cache_write_tokens = 7 [deprecated = true];
+  double cost_usd = 8 [deprecated = true];
+  // Authoritative normalized counters; absent with legacy-only Guests.
+  RunTokenUsage token_usage = 9;
 }
 
 message RunLogError {
@@ -1653,6 +1673,36 @@ message RunLogError {
   // warning, error or fatal.
   string severity = 2;
   string code = 3;
+  optional bool retryable = 4;
+}
+
+message RunLogTodo {
+  repeated RunLogTodoItem items = 1;
+}
+
+message RunLogTodoItem {
+  string text = 1;
+  bool completed = 2;
+}
+
+message RunLogRetry {
+  string reason = 1;
+  uint32 attempt = 2;
+  optional uint32 max_attempts = 3;
+  string message = 4;
+}
+
+message RunLogCompaction {
+  // start or end.
+  string phase = 1;
+}
+
+// Provider-defined event preserved verbatim when its kind is not part of the
+// typed RunLogEntry schema.
+message RunLogRawEvent {
+  string name = 1;
+  string text = 2;
+  string payload_json = 3;
 }
 
 // Process output, byte for byte.
@@ -1685,11 +1735,13 @@ message RunLogSummary {
   uint32 turns = 1;
   uint32 tool_calls = 2;
   uint32 tool_failures = 3;
-  int64 input_tokens = 4;
-  int64 output_tokens = 5;
-  int64 reasoning_tokens = 6;
-  int64 cached_tokens = 7;
-  double cost_usd = 8;
+  // Deprecated provider-specific counters, preserving v2 semantics. Prefer the
+  // normalized counters below. Removal requires a future incompatible API version.
+  int64 input_tokens = 4 [deprecated = true];
+  int64 output_tokens = 5 [deprecated = true];
+  int64 reasoning_tokens = 6 [deprecated = true];
+  int64 cached_tokens = 7 [deprecated = true];
+  double cost_usd = 8 [deprecated = true];
   string last_error = 9;
   // Part of the log is missing: it reached its size limit or the guest
   // journal discarded records. Reasoning stopping at its own budget does not
@@ -1703,6 +1755,22 @@ message RunLogSummary {
   // reached the log is RunSummary.log_incomplete. Zero when the log has no
   // entries or the summary predates this field.
   uint64 last_seq = 11;
+  // Authoritative normalized counters; absent when none were observed.
+  RunTokenUsage usage = 12;
+  // Daemon-resolved request model ID, before applying the Guest CLI namespace.
+  // Not an upstream URL or a response model. Set independently of usage.
+  string model_id = 13;
+}
+
+// OpenTelemetry GenAI token accounting. An absent counter was not reported.
+message RunTokenUsage {
+  optional int64 input_tokens = 1; // Includes cache reads and creation.
+  optional int64 output_tokens = 2; // Includes reasoning.
+  optional int64 reasoning_output_tokens = 3; // Subset of output_tokens.
+  optional int64 cache_read_input_tokens = 4; // Subset of input_tokens.
+  optional int64 cache_creation_input_tokens = 5; // Subset of input_tokens.
+  optional double cost_usd = 6;
+  optional int64 total_tokens = 7; // Input plus output, when both are reported.
 }
 
 message StopRunRequest {
@@ -2191,6 +2259,11 @@ message AttachAgentTurnCompleted {
   string run_id = 1;
   string result_json = 2;
   repeated string warnings = 3;
+  // 1-based turn number in the run's log when run logs are enabled.
+  uint32 turn = 4;
+  // Inclusive RunLogEntry.seq bounds of this turn; zero when unavailable.
+  uint64 start_log_seq = 5;
+  uint64 end_log_seq = 6;
 }
 
 message AttachResult {

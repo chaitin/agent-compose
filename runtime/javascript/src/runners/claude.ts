@@ -7,9 +7,30 @@ import { readStoredThread, writeStoredThread } from "../session-state.js";
 import { jsonString } from "../text.js";
 import { lineDiagnostic, TranscriptWriter, type TranscriptTextWriter } from "../transcript.js";
 import type { AgentEvent } from "../agent-event.js";
-import { dominantUsageModel, toolKindForName, toolOutputText } from "../agent-event.js";
+import { addTokenBreakdown, dominantUsageModel, toolKindForName, toolOutputText } from "../agent-event.js";
 import type { AgentResult, RunnerOptions, StoredThread } from "../types.js";
 import { cancellationRequested } from "../shutdown.js";
+
+function claudeUsageCounters(usage: Record<string, unknown>, costUsd?: number) {
+  const details = usage.output_tokens_details as Record<string, unknown> | undefined;
+  const reasoningTokens = typeof details?.thinking_tokens === "number" ? details.thinking_tokens : undefined;
+  const cachedTokens = typeof usage.cache_read_input_tokens === "number" ? usage.cache_read_input_tokens : undefined;
+  const cacheWriteTokens = typeof usage.cache_creation_input_tokens === "number" ? usage.cache_creation_input_tokens : undefined;
+  return {
+    // Legacy Claude input excludes both cache reads and creation.
+    inputTokens: Number(usage.input_tokens ?? 0),
+    outputTokens: Number(usage.output_tokens ?? 0),
+    reasoningTokens, cachedTokens, cacheWriteTokens, costUsd,
+    tokenUsage: {
+      inputTokens: addTokenBreakdown(usage.input_tokens, cachedTokens, cacheWriteTokens),
+      outputTokens: typeof usage.output_tokens === "number" ? usage.output_tokens : undefined,
+      reasoningOutputTokens: reasoningTokens,
+      cacheReadInputTokens: cachedTokens,
+      cacheCreationInputTokens: cacheWriteTokens,
+      costUsd,
+    },
+  };
+}
 
 type PendingToolUse = {
   id: string;
@@ -181,18 +202,11 @@ export class ClaudeRunner {
     if (event.type === "message_delta") {
       const usage = event.usage as Record<string, unknown> | undefined;
       if (usage) {
-        const details = usage.output_tokens_details as Record<string, unknown> | undefined;
         this.emit({
           kind: "usage",
           step: this.step,
           scope: "step",
-          // Claude reports input_tokens exclusive of cache already, so no
-          // subtraction here (unlike codex).
-          inputTokens: Number(usage.input_tokens ?? 0),
-          outputTokens: Number(usage.output_tokens ?? 0),
-          reasoningTokens: typeof details?.thinking_tokens === "number" ? details.thinking_tokens : undefined,
-          cachedTokens: typeof usage.cache_read_input_tokens === "number" ? usage.cache_read_input_tokens : undefined,
-          cacheWriteTokens: typeof usage.cache_creation_input_tokens === "number" ? usage.cache_creation_input_tokens : undefined,
+          ...claudeUsageCounters(usage),
         });
       }
       return;
@@ -254,7 +268,6 @@ export class ClaudeRunner {
       // Emit usage only when the result actually reported it: a record of all
       // zeros is indistinguishable from a genuinely free turn.
       if (usage) {
-        const details = usage.output_tokens_details as Record<string, unknown> | undefined;
         const modelUsage = (message.modelUsage || {}) as Record<string, unknown>;
         this.emit({
           kind: "usage",
@@ -264,12 +277,7 @@ export class ClaudeRunner {
           model: dominantUsageModel(modelUsage, (entry) =>
             Number(entry.inputTokens ?? 0) + Number(entry.outputTokens ?? 0)
             + Number(entry.cacheReadInputTokens ?? 0) + Number(entry.cacheCreationInputTokens ?? 0)),
-          inputTokens: Number(usage.input_tokens ?? 0),
-          outputTokens: Number(usage.output_tokens ?? 0),
-          reasoningTokens: typeof details?.thinking_tokens === "number" ? details.thinking_tokens : undefined,
-          cachedTokens: typeof usage.cache_read_input_tokens === "number" ? usage.cache_read_input_tokens : undefined,
-          cacheWriteTokens: typeof usage.cache_creation_input_tokens === "number" ? usage.cache_creation_input_tokens : undefined,
-          costUsd: typeof message.total_cost_usd === "number" ? message.total_cost_usd : undefined,
+          ...claudeUsageCounters(usage, typeof message.total_cost_usd === "number" ? message.total_cost_usd : undefined),
         });
       }
       const stopReason = typeof message.stop_reason === "string" ? message.stop_reason : undefined;

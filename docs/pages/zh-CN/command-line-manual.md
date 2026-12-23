@@ -969,6 +969,10 @@ sandbox retention 归档包含 metadata、VM/proxy 状态、logs、home、state�
 
 使用 run log 的 run 把日志存放在 `<data-root>/runs/<run_id>/`，这个目录属于 run，而不属于它的 sandbox：上面的 sandbox 策略都不会归档或删除它，只有删除这个 run 的历史时才会一起删除。`RUN_LOG_RETENTION_TTL` 可选开启：run 结束超过这段时间后，把它的日志压缩移到 `RUN_LOG_ARCHIVE_ROOT`（默认 `<data-root>/archives/logs`）下的 `runs/<run_id>/run.log.jsonl.zst`，即日志相对数据根目录的原路径，格式是单个标准 zstd 流，可以直接用 `zstd -d` 解压。时长从 run 完成时算起，与 sandbox 的生命周期无关。归档文件落盘并校验通过后才删除原文件，并在 run 目录留下记录归档路径和 SHA-256 的 `archived.json`。此后对该 run 调用 `FollowRunLogs` 返回 `FAILED_PRECONDITION`，而保存在数据库里的 `ListRunMessages` 和 run 摘要仍然可用。删除这个 run 的历史时会一并删除它的归档日志。该配置接受非负 Go duration，默认 `0` 表示不归档；daemon 会拒绝归档根目录、或其 `runs`、`schedulers` 子目录解析后等于或位于 `<data-root>/runs`、`<data-root>/schedulers` 之内的配置（包括通过符号链接指向的路径），因此 `RUN_LOG_ARCHIVE_ROOT` 不能等于 `DATA_ROOT`。
 
+**用量 API 迁移（Proto `v0.1.30` 起，需配套 Daemon 和 Guest）。** Run 总量请读 `RunLogSummary.usage`，单条日志请读 `RunLogEntry.usage.token_usage`。新字段按 OTel GenAI 统计：输入包含缓存读写，输出包含推理，合计为输入加输出。未上报不等于零。旧 Guest 或日志没有标准计数时，新字段为空，不回填。
+
+`RunLogSummary` 和 `RunLogUsage` 中已弃用的扁平字段仍按各 provider 的原有 v2 口径返回。不要把两套计数混算。请迁到标准字段；旧字段计划在未来不兼容版本移除，尚未确定下线时间。模型归属请读 `RunLogSummary.model_id`，它是 Daemon 解析出的请求模型 ID（Guest CLI 改写之前），不是上游 URL 或响应模型，也不依赖用量上报。已弃用的 `RunLogUsage.model` 只是 SDK 上报的标签。
+
 同一配置也覆盖 scheduler shell/exec cell 的日志。它们存放在 `<data-root>/schedulers/<scheduler_id>/runs/<scheduler_run_id>/cells/`，同样不随 sandbox 删除。scheduler run 结束超过这段时间后，它的全部 cell 日志一起移到 `RUN_LOG_ARCHIVE_ROOT` 下的 `schedulers/<scheduler_id>/runs/<scheduler_run_id>/cells.tar.zst`（一个 tar 流压缩成单个 zstd 流：`zstd -d < cells.tar.zst | tar x`），校验方式相同，并在 `cells` 目录留下 `archived.json`。此后 `FollowRunLogs(scheduler_run_id, cell_id)` 返回 `FAILED_PRECONDITION`，`logs --sandbox` 对该 cell 显示 `[log archived]`（JSON 中为 `log_available: false`），scheduler run 的事件仍然可用。prune 这个 scheduler run 或删除它的历史时，会一并删除归档。
 
 `IMAGE_CACHE_CLEANUP_TTL` 独立清理 `IMAGE_CACHE_ROOT` 自有且未被引用的 OCI 与 materialized 数据，优先使用最后使用时间，没有时回退到拉取时间或文件修改时间；默认 `0`，即关闭该 cleaner。`CLEANUP_INTERVAL` 默认 `1h`，因此 duration 清理最多可能延迟一个 interval。自动清理不会处理 Docker daemon 镜像、BoxLite home 或 Microsandbox SDK cache，也不实现磁盘空间水位策略。

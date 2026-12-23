@@ -14,17 +14,28 @@ import (
 // Events and Wait may both be used on the same Reply, in either order and any
 // number of times; events are retained, so a later call replays them from the
 // start rather than seeing only what has not been consumed yet.
+type turnBounds struct {
+	runID       string
+	turn        uint32
+	startLogSeq uint64
+	endLogSeq   uint64
+}
+
 type Reply struct {
 	conversation *Conversation
 
-	mu     sync.Mutex
-	events []Event
-	notify chan struct{}
-	text   strings.Builder
-	result json.RawMessage
-	at     time.Time
-	done   bool
-	err    error
+	mu          sync.Mutex
+	events      []Event
+	notify      chan struct{}
+	text        strings.Builder
+	result      json.RawMessage
+	runID       string
+	turn        uint32
+	startLogSeq uint64
+	logSeq      uint64
+	at          time.Time
+	done        bool
+	err         error
 }
 
 func newReply(conversation *Conversation) *Reply {
@@ -72,7 +83,10 @@ func (r *Reply) Wait(ctx context.Context) (Message, error) {
 	for {
 		r.mu.Lock()
 		if r.done {
-			message := Message{Role: RoleAssistant, Text: r.text.String(), Result: r.result, Time: r.at}
+			message := Message{
+				Role: RoleAssistant, Text: r.text.String(), Result: r.result, Time: r.at,
+				RunID: r.runID, Turn: r.turn, StartLogSeq: r.startLogSeq, LogSeq: r.logSeq,
+			}
 			err := r.err
 			r.mu.Unlock()
 			return message, err
@@ -137,7 +151,7 @@ func (r *Reply) add(event Event) {
 
 // finish completes the turn. Only the first call takes effect, so a stream
 // error arriving after a turn already completed cannot overwrite its result.
-func (r *Reply) finish(result json.RawMessage, at time.Time, err error) {
+func (r *Reply) finish(result json.RawMessage, at time.Time, bounds turnBounds, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.done {
@@ -148,6 +162,10 @@ func (r *Reply) finish(result json.RawMessage, at time.Time, err error) {
 	if len(result) > 0 && string(result) != "null" {
 		r.result = result
 	}
+	r.runID = bounds.runID
+	r.turn = bounds.turn
+	r.startLogSeq = bounds.startLogSeq
+	r.logSeq = bounds.endLogSeq
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}

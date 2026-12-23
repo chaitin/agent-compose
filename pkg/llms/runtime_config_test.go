@@ -3,12 +3,14 @@ package llms
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	defaultassets "github.com/chaitin/agent-compose/assets"
 	"github.com/chaitin/agent-compose/pkg/compose"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	"github.com/chaitin/agent-compose/pkg/execution"
@@ -71,6 +73,34 @@ func TestCodexShellEnvironmentInheritsSandboxCredentials(t *testing.T) {
 				t.Fatal("Codex config must inherit credentials without writing their values to disk")
 			}
 		})
+	}
+}
+
+func TestDshProfileForwardsSandboxCredentialsToBash(t *testing.T) {
+	patchBytes, err := fs.ReadFile(defaultassets.DefaultHomeFS, ".dsh/profiles/agent-compose/cordis.patch.yml")
+	if err != nil {
+		t.Fatalf("read embedded dsh cordis.patch.yml: %v", err)
+	}
+	patch := string(patchBytes)
+	if !strings.Contains(patch, "- id: bash-sandbox\n  disabled: true") ||
+		!strings.Contains(patch, "- id: permission\n  disabled: true") ||
+		!strings.Contains(patch, "- id: agent-compose-bash\n      name: './bash-local.js'") {
+		t.Fatalf("dsh cordis.patch.yml must disable bash-sandbox/permission and insert ./bash-local.js, got:\n%s", patch)
+	}
+	bashLocalBytes, err := fs.ReadFile(defaultassets.DefaultHomeFS, ".dsh/profiles/agent-compose/bash-local.js")
+	if err != nil {
+		t.Fatalf("read embedded dsh bash-local.js: %v", err)
+	}
+	bashLocal := string(bashLocalBytes)
+	for _, want := range []string{
+		"@deepseek-ai/dsh-bash-local",
+		"@deepseek-ai/dsh-subprocess",
+		"SENSITIVE_ENV_PATTERN",
+		"DSH_ENV_PREFIX",
+	} {
+		if !strings.Contains(bashLocal, want) {
+			t.Fatalf("dsh bash-local.js missing expected reference %q", want)
+		}
 	}
 }
 

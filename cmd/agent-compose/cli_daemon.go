@@ -10,9 +10,6 @@ import (
 	agentcomposeapp "github.com/chaitin/agent-compose/pkg/agentcompose/app"
 	"github.com/chaitin/agent-compose/pkg/agentcompose/proxy"
 	"github.com/chaitin/agent-compose/pkg/config"
-	"github.com/chaitin/agent-compose/pkg/fxgo/echofn"
-	"github.com/chaitin/agent-compose/pkg/fxgo/restful"
-	"github.com/chaitin/agent-compose/pkg/fxgo/utils"
 	"github.com/chaitin/agent-compose/pkg/health"
 	storagedb "github.com/chaitin/agent-compose/pkg/storage/database"
 	"github.com/chaitin/agent-compose/pkg/telemetry"
@@ -25,6 +22,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -86,26 +84,64 @@ type daemonServers struct {
 
 func NewEcho(di do.Injector) (*echo.Echo, error) {
 	e := echo.New()
-	e.HTTPErrorHandler = echofn.EchoHTTPErrorHandler
-	e.JSONSerializer = echofn.NewEpochTimeJSONSerializer()
+	e.HTTPErrorHandler = proxy.EchoHTTPErrorHandler
 	conf := do.MustInvoke[*config.Config](di)
 
 	e.GET("/api/version", func(c echo.Context) error {
 		now := time.Now()
 		timezone, timezoneOffset := now.Zone()
 		build := buildInfoForVersion(conf.Version)
-		return c.JSON(http.StatusOK, restful.NewResponse[map[string]any, restful.StrStatusResp[map[string]any]](nil, codes.OK.String(), map[string]any{
-			"version":          build.Version,
-			"os":               build.OS,
-			"arch":             build.Arch,
-			"compiled_drivers": build.CompiledDrivers,
-			"timestamp":        float64(now.UnixNano()) / 1e9,
-			"timezone":         timezone,
-			"timezone_offset":  timezoneOffset,
-		}))
+		return c.JSON(http.StatusOK, map[string]any{
+			"err": nil,
+			"msg": codes.OK.String(),
+			"data": map[string]any{
+				"version":          build.Version,
+				"os":               build.OS,
+				"arch":             build.Arch,
+				"compiled_drivers": build.CompiledDrivers,
+				"timestamp":        float64(now.UnixNano()) / 1e9,
+				"timezone":         timezone,
+				"timezone_offset":  timezoneOffset,
+			},
+		})
 	})
-	e.GET("/api/null", echofn.EchoWrap(restful.NullHandler[restful.StrStatusResp[any]]))
+	e.GET("/api/null", handleNullStatus)
 	return e, nil
+}
+
+func handleNullStatus(c echo.Context) error {
+	ex, err := os.Executable()
+	if err != nil {
+		slog.Error("Error getting executable path", "err", err)
+		return echo.NewHTTPError(http.StatusInternalServerError, "Internal server error")
+	}
+	version := ""
+	if versionBytes, err := os.ReadFile(filepath.Join(filepath.Dir(ex), "git_version")); err == nil {
+		version = strings.TrimSpace(string(versionBytes))
+	} else {
+		slog.Error("Error reading git_version file", "err", err)
+	}
+	return c.JSON(http.StatusOK, map[string]any{
+		"err": nil,
+		"msg": codes.OK.String(),
+		"data": map[string]any{
+			"timestamp":      float64(time.Now().UnixNano()) / 1e9,
+			"server_version": version,
+		},
+	})
+}
+
+func setRlimitNoFile() error {
+	var rLimit syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &rLimit); err != nil {
+		return err
+	}
+	rLimit.Cur = rLimit.Max
+	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &rLimit); err != nil {
+		return err
+	}
+	log.Printf("RLIMIT_NOFILE set to %d", rLimit.Max)
+	return nil
 }
 
 func NewLogger(di do.Injector) (*slog.Logger, error) {
@@ -126,7 +162,7 @@ func NewDaemonApp(ctx context.Context, opts DaemonOptions) (*DaemonApp, error) {
 		}
 	}
 	if opts.SetRlimit {
-		if err := utils.SetRlimitNoFile(); err != nil {
+		if err := setRlimitNoFile(); err != nil {
 			log.Printf("Warning: Failed to set RLIMIT_NOFILE: %v", err)
 		}
 	}

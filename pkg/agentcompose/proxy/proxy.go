@@ -13,7 +13,6 @@ import (
 	"github.com/labstack/echo/v4"
 
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
-	"github.com/chaitin/agent-compose/pkg/execution"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/sandboxes"
 )
@@ -73,7 +72,7 @@ func RegisterJupyterRoutes(app *echo.Echo, opts JupyterOptions) {
 			logger.Warn("jupyter proxy state unavailable", "sandbox_id", sessionID, "error", err)
 			return echo.NewHTTPError(http.StatusNotFound, missingSandboxMessage(sessionID))
 		}
-		target, err := url.Parse("http://" + driverpkg.JupyterConnectAddress(execution.ToDriverProxyState(proxyState)))
+		target, err := url.Parse("http://" + driverpkg.JupyterConnectAddress(proxyState))
 		if err != nil {
 			logger.Warn("jupyter proxy target is unusable", "sandbox_id", sessionID, "error", err)
 			return echo.NewHTTPError(http.StatusInternalServerError, "jupyter proxy target is unusable")

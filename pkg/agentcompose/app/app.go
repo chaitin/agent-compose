@@ -510,6 +510,7 @@ func NewRuntimeProvider(di do.Injector) (adapters.RuntimeProvider, error) {
 		adapters.WithRuntimeRecorder(do.MustInvoke[*telemetry.Recorder](di)),
 		adapters.WithSandboxEgressProxy(*do.MustInvoke[*adapters.SandboxEgressProxy](di)),
 		adapters.WithSandboxResourceLimits(targets),
+		adapters.WithCapabilityGatewayStore(do.MustInvoke[*configstore.ConfigStore](di)),
 	)
 }
 
@@ -558,6 +559,7 @@ func NewSandboxEgressMediation(di do.Injector) (*adapters.SandboxEgressProxy, er
 		do.MustInvoke[*configstore.ConfigStore](di),
 		do.MustInvoke[*sandboxstore.Store](di),
 		do.MustInvoke[*runs.SandboxRunTargetResolver](di),
+		do.MustInvoke[*configstore.ConfigStore](di),
 	)
 	return &mediation, nil
 }

@@ -28,7 +28,7 @@ func TestInitDNSRecvmsgABI(t *testing.T) {
 	t.Setenv("HTTP_PROXY", proxy.url("sandbox-1", "secret"))
 	modes := []string{"short-name", "null-name", "null-name-negative-length", "long-timeout", "zero-iov", "many-iov", "null-control", "control-trunc", "control", "invalid-header", "invalid-iov", "invalid-payload", "oversized-iov", "negative-name", "errqueue", "dontwait", "dontwait-empty", "oob-empty", "large-iov", "invalid-length", "ipv6", "timeout", "timeout-empty-control"}
 	kernelResults := make(map[string]string)
-	dns, err := startEgressDNS("abi-kernel", nil)
+	dns, err := startEgressDNS("abi-kernel")
 	if err != nil {
 		t.Fatal(err)
 	}
