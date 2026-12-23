@@ -60,6 +60,7 @@ type AgentSpec struct {
 	Description  string                `yaml:"description,omitempty" json:"description,omitempty"`
 	Provider     string                `yaml:"provider,omitempty" json:"provider,omitempty"`
 	Model        string                `yaml:"model,omitempty" json:"model,omitempty"`
+	Effort       string                `yaml:"effort,omitempty" json:"effort,omitempty"`
 	SystemPrompt string                `yaml:"system_prompt,omitempty" json:"system_prompt,omitempty"`
 	Image        string                `yaml:"image,omitempty" json:"image,omitempty"`
 	Build        *BuildSpec            `yaml:"build,omitempty" json:"build,omitempty"`
@@ -703,6 +704,7 @@ func validateAgent(node *yaml.Node, path string) error {
 		"description":   validateScalar,
 		"provider":      validateScalar,
 		"model":         validateScalar,
+		"effort":        validateScalar,
 		"system_prompt": validateScalar,
 		"image":         validateScalar,
 		"build":         validateBuild,

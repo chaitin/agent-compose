@@ -59,6 +59,7 @@ type NormalizedAgentSpec struct {
 	Description  string                             `yaml:"description,omitempty" json:"description,omitempty"`
 	Provider     string                             `yaml:"provider,omitempty" json:"provider,omitempty"`
 	Model        string                             `yaml:"model,omitempty" json:"model,omitempty"`
+	Effort       string                             `yaml:"effort,omitempty" json:"effort,omitempty"`
 	SystemPrompt string                             `yaml:"system_prompt,omitempty" json:"system_prompt,omitempty"`
 	Image        string                             `yaml:"image,omitempty" json:"image,omitempty"`
 	Build        *NormalizedBuildSpec               `yaml:"build,omitempty" json:"build,omitempty"`
@@ -389,6 +390,15 @@ func normalizeAgent(name string, agent AgentSpec, options NormalizeOptions, proj
 	if err := validateDshSkillNames(joinPath("agents", name)+".skills", agent.Provider, skills); err != nil {
 		return NormalizedAgentSpec{}, err
 	}
+	effort := strings.TrimSpace(agent.Effort)
+	if effort != "" {
+		path := joinPath("agents", name) + ".effort"
+		switch effort {
+		case "off", "low", "medium", "high", "xhigh", "max":
+		default:
+			return NormalizedAgentSpec{}, &ValidationError{Path: path, Message: "expected off, low, medium, high, xhigh or max"}
+		}
+	}
 	model, err := interpolateEnvValue(joinPath("agents", name)+".model", strings.TrimSpace(agent.Model), options)
 	if err != nil {
 		return NormalizedAgentSpec{}, err
@@ -430,6 +440,7 @@ func normalizeAgent(name string, agent AgentSpec, options NormalizeOptions, proj
 		Description:  strings.TrimSpace(agent.Description),
 		Provider:     strings.TrimSpace(agent.Provider),
 		Model:        model,
+		Effort:       effort,
 		SystemPrompt: agent.SystemPrompt,
 		Image:        strings.TrimSpace(agent.Image),
 		Build:        build,

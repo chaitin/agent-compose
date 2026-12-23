@@ -43,6 +43,7 @@ func normalizedProjectSpecFromOrdered(ordered orderedProjectSpec) *NormalizedPro
 			Description:  agent.Description,
 			Provider:     agent.Provider,
 			Model:        agent.Model,
+			Effort:       agent.Effort,
 			SystemPrompt: agent.SystemPrompt,
 			Image:        agent.Image,
 			Build:        agent.Build,

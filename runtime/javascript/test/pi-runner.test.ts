@@ -79,6 +79,7 @@ describe("PiRunner", () => {
           // The daemon publishes the guest-facing reference (provider namespace
           // included) as AGENT_COMPOSE_RESOLVED_MODEL; the runner forwards it.
           model: "openai/gpt-5",
+          effort: "off",
           skills: ["review"],
         }).runPrompt("user prompt");
         expect(result).toMatchObject({
@@ -99,6 +100,7 @@ describe("PiRunner", () => {
 
       const call = processState.calls[0];
       expect(call.command).toBe("pi");
+      expect(call.args.slice(call.args.indexOf("--thinking"), call.args.indexOf("--thinking") + 2)).toEqual(["--thinking", "off"]);
       expect(call.args).toEqual(expect.arrayContaining([
         "--mode", "json", "--model", "agent-compose/gpt-5",
         "--no-extensions", "--no-skills", "--no-context-files", "--no-approve", "--offline",
@@ -137,6 +139,7 @@ describe("PiRunner", () => {
       }).runPrompt("prompt");
       const call = processState.calls[0];
       expect(call.args[call.args.indexOf("--model") + 1]).toBe("agent-compose/anthropic/claude-3.5-sonnet");
+      expect(call.args).not.toContain("--thinking");
     });
   });
 

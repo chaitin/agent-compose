@@ -163,6 +163,7 @@ describe("DshRunner", () => {
   });
 
   it.each([
+    ["off", "off"],
     ["low", "low"],
     ["medium", "high"],
     ["high", "high"],

@@ -835,6 +835,7 @@ func (c *Controller) completeProjectRunAgent(runCtx, prepCtx context.Context, sa
 		Agent:             agentConfig.Provider,
 		AgentDefinitionID: run.AgentID,
 		Model:             agentConfig.Model,
+		Effort:            agentConfig.Effort,
 		RunID:             run.RunID,
 		Message:           req.Prompt,
 		Input:             req.Input,

@@ -5,6 +5,7 @@ import { ClaudeRunner } from "../src/runners/claude.js";
 import { CodexRunner } from "../src/runners/codex.js";
 import { OpenCodeRunner } from "../src/runners/opencode.js";
 import { TranscriptWriter } from "../src/transcript.js";
+import { normalizeAgentOptions } from "../src/workflow/agent-invocation.js";
 import { captureStdio, runnerOptions, withTempSession } from "./helpers.js";
 
 afterEach(() => {
@@ -13,6 +14,21 @@ afterEach(() => {
 });
 
 describe("CodexRunner", () => {
+  it("maps off to none without changing the public level", async () => {
+    await withTempSession(async (root) => {
+      const runner = new CodexRunner({ ...runnerOptions(root), effort: "off" });
+      expect(runner.threadOptions().modelReasoningEffort).toBe("none");
+    });
+  });
+
+  it.each(["low", "medium", "high", "xhigh", "max"] as const)("passes %s to the SDK unchanged", async (effort) => {
+    await withTempSession(async (root) => {
+      const options = normalizeAgentOptions({ effort }, "codex");
+      const runner = new CodexRunner({ ...runnerOptions(root, ""), effort: options.effort });
+      expect(runner.threadOptions().modelReasoningEffort).toBe(effort);
+    });
+  });
+
   it("exposes Codex thread options without constructor-only config", async () => {
     await withTempSession(async (root) => {
       const systemContext = "## MPI Catalog\n\ncatalog body";
@@ -26,6 +42,7 @@ describe("CodexRunner", () => {
         `${root}/runtime`,
       ]);
       expect(threadOptions).not.toHaveProperty("config");
+      expect(threadOptions).not.toHaveProperty("modelReasoningEffort");
     });
   });
 
@@ -184,6 +201,15 @@ describe("CodexRunner", () => {
 });
 
 describe("ClaudeRunner", () => {
+  it("disables thinking instead of sending off as effort", async () => {
+    await withTempSession(async (root) => {
+      const runner = new ClaudeRunner({ ...runnerOptions(root, "", "claude"), effort: "off" });
+      const options = runner.queryOptions(null);
+      expect(options.thinking).toEqual({ type: "disabled" });
+      expect(options).not.toHaveProperty("effort");
+    });
+  });
+
   it("bridges generic LLM settings into Claude SDK environment variables", async () => {
     await withTempSession(async (root) => {
       vi.stubEnv("LLM_API_KEY", "generic-key");
@@ -383,6 +409,55 @@ describe("ClaudeRunner", () => {
 });
 
 describe("OpenCodeRunner", () => {
+  it("keeps native config and ignores effort when variant metadata cannot be read", async () => {
+    await withTempSession(async (root) => {
+      const file = path.join(root, "config.jsonc");
+      vi.stubEnv("OPENCODE_CONFIG", file);
+      await fs.writeFile(file, "{/* native config */}");
+      const runner = new OpenCodeRunner({ ...runnerOptions(root, "", "opencode"), effort: "max" });
+      expect((await runner.environment()).OPENCODE_CONFIG).toBe(file);
+      expect(runner.buildArgs("hello", null)).not.toContain("--variant");
+    });
+  });
+
+  it.each(["off", "max"] as const)("adapts %s to declared variants or omits it", async (effort) => {
+    await withTempSession(async (root) => {
+      const file = path.join(root, "config.json");
+      vi.stubEnv("OPENCODE_CONFIG", file);
+      await fs.writeFile(file, JSON.stringify({ provider: { custom: { models: { m: { variants: { xhigh: {} } } } } } }));
+      const runner = new OpenCodeRunner({ ...runnerOptions(root, "", "opencode"), model: "custom/m", effort });
+      await runner.environment();
+      const args = runner.buildArgs("hello", null);
+      if (effort === "off") expect(args).not.toContain("--variant");
+      else expect(args.slice(-2)).toEqual(["--variant", "xhigh"]);
+      await runner.cleanupSkillsConfig();
+    });
+  });
+
+  it.each(["@ai-sdk/anthropic", "@ai-sdk/openai-compatible"])("creates a private off variant for %s", async (npm) => {
+    await withTempSession(async (root) => {
+      const file = path.join(root, "config.json");
+      vi.stubEnv("OPENCODE_CONFIG", file);
+      const original = JSON.stringify({ provider: { "agent-compose": { npm, models: { "org/m": {} } } } });
+      await fs.writeFile(file, original);
+      const runner = new OpenCodeRunner({ ...runnerOptions(root, "", "opencode"), model: "agent-compose/org/m", effort: "off" });
+      const env = await runner.environment();
+      const cfg = JSON.parse(await fs.readFile(String(env.OPENCODE_CONFIG), "utf8"));
+      expect(cfg.provider["agent-compose"].models["org/m"].variants.off).toEqual(
+        npm === "@ai-sdk/anthropic" ? { thinking: { type: "disabled" } } : { reasoningEffort: "none" });
+      expect(await fs.readFile(file, "utf8")).toBe(original);
+      await runner.cleanupSkillsConfig();
+    });
+  });
+
+  it("passes the selected effort as a variant on resume", async () => {
+    await withTempSession(async (root) => {
+      const runner = new OpenCodeRunner({ ...runnerOptions(root, "", "opencode"), effort: "xhigh" });
+      const args = runner.buildArgs("review", { provider: "opencode", threadId: "ses_1" });
+      expect(args.slice(-4)).toEqual(["--variant", "xhigh", "--session", "ses_1"]);
+    });
+  });
+
   it("builds non-interactive args for fresh and resumed sessions", async () => {
     await withTempSession(async (root) => {
       const runner = new OpenCodeRunner({

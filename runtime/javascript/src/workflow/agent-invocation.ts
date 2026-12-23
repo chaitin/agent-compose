@@ -1,4 +1,5 @@
 import { normalizeProvider } from "../provider.js";
+import { parseEffort } from "../types.js";
 import type {
   WorkflowAgentOptions,
   WorkflowAgentRecord,
@@ -28,13 +29,7 @@ export function normalizeAgentOptions(
   if (raw.timeoutMs !== undefined && (!Number.isFinite(raw.timeoutMs) || raw.timeoutMs <= 0)) {
     throw new Error("workflow agent timeoutMs must be a positive number");
   }
-  if (raw.effort === "max" && provider === "codex") {
-    throw new Error("workflow agent effort max is not supported");
-  }
-  if (raw.effort && provider !== "codex" && provider !== "claude") {
-    throw new Error(`workflow agent effort is not supported by ${provider} runner`);
-  }
-  return { ...raw, provider, model: raw.model ?? defaultModel, effort: raw.effort };
+  return { ...raw, provider, model: raw.model ?? defaultModel, effort: parseEffort(raw.effort) };
 }
 
 export function createAgentRecord(

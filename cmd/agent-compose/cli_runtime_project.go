@@ -150,6 +150,7 @@ func normalizedRuntimeAgentSpec(agent *agentcomposev2.AgentSpec) compose.Normali
 		Description:  agent.GetDescription(),
 		Provider:     agent.GetProvider(),
 		Model:        agent.GetModel(),
+		Effort:       agent.GetEffort(),
 		SystemPrompt: agent.GetSystemPrompt(),
 		Image:        agent.GetImage(),
 	}

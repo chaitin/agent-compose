@@ -6851,21 +6851,23 @@ type AgentSpec struct {
 	Model        string `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
 	SystemPrompt string `protobuf:"bytes,4,opt,name=system_prompt,json=systemPrompt,proto3" json:"system_prompt,omitempty"`
 	// Runtime image reference. Registries define its extensible syntax.
-	Image         string             `protobuf:"bytes,5,opt,name=image,proto3" json:"image,omitempty"`
-	Driver        *DriverSpec        `protobuf:"bytes,6,opt,name=driver,proto3" json:"driver,omitempty"`
-	Env           []*EnvVarSpec      `protobuf:"bytes,7,rep,name=env,proto3" json:"env,omitempty"`
-	Workspace     *WorkspaceSpec     `protobuf:"bytes,8,opt,name=workspace,proto3" json:"workspace,omitempty"`
-	Scheduler     *SchedulerSpec     `protobuf:"bytes,9,opt,name=scheduler,proto3" json:"scheduler,omitempty"`
-	CapsetIds     []string           `protobuf:"bytes,10,rep,name=capset_ids,json=capsetIds,proto3" json:"capset_ids,omitempty"`
-	Jupyter       *JupyterSpec       `protobuf:"bytes,11,opt,name=jupyter,proto3" json:"jupyter,omitempty"`
-	Build         *BuildSpec         `protobuf:"bytes,12,opt,name=build,proto3" json:"build,omitempty"`
-	Volumes       []*VolumeMountSpec `protobuf:"bytes,13,rep,name=volumes,proto3" json:"volumes,omitempty"`
-	McpServers    []*MCPServerSpec   `protobuf:"bytes,14,rep,name=mcp_servers,json=mcpServers,proto3" json:"mcp_servers,omitempty"`
-	Skills        []*SkillSpec       `protobuf:"bytes,15,rep,name=skills,proto3" json:"skills,omitempty"`
-	Enabled       *bool              `protobuf:"varint,16,opt,name=enabled,proto3,oneof" json:"enabled,omitempty"`
-	DisplayName   string             `protobuf:"bytes,17,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
-	Description   string             `protobuf:"bytes,18,opt,name=description,proto3" json:"description,omitempty"`
-	Sandbox       *SandboxSpec       `protobuf:"bytes,19,opt,name=sandbox,proto3" json:"sandbox,omitempty"`
+	Image       string             `protobuf:"bytes,5,opt,name=image,proto3" json:"image,omitempty"`
+	Driver      *DriverSpec        `protobuf:"bytes,6,opt,name=driver,proto3" json:"driver,omitempty"`
+	Env         []*EnvVarSpec      `protobuf:"bytes,7,rep,name=env,proto3" json:"env,omitempty"`
+	Workspace   *WorkspaceSpec     `protobuf:"bytes,8,opt,name=workspace,proto3" json:"workspace,omitempty"`
+	Scheduler   *SchedulerSpec     `protobuf:"bytes,9,opt,name=scheduler,proto3" json:"scheduler,omitempty"`
+	CapsetIds   []string           `protobuf:"bytes,10,rep,name=capset_ids,json=capsetIds,proto3" json:"capset_ids,omitempty"`
+	Jupyter     *JupyterSpec       `protobuf:"bytes,11,opt,name=jupyter,proto3" json:"jupyter,omitempty"`
+	Build       *BuildSpec         `protobuf:"bytes,12,opt,name=build,proto3" json:"build,omitempty"`
+	Volumes     []*VolumeMountSpec `protobuf:"bytes,13,rep,name=volumes,proto3" json:"volumes,omitempty"`
+	McpServers  []*MCPServerSpec   `protobuf:"bytes,14,rep,name=mcp_servers,json=mcpServers,proto3" json:"mcp_servers,omitempty"`
+	Skills      []*SkillSpec       `protobuf:"bytes,15,rep,name=skills,proto3" json:"skills,omitempty"`
+	Enabled     *bool              `protobuf:"varint,16,opt,name=enabled,proto3,oneof" json:"enabled,omitempty"`
+	DisplayName string             `protobuf:"bytes,17,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	Description string             `protobuf:"bytes,18,opt,name=description,proto3" json:"description,omitempty"`
+	Sandbox     *SandboxSpec       `protobuf:"bytes,19,opt,name=sandbox,proto3" json:"sandbox,omitempty"`
+	// Empty selects the runner's default reasoning effort.
+	Effort        string `protobuf:"bytes,20,opt,name=effort,proto3" json:"effort,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7031,6 +7033,13 @@ func (x *AgentSpec) GetSandbox() *SandboxSpec {
 		return x.Sandbox
 	}
 	return nil
+}
+
+func (x *AgentSpec) GetEffort() string {
+	if x != nil {
+		return x.Effort
+	}
+	return ""
 }
 
 type SandboxSpec struct {
@@ -26397,7 +26406,7 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\x0foctobus_servers\x18\a \x03(\v2\".agentcompose.v2.OctoBusServerSpecR\x0eoctobusServers\"f\n" +
 	"\x12NamedWorkspaceSpec\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12<\n" +
-	"\tworkspace\x18\x02 \x01(\v2\x1e.agentcompose.v2.WorkspaceSpecR\tworkspace\"\xce\x06\n" +
+	"\tworkspace\x18\x02 \x01(\v2\x1e.agentcompose.v2.WorkspaceSpecR\tworkspace\"\xe6\x06\n" +
 	"\tAgentSpec\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
 	"\bprovider\x18\x02 \x01(\tR\bprovider\x12\x14\n" +
@@ -26420,7 +26429,8 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\aenabled\x18\x10 \x01(\bH\x00R\aenabled\x88\x01\x01\x12!\n" +
 	"\fdisplay_name\x18\x11 \x01(\tR\vdisplayName\x12 \n" +
 	"\vdescription\x18\x12 \x01(\tR\vdescription\x126\n" +
-	"\asandbox\x18\x13 \x01(\v2\x1c.agentcompose.v2.SandboxSpecR\asandboxB\n" +
+	"\asandbox\x18\x13 \x01(\v2\x1c.agentcompose.v2.SandboxSpecR\asandbox\x12\x16\n" +
+	"\x06effort\x18\x14 \x01(\tR\x06effortB\n" +
 	"\n" +
 	"\b_enabled\"\xc7\x01\n" +
 	"\vSandboxSpec\x124\n" +

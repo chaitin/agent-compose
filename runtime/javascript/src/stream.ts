@@ -1,4 +1,5 @@
 import { createInterface } from "node:readline/promises";
+import { parseEffort } from "./types.js";
 import type { Readable, Writable } from "node:stream";
 import { runRuntimeCommand, type RuntimeCommandRequest } from "./command.js";
 import { createFrameEmitter, decodeFrame, type StreamFrame } from "./frame.js";
@@ -66,7 +67,7 @@ export async function runStreamCommand(options: RunStreamOptions = {}): Promise<
             workspace: stringField(frame, "workspace"),
             home: stringField(frame, "home"),
             model: stringField(frame, "model"),
-            effort: effortField(frame),
+            effort: parseEffort(stringField(frame, "effort")),
             skills: skillsField(frame),
             outputSchemaFile: stringField(frame, "outputSchemaFile"),
             abortController: options.abortController,
@@ -174,21 +175,6 @@ function emitOutputFrame(
   chunk: Buffer,
 ) {
   emit("output", { source, text: chunk.toString("utf8") });
-}
-
-const efforts = new Set(["low", "medium", "high", "xhigh", "max"]);
-
-/**
- * Read the optional reasoning effort from a start frame.
- *
- * The daemon does not send it yet: prompt-attach builds its start frame from
- * execution.AgentConfig, which carries no effort, and no agent definition
- * field feeds one. `agent-compose-runtime prompt --effort` remains the only
- * producer, so this reader exists for the frame protocol, not for a live path.
- */
-function effortField(frame: StreamFrame): "low" | "medium" | "high" | "xhigh" | "max" | undefined {
-  const value = stringField(frame, "effort") ?? "";
-  return efforts.has(value) ? value as "low" | "medium" | "high" | "xhigh" | "max" : undefined;
 }
 
 /**

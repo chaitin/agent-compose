@@ -106,7 +106,8 @@ export class ClaudeRunner {
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
       ...(this.options.model ? { model: this.options.model } : {}),
-      ...(this.options.effort ? { effort: this.options.effort } : {}),
+      ...(this.options.effort === "off" ? { thinking: { type: "disabled" } }
+        : this.options.effort ? { effort: this.options.effort } : {}),
       resume: stored?.threadId,
       ...(mcpServers ? {
         mcpServers,

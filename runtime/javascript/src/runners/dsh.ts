@@ -446,7 +446,7 @@ export class DshRunner {
   }
 }
 
-// Collapses agent-compose's five effort levels onto the ones the profile's
+// Collapses agent-compose's six effort levels onto the ones the profile's
 // llm-pi-ai route declares. pi-ai's own domain is wider (off, minimal, low,
 // medium, high, xhigh, max), but resolveReasoningLevel throws rather than
 // clamps for a level the model does not offer, so the target here is the
@@ -456,6 +456,8 @@ export class DshRunner {
 // domain, which is what forced low to collapse, is no longer the consumer.
 function dshReasoningEffort(effort: RunnerOptions["effort"]): string {
   switch (effort) {
+    case "off":
+      return "off";
     case "low":
       return "low";
     case "medium":

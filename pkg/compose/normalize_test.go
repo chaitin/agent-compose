@@ -11,6 +11,53 @@ import (
 	"github.com/chaitin/agent-compose/pkg/sources"
 )
 
+func TestAgentEffort(t *testing.T) {
+	for _, tc := range []struct {
+		provider, effort string
+		invalid          bool
+	}{
+		{"codex", "", false}, {"codex", "xhigh", false}, {"codex", "max", false}, {"", "max", false},
+		{"claude-code", "max", false}, {"deepseek", "high", false}, {"claude", "typo", true},
+		{"pi", "low", false}, {"pi-agent", "max", false}, {"opencode", "high", false},
+		{"open_code", "xhigh", false}, {"codex", "off", false}, {"pi", "none", true},
+	} {
+		t.Run(tc.provider+"/"+tc.effort, func(t *testing.T) {
+			source := "name: test\nagents:\n  a:\n    provider: " + tc.provider + "\n"
+			if tc.effort != "" {
+				source += "    effort: " + tc.effort + "\n"
+			}
+			spec, err := Parse([]byte(source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			normalized, err := Normalize(spec, NormalizeOptions{ProjectDir: t.TempDir()})
+			if tc.invalid {
+				if err == nil || !strings.Contains(err.Error(), "agents.a.effort") {
+					t.Fatalf("expected effort error, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := normalized.MarshalCanonicalJSON(false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.effort == "" && strings.Contains(string(data), "effort") {
+				t.Fatal("default effort must be omitted")
+			}
+			restored, err := ParseCanonicalJSON(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := restored.Agents[0].Effort; got != tc.effort {
+				t.Fatalf("got %q, want %q", got, tc.effort)
+			}
+		})
+	}
+}
+
 func TestNormalizeDefaultsProjectNameFromComposeDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "review-project")
 	if err := os.Mkdir(dir, 0o700); err != nil {

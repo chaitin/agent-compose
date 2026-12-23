@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-import { Command } from "commander";
+import { Command, Option } from "commander";
+import { effortLevels } from "./types.js";
+import type { PromptCommandOptions } from "./prompt.js";
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -36,6 +38,7 @@ export function createProgram(options: { exitOverride?: boolean } = {}): Command
     .option("--workspace <path>", "agent working directory")
     .option("--home <path>", "agent HOME directory")
     .option("--model <model>", "agent model")
+    .addOption(new Option("--effort <level>", "推理强度").choices([...effortLevels]))
     .option("--output-schema-file <path>", "JSON schema file for structured output")
     .option("--skill <name>", "enabled agent skill name", collectRepeated, [])
     .action(async (options: {
@@ -45,6 +48,7 @@ export function createProgram(options: { exitOverride?: boolean } = {}): Command
       workspace?: string;
       home?: string;
       model?: string;
+      effort?: PromptCommandOptions["effort"];
       outputSchemaFile?: string;
       skill?: string[];
     }) => {

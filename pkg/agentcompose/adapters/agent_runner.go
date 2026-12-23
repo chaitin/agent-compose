@@ -70,6 +70,7 @@ type AgentRunRequest struct {
 	Agent             string
 	AgentDefinitionID string
 	Model             string
+	Effort            string
 	RunID             string
 	Message           string
 	// Input is the ordered multimodal turn. Empty keeps Message as the turn.
@@ -182,14 +183,16 @@ func (r *AgentRunner) ExecuteAgentRun(ctx context.Context, req AgentRunRequest, 
 	if strings.TrimSpace(runtimeConfig.Model) != "" {
 		runtimeModel = strings.TrimSpace(runtimeConfig.Model)
 	}
-	spec := BuildAgentExecSpec(ctx, r.config, AgentExecSpecRequest{
+	execRequest := AgentExecSpecRequest{
 		Session:    session,
 		Agent:      agent,
 		Model:      runtimeModel,
+		Effort:     req.Effort,
 		PromptPath: promptPath,
 		SchemaPath: schemaPath,
 		SkillNames: skillNames,
-	})
+	}
+	spec := BuildAgentExecSpec(ctx, r.config, execRequest)
 	spec.Env["AGENT_COMPOSE_RUN_ID"] = runID
 	spec.Env[execution.AgentOutputEnv] = "frames"
 	spec.Env["AGENT_COMPOSE_PROJECT_ID"] = ""
@@ -220,9 +223,7 @@ func (r *AgentRunner) ExecuteAgentRun(ctx context.Context, req AgentRunRequest, 
 	if req.Detach != nil {
 		result, err = r.executeDetachedAgent(ctx, detachedAgentExec{
 			Session: session, VMState: vmState, Runtime: runtime, Env: spec.Env, Detach: req.Detach, Stream: stream,
-			TaskArgs: agentPromptArgs(r.config, AgentExecSpecRequest{
-				Agent: agent, Model: runtimeModel, PromptPath: promptPath, SchemaPath: schemaPath, SkillNames: skillNames,
-			}),
+			TaskArgs: agentPromptArgs(r.config, execRequest),
 		})
 	} else {
 		result, err = runtime.ExecStream(ctx, session, vmState, spec, stream)
@@ -569,6 +570,7 @@ type AgentExecSpecRequest struct {
 	Session    *domain.Sandbox
 	Agent      string
 	Model      string
+	Effort     string
 	PromptPath string
 	SchemaPath string
 	SkillNames []string
@@ -591,6 +593,9 @@ func agentPromptArgs(config *appconfig.Config, req AgentExecSpecRequest) []strin
 	if strings.TrimSpace(model) != "" {
 		args = append(args, "--model", strings.TrimSpace(model))
 	}
+	if req.Effort != "" {
+		args = append(args, "--effort", req.Effort)
+	}
 	if strings.TrimSpace(schemaPath) != "" {
 		args = append(args, "--output-schema-file", schemaPath)
 	}
@@ -603,8 +608,7 @@ func agentPromptArgs(config *appconfig.Config, req AgentExecSpecRequest) []strin
 }
 
 func BuildAgentExecSpec(ctx context.Context, config *appconfig.Config, req AgentExecSpecRequest) domain.ExecSpec {
-	session, agent, model := req.Session, req.Agent, req.Model
-	promptPath, schemaPath, skillNames := req.PromptPath, req.SchemaPath, req.SkillNames
+	session := req.Session
 	localConfig := *config
 	appconfig.ApplyDefaultGuestPaths(&localConfig)
 	config = &localConfig
@@ -613,9 +617,7 @@ func BuildAgentExecSpec(ctx context.Context, config *appconfig.Config, req Agent
 
 	// The args are the subcommand followed by flag/value pairs; only the
 	// values are quoted, as the command line always was.
-	args := agentPromptArgs(config, AgentExecSpecRequest{
-		Agent: agent, Model: model, PromptPath: promptPath, SchemaPath: schemaPath, SkillNames: skillNames,
-	})
+	args := agentPromptArgs(config, req)
 	words := make([]string, 0, len(args))
 	for i, arg := range args {
 		if i > 0 && i%2 == 0 {

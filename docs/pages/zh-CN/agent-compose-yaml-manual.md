@@ -571,6 +571,7 @@ agents:
 | `description` | string | 空 | Agent 职责的可读说明。 |
 | `provider` | string | `codex` | Agent CLI/provider：`codex`、`claude`、`opencode`、`pi` 或 `dsh`。兼容别名会在持久化边界归一化。 |
 | `model` | string | daemon 默认模型 | 不透明的模型名；省略时使用 daemon 的默认模型；支持 `${NAME}` 插值。 |
+| `effort` | string | 运行器默认 | 仅接受 off、low、medium、high、xhigh、max。off 请求关闭推理，省略则保留默认策略。Runtime 按运行器能力映射，无法适配时忽略。例如 DSH 将 medium 映射为 high、xhigh 映射为 max。 |
 | `system_prompt` | string | 空 | 附加的系统提示，适合使用 YAML `|` 多行标量。 |
 | `image` | string | daemon 默认镜像 | Guest 镜像引用，也会作为 `build` 的一个输出 tag。 |
 | `build` | string/object | 无 | `agent-compose build` 使用的镜像构建配置。 |

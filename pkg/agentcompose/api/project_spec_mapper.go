@@ -65,6 +65,7 @@ func AgentSpecsToProto(agents []compose.NormalizedAgentSpec) []*agentcomposev2.A
 			Description:  agent.Description,
 			Provider:     agent.Provider,
 			Model:        agent.Model,
+			Effort:       agent.Effort,
 			SystemPrompt: agent.SystemPrompt,
 			Image:        agent.Image,
 			Build:        BuildSpecToProto(agent.Build),

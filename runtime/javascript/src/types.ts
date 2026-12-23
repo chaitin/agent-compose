@@ -15,11 +15,18 @@ export interface AgentResult {
   stderr: string;
 }
 
+export const effortLevels = ["off", "low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = typeof effortLevels[number];
+
+export function parseEffort(value: unknown): Effort | undefined {
+  return effortLevels.find(level => level === value);
+}
+
 export interface RunnerOptions {
   telemetry?: AgentTelemetry;
   provider: Provider;
   model?: string;
-  effort?: "low" | "medium" | "high" | "xhigh" | "max";
+  effort?: Effort;
   stateRoot: string;
   sessionRoot: string;
   workspace: string;
