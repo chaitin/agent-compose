@@ -1102,7 +1102,7 @@ func (r *dockerRuntime) getOrCreateContainer(ctx context.Context, dockerClient *
 		Labels:       labels,
 	}
 	hostConfig := dockerSandboxHostConfig(mounts, portBindings, networkMode)
-	hostConfig.DNSOptions = append(hostConfig.DNSOptions, dockerSandboxDNSOptions(r.config, supervisorMode)...)
+	hostConfig.DNSOptions = append(hostConfig.DNSOptions, dockerSandboxDNSOptions(r.config, initEnabled, supervisorMode)...)
 	applyDockerResourceLimits(hostConfig, sandbox.ResourceLimits)
 	if initEnabled {
 		useInit := false
@@ -1239,11 +1239,11 @@ func dockerFallbackContextIfDone(ctx context.Context) (context.Context, context.
 // ndots:0, a single-label engine or policy name is search-expanded first, and
 // the policy resolver's synthetic answer for that expanded name never maps
 // back to the declared name. User-defined Docker networks already set ndots:0.
-func dockerSandboxDNSOptions(config *appconfig.Config, supervisorMode bool) []string {
-	if supervisorMode {
-		return []string{"ndots:0"}
-	}
-	if config != nil && config.SandboxInitEnabled && strings.TrimSpace(config.SandboxInitEgress) == string(sandboxinit.EgressModeEnforce) {
+// initEnabled is the sandbox's effective init state, not the daemon default:
+// a recreated legacy sandbox that does not start init has no policy resolver,
+// so its resolution order must stay untouched.
+func dockerSandboxDNSOptions(config *appconfig.Config, initEnabled, supervisorMode bool) []string {
+	if supervisorMode || (initEnabled && config != nil && strings.TrimSpace(config.SandboxInitEgress) == string(sandboxinit.EgressModeEnforce)) {
 		return []string{"ndots:0"}
 	}
 	return nil
