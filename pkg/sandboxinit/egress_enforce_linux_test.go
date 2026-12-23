@@ -13,13 +13,16 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 	"unsafe"
 
+	"github.com/chaitin/agent-compose/pkg/sandboxsupervisor"
 	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/sys/unix"
 )
@@ -397,7 +400,7 @@ func runEgressHelperDNS(ctx context.Context, socket, name string) (string, error
 	})
 }
 
-func TestInitEgressPolicyDNSPassesEngineHostThrough(t *testing.T) {
+func TestInitEgressPolicyDNSAnswersEngineHostWithSyntheticAddress(t *testing.T) {
 	requireEnforceSupport(t)
 	t.Setenv("HTTP_PROXY", "http://sandbox-1:secret@127.0.0.1:1")
 	t.Setenv("AGENT_COMPOSE_RUNTIME_BASE_URL", "http://localhost:7410")
@@ -417,8 +420,8 @@ func TestInitEgressPolicyDNSPassesEngineHostThrough(t *testing.T) {
 		t.Fatalf("answer body = %T, want A", answers[0].Body)
 	}
 	ip := net.IP(address.A[:])
-	if !ip.IsLoopback() {
-		t.Fatalf("engine hostname answer = %s, want the real loopback address, not a synthetic one", ip)
+	if ip[0] != 198 || (ip[1] != 18 && ip[1] != 19) {
+		t.Fatalf("engine hostname answer = %s, want a synthetic 198.18.0.0/15 address", ip)
 	}
 }
 
@@ -669,13 +672,158 @@ func TestProcessBinaryReportsTheRunningExecutable(t *testing.T) {
 }
 
 func TestEgressBypassMatchesOnlyTheProxyEndpoint(t *testing.T) {
-	s := &egressSupervisor{proxyHost: "10.0.0.1", proxyPort: 7410}
+	s := &egressSupervisor{
+		proxyHost: "10.0.0.1",
+		proxyPort: 7410,
+		proxy:     &egressProxyTarget{authority: "agent-compose:7410"},
+	}
 	if !s.isBypassed(EgressAuditEvent{Family: "inet", Host: "10.0.0.1", Port: 7410}) {
 		t.Fatal("the proxy endpoint is not bypassed")
+	}
+	if !s.isBypassed(EgressAuditEvent{Family: "inet", Host: "agent-compose", Port: 7410}) {
+		t.Fatal("the proxy endpoint is not bypassed by its configured hostname")
+	}
+	if s.isBypassed(EgressAuditEvent{Family: "inet", Host: "agent-compose", Port: 7420}) {
+		t.Fatal("another port on the proxy hostname is bypassed; only the proxy endpoint itself may bypass the proxy")
 	}
 	if s.isBypassed(EgressAuditEvent{Family: "inet", Host: "10.0.0.1", Port: 22}) {
 		t.Fatal("another port on the proxy host is bypassed; that exposes host services to the workload")
 	}
+}
+
+func TestEgressDNSSyntheticMapSeparatesEngineHostnamesAndKeepsRealIPs(t *testing.T) {
+	dns := &egressDNS{
+		nameToIP: make(map[string]net.IP),
+		ipToName: make(map[string]string),
+		next:     egressDNSv4First - 1,
+	}
+	first := dns.syntheticFor("agent-compose.corp")
+	second := dns.syntheticFor("otel.corp")
+	if first == nil || second == nil {
+		t.Fatalf("synthetic addresses = %v, %v; want both assigned", first, second)
+	}
+	if first.Equal(second) {
+		t.Fatalf("distinct engine hostnames shared synthetic address %s", first)
+	}
+	if !dns.syntheticIP(first) || !dns.syntheticIP(second) {
+		t.Fatalf("answers %s, %s are outside the synthetic block", first, second)
+	}
+	for name, address := range map[string]net.IP{"agent-compose.corp": first, "otel.corp": second} {
+		if got, ok := dns.hostnameForIP(address); !ok || got != name {
+			t.Fatalf("hostnameForIP(%s) = %q, %v; want %q", address, got, ok, name)
+		}
+	}
+	if name, ok := dns.hostnameForIP(net.ParseIP("10.0.0.10")); ok {
+		t.Fatalf("hostnameForIP(real engine address) = %q, true; want a bare IP to stay a bare IP", name)
+	}
+}
+
+func TestInitEgressEnforceRelayRoutesSyntheticEngineHostThroughProxy(t *testing.T) {
+	requireEnforceSupport(t)
+	proxy := startFakeEgressProxy(t, "200 Connection Established", true)
+	initSocket := startRelayEgressInit(t, proxy.url("sandbox-1", "secret"), "relay-token")
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	output, err := runEgressHelperDNS(ctx, initSocket, "allowed.example")
+	if err != nil {
+		t.Fatalf("run helper: %v", err)
+	}
+	if !strings.Contains(output, "synthetic 198.1") {
+		t.Fatalf("helper output = %q, want a synthetic DNS answer", output)
+	}
+	if !strings.Contains(output, "tunnel-ok ping") {
+		t.Fatalf("helper output = %q, want the tunneled echo", output)
+	}
+	requests := proxy.received()
+	if len(requests) != 1 || !strings.Contains(requests[0], "CONNECT allowed.example:443 HTTP/1.1") {
+		t.Fatalf("proxy requests = %v, want CONNECT allowed.example:443 through the relay and proxy", requests)
+	}
+}
+
+func TestInitEgressEnforceProxyHostnameConnectsDirectlyToProxyAddress(t *testing.T) {
+	requireEnforceSupport(t)
+	echoAddress := startRelayEchoServer(t)
+	_, portText, err := net.SplitHostPort(echoAddress)
+	if err != nil {
+		t.Fatalf("split echo address: %v", err)
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		t.Fatalf("parse echo port: %v", err)
+	}
+	t.Setenv("HTTP_PROXY", fmt.Sprintf("http://sandbox-1:secret@localhost:%d", port))
+	events := make(chan EgressAuditEvent, 16)
+	_, socket := startTestInitWithOptions(t, Options{
+		SandboxID:       "sandbox-1",
+		MainShell:       "sleep 120",
+		EgressMode:      EgressModeEnforce,
+		EgressAuditSink: func(event EgressAuditEvent) { events <- event },
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	waitForDNSPort(t)
+
+	output, err := runEgressHelperPolicyDNS(ctx, socket, "localhost", portText)
+	if err != nil {
+		t.Fatalf("run helper: %v", err)
+	}
+	if !strings.Contains(output, "synthetic 198.1") {
+		t.Fatalf("helper output = %q, want a synthetic DNS answer for the proxy hostname", output)
+	}
+	if !strings.Contains(output, "tunnel-ok ping") {
+		t.Fatalf("helper output = %q, want the directly echoed proxy connection", output)
+	}
+	for {
+		select {
+		case event := <-events:
+			if event.Host == "localhost" && event.Port == port {
+				if event.Decision != "allow" {
+					t.Fatalf("proxy direct event = %+v, want an allowed connection", event)
+				}
+				return
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("no audit event recorded the proxy hostname instead of the synthetic address")
+		}
+	}
+}
+
+func runEgressHelperPolicyDNS(ctx context.Context, socket, name, port string) (string, error) {
+	return runEgressHelperRequest(ctx, socket, Request{
+		Command: os.Args[0],
+		Args:    []string{"-test.run=^TestEgressHelperProcess$"},
+		Env: map[string]string{
+			"GO_WANT_INIT_EGRESS_HELPER":  "1",
+			"INIT_EGRESS_HELPER_MODE":     "policy-dns-proxy",
+			"INIT_EGRESS_HELPER_DNS_NAME": name,
+			"INIT_EGRESS_HELPER_TARGET":   port,
+		},
+	})
+}
+
+func startRelayEgressInit(t *testing.T, proxyURL, relayToken string) string {
+	t.Helper()
+	supervisorSocket := filepath.Join(t.TempDir(), "supervisor.sock")
+	startRelaySupervisor(t, sandboxsupervisor.ServerOptions{
+		SocketPath: supervisorSocket,
+		Token:      relayToken,
+		SandboxID:  "sandbox-1",
+		ProxyURL:   proxyURL,
+	})
+	t.Setenv(EgressRelaySocketEnvVar, supervisorSocket)
+	t.Setenv(EgressEngineHostsEnvVar, "")
+	_, initSocket := startTestInitWithOptions(t, Options{
+		SandboxID:  "sandbox-1",
+		MainShell:  "sleep 120",
+		EgressMode: EgressModeEnforce,
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := NewClient(initSocket).ConfigureEgress(ctx, relayToken); err != nil {
+		t.Fatalf("ConfigureEgress() error = %v", err)
+	}
+	return initSocket
 }
 
 // TestInitEgressEnforceDeniesSendmsgWithAncillaryData is the regression test for

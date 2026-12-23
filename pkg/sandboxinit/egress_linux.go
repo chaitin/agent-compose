@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"os"
 	"strings"
 	"sync"
@@ -72,13 +71,13 @@ func newEgressSupervisor(mode EgressMode, sandboxID string, sink EgressAuditSink
 	}
 	if mode == EgressModeEnforce {
 		if egressRelayConfigured() {
-			relay, passthrough, err := loadEgressRelayTarget(sandboxID)
+			relay, err := loadEgressRelayTarget(sandboxID)
 			if err != nil {
 				return nil, err
 			}
 			supervisor.relay = relay
 			supervisor.localIPs, supervisor.bypassIPs = buildAddressSets(nil)
-			supervisor.startPolicyDNS(sandboxID, passthrough)
+			supervisor.startPolicyDNS(sandboxID)
 		} else {
 			proxy, err := loadEgressProxyTarget()
 			if err != nil {
@@ -90,7 +89,7 @@ func newEgressSupervisor(mode EgressMode, sandboxID string, sink EgressAuditSink
 				supervisor.proxyHost = address.IP.String()
 				supervisor.proxyPort = address.Port
 			}
-			supervisor.startPolicyDNS(sandboxID, egressDNSPassthrough(proxy))
+			supervisor.startPolicyDNS(sandboxID)
 		}
 		supervisor.receives, err = newDNSRecvmsgQueue()
 		if err != nil {
@@ -105,8 +104,8 @@ func newEgressSupervisor(mode EgressMode, sandboxID string, sink EgressAuditSink
 // kernel or the guest image cannot provide it. Mediation still works without
 // the stub, but hostname policy is weaker, so the degradation is reported
 // instead of failing all egress.
-func (s *egressSupervisor) startPolicyDNS(sandboxID string, passthrough map[string][]net.IP) {
-	dns, err := startEgressDNS(sandboxID, passthrough)
+func (s *egressSupervisor) startPolicyDNS(sandboxID string) {
+	dns, err := startEgressDNS(sandboxID)
 	if err != nil {
 		slog.Warn("sandbox init policy DNS is unavailable; DNS stays on its previous path", "error", err)
 		return

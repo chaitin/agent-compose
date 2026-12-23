@@ -9,8 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"net/url"
-	"os"
 	"strings"
 	"sync"
 
@@ -39,11 +37,10 @@ const (
 
 // egressDNS is the per-sandbox policy DNS. It answers A queries with synthetic
 // addresses from 198.18.0.0/15, leaves AAAA empty so a workload resolves over
-// IPv4, and passes engine-owned hostnames through to their real addresses so
-// the daemon facade stays reachable.
+// IPv4, and maps every synthetic address back to the name the workload asked
+// for so the daemon policy is always evaluated against names.
 type egressDNS struct {
-	sandboxID   string
-	passthrough map[string][]net.IP
+	sandboxID string
 
 	mu       sync.Mutex
 	nameToIP map[string]net.IP
@@ -56,13 +53,12 @@ type egressDNS struct {
 // startEgressDNS binds the loopback resolvers. A guest without a usable IPv4
 // loopback is an error; an unavailable IPv6 resolver is tolerated because the
 // guest can still resolve over IPv4.
-func startEgressDNS(sandboxID string, passthrough map[string][]net.IP) (*egressDNS, error) {
+func startEgressDNS(sandboxID string) (*egressDNS, error) {
 	dns := &egressDNS{
-		sandboxID:   sandboxID,
-		passthrough: passthrough,
-		nameToIP:    make(map[string]net.IP),
-		ipToName:    make(map[string]string),
-		next:        egressDNSv4First - 1,
+		sandboxID: sandboxID,
+		nameToIP:  make(map[string]net.IP),
+		ipToName:  make(map[string]string),
+		next:      egressDNSv4First - 1,
 	}
 	udp4, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 53})
 	if err != nil {
@@ -85,45 +81,6 @@ func startEgressDNS(sandboxID string, passthrough map[string][]net.IP) (*egressD
 		go dns.serveTCP(tcp6)
 	}
 	return dns, nil
-}
-
-// egressDNSPassthrough collects engine-owned hostnames that must resolve to
-// their real addresses instead of a synthetic one: the daemon facade and the
-// proxy are reached directly, and giving them a synthetic address would route
-// the engine's own endpoint through the egress policy.
-func egressDNSPassthrough(proxy *egressProxyTarget) map[string][]net.IP {
-	passthrough := make(map[string][]net.IP)
-	candidates := make([]string, 0, 2)
-	if runtimeBase := strings.TrimSpace(os.Getenv("AGENT_COMPOSE_RUNTIME_BASE_URL")); runtimeBase != "" {
-		candidates = append(candidates, runtimeBase)
-	}
-	if proxy != nil {
-		candidates = append(candidates, "http://"+proxy.authority)
-	}
-	for _, raw := range candidates {
-		parsed, err := url.Parse(raw)
-		if err != nil {
-			continue
-		}
-		host := parsed.Hostname()
-		if host == "" || net.ParseIP(host) != nil {
-			continue
-		}
-		name, ok := normalizeDNSName(host)
-		if !ok {
-			continue
-		}
-		if _, exists := passthrough[name]; exists {
-			continue
-		}
-		ips, err := net.LookupIP(host)
-		if err != nil || len(ips) == 0 {
-			slog.Warn("sandbox init policy DNS cannot pass through an engine hostname", "host", host, "error", err)
-			continue
-		}
-		passthrough[name] = ips
-	}
-	return passthrough
 }
 
 func (d *egressDNS) close() {
@@ -306,23 +263,12 @@ func (d *egressDNS) answer(query []byte) []byte {
 	return message
 }
 
-// dnsAnswer is one address the stub may return. Synthetic answers carry only an
-// IPv4 address; passthrough answers may carry either family.
+// dnsAnswer is one address the stub may return.
 type dnsAnswer struct {
 	ip net.IP
 }
 
 func (d *egressDNS) answers(name string, question dnsmessage.Question) []dnsAnswer {
-	if ips, ok := d.passthrough[name]; ok {
-		answers := make([]dnsAnswer, 0, len(ips))
-		for _, ip := range ips {
-			if !addressMatchesType(ip, question.Type) {
-				continue
-			}
-			answers = append(answers, dnsAnswer{ip: ip})
-		}
-		return answers
-	}
 	if question.Type != dnsmessage.TypeA {
 		// AAAA and every other type get an empty, successful answer so a
 		// dual-stack resolver falls back to IPv4.
@@ -333,17 +279,6 @@ func (d *egressDNS) answers(name string, question dnsmessage.Question) []dnsAnsw
 		return nil
 	}
 	return []dnsAnswer{{ip: ip}}
-}
-
-func addressMatchesType(ip net.IP, queryType dnsmessage.Type) bool {
-	switch queryType {
-	case dnsmessage.TypeA:
-		return ip.To4() != nil
-	case dnsmessage.TypeAAAA:
-		return ip.To4() == nil && ip.To16() != nil
-	default:
-		return false
-	}
 }
 
 func (d *egressDNS) writeAnswer(builder *dnsmessage.Builder, question dnsmessage.Question, answer dnsAnswer) error {

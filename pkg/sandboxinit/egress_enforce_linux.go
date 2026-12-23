@@ -192,6 +192,13 @@ func (s *egressSupervisor) handleEnforce(listenerFD int, request *seccompNotif, 
 		})
 		return
 	}
+	// Local IPC and sandbox-local services are not egress; they keep working
+	// for stream, datagram, and Unix sockets alike. This check runs before the
+	// DNS name mapping below so local traffic stays on its direct path.
+	if destination.Family == "unix" || s.isLocalDestination(destination) {
+		s.connectDirect(listenerFD, request.ID, targetFD, rawAddress, event)
+		return
+	}
 	// A synthetic answer is only meaningful as the name the workload asked
 	// for; map it back so the daemon policy is evaluated against the name. An
 	// unmapped synthetic address is refused rather than sent anywhere.
@@ -206,14 +213,14 @@ func (s *egressSupervisor) handleEnforce(listenerFD int, request *seccompNotif, 
 			}
 		}
 	}
-	// Local IPC and sandbox-local services are not egress; they keep working
-	// for stream, datagram, and Unix sockets alike.
-	if destination.Family == "unix" || s.isLocalDestination(destination) {
-		s.connectDirect(listenerFD, request.ID, targetFD, rawAddress, event)
-		return
-	}
 	if socketType != unix.SOCK_STREAM {
 		s.denyConnect(listenerFD, request.ID, event, "datagram egress is not mediated")
+		return
+	}
+	// The proxy itself is reached directly by its configured address, not by
+	// the synthetic address the workload resolved for its hostname.
+	if s.proxy != nil && s.isProxyEndpoint(destination) {
+		s.connectDirect(listenerFD, request.ID, targetFD, s.proxy.rawAddr, event)
 		return
 	}
 	if s.isBypassed(destination) {
@@ -227,10 +234,20 @@ func (s *egressSupervisor) isBypassed(destination EgressAuditEvent) bool {
 	if s.isLocalDestination(destination) {
 		return true
 	}
-	if s.proxyHost != "" && destination.Host == s.proxyHost && destination.Port == s.proxyPort {
+	if s.isProxyEndpoint(destination) {
 		return true
 	}
 	return s.ipInSet(destination.Host, s.bypassIPs)
+}
+
+// isProxyEndpoint reports whether destination names the daemon proxy itself,
+// either by its resolved address or by the hostname it was configured with.
+func (s *egressSupervisor) isProxyEndpoint(destination EgressAuditEvent) bool {
+	if s.proxyHost != "" && destination.Host == s.proxyHost && destination.Port == s.proxyPort {
+		return true
+	}
+	return s.proxy != nil && s.proxy.authority != "" &&
+		strings.EqualFold(net.JoinHostPort(destination.Host, strconv.Itoa(destination.Port)), s.proxy.authority)
 }
 
 // isLocalDestination reports a sandbox-local address: loopback or one of the

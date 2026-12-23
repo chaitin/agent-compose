@@ -70,7 +70,6 @@ type dockerSupervisorLaunch struct {
 	Token           string
 	ProxyURL        string
 	DirectEndpoints []string
-	EngineHostsJSON string
 }
 
 // dockerSupervisorProcess is one running supervisor process.
@@ -241,7 +240,7 @@ func (r *dockerRuntime) ensureSandboxSupervisor(ctx context.Context, sandbox *Sa
 		return fmt.Errorf("sandbox supervisor for sandbox %s has no daemon proxy credential; the workload has no network and would be unable to reach any destination", sandboxID)
 	}
 	if direct == nil {
-		endpoints, _, err := buildSandboxSupervisorEndpoints(proxyURL, r.config.AgentTelemetry.Endpoint, nil)
+		endpoints, err := buildSandboxSupervisorEndpoints(proxyURL, r.config.AgentTelemetry.Endpoint, nil)
 		if err != nil {
 			return err
 		}

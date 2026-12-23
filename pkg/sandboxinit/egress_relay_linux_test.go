@@ -20,7 +20,7 @@ func TestLoadEgressRelayTargetRemovesItsEnvironment(t *testing.T) {
 	t.Setenv(EgressRelaySocketEnvVar, "/run/agent-compose/supervisor.sock")
 	t.Setenv(EgressEngineHostsEnvVar, `{"agent-compose":["10.0.0.2"]}`)
 
-	relay, passthrough, err := loadEgressRelayTarget("sandbox-1")
+	relay, err := loadEgressRelayTarget("sandbox-1")
 	if err != nil {
 		t.Fatalf("loadEgressRelayTarget() error = %v", err)
 	}
@@ -29,9 +29,6 @@ func TestLoadEgressRelayTargetRemovesItsEnvironment(t *testing.T) {
 	}
 	if relay.token != "" {
 		t.Fatalf("relay token = %q, want it absent until the daemon configures the control socket", relay.token)
-	}
-	if got := passthrough["agent-compose"]; len(got) != 1 || got[0].String() != "10.0.0.2" {
-		t.Fatalf("engine passthrough = %v, want agent-compose -> 10.0.0.2", passthrough)
 	}
 	for _, name := range []string{EgressRelaySocketEnvVar, EgressEngineHostsEnvVar} {
 		if value := os.Getenv(name); value != "" {
@@ -43,7 +40,7 @@ func TestLoadEgressRelayTargetRemovesItsEnvironment(t *testing.T) {
 func TestLoadEgressRelayTargetRequiresASocket(t *testing.T) {
 	t.Setenv(EgressRelaySocketEnvVar, "")
 	t.Setenv(EgressEngineHostsEnvVar, "")
-	if _, _, err := loadEgressRelayTarget("sandbox-1"); err == nil {
+	if _, err := loadEgressRelayTarget("sandbox-1"); err == nil {
 		t.Fatal("loadEgressRelayTarget() accepted an empty relay socket")
 	}
 }
@@ -81,14 +78,6 @@ func TestConfigureRelayRequiresTheTokenAndWaits(t *testing.T) {
 	}
 	if err := supervisor.configureRelay("different-token"); err == nil {
 		t.Fatal("configureRelay() replaced an existing token")
-	}
-}
-
-func TestParseEgressEngineHostsRejectsMalformedInput(t *testing.T) {
-	for _, raw := range []string{`{"host":`, `{"host":["not-an-ip"]}`, `{"":["10.0.0.1"]}`} {
-		if _, err := parseEgressEngineHosts(raw); err == nil {
-			t.Fatalf("parseEgressEngineHosts(%q) error = nil, want a refusal", raw)
-		}
 	}
 }
 

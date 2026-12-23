@@ -1219,7 +1219,7 @@ daemon 策略是**应用到所有 sandbox 的外层边界**，包括没有声明
 - daemon 黑名单 + Agent 白名单：以 Agent 的放行集为准，daemon 的拒绝项仍然扣除。
 - daemon 黑名单 + Agent 黑名单：两边的拒绝集合并生效，其余放行。
 
-两层中的 `deny` 始终优先；只要最终策略具有限制性，引擎端点仍然排在最前。最终策略与仅 Agent 声明走同一个 driver 边界和正向代理；准入报告也会为没有声明策略的 Agent 列出全局策略。修改该文件需要重启 daemon；Agent 自身的修改仍按下面的机制生效。
+两层中的 `deny` 始终优先；只要最终策略具有限制性，引擎端点仍然排在最前。由引擎派生的 remote MCP 放行项在分层之后追加，不参与分层：全局 `default: deny-all` 仍允许 Agent 访问其自身定义选中的 remote MCP 服务器，而 daemon 或 Agent 的显式 `deny` 仍然优先。最终策略与仅 Agent 声明走同一个 driver 边界和正向代理；准入报告也会为没有声明策略的 Agent 列出全局策略。修改该文件需要重启 daemon；Agent 自身的修改仍按下面的机制生效。
 
 `default` 字段选择模式：
 
@@ -1230,7 +1230,9 @@ daemon 策略是**应用到所有 sandbox 的外层边界**，包括没有声明
 
 `allow` 列表只有在配合 `default: deny-all` 时才能限制流量。`deny` 列表在两种默认值下都能限制流量，且同一目标上 `deny` 优先于 `allow`。`default: allow-all` 且没有 `deny` 项的声明无法限制流量；其中的 `allow` 项仍会被校验、存储并参与 hash，但出网不受限制。
 
-当声明具有限制性（`default: deny-all` 或至少一个 `deny` 项）时，引擎会在所有用户规则之前自动放行自身的端点：runtime LLM facade 与 guest 上报使用的遥测端点。这些是**引擎侧**条目，不是用户声明：项目无法声明、删除或覆盖它们；放行范围就是引擎交给 guest 的那个精确端点；每一次放行都会记录在引擎规则（`engine.llm-facade`、`engine.telemetry`）名下，使这条例外可见而非隐藏。
+当声明具有限制性（`default: deny-all` 或至少一个 `deny` 项）时，引擎会在所有用户规则之前自动放行自身的端点：runtime LLM facade 与 guest 上报使用的遥测端点；`CAP_GRPC_TARGET` 指向的 capability proxy 地址；以及（配置后）存于 capability gateway 地址中的平台 runtime resource 源站（ADP 资源/知识库 archive 的 base URL）。这些是**引擎侧**条目，不是用户声明：项目无法声明、删除或覆盖它们；放行范围就是引擎交给 guest 的精确 host 和端口；每一次放行都会记录在引擎规则（`engine.llm-facade`、`engine.telemetry`、`engine.capability-proxy`、`engine.platform-resources`）名下，使这条例外可见而非隐藏。facade 与遥测按 URL 的 scheme 使用对应协议；capability proxy 与平台源站覆盖该精确 host 和端口上的任意传输，因为 guest 通过 gRPC 或任意 archive 下载访问它们，而正向代理只按 scheme 识别 80 和 443。`CAP_GRPC_TARGET` 可以是裸 `host:port`，也可以是缺省端口按 scheme 推导的 `http(s)` URL；读取不到已存储的 capability gateway 地址或引擎地址无法解析时都会失败关闭。
+
+**Remote MCP 目标会被自动派生。** 当最终生效的策略具有限制性时，引擎还会放行当前生效的 Agent 定义所选的每个 remote MCP 服务器的精确 host 和端口，覆盖该 host 和端口上的任意传输。派生层在每次读取策略时从 Agent 自身的规范化 spec 计算，因此修改 `mcp_servers` 后，经代理的 sandbox 无需重启即可获得新的放行项；本地 MCP、Agent 未选择的项目级 MCP、`octobus_servers`、workspace、skills、model、环境变量和 scheduler 都不作为输入。派生放行项不会扩大为通配符或网段，在分层与声明的 `deny` 之后追加，因此显式 `deny`（daemon 或 Agent）仍然优先，并记录在 `derived.allow` 规则下；准入报告会在生效的放行列表中列出它们，来源标记为 `[derived]`。无法解析的 remote MCP URL 在最终策略具有限制性时失败关闭；在不受限制的策略下不会被读取，因此现有项目保持原有行为。
 
 该声明会被校验、进入 hash、经 API 往返，并编译进引擎统一的出网判定模型。它是否会限制流量取决于 runtime driver；driver 的能力报告会如实说明它实际执行的强度，而不会把部分机制呈现为完整机制：
 
@@ -1258,7 +1260,7 @@ Network policy
     limit     sdk_network_policy applies the declared destinations but not allowed_ips; traffic that bypasses the forward proxy is not address-constrained
 ```
 
-配置了全局策略时，第一行给出启动时读入的文件路径与精确字节的 SHA-256。每条最终生效的 allow/deny 项都带来源标记：`[daemon]`、`[agent]` 或 `[daemon+agent]`。`mechanisms` 按 driver 在前的顺序列出所有实际执行了部分声明的机制，因此同时启用 Microsandbox SDK 过滤器与正向代理时会列出两者，而不是用一个标签掩盖另一个。`limit` 行说明不构成“未执行”、但运维必须知道的限制，包括绕过代理的流量，以及 driver 未应用 `allowed_ips` 的情况。
+配置了全局策略时，第一行给出启动时读入的文件路径与精确字节的 SHA-256。每条最终生效的 allow/deny 项都带来源标记：`[daemon]`、`[agent]`、`[daemon+agent]`，派生自 Agent remote MCP 的放行项标记为 `[derived]`。`mechanisms` 按 driver 在前的顺序列出所有实际执行了部分声明的机制，因此同时启用 Microsandbox SDK 过滤器与正向代理时会列出两者，而不是用一个标签掩盖另一个。`limit` 行说明不构成“未执行”、但运维必须知道的限制，包括绕过代理的流量，以及 driver 未应用 `allowed_ips` 的情况。
 
 引擎不会执行的声明会打印为 `enforced  no:`，并给出原因以及本部署的处理方式（`EGRESS_UNENFORCEABLE_POLICY=warn` 或 `refuse`），同样的文本会作为 warning 写入 stderr。存在同一缺口的多个 agent 共用一条 warning。既未声明策略、又没有 daemon 全局策略的 agent 不会出现在报告中——未声明不等于拒绝，因此没有需要报告的内容。设置了 `EGRESS_GLOBAL_POLICY_FILE` 后，所有 agent 都会按最终生效的全局策略列出，包括自身没有声明策略的 agent。`agent-compose up --json` 会在 `network_policies` 下给出同样的信息，并包含 `sources`、`mechanisms`、`limitations`、`daemon_policy_source` 和 `daemon_policy_sha256` 字段。
 

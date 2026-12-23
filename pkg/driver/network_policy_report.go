@@ -199,11 +199,12 @@ func ReportAgentNetworkPolicy(agent, driver string, declaration *egress.NetworkD
 	// path reads them from the driver-boundary policy, so they have to reach this
 	// function through egress.NetworkDeclaration in the same change that makes
 	// them declarable (see the file comment).
-	addresses := egress.AddressConstrainedAllowances(declaration.Allow)
-	binaries := egress.BinaryScopedAllowances(declaration.Allow)
+	allows := declaration.EffectiveAllows()
+	addresses := egress.AddressConstrainedAllowances(allows)
+	binaries := egress.BinaryScopedAllowances(allows)
 	binaryDenials := egress.BinaryScopedDenials(declaration.Deny)
 	auditAllowances := 0
-	for _, entry := range declaration.Allow {
+	for _, entry := range allows {
 		if entry.Enforcement == egress.EnforcementAudit {
 			auditAllowances++
 		}
@@ -211,7 +212,7 @@ func ReportAgentNetworkPolicy(agent, driver string, declaration *egress.NetworkD
 	addressGapOnBypass := mediated && addresses > 0 &&
 		driverEnforcement.Strength != SandboxEgressStrengthNone && !driverEnforcement.AppliesAllowedAddresses
 	switch {
-	case len(declaration.Allow) > 0 && !enforcement.AppliesAllowEntries:
+	case len(allows) > 0 && !enforcement.AppliesAllowEntries:
 		report.Unapplied = append(report.Unapplied, "the declared allowances")
 	case addresses > 0 && !enforcement.AppliesAllowedAddresses:
 		report.Unapplied = append(report.Unapplied, "the addresses the declared allowances may resolve to")

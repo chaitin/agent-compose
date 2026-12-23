@@ -45,10 +45,11 @@ const EgressGenerationEnvVar = "SANDBOX_INIT_EGRESS_GENERATION"
 // mode, where the workload container has no external network interface.
 const EgressRelaySocketEnvVar = "SANDBOX_INIT_EGRESS_RELAY_SOCKET"
 
-// EgressEngineHostsEnvVar carries daemon-resolved engine hostnames as a JSON
-// object of host to address list. The workload has no external interface in
-// supervisor mode, so init cannot resolve those names itself and must answer
-// the DNS stub from this map instead.
+// EgressEngineHostsEnvVar is the legacy variable older daemons used to pass
+// daemon-resolved engine addresses for the removed passthrough DNS path.
+// Engine hostnames now use synthetic addresses like every other policy subject,
+// and init only strips this variable when starting a relay so it does not leak
+// into the workload environment.
 const EgressEngineHostsEnvVar = "SANDBOX_INIT_EGRESS_ENGINE_HOSTS"
 
 // ParseEgressMode validates the configured mode. Unknown values are rejected
