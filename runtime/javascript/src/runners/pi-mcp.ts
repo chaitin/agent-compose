@@ -19,8 +19,7 @@ export async function preparePiAgentDir(
   effort?: Effort,
 ): Promise<string> {
   const servers = piMCPServers(configured);
-  // Pi's Responses adapter only sends explicit "none" for a reasoning model,
-  // even though the CLI already understands --thinking off.
+  // Pi needs model metadata to emit an explicit off on the wire.
   const catalog = effort ? await reasoningCatalog(managedAgentDir, effort) : undefined;
   if (!servers && !catalog) return managedAgentDir;
 
@@ -40,13 +39,18 @@ export async function preparePiAgentDir(
 async function reasoningCatalog(dir: string, effort: Effort): Promise<string | undefined> {
   try {
     const catalog = JSON.parse(await fs.readFile(path.join(dir, "models.json"), "utf8"));
-    const models = catalog?.providers?.["agent-compose"]?.models;
+    const provider = catalog?.providers?.["agent-compose"];
+    const models = provider?.models;
     if (!Array.isArray(models) || !models.length) return;
     for (const model of models) {
       if (model.reasoning === false) continue;
       model.reasoning = true;
-      // Pi requires explicit opt-in above high. Preserve declared limits.
-      if (!model.thinkingLevelMap && (effort === "xhigh" || effort === "max")) {
+      // The Chat adapter has no default for off; Responses and Messages do.
+      // Preserve an explicit mapping, including null for unsupported off.
+      if (effort === "off" && provider.api === "openai-completions" && model.thinkingLevelMap?.off === undefined) {
+        model.thinkingLevelMap = { ...model.thinkingLevelMap, off: "none" };
+      } else if (!model.thinkingLevelMap && (effort === "xhigh" || effort === "max")) {
+        // Pi requires explicit opt-in above high. Preserve declared limits.
         model.thinkingLevelMap = { [effort]: effort };
       }
     }
