@@ -1101,15 +1101,7 @@ func (r *dockerRuntime) getOrCreateContainer(ctx context.Context, dockerClient *
 	hostConfig := dockerSandboxHostConfig(mounts, portBindings, networkMode)
 	applyDockerResourceLimits(hostConfig, sandbox.ResourceLimits)
 	if initEnabled {
-		useInit := false
-		hostConfig.Init = &useInit
-		if sandboxInitEgressRequiresPtrace(r.config) {
-			// init duplicates the workload's socket with pidfd_getfd; Docker's
-			// default seccomp profile allows that syscall only with
-			// CAP_SYS_PTRACE. The trampoline drops it from the workload's
-			// bounding set before exec.
-			hostConfig.CapAdd = append(hostConfig.CapAdd, "SYS_PTRACE")
-		}
+		applyDockerSandboxInitHostConfig(hostConfig, r.config)
 	}
 	createResp, err := dockerClient.ContainerCreate(ctx, containerConfig, hostConfig, nil, nil, name)
 	if err != nil {
@@ -1242,6 +1234,28 @@ func dockerSandboxHostConfig(mounts []mountapi.Mount, portBindings nat.PortMap, 
 		// control plane and the engine; the agent runtime never needs it, so
 		// it is dropped from Docker's default capability set.
 		CapDrop: []string{"NET_RAW"},
+	}
+}
+
+func applyDockerSandboxInitHostConfig(hostConfig *containerapi.HostConfig, config *appconfig.Config) {
+	if hostConfig == nil {
+		return
+	}
+	useInit := false
+	hostConfig.Init = &useInit
+	if sandboxInitEgressRequiresPtrace(config) {
+		// init duplicates the workload's socket with pidfd_getfd; Docker's
+		// default seccomp profile allows that syscall only with
+		// CAP_SYS_PTRACE. The trampoline drops it from the workload's
+		// bounding set before exec.
+		hostConfig.CapAdd = append(hostConfig.CapAdd, "SYS_PTRACE")
+		// The policy DNS stub answers every A query with a synthetic
+		// 198.18.0.0/15 address rather than NXDOMAIN, so glibc never falls
+		// back past a host-inherited search domain (such as "search local"
+		// from systemd-resolved). Clearing the search list ensures
+		// single-label engine service names (like "agent-compose") are
+		// queried verbatim instead of as "agent-compose.local".
+		hostConfig.DNSSearch = []string{"."}
 	}
 }
 
