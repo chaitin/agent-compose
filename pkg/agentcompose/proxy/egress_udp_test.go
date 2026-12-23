@@ -1271,7 +1271,9 @@ func TestRelayUDPFramesThrottlesIdleDeadlineRefresh(t *testing.T) {
 		waitForSignal(t, upstream.emptyReads, what+" (upstream datagrams)")
 	}
 
-	initialDeadline := clock.Now().Add(idleTimeout)
+	// The deadline covers the next possible refresh plus the idle timeout, so a
+	// throttled packet cannot let the tunnel close before its idle timeout.
+	initialDeadline := clock.Now().Add(idleTimeout).Add(interval)
 	assertDeadlines("initial", 1, initialDeadline)
 
 	// A burst within one refresh interval must not update either deadline.
@@ -1307,7 +1309,7 @@ func TestRelayUDPFramesThrottlesIdleDeadlineRefresh(t *testing.T) {
 		upstream.queue([]byte(payload))
 	}
 	waitForBatch("after the refresh interval elapses")
-	assertDeadlines("after the refresh interval elapses", 2, refreshedAt.Add(idleTimeout))
+	assertDeadlines("after the refresh interval elapses", 2, refreshedAt.Add(idleTimeout).Add(interval))
 
 	// A longer gap still yields one refresh for the whole burst, not one per
 	// datagram.
@@ -1320,7 +1322,7 @@ func TestRelayUDPFramesThrottlesIdleDeadlineRefresh(t *testing.T) {
 		upstream.queue([]byte(payload))
 	}
 	waitForBatch("after a longer idle gap")
-	assertDeadlines("after a longer idle gap", 3, refreshedAt.Add(idleTimeout))
+	assertDeadlines("after a longer idle gap", 3, refreshedAt.Add(idleTimeout).Add(interval))
 
 	if got := len(upstream.writeSnapshot()); got != 8 {
 		t.Fatalf("upstream datagram count = %d, want 8", got)

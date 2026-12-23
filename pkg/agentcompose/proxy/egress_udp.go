@@ -199,7 +199,11 @@ func relayUDPFrames(ctx context.Context, client net.Conn, clientFrames io.Reader
 		started := now()
 		var lastRefresh atomic.Int64
 		setIdleDeadline := func(at time.Time) {
-			deadline := at.Add(idleTimeout)
+			// A throttled refresh happens at most once per interval. Keep the
+			// deadline valid through the next possible refresh plus the idle
+			// timeout, so activity that is throttled cannot let the deadline
+			// expire early.
+			deadline := at.Add(idleTimeout).Add(interval)
 			_ = client.SetReadDeadline(deadline)
 			_ = upstream.SetReadDeadline(deadline)
 		}
