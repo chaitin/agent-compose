@@ -46,7 +46,7 @@ func readServerUDPDatagram(t *testing.T, server *net.UDPConn) ([]byte, *net.UDPA
 	if err := server.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatalf("setting the local UDP read deadline: %v", err)
 	}
-	buffer := make([]byte, udpMaxDatagramSize+1)
+	buffer := make([]byte, egress.MaxUDPDatagramSize+1)
 	n, source, err := server.ReadFromUDP(buffer)
 	if err != nil {
 		t.Fatalf("reading a datagram on the local UDP server: %v", err)
@@ -78,9 +78,9 @@ func connectUDPProxy(t *testing.T, server *httptest.Server, target string) (net.
 // implement independently.
 func writeRawUDPFrame(t *testing.T, writer io.Writer, payload []byte) {
 	t.Helper()
-	frame := make([]byte, udpFrameHeaderSize+len(payload))
-	binary.BigEndian.PutUint32(frame[:udpFrameHeaderSize], uint32(len(payload)))
-	copy(frame[udpFrameHeaderSize:], payload)
+	frame := make([]byte, egress.UDPFrameHeaderSize+len(payload))
+	binary.BigEndian.PutUint32(frame[:egress.UDPFrameHeaderSize], uint32(len(payload)))
+	copy(frame[egress.UDPFrameHeaderSize:], payload)
 	if _, err := writer.Write(frame); err != nil {
 		t.Fatalf("writing a UDP frame: %v", err)
 	}
@@ -88,13 +88,13 @@ func writeRawUDPFrame(t *testing.T, writer io.Writer, payload []byte) {
 
 func readRawUDPFrame(t *testing.T, reader io.Reader) []byte {
 	t.Helper()
-	header := make([]byte, udpFrameHeaderSize)
+	header := make([]byte, egress.UDPFrameHeaderSize)
 	if _, err := io.ReadFull(reader, header); err != nil {
 		t.Fatalf("reading a UDP frame header: %v", err)
 	}
 	length := binary.BigEndian.Uint32(header)
-	if length > udpMaxDatagramSize {
-		t.Fatalf("UDP frame length = %d, want at most %d", length, udpMaxDatagramSize)
+	if length > egress.MaxUDPDatagramSize {
+		t.Fatalf("UDP frame length = %d, want at most %d", length, egress.MaxUDPDatagramSize)
 	}
 	payload := make([]byte, length)
 	if _, err := io.ReadFull(reader, payload); err != nil {
@@ -217,9 +217,9 @@ func TestEgressProxyTunnelsAUDPDatagramSentWithTheConnectRequest(t *testing.T) {
 
 	connection := dialProxy(t, server)
 	defer func() { _ = connection.Close() }()
-	frame := make([]byte, udpFrameHeaderSize+len("first"))
-	binary.BigEndian.PutUint32(frame[:udpFrameHeaderSize], uint32(len("first")))
-	copy(frame[udpFrameHeaderSize:], "first")
+	frame := make([]byte, egress.UDPFrameHeaderSize+len("first"))
+	binary.BigEndian.PutUint32(frame[:egress.UDPFrameHeaderSize], uint32(len("first")))
+	copy(frame[egress.UDPFrameHeaderSize:], "first")
 	request := "CONNECT udp.example:5353 HTTP/1.1\r\nHost: udp.example:5353\r\n" +
 		"Proxy-Authorization: " + proxyBasicAuth(testSandboxID, testCredential) + "\r\n" +
 		egress.TransportHeader + ": " + egress.TransportHeaderUDP + "\r\n\r\n" + string(frame)
@@ -262,7 +262,7 @@ func TestEgressProxyUDPTunnelPreservesLargeDatagram(t *testing.T) {
 		t.Fatalf("CONNECT status = %d, want 200", response.StatusCode)
 	}
 
-	payload := make([]byte, udpMaxDatagramSize)
+	payload := make([]byte, egress.MaxUDPDatagramSize)
 	for i := range payload {
 		payload[i] = byte(i % 251)
 	}
@@ -272,7 +272,7 @@ func TestEgressProxyUDPTunnelPreservesLargeDatagram(t *testing.T) {
 		t.Fatalf("upstream received a %d-byte altered datagram, want the %d-byte payload", len(got), len(payload))
 	}
 
-	reply := make([]byte, udpMaxDatagramSize)
+	reply := make([]byte, egress.MaxUDPDatagramSize)
 	for i := range reply {
 		reply[i] = byte((i * 7) % 253)
 	}
@@ -623,8 +623,8 @@ func TestEgressProxyUDPTunnelRejectsOversizedFrame(t *testing.T) {
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("CONNECT status = %d, want 200", response.StatusCode)
 	}
-	header := make([]byte, udpFrameHeaderSize)
-	binary.BigEndian.PutUint32(header, uint32(udpMaxDatagramSize+1))
+	header := make([]byte, egress.UDPFrameHeaderSize)
+	binary.BigEndian.PutUint32(header, uint32(egress.MaxUDPDatagramSize+1))
 	if _, err := connection.Write(header); err != nil {
 		t.Fatalf("writing an oversized frame header: %v", err)
 	}
@@ -961,9 +961,9 @@ func newFrameQueueReader() *frameQueueReader {
 }
 
 func (r *frameQueueReader) push(payload []byte) {
-	frame := make([]byte, udpFrameHeaderSize+len(payload))
-	binary.BigEndian.PutUint32(frame[:udpFrameHeaderSize], uint32(len(payload)))
-	copy(frame[udpFrameHeaderSize:], payload)
+	frame := make([]byte, egress.UDPFrameHeaderSize+len(payload))
+	binary.BigEndian.PutUint32(frame[:egress.UDPFrameHeaderSize], uint32(len(payload)))
+	copy(frame[egress.UDPFrameHeaderSize:], payload)
 	r.frames <- frame
 }
 
@@ -1008,10 +1008,12 @@ func (r *frameQueueReader) stop() {
 	})
 }
 
+// encodeUDPFrame independently builds the wire format so expected frames do
+// not depend on the production encoder.
 func encodeUDPFrame(payload []byte) []byte {
-	frame := make([]byte, udpFrameHeaderSize+len(payload))
-	binary.BigEndian.PutUint32(frame[:udpFrameHeaderSize], uint32(len(payload)))
-	copy(frame[udpFrameHeaderSize:], payload)
+	frame := make([]byte, egress.UDPFrameHeaderSize+len(payload))
+	binary.BigEndian.PutUint32(frame[:egress.UDPFrameHeaderSize], uint32(len(payload)))
+	copy(frame[egress.UDPFrameHeaderSize:], payload)
 	return frame
 }
 
@@ -1048,7 +1050,7 @@ func TestDatagramsToClientFramesWritesOneWritePerFrame(t *testing.T) {
 	payloads := [][]byte{
 		[]byte("first"),
 		nil,
-		bytes.Repeat([]byte{0x5a}, udpMaxDatagramSize),
+		bytes.Repeat([]byte{0x5a}, egress.MaxUDPDatagramSize),
 	}
 	upstream := newScriptedUDPConn()
 	upstream.eofAfterQueue = true
@@ -1138,7 +1140,7 @@ func TestDatagramsToClientFramesShortWrites(t *testing.T) {
 
 func TestDatagramsToClientFramesRejectsOversizedUpstreamDatagram(t *testing.T) {
 	upstream := newScriptedUDPConn()
-	upstream.queue(make([]byte, udpMaxDatagramSize+1))
+	upstream.queue(make([]byte, egress.MaxUDPDatagramSize+1))
 	writes := 0
 	refreshes := 0
 	client := writerFunc(func(data []byte) (int, error) {
@@ -1190,33 +1192,33 @@ func TestUDPFrameEncodersAgree(t *testing.T) {
 	payloads := [][]byte{
 		nil,
 		[]byte("payload"),
-		bytes.Repeat([]byte{0x7f}, udpMaxDatagramSize),
+		bytes.Repeat([]byte{0x7f}, egress.MaxUDPDatagramSize),
 	}
 	for _, payload := range payloads {
-		var legacy bytes.Buffer
-		if err := writeUDPFrame(&legacy, payload); err != nil {
-			t.Fatalf("writeUDPFrame(%d bytes) error = %v", len(payload), err)
+		encoded, err := egress.EncodeUDPFrame(nil, payload)
+		if err != nil {
+			t.Fatalf("EncodeUDPFrame(%d bytes) error = %v", len(payload), err)
 		}
-		frame := make([]byte, udpFrameHeaderSize+len(payload))
-		copy(frame[udpFrameHeaderSize:], payload)
+		frame := make([]byte, egress.UDPFrameHeaderSize+len(payload))
+		copy(frame[egress.UDPFrameHeaderSize:], payload)
 		var buffered bytes.Buffer
-		if err := writeBufferedUDPFrame(&buffered, frame); err != nil {
-			t.Fatalf("writeBufferedUDPFrame(%d bytes) error = %v", len(payload), err)
+		if err := egress.WriteBufferedUDPFrame(&buffered, frame); err != nil {
+			t.Fatalf("WriteBufferedUDPFrame(%d bytes) error = %v", len(payload), err)
 		}
-		if want := encodeUDPFrame(payload); !bytes.Equal(legacy.Bytes(), want) || !bytes.Equal(buffered.Bytes(), want) {
-			t.Fatalf("encoded frames for %d bytes = legacy %x, buffered %x; want %x", len(payload), legacy.Bytes(), buffered.Bytes(), want)
+		if want := encodeUDPFrame(payload); !bytes.Equal(encoded, want) || !bytes.Equal(buffered.Bytes(), want) {
+			t.Fatalf("encoded frames for %d bytes = encoded %x, buffered %x; want %x", len(payload), encoded, buffered.Bytes(), want)
 		}
 	}
 
 	var sink bytes.Buffer
-	if err := writeUDPFrame(&sink, make([]byte, udpMaxDatagramSize+1)); err == nil {
-		t.Fatal("writeUDPFrame accepted an oversized datagram")
+	if _, err := egress.EncodeUDPFrame(nil, make([]byte, egress.MaxUDPDatagramSize+1)); err == nil {
+		t.Fatal("EncodeUDPFrame accepted an oversized datagram")
 	}
-	if err := writeBufferedUDPFrame(&sink, make([]byte, udpFrameHeaderSize+udpMaxDatagramSize+1)); err == nil {
-		t.Fatal("writeBufferedUDPFrame accepted an oversized datagram")
+	if err := egress.WriteBufferedUDPFrame(&sink, make([]byte, egress.UDPFrameHeaderSize+egress.MaxUDPDatagramSize+1)); err == nil {
+		t.Fatal("WriteBufferedUDPFrame accepted an oversized datagram")
 	}
-	if err := writeBufferedUDPFrame(&sink, make([]byte, udpFrameHeaderSize-1)); err == nil {
-		t.Fatal("writeBufferedUDPFrame accepted a frame shorter than its header")
+	if err := egress.WriteBufferedUDPFrame(&sink, make([]byte, egress.UDPFrameHeaderSize-1)); err == nil {
+		t.Fatal("WriteBufferedUDPFrame accepted a frame shorter than its header")
 	}
 }
 

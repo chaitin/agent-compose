@@ -22,13 +22,6 @@ import (
 )
 
 const (
-	// egressUDPFrameHeaderSize and egressUDPDatagramLimit mirror the daemon
-	// proxy's UDP-over-CONNECT frame protocol. A frame is a 4-byte big-endian
-	// payload length followed by one UDP datagram. The daemon owns the shared
-	// definition; init repeats the constants because the daemon proxy package
-	// is not importable from the guest init binary.
-	egressUDPFrameHeaderSize = 4
-	egressUDPDatagramLimit   = 65507
 	// egressUDPStreamLimit bounds concurrent UDP relays: connected streams and
 	// unconnected per-destination flows share the budget. Each owns a local UDP
 	// socket, a daemon tunnel, and a watchdog.
@@ -301,7 +294,7 @@ func (p *egressProxyTarget) openUDPTunnel(destination EgressAuditEvent, timeout 
 		_ = conn.Close()
 		return nil, err
 	}
-	if err := writeStreamAll(conn, p.udpConnectRequest(destination)); err != nil {
+	if err := egress.WriteAll(conn, p.connectRequest(destination, egress.TransportUDP)); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("write UDP CONNECT request: %w", err)
 	}
@@ -318,22 +311,6 @@ func (p *egressProxyTarget) openUDPTunnel(destination EgressAuditEvent, timeout 
 		return nil, err
 	}
 	return &udpTunnel{conn: conn, reader: reader}, nil
-}
-
-// udpConnectRequest renders the proxy CONNECT request for a UDP tunnel. The
-// shared request builder supplies the destination, credential, and attribution
-// headers; the transport negotiation header is appended before the final
-// blank line because the shared builder predates the transport dimension.
-func (p *egressProxyTarget) udpConnectRequest(destination EgressAuditEvent) []byte {
-	request := string(p.connectRequest(destination))
-	if len(request) < 2 || request[len(request)-2:] != "\r\n" {
-		return []byte(request)
-	}
-	// Drop the terminating empty line; the last header line already ends in
-	// CRLF, so appending the transport header and a new empty line is well formed.
-	request = request[:len(request)-2] +
-		egress.TransportHeader + ": " + egress.TransportHeaderUDP + "\r\n\r\n"
-	return []byte(request)
 }
 
 func rawSockaddrFamily(raw []byte) (int, error) {
@@ -514,13 +491,13 @@ func (st *udpRelayStream) send(payload []byte, timeout time.Duration) error {
 		st.stop()
 		return err
 	}
-	frame, err := encodeUDPFrame(st.frameBuf, payload)
+	frame, err := egress.EncodeUDPFrame(st.frameBuf, payload)
 	if err != nil {
 		st.stop()
 		return err
 	}
 	st.frameBuf = frame
-	if err := writeStreamAll(st.tunnel.conn, frame); err != nil {
+	if err := egress.WriteAll(st.tunnel.conn, frame); err != nil {
 		st.stop()
 		return err
 	}
@@ -557,21 +534,20 @@ func (st *udpRelayStream) watchIdle() {
 func (st *udpRelayStream) workloadToTunnel() {
 	// Keep the datagram buffer and its 4-byte frame header together so each
 	// datagram is forwarded in a single tunnel Write.
-	buffer := make([]byte, egressUDPFrameHeaderSize+egressUDPDatagramLimit+1)
+	buffer := make([]byte, egress.UDPFrameHeaderSize+egress.MaxUDPDatagramSize+1)
 	for {
-		read, err := st.relay.Read(buffer[egressUDPFrameHeaderSize:])
+		read, err := st.relay.Read(buffer[egress.UDPFrameHeaderSize:])
 		if err != nil {
 			return
 		}
-		if read > egressUDPDatagramLimit {
+		if read > egress.MaxUDPDatagramSize {
 			return
 		}
 		st.touch()
-		binary.BigEndian.PutUint32(buffer[:egressUDPFrameHeaderSize], uint32(read))
 		st.writeMu.Lock()
 		err = st.tunnel.conn.SetWriteDeadline(time.Now().Add(st.idleTimeout))
 		if err == nil {
-			err = writeStreamAll(st.tunnel.conn, buffer[:egressUDPFrameHeaderSize+read])
+			err = egress.WriteBufferedUDPFrame(st.tunnel.conn, buffer[:egress.UDPFrameHeaderSize+read])
 		}
 		st.writeMu.Unlock()
 		if err != nil {
@@ -584,9 +560,9 @@ func (st *udpRelayStream) workloadToTunnel() {
 // tunnelToWorkload delivers each framed datagram from the daemon tunnel to the
 // connected workload socket through the loopback relay socket.
 func (st *udpRelayStream) tunnelToWorkload() {
-	scratch := make([]byte, egressUDPDatagramLimit)
+	scratch := make([]byte, egress.MaxUDPDatagramSize)
 	for {
-		payload, err := readUDPFrame(st.tunnel.reader, scratch)
+		payload, err := egress.ReadUDPFrame(st.tunnel.reader, scratch)
 		if err != nil {
 			return
 		}
@@ -597,76 +573,6 @@ func (st *udpRelayStream) tunnelToWorkload() {
 		}
 		st.touch()
 	}
-}
-
-func readUDPFrame(reader io.Reader, scratch []byte) ([]byte, error) {
-	var header [egressUDPFrameHeaderSize]byte
-	if _, err := io.ReadFull(reader, header[:]); err != nil {
-		return nil, err
-	}
-	length := binary.BigEndian.Uint32(header[:])
-	if length > uint32(egressUDPDatagramLimit) {
-		return nil, fmt.Errorf("UDP frame length %d exceeds the %d-byte limit", length, egressUDPDatagramLimit)
-	}
-	if int(length) > len(scratch) {
-		return nil, fmt.Errorf("UDP frame length %d exceeds the %d-byte receive buffer", length, len(scratch))
-	}
-	if length > 0 {
-		if _, err := io.ReadFull(reader, scratch[:length]); err != nil {
-			return nil, fmt.Errorf("read a %d-byte UDP frame payload: %w", length, err)
-		}
-	}
-	return scratch[:length], nil
-}
-
-func writeUDPFrame(writer io.Writer, payload []byte) error {
-	if len(payload) > egressUDPDatagramLimit {
-		return fmt.Errorf("UDP datagram of %d bytes exceeds the %d-byte frame limit", len(payload), egressUDPDatagramLimit)
-	}
-	var header [egressUDPFrameHeaderSize]byte
-	binary.BigEndian.PutUint32(header[:], uint32(len(payload)))
-	if err := writeStreamAll(writer, header[:]); err != nil {
-		return err
-	}
-	if len(payload) == 0 {
-		return nil
-	}
-	return writeStreamAll(writer, payload)
-}
-
-// encodeUDPFrame writes the 4-byte big-endian length header and payload into
-// buffer, reusing its capacity when possible. The returned slice aliases
-// buffer, so a caller with a buffer capacity of header+datagram forwards one
-// datagram in a single Write.
-func encodeUDPFrame(buffer, payload []byte) ([]byte, error) {
-	if len(payload) > egressUDPDatagramLimit {
-		return nil, fmt.Errorf("UDP datagram of %d bytes exceeds the %d-byte frame limit", len(payload), egressUDPDatagramLimit)
-	}
-	need := egressUDPFrameHeaderSize + len(payload)
-	if cap(buffer) < need {
-		buffer = make([]byte, need)
-	} else {
-		buffer = buffer[:need]
-	}
-	binary.BigEndian.PutUint32(buffer[:egressUDPFrameHeaderSize], uint32(len(payload)))
-	copy(buffer[egressUDPFrameHeaderSize:], payload)
-	return buffer, nil
-}
-
-func writeStreamAll(writer io.Writer, data []byte) error {
-	for len(data) > 0 {
-		written, err := writer.Write(data)
-		if written > 0 {
-			data = data[written:]
-		}
-		if err != nil {
-			return err
-		}
-		if written <= 0 {
-			return io.ErrShortWrite
-		}
-	}
-	return nil
 }
 
 func (s *egressSupervisor) ensureUDPStateLocked() {

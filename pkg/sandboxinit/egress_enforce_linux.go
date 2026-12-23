@@ -392,7 +392,7 @@ func (s *egressSupervisor) denyConnect(listenerFD int, id uint64, event EgressAu
 
 // handshake writes the CONNECT request and classifies the proxy response.
 func (p *egressProxyTarget) handshake(fd int, destination EgressAuditEvent, timeout time.Duration) error {
-	request := p.connectRequest(destination)
+	request := p.connectRequest(destination, egress.TransportTCP)
 	if err := writeAll(fd, request, timeout); err != nil {
 		return fmt.Errorf("write CONNECT request: %w", err)
 	}
@@ -409,7 +409,7 @@ func (p *egressProxyTarget) handshake(fd int, destination EgressAuditEvent, time
 	return nil
 }
 
-func (p *egressProxyTarget) connectRequest(destination EgressAuditEvent) []byte {
+func (p *egressProxyTarget) connectRequest(destination EgressAuditEvent, transport egress.Transport) []byte {
 	return egress.BuildConnectRequest(egress.ConnectRequest{
 		Authority:  net.JoinHostPort(destination.Host, strconv.Itoa(destination.Port)),
 		AuthHeader: p.authHeader,
@@ -418,6 +418,7 @@ func (p *egressProxyTarget) connectRequest(destination EgressAuditEvent) []byte 
 		Marker:     destination.Marker,
 		PID:        destination.PID,
 		Binary:     destination.Binary,
+		Transport:  transport,
 	})
 }
 

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chaitin/agent-compose/pkg/egress"
 	"golang.org/x/sys/unix"
 )
 
@@ -628,7 +629,7 @@ func TestUDPControlGSOPartialSend(t *testing.T) {
 	flow := &udpFlow{stream: stream}
 	firstFrame := make(chan []byte, 1)
 	go func() {
-		frame, err := readUDPFrame(server, make([]byte, 64))
+		frame, err := egress.ReadUDPFrame(server, make([]byte, 64))
 		if err == nil {
 			firstFrame <- append([]byte(nil), frame...)
 		}

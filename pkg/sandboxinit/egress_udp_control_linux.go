@@ -9,6 +9,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/chaitin/agent-compose/pkg/egress"
 	"golang.org/x/sys/unix"
 )
 
@@ -103,7 +104,7 @@ func parseUDPControl(data []byte) (udpControl, error) {
 				return udpControl{}, fmt.Errorf("%w: UDP_SEGMENT length %d", errUDPControlMalformed, len(payload))
 			}
 			size := binary.NativeEndian.Uint16(payload)
-			if size == 0 || int(size) > egressUDPDatagramLimit {
+			if size == 0 || int(size) > egress.MaxUDPDatagramSize {
 				return udpControl{}, fmt.Errorf("%w: segment size %d", errUDPControlInvalidGSO, size)
 			}
 			control.gsoSize = size
@@ -141,7 +142,7 @@ func validateUDPControlForDestination(control udpControl, domain int, destinatio
 }
 
 func validateUDPGSO(payloadLength int, gsoSize uint16) error {
-	if gsoSize == 0 || int(gsoSize) > egressUDPDatagramLimit {
+	if gsoSize == 0 || int(gsoSize) > egress.MaxUDPDatagramSize {
 		return fmt.Errorf("%w: segment size %d", errUDPControlInvalidGSO, gsoSize)
 	}
 	count := 1

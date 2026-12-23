@@ -129,13 +129,71 @@ func (r *dnsRecvmsg) readLayout() unix.Errno {
 }
 
 // Compare seconds separately: a valid SO_RCVTIMEO can exceed time.Duration.
-func (r *dnsRecvmsg) expired() bool {
+func (r *dnsRecvmsg) expired(now time.Time) bool {
 	if r.timeout.Sec == 0 && r.timeout.Usec == 0 {
 		return false
 	}
-	elapsed := time.Since(r.started)
+	elapsed := now.Sub(r.started)
 	seconds := int64(elapsed / time.Second)
 	return seconds > r.timeout.Sec || seconds == r.timeout.Sec && int64(elapsed%time.Second/time.Microsecond) >= r.timeout.Usec
+}
+
+// waitTime clamps before converting the timeval to Duration so huge socket
+// timeouts cannot overflow. The periodic bound is for cancellation checks, not
+// receive expiry.
+func (r *dnsRecvmsg) waitTime(now time.Time) time.Duration {
+	if r.nonblocking || r.expired(now) {
+		return 0
+	}
+	if r.timeout.Sec == 0 && r.timeout.Usec == 0 {
+		return 100 * time.Millisecond
+	}
+	elapsed := now.Sub(r.started)
+	seconds := r.timeout.Sec - int64(elapsed/time.Second)
+	if seconds > 1 {
+		return 100 * time.Millisecond
+	}
+	return min(100*time.Millisecond, time.Duration(seconds)*time.Second+time.Duration(r.timeout.Usec)*time.Microsecond-elapsed%time.Second)
+}
+
+func (r *dnsRecvmsg) recvInode() uint64     { return r.inode }
+func (r *dnsRecvmsg) recvFD() int           { return r.fd }
+func (r *dnsRecvmsg) recvListenerFD() int   { return r.listenerFD }
+func (r *dnsRecvmsg) recvNotifID() uint64   { return r.request.ID }
+func (r *dnsRecvmsg) recvNonblocking() bool { return r.nonblocking }
+
+func (r *dnsRecvmsg) recvExpired(now time.Time) bool { return r.expired(now) }
+
+func (r *dnsRecvmsg) recvPollWait(now time.Time) time.Duration { return r.waitTime(now) }
+
+// recvAbandon drops a pending recvmsg that never consumed a datagram. Any
+// packet it may have consumed is retained by recvAttempt before it finishes.
+func (r *dnsRecvmsg) recvAbandon(*recvWorker) {}
+
+// recvAttempt advances one recvmsg using the shared retained-packet cache. The
+// cache holds the stream head for the socket; a committed non-peek receive
+// removes it, while peek or a canceled/failed reply leaves it at the head.
+func (r *dnsRecvmsg) recvAttempt(w *recvWorker, now time.Time) bool {
+	cached := w.retained.peek(r.inode)
+	done, retained := r.try(cached, now)
+	switch {
+	case !done:
+		return false
+	case retained == nil:
+		if cached != nil {
+			w.retained.discardHead(r.inode)
+		}
+	case cached == nil:
+		r.retainPacket(w, retained)
+	}
+	return true
+}
+
+// retainPacket puts a datagram consumed by a canceled or failed reply into the
+// shared recovery cache, transferring this request's socket duplicate to pin
+// the inode until replay.
+func (r *dnsRecvmsg) retainPacket(w *recvWorker, packet *recvPacket) {
+	w.retained.restore(r.inode, nil, &r.fd, []*recvPacket{packet})
 }
 
 // isDNSTargetSocket uses the existing inode cache before the expensive pidfd
@@ -169,10 +227,11 @@ func (r *dnsRecvmsg) close() {
 // try first peeks through the original layout to retain kernel validation.
 // A complete consumed packet remains owned by the worker until NOTIF_SEND
 // commits the result. If the notification disappears it is replayed on the
-// next receive of the same socket, including across different exec listeners.
-func (r *dnsRecvmsg) try(packet *dnsRecvmsgPacket) (bool, *dnsRecvmsgPacket) {
+// next receive of the same socket, including across different exec listeners
+// and recvmmsg calls.
+func (r *dnsRecvmsg) try(cached *recvPacket, now time.Time) (bool, *recvPacket) {
 	if !notificationIDValid(r.listenerFD, r.request.ID) {
-		return true, packet
+		return true, cached
 	}
 	buffer := make([]byte, r.size)
 	var control []byte
@@ -180,35 +239,32 @@ func (r *dnsRecvmsg) try(packet *dnsRecvmsgPacket) (bool, *dnsRecvmsgPacket) {
 		control = make([]byte, int(min(r.message.Controllen, uint64(egressDatagramLimit))))
 	}
 	n, controlSize, flags, err := r.receive(buffer, control, unix.MSG_PEEK)
-	if packet != nil && errors.Is(err, unix.EAGAIN) {
+	if cached != nil && errors.Is(err, unix.EAGAIN) {
 		// The retained packet was consumed before this notification arrived;
 		// UDP ignores MSG_OOB, so an empty kernel queue must still replay it.
 		err = nil
 	}
-	if errors.Is(err, unix.EAGAIN) && !r.nonblocking && !r.expired() {
-		return false, packet
+	if errors.Is(err, unix.EAGAIN) && !r.nonblocking && !r.expired(now) {
+		return false, cached
 	}
 	if err != nil {
 		replyConnect(r.listenerFD, r.request.ID, errnoFromError(err))
-		return true, packet
+		return true, cached
 	}
 	if !notificationIDValid(r.listenerFD, r.request.ID) {
-		return true, packet
+		return true, cached
 	}
 	peek := int(r.request.Data.Args[2])&unix.MSG_PEEK != 0
+	packet := cached
 	if packet == nil && !peek {
 		packet, err = readDNSRecvmsgPacket(r.fd, int(r.request.Data.Args[2]))
 		if err != nil {
-			if errors.Is(err, unix.EAGAIN) && !r.nonblocking && !r.expired() {
+			if errors.Is(err, unix.EAGAIN) && !r.nonblocking && !r.expired(now) {
 				return false, nil
 			}
 			replyConnect(r.listenerFD, r.request.ID, errnoFromError(err))
 			return true, nil
 		}
-		// Transfer the duplicate to the packet so a failed response cannot allow
-		// inode reuse or lose the data when this request is released.
-		packet.fd = r.fd
-		r.fd = -1
 	}
 	if packet != nil {
 		buffer, control, n, flags = packet.message(r)
@@ -219,7 +275,10 @@ func (r *dnsRecvmsg) try(packet *dnsRecvmsgPacket) (bool, *dnsRecvmsgPacket) {
 	return true, r.complete(packet, buffer, control, n, flags)
 }
 
-func (r *dnsRecvmsg) complete(packet *dnsRecvmsgPacket, payload, control []byte, n, flags int) *dnsRecvmsgPacket {
+// complete validates the notification, sends the syscall result, and returns
+// the packet that must remain retained. A nil result means the caller consumed
+// the packet (or none was involved).
+func (r *dnsRecvmsg) complete(packet *recvPacket, payload, control []byte, n, flags int) *recvPacket {
 	if !notificationIDValid(r.listenerFD, r.request.ID) {
 		return packet
 	}
@@ -232,7 +291,6 @@ func (r *dnsRecvmsg) complete(packet *dnsRecvmsgPacket, payload, control []byte,
 		return packet
 	}
 	if int(r.request.Data.Args[2])&unix.MSG_PEEK == 0 && packet != nil {
-		_ = unix.Close(packet.fd)
 		return nil
 	}
 	return packet

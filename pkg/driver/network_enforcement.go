@@ -63,15 +63,32 @@ const (
 	// SandboxUDPDriverPolicy means the driver's own network filter maps and
 	// applies UDP rules (the Microsandbox SDK network policy).
 	SandboxUDPDriverPolicy SandboxUDPEnforcement = "driver_policy"
-	// SandboxUDPRefused means the path refuses external UDP (except policy DNS)
-	// instead of relaying it. Declared UDP denials and a default deny are
-	// satisfied by the refusal, but declared UDP allowances cannot be honored.
-	SandboxUDPRefused SandboxUDPEnforcement = "refused"
 )
 
 // applies reports whether the path enforces declared UDP rules.
 func (u SandboxUDPEnforcement) applies() bool {
 	return u == SandboxUDPProxyRelay || u == SandboxUDPDriverPolicy
+}
+
+// SandboxUDPEnforcementForPath returns how the selected driver path applies
+// declared UDP constraints. Microsandbox maps UDP rules in its own SDK network
+// filter. Docker, Kubernetes, and BoxLite relay UDP through the daemon forward
+// proxy when the sandbox-init path enforces egress, directly or through the
+// independent supervisor; without that relay, declared UDP rules are left
+// unenforced and UDP traffic is not decided by the declaration. Every other
+// driver leaves UDP unenforced.
+func SandboxUDPEnforcementForPath(driver string, initMediated bool) SandboxUDPEnforcement {
+	switch resolveRuntimeDriver(driver) {
+	case RuntimeDriverMicrosandbox:
+		return SandboxUDPDriverPolicy
+	case RuntimeDriverDocker, RuntimeDriverK8s, RuntimeDriverBoxlite:
+		if !initMediated {
+			return SandboxUDPUnenforced
+		}
+		return SandboxUDPProxyRelay
+	default:
+		return SandboxUDPUnenforced
+	}
 }
 
 // SandboxNetworkEnforcement describes one runtime driver's egress enforcement.
@@ -239,10 +256,7 @@ func egressPolicyFacts(driver string) RuntimeCapabilityDimensionFacts {
 // declaration to be real. Either way the sandbox is never presented as
 // constrained when it is not.
 func RequireSandboxNetworkEnforcement(driver, sandboxID string, policy *SandboxNetworkPolicy, mode config.EgressUnenforceablePolicy) error {
-	udp := SandboxUDPUnenforced
-	if resolveRuntimeDriver(driver) == RuntimeDriverMicrosandbox {
-		udp = SandboxUDPDriverPolicy
-	}
+	udp := SandboxUDPEnforcementForPath(driver, false)
 	return RequireSandboxNetworkEnforcementOnPath(driver, sandboxID, policy, udp, mode)
 }
 
@@ -316,22 +330,15 @@ func RequireSandboxNetworkEnforcementOnPath(driver, sandboxID string, policy *Sa
 
 // sandboxUDPGapReason names the UDP rules or default deny a path cannot apply,
 // or returns "" when the path applies UDP or the declaration states nothing
-// about UDP. A path that refuses external UDP satisfies denials and a default
-// deny by refusing the traffic, so only allowances are a gap there. A
-// default-deny declaration with no explicit UDP entries still denies UDP, so a
-// path that does not apply UDP leaves that default deny unapplied and must
-// report it rather than treating the declaration as fully applied.
+// about UDP. A default-deny declaration with no explicit UDP entries still
+// denies UDP, so a path that does not apply UDP leaves that default deny
+// unapplied and must report it rather than treating the declaration as fully
+// applied.
 func sandboxUDPGapReason(policy *SandboxNetworkPolicy, udp SandboxUDPEnforcement, mechanism string) string {
 	if udp.applies() {
 		return ""
 	}
 	allowances, denials := countUDPEntries(policy.Allow, policy.Deny)
-	if udp == SandboxUDPRefused {
-		if allowances == 0 {
-			return ""
-		}
-		return fmt.Sprintf("%d declared UDP allowance(s) cannot be honored because this path refuses external UDP instead of relaying it", allowances)
-	}
 	reasons := make([]string, 0, 2)
 	if total := allowances + denials; total > 0 {
 		reasons = append(reasons, fmt.Sprintf("%d declared UDP rule(s) are not applied by %s on this path", total, mechanism))
@@ -347,7 +354,7 @@ func sandboxUDPGapReason(policy *SandboxNetworkPolicy, udp SandboxUDPEnforcement
 // enforcement there is no UDP relay. The supervisor/no-NIC mode relays UDP
 // through the supervisor to the daemon proxy when the supervisor supports the
 // UDP relay operation, and fails closed against an older supervisor.
-func sandboxInitUDPEnforcement(daemonConfig *config.Config, vmState VMState, supervisor bool) SandboxUDPEnforcement {
+func sandboxInitUDPEnforcement(daemonConfig *config.Config, vmState VMState) SandboxUDPEnforcement {
 	if !sandboxInitEgressRequiresPtrace(daemonConfig) || !SandboxInitEnabledFor(daemonConfig, vmState) {
 		return SandboxUDPUnenforced
 	}

@@ -316,11 +316,9 @@ func ReportAgentNetworkPolicy(agent, driver string, declaration *egress.NetworkD
 }
 
 // udpUnappliedGaps returns the UDP parts of a declaration a mechanism that
-// cannot apply UDP leaves unapplied. A path that refuses external UDP satisfies
-// denials and a default deny by refusing the traffic, so only allowances are a
-// gap there. A default deny is a UDP constraint by itself, even when the
-// declaration names no explicit UDP entry: a path that does not apply UDP
-// leaves that default deny over UDP unapplied.
+// cannot apply UDP leaves unapplied. A default deny is a UDP constraint by
+// itself, even when the declaration names no explicit UDP entry: a path that
+// does not apply UDP leaves that default deny over UDP unapplied.
 func udpUnappliedGaps(udp SandboxUDPEnforcement, defaultDeny bool, allowances, denials int, enforcement SandboxNetworkEnforcement) []string {
 	if udp.applies() {
 		return nil
@@ -329,10 +327,10 @@ func udpUnappliedGaps(udp SandboxUDPEnforcement, defaultDeny bool, allowances, d
 	if allowances > 0 && enforcement.AppliesAllowEntries {
 		gaps = append(gaps, "the UDP constraints in the declared allowances")
 	}
-	if denials > 0 && udp != SandboxUDPRefused && enforcement.AppliesDenyEntries {
+	if denials > 0 && enforcement.AppliesDenyEntries {
 		gaps = append(gaps, "the UDP constraints in the declared denials")
 	}
-	if defaultDeny && udp != SandboxUDPRefused {
+	if defaultDeny {
 		gaps = append(gaps, "the default deny over UDP traffic")
 	}
 	return gaps
@@ -369,7 +367,6 @@ func udpOptInStatus(udpEnabled, defaultDeny bool) string {
 func udpLimitations(udp SandboxUDPEnforcement, mediated, initMediated bool, udpRules int, udpEnabled, defaultDeny bool) []string {
 	const (
 		relayLimits        = "UDP is relayed through the forward proxy and decided as opaque L4 datagrams (no payload inspection, no L7 method or path matching, and no QUIC man-in-the-middle); DNS is answered by a sandbox-local policy resolver; on the Docker supervisor/no-NIC path the relay goes through the independent supervisor and requires a current supervisor and daemon pair that supports the UDP relay operation and fails closed against an older supervisor rather than falling back to TCP or direct egress"
-		refusedLimits      = "this path refuses external UDP rather than relaying it (DNS is answered by the sandbox-local policy resolver); declared UDP allowances cannot be honored, while UDP denials and a default deny are satisfied by the refusal"
 		driverPolicyLimits = "the driver's own network filter maps declared UDP and any-transport entries to separate TCP and UDP rules; UDP payloads are not inspected and UDP rule enforcement has not been separately verified on a live KVM run"
 	)
 	status := udpOptInStatus(udpEnabled, defaultDeny)
@@ -382,8 +379,6 @@ func udpLimitations(udp SandboxUDPEnforcement, mediated, initMediated bool, udpR
 			}
 		}
 		return []string{status, relayLimits}
-	case SandboxUDPRefused:
-		return []string{status, refusedLimits}
 	case SandboxUDPDriverPolicy:
 		if udpRules == 0 {
 			if udpEnabled {

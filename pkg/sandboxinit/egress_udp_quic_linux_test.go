@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chaitin/agent-compose/pkg/egress"
 	"github.com/quic-go/quic-go/http3"
 )
 
@@ -117,7 +118,7 @@ func (p *forwardingUDPTunnelProxy) handle(conn net.Conn) {
 	go func() {
 		defer wg.Done()
 		defer finish()
-		scratch := make([]byte, egressUDPDatagramLimit)
+		scratch := make([]byte, egress.MaxUDPDatagramSize)
 		for {
 			payload, err := readTestUDPFrame(reader, scratch)
 			if err != nil {
@@ -135,7 +136,7 @@ func (p *forwardingUDPTunnelProxy) handle(conn net.Conn) {
 	go func() {
 		defer wg.Done()
 		defer finish()
-		buffer := make([]byte, egressUDPDatagramLimit)
+		buffer := make([]byte, egress.MaxUDPDatagramSize)
 		for {
 			read, err := upstream.Read(buffer)
 			if err != nil {

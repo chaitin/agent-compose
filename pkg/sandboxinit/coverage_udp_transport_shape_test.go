@@ -68,6 +68,9 @@ func TestIntegrationSandboxInitUDPWorkflows(t *testing.T) {
 	t.Run("recvmmsg canceled batch replay", TestRecvmmsgCanceledBatchReplay)
 	t.Run("recvmmsg notification handler does not block", TestRecvmmsgNotificationHandlerDoesNotBlock)
 	t.Run("recvmmsg prepare fallback limits", TestRecvmmsgPrepareFallbackLimits)
+	t.Run("recvmsg canceled packet replayed by recvmmsg", TestRecvmsgCanceledPacketReplayedByRecvmmsg)
+	t.Run("recvmmsg canceled batch replayed by recvmsg", TestRecvmmsgCanceledBatchReplayedByRecvmsg)
+	t.Run("recvmsg queue intake bound", TestDNSRecvmsgQueueIntakeBound)
 }
 
 func TestE2ESandboxInitUDPWorkflows(t *testing.T) {

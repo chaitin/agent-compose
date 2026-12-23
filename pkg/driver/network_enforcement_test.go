@@ -331,8 +331,7 @@ func TestRequireSandboxNetworkEnforcementReportsAnUnappliedDenyDomain(t *testing
 
 // TestRequireSandboxNetworkEnforcementReportsAnUnappliedUDPRule pins that a
 // path that does not apply declared UDP rules triggers EGRESS_UNENFORCEABLE_POLICY
-// in the same way as any other unapplied part of the declaration. A path that
-// refuses external UDP satisfies UDP denials, so only allowances are a gap.
+// in the same way as any other unapplied part of the declaration.
 func TestRequireSandboxNetworkEnforcementReportsAnUnappliedUDPRule(t *testing.T) {
 	udpAllow := egress.AllowEntry{Host: "dns.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP}
 	udpDeny := egress.DenyEntry{Host: "blocked.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP}
@@ -350,7 +349,6 @@ func TestRequireSandboxNetworkEnforcementReportsAnUnappliedUDPRule(t *testing.T)
 	}{
 		{name: "proxy-only UDP allowance is refused", policy: &mediatedAllow, udp: SandboxUDPUnenforced},
 		{name: "proxy-only UDP denial is refused", policy: &mediatedDeny, udp: SandboxUDPUnenforced},
-		{name: "a refusing path cannot honor a UDP allowance", policy: &mediatedAllow, udp: SandboxUDPRefused},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverDocker, "sandbox-1", test.policy, test.udp, config.EgressUnenforceableWarn); err != nil {
@@ -373,17 +371,44 @@ func TestRequireSandboxNetworkEnforcementReportsAnUnappliedUDPRule(t *testing.T)
 		}
 	}
 
-	// A path that refuses external UDP satisfies a UDP denial even in refuse mode.
-	if err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverDocker, "sandbox-1", &mediatedDeny, SandboxUDPRefused, config.EgressUnenforceableRefuse); err != nil {
-		t.Fatalf("refuse mode error = %v, want nil when the refusal satisfies the UDP denial", err)
-	}
-
 	// Microsandbox's own filter maps UDP rules, so its mediated path applies them.
 	if err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverMicrosandbox, "sandbox-1", &mediatedAllow, SandboxUDPDriverPolicy, config.EgressUnenforceableRefuse); err != nil {
 		t.Fatalf("refuse mode error = %v, want nil for a driver filter that maps UDP", err)
 	}
 	if err := RequireSandboxNetworkEnforcement(RuntimeDriverMicrosandbox, "sandbox-1", &allowPolicy, config.EgressUnenforceableRefuse); err != nil {
 		t.Fatalf("plain gate error = %v, want nil for a driver filter that maps UDP", err)
+	}
+}
+
+// TestSandboxUDPEnforcementForPath pins the single mapping from a driver path
+// to its declared UDP capability: Microsandbox maps UDP in its own network
+// filter, Docker, Kubernetes, and BoxLite relay UDP only on the sandbox-init
+// path, and every other path leaves declared UDP unenforced.
+func TestSandboxUDPEnforcementForPath(t *testing.T) {
+	tests := []struct {
+		name         string
+		driver       string
+		initMediated bool
+		want         SandboxUDPEnforcement
+	}{
+		{name: "docker init relay", driver: RuntimeDriverDocker, initMediated: true, want: SandboxUDPProxyRelay},
+		{name: "docker proxy-only", driver: RuntimeDriverDocker, initMediated: false, want: SandboxUDPUnenforced},
+		{name: "kubernetes init relay", driver: RuntimeDriverK8s, initMediated: true, want: SandboxUDPProxyRelay},
+		{name: "kubernetes proxy-only", driver: RuntimeDriverK8s, initMediated: false, want: SandboxUDPUnenforced},
+		{name: "boxlite init relay", driver: RuntimeDriverBoxlite, initMediated: true, want: SandboxUDPProxyRelay},
+		{name: "boxlite proxy-only", driver: RuntimeDriverBoxlite, initMediated: false, want: SandboxUDPUnenforced},
+		{name: "microsandbox driver filter", driver: RuntimeDriverMicrosandbox, initMediated: false, want: SandboxUDPDriverPolicy},
+		{name: "microsandbox driver filter with init mediation", driver: RuntimeDriverMicrosandbox, initMediated: true, want: SandboxUDPDriverPolicy},
+		{name: "driver alias resolves to microsandbox", driver: "msb", initMediated: false, want: SandboxUDPDriverPolicy},
+		{name: "unknown driver leaves UDP unenforced", driver: "mystery", initMediated: true, want: SandboxUDPUnenforced},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := SandboxUDPEnforcementForPath(test.driver, test.initMediated); got != test.want {
+				t.Fatalf("SandboxUDPEnforcementForPath(%q, initMediated=%v) = %q, want %q",
+					test.driver, test.initMediated, got, test.want)
+			}
+		})
 	}
 }
 
@@ -394,14 +419,12 @@ func TestSandboxInitUDPEnforcement(t *testing.T) {
 	audit := &config.Config{SandboxInitEnabled: true, SandboxInitEgress: "audit"}
 	disabled := &config.Config{SandboxInitEgress: "enforce"}
 	tests := []struct {
-		name       string
-		config     *config.Config
-		vmState    VMState
-		supervisor bool
-		want       SandboxUDPEnforcement
+		name    string
+		config  *config.Config
+		vmState VMState
+		want    SandboxUDPEnforcement
 	}{
 		{name: "init enforce relays UDP", config: enforce, want: SandboxUDPProxyRelay},
-		{name: "init enforce supervisor relays UDP", config: enforce, supervisor: true, want: SandboxUDPProxyRelay},
 		{name: "audit mode has no UDP relay", config: audit, want: SandboxUDPUnenforced},
 		{name: "init disabled has no UDP relay", config: disabled, want: SandboxUDPUnenforced},
 		{
@@ -413,7 +436,7 @@ func TestSandboxInitUDPEnforcement(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := sandboxInitUDPEnforcement(test.config, test.vmState, test.supervisor); got != test.want {
+			if got := sandboxInitUDPEnforcement(test.config, test.vmState); got != test.want {
 				t.Fatalf("sandboxInitUDPEnforcement() = %q, want %q", got, test.want)
 			}
 		})
@@ -519,9 +542,8 @@ func TestDecideSandboxNetworkEgressUsesUDPOptInSemantics(t *testing.T) {
 // pins the fail-closed gate for the implicit default deny over UDP: a
 // default-deny declaration with no explicit UDP entry still denies UDP, so a
 // path that does not apply UDP is a partial gap and refuse mode refuses it. A
-// path that refuses external UDP satisfies the default deny, and the implicit
-// compatibility refusal under an old allow-all declaration is not a declared
-// gap.
+// implicit compatibility refusal under an old allow-all declaration is not a
+// declared gap.
 func TestRequireSandboxNetworkEnforcementOnPathTreatsImplicitUDPDefaultDenyAsGap(t *testing.T) {
 	deny := SandboxNetworkPolicy{
 		Default: egress.Deny,
@@ -551,10 +573,6 @@ func TestRequireSandboxNetworkEnforcementOnPathTreatsImplicitUDPDefaultDenyAsGap
 		{
 			name:   "a driver filter applies the implicit default deny",
 			driver: RuntimeDriverMicrosandbox, policy: &deny, udp: SandboxUDPDriverPolicy,
-		},
-		{
-			name:   "a refusing path satisfies the implicit default deny",
-			driver: RuntimeDriverDocker, policy: &mediatedDeny, udp: SandboxUDPRefused,
 		},
 	}
 	for _, test := range tests {

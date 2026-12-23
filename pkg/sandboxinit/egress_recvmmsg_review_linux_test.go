@@ -185,7 +185,7 @@ func newRecvmmsgReviewEnv(t *testing.T) *recvmmsgReviewEnv {
 		_ = unix.Close(sender)
 		t.Fatal("no raw peer source for loopback sender")
 	}
-	q, err := newRecvmmsgQueue()
+	q, err := newRecvWorker()
 	if err != nil {
 		_ = unix.Close(target)
 		_ = unix.Close(sender)
@@ -196,7 +196,7 @@ func newRecvmmsgReviewEnv(t *testing.T) *recvmmsgReviewEnv {
 		sandboxID:      "sandbox-1",
 		logger:         nil,
 		dnsSockets:     make(map[uint64]dnsSocketDestination),
-		recvmmsgs:      q,
+		receives:       q,
 		connectTimeout: 10 * time.Second,
 	}
 	if err := super.rememberSocketDestination(target, original, peer); err != nil {
@@ -216,9 +216,6 @@ func (e *recvmmsgReviewEnv) close() {
 	}
 	e.closed = true
 	if e.super != nil {
-		if e.super.recvmmsgs != nil {
-			e.super.recvmmsgs.close()
-		}
 		if e.super.receives != nil {
 			e.super.receives.close()
 		}
@@ -471,7 +468,7 @@ func TestRecvmmsgCanceledBatchReplay(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if slots := len(env.super.recvmmsgs.slots); slots != 1 {
+	if slots := len(env.super.receives.slots); slots != 1 {
 		t.Fatalf("pending recvmmsg slots = %d, want 1", slots)
 	}
 
@@ -487,7 +484,7 @@ func TestRecvmmsgCanceledBatchReplay(t *testing.T) {
 	}
 	// Wait until the canceled batch has released its pending slot and retained
 	// its datagrams before the next listener peeks at them.
-	for len(env.super.recvmmsgs.slots) != 0 {
+	for len(env.super.receives.slots) != 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("canceled recvmmsg request was not released")
 		}
@@ -529,6 +526,196 @@ func TestRecvmmsgCanceledBatchReplay(t *testing.T) {
 	if _, _, err := unix.Recvfrom(env.target, probe, unix.MSG_DONTWAIT); !errors.Is(err, unix.EAGAIN) {
 		t.Fatalf("kernel queue was not empty after replay: %v", err)
 	}
+}
+
+// TestRecvmsgCanceledPacketReplayedByRecvmmsg keeps a packet consumed by a
+// canceled recvmsg in the shared recovery cache, then verifies that recvmmsg
+// MSG_PEEK observes it without consuming and that a following batch replays it
+// ahead of a new kernel datagram with stream order and source restoration.
+func TestRecvmsgCanceledPacketReplayedByRecvmmsg(t *testing.T) {
+	requireEnforceSupport(t)
+	env := newRecvmmsgReviewEnv(t)
+	env.send("first")
+
+	fd, err := unix.Dup(env.target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stat unix.Stat_t
+	if err := unix.Fstat(env.target, &stat); err != nil {
+		_ = unix.Close(fd)
+		t.Fatal(err)
+	}
+	packet, err := readDNSRecvmsgPacket(fd, 0)
+	if err != nil {
+		_ = unix.Close(fd)
+		t.Fatal(err)
+	}
+	// Model a recvmsg that consumed the datagram after its notification was
+	// canceled: the reply cannot be sent and the packet must be retained.
+	recvmsg := &dnsRecvmsg{
+		request:    seccompNotif{ID: 0},
+		listenerFD: -1,
+		fd:         fd,
+		inode:      stat.Ino,
+	}
+	if retained := recvmsg.complete(packet, nil, nil, 0, 0); retained != packet {
+		t.Fatal("canceled recvmsg dropped the consumed packet")
+	}
+	w := &recvWorker{
+		retained: newRecvPacketCache(),
+		payload:  make([]byte, egressDatagramLimit),
+		control:  make([]byte, egressControlDataLimit),
+	}
+	defer w.retained.close()
+	recvmsg.retainPacket(w, packet)
+	if w.retained.peek(stat.Ino) != packet {
+		t.Fatal("recvmsg did not retain the packet in the shared cache")
+	}
+	env.send("second")
+
+	peek := env.startCall(1, unix.MSG_PEEK, 2000)
+	peekOutput := attemptRecvmmsgCall(t, env, w, peek, 5*time.Second)
+	peekValues := recvmmsgReviewOutput(t, peekOutput, "recvmmsg-")
+	if peekValues["count"] != "1" || peekValues["payload-0"] != "first" ||
+		peekValues["from-0"] != "203.0.113.9:443" ||
+		peekValues["namelen-0"] != strconv.Itoa(len(env.original)) {
+		t.Fatalf("retained MSG_PEEK output = %q", peekOutput)
+	}
+	if w.retained.peek(stat.Ino) != packet {
+		t.Fatal("recvmmsg MSG_PEEK consumed the retained packet")
+	}
+
+	batch := env.startCall(2, 0, 2000)
+	output := attemptRecvmmsgCall(t, env, w, batch, 5*time.Second)
+	values := recvmmsgReviewOutput(t, output, "recvmmsg-")
+	if values["count"] != "2" {
+		t.Fatalf("cross-API replay output = %q, want count 2", output)
+	}
+	for index, payload := range []string{"first", "second"} {
+		if got := values[fmt.Sprintf("payload-%d", index)]; got != payload {
+			t.Fatalf("replayed payload %d = %q, want %q", index, got, payload)
+		}
+		if got := values[fmt.Sprintf("from-%d", index)]; got != "203.0.113.9:443" {
+			t.Fatalf("replayed source %d = %q, want restored source", index, got)
+		}
+		if got := values[fmt.Sprintf("msglen-%d", index)]; got != strconv.Itoa(len(payload)) {
+			t.Fatalf("replayed message length %d = %q, want %d", index, got, len(payload))
+		}
+	}
+	if !w.retained.empty() {
+		t.Fatal("replayed packets remained in the retention cache")
+	}
+	probe := make([]byte, 64)
+	if _, _, err := unix.Recvfrom(env.target, probe, unix.MSG_DONTWAIT); !errors.Is(err, unix.EAGAIN) {
+		t.Fatalf("kernel queue was not empty after cross-API replay: %v", err)
+	}
+}
+
+// attemptRecvmmsgCall prepares a real recvmmsg notification and runs it
+// directly against w so the shared cache and delivery path can be exercised
+// without another supervisor worker. The child reports the syscall result.
+func attemptRecvmmsgCall(t *testing.T, env *recvmmsgReviewEnv, w *recvWorker, child *recvmmsgReviewChild, timeout time.Duration) string {
+	t.Helper()
+	request := receiveRecvmmsgReviewNotification(t, child.listener)
+	receive := env.super.prepareRecvmmsg(child.listener, &request)
+	if receive == nil {
+		t.Fatal("recvmmsg notification did not prepare an emulated call")
+	}
+	defer receive.close()
+	if !receive.recvAttempt(w, time.Now()) {
+		t.Fatal("ready recvmmsg call did not finish in one attempt")
+	}
+	return child.wait(t, timeout)
+}
+
+// TestRecvmmsgCanceledBatchReplayedByRecvmsg cancels a blocking batch after it
+// consumed two datagrams, then verifies that recvmsg MSG_PEEK sees the retained
+// head without consuming and that two subsequent recvmsg calls replay the batch
+// in order with source restoration.
+func TestRecvmmsgCanceledBatchReplayedByRecvmsg(t *testing.T) {
+	requireEnforceSupport(t)
+	env := newRecvmmsgReviewEnv(t)
+	if err := unix.SetsockoptInt(env.target, unix.SOL_SOCKET, unix.SO_TIMESTAMP, 1); err != nil {
+		t.Fatal(err)
+	}
+	firstPayload := "dns-one-" + strings.Repeat("a", 96-len("dns-one-"))
+	secondPayload := "dns-two-" + strings.Repeat("b", 96-len("dns-two-"))
+	env.send(firstPayload, secondPayload)
+
+	first := env.startCall(3, 0, 10000)
+	firstRequest := receiveRecvmmsgReviewNotification(t, first.listener)
+	handleRecvmmsgNotification(t, env.super, first.listener, &firstRequest, 2*time.Second)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		probe := make([]byte, 64)
+		_, _, err := unix.Recvfrom(env.target, probe, unix.MSG_PEEK|unix.MSG_DONTWAIT)
+		if errors.Is(err, unix.EAGAIN) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("blocking recvmmsg did not consume the queued datagrams: %v", err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	first.kill(t)
+	for notificationIDValid(first.listener, firstRequest.ID) {
+		if time.Now().After(deadline) {
+			t.Fatal("killed helper notification stayed valid")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	for len(env.super.receives.slots) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("canceled recvmmsg batch was not released")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	t.Setenv("DNS_RECVMSG_REVIEW_SOURCE", "203.0.113.9:443")
+	t.Setenv("DNS_RECVMSG_REVIEW_PEEK", "1")
+	peek := runCrossRecvmsgCall(t, env)
+	if payload, from, oobn := decodeCrossRecvmsgOutput(t, peek); payload != firstPayload || from != "203.0.113.9:443" || oobn == 0 {
+		t.Fatalf("recvmsg MSG_PEEK payload=%q from=%q oobn=%d, want retained head %q, restored source, and ancillary data", payload, from, oobn, firstPayload)
+	}
+
+	t.Setenv("DNS_RECVMSG_REVIEW_PEEK", "0")
+	for _, want := range []string{firstPayload, secondPayload} {
+		output := runCrossRecvmsgCall(t, env)
+		payload, from, oobn := decodeCrossRecvmsgOutput(t, output)
+		if payload != want || from != "203.0.113.9:443" || oobn == 0 {
+			t.Fatalf("cross-API replay payload=%q from=%q oobn=%d, want %q with restored source and ancillary data", payload, from, oobn, want)
+		}
+	}
+	probe := make([]byte, 64)
+	if _, _, err := unix.Recvfrom(env.target, probe, unix.MSG_DONTWAIT); !errors.Is(err, unix.EAGAIN) {
+		t.Fatalf("kernel queue was not empty after recvmsg replay: %v", err)
+	}
+}
+
+func runCrossRecvmsgCall(t *testing.T, env *recvmmsgReviewEnv) string {
+	t.Helper()
+	helper := startDNSRecvmsgReviewHelper(t, env.target, "cross-recvmsg")
+	request := receiveDNSRecvmsgReview(t, helper.listener)
+	handleRecvmmsgNotification(t, env.super, helper.listener, &request, 2*time.Second)
+	output, err := helper.outputAndWait()
+	if err != nil || !strings.Contains(output, "replay-ok") {
+		t.Fatalf("replayed recvmsg: %v %s", err, output)
+	}
+	return output
+}
+
+func decodeCrossRecvmsgOutput(t *testing.T, output string) (payload, from string, oobn int) {
+	t.Helper()
+	values := recvmmsgReviewOutput(t, output, "recvmsg-")
+	if values["payload"] == "" || values["from"] == "" {
+		t.Fatalf("recvmsg helper output = %q, want payload and source", output)
+	}
+	oobn, err := strconv.Atoi(values["oobn"])
+	if err != nil {
+		t.Fatalf("recvmsg helper oobn in %q: %v", output, err)
+	}
+	return values["payload"], values["from"], oobn
 }
 
 // TestRecvmmsgNotificationHandlerDoesNotBlock keeps one listener blocked on a
@@ -577,7 +764,7 @@ func TestRecvmmsgNotificationHandlerDoesNotBlock(t *testing.T) {
 		t.Fatalf("first notification pid %d belongs to tgid %d, want helper %d", firstRequest.PID, got, first.command.Process.Pid)
 	}
 	handleRecvmmsgNotification(t, env.super, first.listener, &firstRequest, 2*time.Second)
-	if slots := len(env.super.recvmmsgs.slots); slots != 1 {
+	if slots := len(env.super.receives.slots); slots != 1 {
 		t.Fatalf("blocking recvmmsg pending slots = %d, want 1 (request did not reach the worker)", slots)
 	}
 

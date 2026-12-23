@@ -22,6 +22,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/chaitin/agent-compose/pkg/egress"
 	"github.com/chaitin/agent-compose/pkg/sandboxsupervisor"
 	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/sys/unix"
@@ -651,10 +652,13 @@ func TestEgressProxyConnectRequestCarriesTheBinaryHeader(t *testing.T) {
 		Host:      "203.0.113.9",
 		Port:      443,
 		Binary:    "/usr/bin/python3",
-	}))
+	}, egress.TransportTCP))
 	want := "X-Agent-Compose-Binary-B64: " + base64.StdEncoding.EncodeToString([]byte("/usr/bin/python3")) + "\r\n"
 	if !strings.Contains(request, want) {
 		t.Fatalf("CONNECT request does not carry %q:\n%s", want, request)
+	}
+	if strings.Contains(request, egress.TransportHeader) {
+		t.Fatalf("TCP CONNECT request unexpectedly carries %s:\n%s", egress.TransportHeader, request)
 	}
 }
 

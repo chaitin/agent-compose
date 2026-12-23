@@ -67,11 +67,11 @@ func TestDNSRecvmsgQueueIntakeBound(t *testing.T) {
 	}
 	defer func() { _ = unix.Close(wake) }()
 	// Leave the worker stopped to exercise admission while it cannot drain.
-	q := &dnsRecvmsgQueue{wake: wake, add: make(chan *dnsRecvmsg, dnsRecvmsgPendingLimit), slots: make(chan struct{}, dnsRecvmsgPendingLimit)}
-	for i := 0; i < dnsRecvmsgPendingLimit+1; i++ {
+	q := &recvWorker{wake: wake, add: make(chan recvRequest, recvPendingLimit), slots: make(chan struct{}, recvPendingLimit)}
+	for i := 0; i < recvPendingLimit+1; i++ {
 		q.submit(&dnsRecvmsg{fd: -1, listenerFD: -1})
 	}
-	if len(q.add) != dnsRecvmsgPendingLimit || len(q.slots) != dnsRecvmsgPendingLimit {
+	if len(q.add) != recvPendingLimit || len(q.slots) != recvPendingLimit {
 		t.Fatal("intake was not bounded")
 	}
 	for len(q.add) > 0 {
@@ -132,21 +132,20 @@ func runDNSRecvmsgCanceledReplay(t *testing.T, mode string, queueNext bool) {
 		_ = unix.Close(fd)
 		t.Fatal(err)
 	}
-	packet.fd = fd
+	cache := newRecvPacketCache()
+	pinFD := -1
+	cache.restore(1, &pinFD, &fd, []*recvPacket{packet})
+	defer cache.close()
 	if err := original.command.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	_ = original.command.Wait()
 	waitForDNSCondition(t, func() bool { return !notificationIDValid(original.listener, request.ID) })
 	r := &dnsRecvmsg{request: request, listenerFD: original.listener}
-	if retained := r.complete(packet, nil, nil, 0, 0); retained != packet {
+	done, retained := r.try(cache.peek(1), time.Now())
+	if !done || retained != packet {
 		t.Fatal("canceled reply dropped the packet")
 	}
-	defer func() {
-		if packet != nil {
-			_ = unix.Close(packet.fd)
-		}
-	}()
 	second := []byte("next-response")
 	if queueNext {
 		if err := unix.Sendto(sender, second, 0, to); err != nil {
@@ -156,10 +155,11 @@ func runDNSRecvmsgCanceledReplay(t *testing.T, mode string, queueNext bool) {
 	next := startDNSRecvmsgReviewHelper(t, target, mode)
 	nextRequest := receiveDNSRecvmsgReview(t, next.listener)
 	r = &dnsRecvmsg{request: nextRequest, listenerFD: next.listener, fd: target}
+	r.inode = 1
 	if errno := r.readLayout(); errno != 0 {
 		t.Fatal(errno)
 	}
-	done, retained := r.try(packet)
+	done, retained = r.try(cache.peek(1), time.Now())
 	if !done {
 		t.Fatal("replay stayed blocked on the empty kernel queue")
 	}
@@ -185,7 +185,7 @@ func runDNSRecvmsgCanceledReplay(t *testing.T, mode string, queueNext bool) {
 		if retained != nil {
 			t.Fatal("committed receive did not release the retained packet")
 		}
-		packet = nil
+		cache.discardHead(1)
 	}
 }
 
@@ -278,6 +278,9 @@ func TestDNSRecvmsgReviewHelperProcess(t *testing.T) {
 	buffer := make([]byte, 1024)
 	flags := 0
 	controlSize := 128
+	if mode == "cross-recvmsg" && os.Getenv("DNS_RECVMSG_REVIEW_PEEK") == "1" {
+		flags = unix.MSG_PEEK
+	}
 	if mode == "truncate" {
 		buffer = buffer[:4]
 		flags = unix.MSG_TRUNC
@@ -304,6 +307,13 @@ func TestDNSRecvmsgReviewHelperProcess(t *testing.T) {
 	}
 	if err != nil {
 		t.Fatal(err)
+	}
+	if mode == "cross-recvmsg" {
+		fmt.Printf("recvmsg-payload:%s\n", buffer[:n])
+		fmt.Printf("recvmsg-from:%s\n", udpHelperSockaddr(from))
+		fmt.Printf("recvmsg-oobn:%d\n", oobn)
+		fmt.Println("replay-ok")
+		return
 	}
 	if expected := os.Getenv("DNS_RECVMSG_REVIEW_SOURCE"); expected != "" {
 		actual, ok := from.(*unix.SockaddrInet4)
@@ -335,7 +345,7 @@ func TestDNSRecvmsgReviewHelperProcess(t *testing.T) {
 }
 
 func TestDNSRecvmsgClosedQueue(t *testing.T) {
-	q, err := newDNSRecvmsgQueue()
+	q, err := newRecvWorker()
 	if err != nil {
 		t.Fatal(err)
 	}

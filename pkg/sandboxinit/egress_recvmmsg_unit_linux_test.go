@@ -177,7 +177,7 @@ func testSockaddr(t *testing.T, ip net.IP, port int) []byte {
 
 // deliverRecvmmsgBatch builds a target batch in this process's memory and
 // delivers packet through q.deliver, returning the updated headers.
-func deliverRecvmmsgBatch(t *testing.T, q *recvmmsgQueue, layout *recvmmsgTestLayout, count int, flags int, packet *recvmmsgPacket, original, peer []byte) []rawMmsghdr {
+func deliverRecvmmsgBatch(t *testing.T, q *recvWorker, layout *recvmmsgTestLayout, count int, flags int, packet *recvPacket, original, peer []byte) []rawMmsghdr {
 	t.Helper()
 	messages, ok := readRecvmmsgLayout(os.Getpid(), layout.base(), count)
 	if !ok {
@@ -208,14 +208,14 @@ func TestRecvmmsgDeliverySemantics(t *testing.T) {
 	binary.NativeEndian.PutUint32(control[8:12], unix.SOL_SOCKET)
 	binary.NativeEndian.PutUint32(control[12:16], unix.SO_TIMESTAMP)
 	copy(control[16:20], []byte{1, 2, 3, 4})
-	packet := &recvmmsgPacket{
+	packet := &recvPacket{
 		payload: []byte("abcdefgh"),
 		control: control,
 		source:  append([]byte(nil), sender...),
 		flags:   0,
 		length:  8,
 	}
-	q := &recvmmsgQueue{}
+	q := &recvWorker{}
 
 	// Message 0 truncates both payload (4 < 8) and control (16 < 20 bytes of
 	// the cmsg) so MSG_TRUNC and MSG_CTRUNC both appear.
@@ -277,7 +277,7 @@ func TestRecvmmsgDeliverySemantics(t *testing.T) {
 
 	// Zero-length payload is a valid datagram; control is discarded with
 	// MSG_CTRUNC when the caller supplies no control buffer.
-	empty := &recvmmsgPacket{payload: nil, control: control, source: sender, length: 0}
+	empty := &recvPacket{payload: nil, control: control, source: sender, length: 0}
 	layout = newRecvmmsgTestLayout(1, 16, 28, 0)
 	results = deliverRecvmmsgBatch(t, q, layout, 1, 0, empty, original, sender)
 	if results[0].Msglen != 0 || results[0].Msg.Flags&unix.MSG_CTRUNC == 0 || results[0].Msg.Controllen != 0 {
@@ -327,7 +327,7 @@ func TestRecvmmsgReceiveAncillary(t *testing.T) {
 	if err := unix.SetsockoptInt(target, unix.SOL_SOCKET, unix.SO_TIMESTAMP, 1); err != nil {
 		t.Fatal(err)
 	}
-	q := &recvmmsgQueue{
+	q := &recvWorker{
 		payload: make([]byte, egressDatagramLimit),
 		control: make([]byte, egressControlDataLimit),
 	}
@@ -386,9 +386,9 @@ func TestRecvmmsgReceiveAncillary(t *testing.T) {
 }
 
 func TestRecvmmsgRetainSelection(t *testing.T) {
-	q := &recvmmsgQueue{retained: newRecvmmsgRetained()}
-	delivered := &recvmmsgPacket{payload: []byte("delivered")}
-	inFlight := &recvmmsgPacket{payload: []byte("in-flight")}
+	q := &recvWorker{retained: newRecvPacketCache()}
+	delivered := &recvPacket{payload: []byte("delivered")}
+	inFlight := &recvPacket{payload: []byte("in-flight")}
 	request := &recvmmsgRequest{
 		inode: 9,
 		fd:    -1,
@@ -409,8 +409,8 @@ func TestRecvmmsgRetainSelection(t *testing.T) {
 
 	// A reply that cannot be sent because the notification vanished retains
 	// every consumed datagram, including those already written for the reply.
-	q = &recvmmsgQueue{retained: newRecvmmsgRetained()}
-	consumed := &recvmmsgPacket{payload: []byte("consumed")}
+	q = &recvWorker{retained: newRecvPacketCache()}
+	consumed := &recvPacket{payload: []byte("consumed")}
 	request = &recvmmsgRequest{
 		listenerFD: -1,
 		fd:         -1,
@@ -418,7 +418,7 @@ func TestRecvmmsgRetainSelection(t *testing.T) {
 		inode:      10,
 		taken:      []recvmmsgTaken{{packet: consumed, owned: true}},
 	}
-	if !q.complete(request, seccompNotifResp{Val: 1}) {
+	if !q.completeRecvmmsg(request, seccompNotifResp{Val: 1}) {
 		t.Fatal("complete did not finish the request")
 	}
 	if got := q.retained.peek(10); got != consumed {
@@ -428,17 +428,17 @@ func TestRecvmmsgRetainSelection(t *testing.T) {
 }
 
 func TestRecvmmsgRetainedCache(t *testing.T) {
-	packet := func(name string) *recvmmsgPacket {
-		return &recvmmsgPacket{payload: []byte(name), source: []byte{1}, length: len(name)}
+	packet := func(name string) *recvPacket {
+		return &recvPacket{payload: []byte(name), source: []byte{1}, length: len(name)}
 	}
 	fd, err := unix.Eventfd(0, unix.EFD_NONBLOCK|unix.EFD_CLOEXEC)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := newRecvmmsgRetained()
+	m := newRecvPacketCache()
 	p1, p2, p3 := packet("one"), packet("two"), packet("three")
 	pinFD := -1
-	m.restore(7, &pinFD, &fd, []*recvmmsgPacket{p1, p2})
+	m.restore(7, &pinFD, &fd, []*recvPacket{p1, p2})
 	if fd != -1 || pinFD != -1 {
 		t.Fatalf("restore consumed fds: request=%d pin=%d", fd, pinFD)
 	}
@@ -463,13 +463,13 @@ func TestRecvmmsgRetainedCache(t *testing.T) {
 	// Restoring after the entry was emptied reuses the transferred pin rather
 	// than requiring the socket again.
 	fd = -1
-	m.restore(7, &pinFD, &fd, []*recvmmsgPacket{p3})
+	m.restore(7, &pinFD, &fd, []*recvPacket{p3})
 	if pinFD != -1 || len(m.sockets[7].packets) != 1 {
 		t.Fatalf("recreated entry state pin=%d packets=%d", pinFD, len(m.sockets[7].packets))
 	}
 	// Packets restored later for an existing socket precede older retained data.
 	newer := packet("newer")
-	m.restore(7, &pinFD, &fd, []*recvmmsgPacket{newer})
+	m.restore(7, &pinFD, &fd, []*recvPacket{newer})
 	if got := m.peek(7); got != newer {
 		t.Fatal("restore did not prepend ahead of existing retained packets")
 	}
@@ -482,7 +482,7 @@ func TestRecvmmsgRetainedCache(t *testing.T) {
 	}
 
 	// Heap fd for a real pin: verify expiry and eviction close descriptors.
-	m = newRecvmmsgRetained()
+	m = newRecvPacketCache()
 	openFD := func() int {
 		fd, err := unix.Eventfd(0, unix.EFD_NONBLOCK|unix.EFD_CLOEXEC)
 		if err != nil {
@@ -492,7 +492,7 @@ func TestRecvmmsgRetainedCache(t *testing.T) {
 	}
 	expiredFD := openFD()
 	pinFD, reqFD := -1, expiredFD
-	m.restore(1, &pinFD, &reqFD, []*recvmmsgPacket{packet("expire")})
+	m.restore(1, &pinFD, &reqFD, []*recvPacket{packet("expire")})
 	m.sockets[1].expires = time.Now().Add(-time.Second)
 	m.expire(time.Now())
 	if _, ok := m.sockets[1]; ok || m.packets != 0 {
@@ -503,38 +503,38 @@ func TestRecvmmsgRetainedCache(t *testing.T) {
 	}
 
 	// A full recovery cache evicts the oldest socket, never refusing the new one.
-	for inode := uint64(10); inode <= uint64(10+recvmmsgRetainedSocketLimit); inode++ {
-		m.restore(inode, &pinFD, &reqFD, []*recvmmsgPacket{packet("x")})
+	for inode := uint64(10); inode <= uint64(10+recvRetainedSocketLimit); inode++ {
+		m.restore(inode, &pinFD, &reqFD, []*recvPacket{packet("x")})
 	}
-	if len(m.sockets) != recvmmsgRetainedSocketLimit || m.packets != recvmmsgRetainedSocketLimit {
+	if len(m.sockets) != recvRetainedSocketLimit || m.packets != recvRetainedSocketLimit {
 		t.Fatalf("socket bound = %d/%d", len(m.sockets), m.packets)
 	}
 	m.close()
 
 	// A single socket over the packet bound drops its tail while keeping the
 	// stream head, so repeated cancellations cannot grow memory without bound.
-	m = newRecvmmsgRetained()
+	m = newRecvPacketCache()
 	pinFD, reqFD = -1, -1
 	head := packet("head")
-	m.restore(2, &pinFD, &reqFD, []*recvmmsgPacket{head})
-	for m.packets < recvmmsgRetainedPacketLimit {
-		batch := make([]*recvmmsgPacket, 0, 64)
+	m.restore(2, &pinFD, &reqFD, []*recvPacket{head})
+	for m.packets < recvRetainedPacketLimit {
+		batch := make([]*recvPacket, 0, 64)
 		for range 64 {
 			batch = append(batch, packet("tail"))
 		}
 		m.restore(2, &pinFD, &reqFD, batch)
-		if m.packets > recvmmsgRetainedPacketLimit {
+		if m.packets > recvRetainedPacketLimit {
 			t.Fatalf("packet bound exceeded: %d", m.packets)
 		}
 	}
-	if m.packets != recvmmsgRetainedPacketLimit {
-		t.Fatalf("packet bound = %d, want %d", m.packets, recvmmsgRetainedPacketLimit)
+	if m.packets != recvRetainedPacketLimit {
+		t.Fatalf("packet bound = %d, want %d", m.packets, recvRetainedPacketLimit)
 	}
 	// A new restore still lands at the stream head; the bound cuts the tail.
 	newest := packet("newest")
-	m.restore(2, &pinFD, &reqFD, []*recvmmsgPacket{newest})
-	if m.peek(2) != newest || m.packets != recvmmsgRetainedPacketLimit {
-		t.Fatalf("bounded restore head=%v packets=%d, want newest/%d", m.peek(2), m.packets, recvmmsgRetainedPacketLimit)
+	m.restore(2, &pinFD, &reqFD, []*recvPacket{newest})
+	if m.peek(2) != newest || m.packets != recvRetainedPacketLimit {
+		t.Fatalf("bounded restore head=%v packets=%d, want newest/%d", m.peek(2), m.packets, recvRetainedPacketLimit)
 	}
 	m.close()
 }
@@ -546,11 +546,11 @@ func TestRecvmmsgQueueIntakeBound(t *testing.T) {
 	}
 	defer func() { _ = unix.Close(wake) }()
 	// Leave the worker stopped to exercise admission while it cannot drain.
-	q := &recvmmsgQueue{wake: wake, add: make(chan *recvmmsgRequest, recvmmsgPendingLimit), slots: make(chan struct{}, recvmmsgPendingLimit)}
-	for i := 0; i < recvmmsgPendingLimit+1; i++ {
+	q := &recvWorker{wake: wake, add: make(chan recvRequest, recvPendingLimit), slots: make(chan struct{}, recvPendingLimit)}
+	for i := 0; i < recvPendingLimit+1; i++ {
 		q.submit(&recvmmsgRequest{listenerFD: -1, fd: -1, pinFD: -1})
 	}
-	if len(q.add) != recvmmsgPendingLimit || len(q.slots) != recvmmsgPendingLimit {
+	if len(q.add) != recvPendingLimit || len(q.slots) != recvPendingLimit {
 		t.Fatal("recvmmsg intake was not bounded")
 	}
 	for len(q.add) > 0 {
@@ -559,7 +559,7 @@ func TestRecvmmsgQueueIntakeBound(t *testing.T) {
 }
 
 func TestRecvmmsgQueueClosed(t *testing.T) {
-	q, err := newRecvmmsgQueue()
+	q, err := newRecvWorker()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -572,7 +572,7 @@ func TestRecvmmsgQueueClosed(t *testing.T) {
 
 	// Closing with a pending request must wake the poll, release the request
 	// and close its owned socket descriptor.
-	q, err = newRecvmmsgQueue()
+	q, err = newRecvWorker()
 	if err != nil {
 		t.Fatal(err)
 	}

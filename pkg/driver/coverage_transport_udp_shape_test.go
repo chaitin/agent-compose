@@ -15,6 +15,7 @@ func TestIntegrationDriverTransportAndUDPWorkflows(t *testing.T) {
 	t.Run("host without transport feature refuses", TestRemoteSandboxRuntimeRefusesNonTCPTransportOnHostWithoutFeature)
 	t.Run("UDP opt-in decision semantics", TestDecideSandboxNetworkEgressUsesUDPOptInSemantics)
 	t.Run("sandbox init UDP enforcement", TestSandboxInitUDPEnforcement)
+	t.Run("UDP enforcement path mapping", TestSandboxUDPEnforcementForPath)
 	t.Run("unapplied UDP rule report", TestRequireSandboxNetworkEnforcementReportsAnUnappliedUDPRule)
 	t.Run("implicit default deny gap", TestRequireSandboxNetworkEnforcementOnPathTreatsImplicitUDPDefaultDenyAsGap)
 	t.Run("report discloses UDP constraints", TestReportAgentNetworkPolicyDisclosesUDPConstraints)

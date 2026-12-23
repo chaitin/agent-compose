@@ -74,7 +74,7 @@ func agentNetworkPolicyReports(spec *compose.NormalizedProjectSpec, mediation sa
 			InitMediated:           initMediated,
 			K8sEgressNetworkPolicy: driver == driverpkg.RuntimeDriverK8s && initMediated,
 			DockerInternalNetwork:  strictDockerNetwork && driver == driverpkg.RuntimeDriverDocker,
-			UDP:                    projectSandboxUDPEnforcement(driver, config, initMediated),
+			UDP:                    driverpkg.SandboxUDPEnforcementForPath(driver, initMediated),
 			Mode:                   mode,
 		})
 		if err != nil {
@@ -108,28 +108,6 @@ func driverForAgent(agent compose.NormalizedAgentSpec) string {
 		return driverpkg.RuntimeDriverDocker
 	}
 	return agent.Driver.Name
-}
-
-// projectSandboxUDPEnforcement derives how the selected driver path applies
-// declared UDP constraints. Docker, Kubernetes, and BoxLite relay UDP on the
-// sandbox-init path with egress enforcement and the daemon proxy; the Docker
-// supervisor/no-NIC mode relays through the independent supervisor to that
-// proxy, which requires a supervisor pair that supports the UDP relay operation
-// and fails closed against an older supervisor. Other proxy-only paths,
-// including BoxLite without sandbox-init egress enforcement, do not carry UDP.
-// Microsandbox maps UDP rules in its own SDK network filter.
-func projectSandboxUDPEnforcement(driver string, config *appconfig.Config, initMediated bool) driverpkg.SandboxUDPEnforcement {
-	switch driverpkg.ResolveRuntimeDriver(driver) {
-	case driverpkg.RuntimeDriverMicrosandbox:
-		return driverpkg.SandboxUDPDriverPolicy
-	case driverpkg.RuntimeDriverDocker, driverpkg.RuntimeDriverK8s, driverpkg.RuntimeDriverBoxlite:
-		if !initMediated {
-			return driverpkg.SandboxUDPUnenforced
-		}
-		return driverpkg.SandboxUDPProxyRelay
-	default:
-		return driverpkg.SandboxUDPUnenforced
-	}
 }
 
 // annotateNetworkPolicySources attaches declaration provenance to each effective

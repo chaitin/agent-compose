@@ -20,6 +20,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/chaitin/agent-compose/pkg/egress"
 	"golang.org/x/sys/unix"
 )
 
@@ -86,7 +87,7 @@ func (p *fakeUDPTunnelProxy) handle(conn net.Conn) {
 	if !strings.HasPrefix(p.status, "200") {
 		return
 	}
-	scratch := make([]byte, egressUDPDatagramLimit)
+	scratch := make([]byte, egress.MaxUDPDatagramSize)
 	for {
 		payload, err := readTestUDPFrame(reader, scratch)
 		if err != nil {
@@ -156,13 +157,13 @@ func waitForProxyActive(t *testing.T, proxy *fakeUDPTunnelProxy, want int) {
 // readTestUDPFrame and writeTestUDPFrame implement the wire protocol
 // independently of production helpers so tests can catch framing mistakes.
 func readTestUDPFrame(reader io.Reader, scratch []byte) ([]byte, error) {
-	var header [egressUDPFrameHeaderSize]byte
+	var header [egress.UDPFrameHeaderSize]byte
 	if _, err := io.ReadFull(reader, header[:]); err != nil {
 		return nil, err
 	}
 	length := binary.BigEndian.Uint32(header[:])
-	if length > egressUDPDatagramLimit {
-		return nil, fmt.Errorf("test frame length %d exceeds %d", length, egressUDPDatagramLimit)
+	if length > egress.MaxUDPDatagramSize {
+		return nil, fmt.Errorf("test frame length %d exceeds %d", length, egress.MaxUDPDatagramSize)
 	}
 	if int(length) > len(scratch) {
 		return nil, fmt.Errorf("test frame length %d exceeds receive buffer", length)
@@ -176,10 +177,10 @@ func readTestUDPFrame(reader io.Reader, scratch []byte) ([]byte, error) {
 }
 
 func writeTestUDPFrame(writer io.Writer, payload []byte) error {
-	if len(payload) > egressUDPDatagramLimit {
+	if len(payload) > egress.MaxUDPDatagramSize {
 		return fmt.Errorf("test payload %d exceeds frame limit", len(payload))
 	}
-	var header [egressUDPFrameHeaderSize]byte
+	var header [egress.UDPFrameHeaderSize]byte
 	binary.BigEndian.PutUint32(header[:], uint32(len(payload)))
 	if _, err := writer.Write(header[:]); err != nil {
 		return err
@@ -488,12 +489,12 @@ func TestUDPTunnelFrameProtocol(t *testing.T) {
 	payloads := [][]byte{
 		{},
 		[]byte("one"),
-		bytes.Repeat([]byte("x"), egressUDPDatagramLimit),
+		bytes.Repeat([]byte("x"), egress.MaxUDPDatagramSize),
 	}
 	var wire bytes.Buffer
 	for _, payload := range payloads {
-		if err := writeUDPFrame(&wire, payload); err != nil {
-			t.Fatalf("writeUDPFrame(%d bytes) error = %v", len(payload), err)
+		if err := writeTestUDPFrame(&wire, payload); err != nil {
+			t.Fatalf("writeTestUDPFrame(%d bytes) error = %v", len(payload), err)
 		}
 	}
 	encoded := wire.Bytes()
@@ -505,29 +506,29 @@ func TestUDPTunnelFrameProtocol(t *testing.T) {
 	}
 
 	reader := bytes.NewReader(encoded)
-	scratch := make([]byte, egressUDPDatagramLimit)
+	scratch := make([]byte, egress.MaxUDPDatagramSize)
 	for index, want := range payloads {
-		got, err := readUDPFrame(reader, scratch)
+		got, err := egress.ReadUDPFrame(reader, scratch)
 		if err != nil {
-			t.Fatalf("readUDPFrame(frame %d) error = %v", index, err)
+			t.Fatalf("ReadUDPFrame(frame %d) error = %v", index, err)
 		}
 		if !bytes.Equal(got, want) {
 			t.Fatalf("frame %d payload length = %d, want %d", index, len(got), len(want))
 		}
 	}
-	if _, err := readUDPFrame(reader, scratch); !errors.Is(err, io.EOF) {
-		t.Fatalf("readUDPFrame() at end error = %v, want EOF", err)
+	if _, err := egress.ReadUDPFrame(reader, scratch); !errors.Is(err, io.EOF) {
+		t.Fatalf("ReadUDPFrame() at end error = %v, want EOF", err)
 	}
 
 	var oversized bytes.Buffer
-	var header [4]byte
-	binary.BigEndian.PutUint32(header[:], egressUDPDatagramLimit+1)
+	var header [egress.UDPFrameHeaderSize]byte
+	binary.BigEndian.PutUint32(header[:], egress.MaxUDPDatagramSize+1)
 	oversized.Write(header[:])
-	if _, err := readUDPFrame(&oversized, scratch); err == nil {
-		t.Fatal("readUDPFrame() accepted an oversized frame length")
+	if _, err := egress.ReadUDPFrame(&oversized, scratch); err == nil {
+		t.Fatal("ReadUDPFrame() accepted an oversized frame length")
 	}
-	if err := writeUDPFrame(&wire, make([]byte, egressUDPDatagramLimit+1)); err == nil {
-		t.Fatal("writeUDPFrame() accepted an oversized datagram")
+	if _, err := egress.EncodeUDPFrame(nil, make([]byte, egress.MaxUDPDatagramSize+1)); err == nil {
+		t.Fatal("EncodeUDPFrame() accepted an oversized datagram")
 	}
 }
 
@@ -535,30 +536,30 @@ func TestEncodeUDPFrameMatchesWrittenFrames(t *testing.T) {
 	for _, payload := range [][]byte{
 		{},
 		[]byte("one"),
-		bytes.Repeat([]byte("x"), egressUDPDatagramLimit),
+		bytes.Repeat([]byte("x"), egress.MaxUDPDatagramSize),
 	} {
 		var want bytes.Buffer
-		if err := writeUDPFrame(&want, payload); err != nil {
-			t.Fatalf("writeUDPFrame(%d bytes) error = %v", len(payload), err)
+		if err := writeTestUDPFrame(&want, payload); err != nil {
+			t.Fatalf("writeTestUDPFrame(%d bytes) error = %v", len(payload), err)
 		}
-		buffer := make([]byte, egressUDPFrameHeaderSize+len(payload))
-		got, err := encodeUDPFrame(buffer, payload)
+		buffer := make([]byte, egress.UDPFrameHeaderSize+len(payload))
+		got, err := egress.EncodeUDPFrame(buffer, payload)
 		if err != nil {
-			t.Fatalf("encodeUDPFrame(%d bytes) error = %v", len(payload), err)
+			t.Fatalf("EncodeUDPFrame(%d bytes) error = %v", len(payload), err)
 		}
 		if !bytes.Equal(got, want.Bytes()) {
-			t.Fatalf("encodeUDPFrame(%d bytes) = %x, want %x", len(payload), got, want.Bytes())
+			t.Fatalf("EncodeUDPFrame(%d bytes) = %x, want %x", len(payload), got, want.Bytes())
 		}
-		reused, err := encodeUDPFrame(buffer[:0], payload)
+		reused, err := egress.EncodeUDPFrame(buffer[:0], payload)
 		if err != nil {
-			t.Fatalf("encodeUDPFrame(%d bytes, reused buffer) error = %v", len(payload), err)
+			t.Fatalf("EncodeUDPFrame(%d bytes, reused buffer) error = %v", len(payload), err)
 		}
 		if len(reused) > 0 && &reused[0] != &got[0] {
-			t.Fatalf("encodeUDPFrame(%d bytes) allocated instead of reusing the buffer", len(payload))
+			t.Fatalf("EncodeUDPFrame(%d bytes) allocated instead of reusing the buffer", len(payload))
 		}
 	}
-	if _, err := encodeUDPFrame(nil, make([]byte, egressUDPDatagramLimit+1)); err == nil {
-		t.Fatal("encodeUDPFrame() accepted an oversized datagram")
+	if _, err := egress.EncodeUDPFrame(nil, make([]byte, egress.MaxUDPDatagramSize+1)); err == nil {
+		t.Fatal("EncodeUDPFrame() accepted an oversized datagram")
 	}
 }
 
@@ -613,7 +614,7 @@ func TestUDPRelayStreamSendWritesOneFramePerWrite(t *testing.T) {
 	payloads := [][]byte{[]byte("one"), bytes.Repeat([]byte("two"), 32), {}}
 	var want bytes.Buffer
 	for _, payload := range payloads {
-		if err := writeUDPFrame(&want, payload); err != nil {
+		if err := writeTestUDPFrame(&want, payload); err != nil {
 			t.Fatal(err)
 		}
 		if err := stream.send(payload, time.Second); err != nil {
@@ -656,10 +657,10 @@ func TestUDPRelayStreamSendSerializesConcurrentFrames(t *testing.T) {
 		t.Fatalf("concurrent send() made %d Write calls for %d frames, want one per frame", got, total)
 	}
 	reader := bytes.NewReader(conn.recorded())
-	scratch := make([]byte, egressUDPDatagramLimit)
+	scratch := make([]byte, egress.MaxUDPDatagramSize)
 	seen := make(map[string]int, total)
 	for index := 0; index < total; index++ {
-		frame, err := readUDPFrame(reader, scratch)
+		frame, err := egress.ReadUDPFrame(reader, scratch)
 		if err != nil {
 			t.Fatalf("concurrent frame %d read error = %v", index, err)
 		}
@@ -699,14 +700,14 @@ func TestUDPRelayStreamWorkloadToTunnelWritesOneFramePerWrite(t *testing.T) {
 		close(done)
 	}()
 	payloads := [][]byte{[]byte("first"), []byte("second-frame")}
-	scratch := make([]byte, egressUDPDatagramLimit)
+	scratch := make([]byte, egress.MaxUDPDatagramSize)
 	for index, payload := range payloads {
 		if _, err := client.Write(payload); err != nil {
 			t.Fatal(err)
 		}
 		select {
 		case frame := <-conn.written:
-			decoded, err := readUDPFrame(bytes.NewReader(frame), scratch)
+			decoded, err := egress.ReadUDPFrame(bytes.NewReader(frame), scratch)
 			if err != nil {
 				t.Fatalf("workload frame %d decode error = %v", index, err)
 			}
@@ -730,7 +731,7 @@ func TestUDPRelayStreamWorkloadToTunnelWritesOneFramePerWrite(t *testing.T) {
 
 func TestUDPConnectRequestCarriesTransportAndAttribution(t *testing.T) {
 	target := &egressProxyTarget{authHeader: "Basic dGVzdA=="}
-	request := string(target.udpConnectRequest(EgressAuditEvent{
+	request := string(target.connectRequest(EgressAuditEvent{
 		SandboxID: "sandbox-1",
 		SessionID: "session-1",
 		Marker:    "marker-1",
@@ -739,7 +740,7 @@ func TestUDPConnectRequestCarriesTransportAndAttribution(t *testing.T) {
 		Family:    "inet6",
 		Host:      "2001:db8::1",
 		Port:      443,
-	}))
+	}, egress.TransportUDP))
 	for _, want := range []string{
 		"CONNECT [2001:db8::1]:443 HTTP/1.1\r\n",
 		"Host: [2001:db8::1]:443\r\n",
@@ -757,6 +758,9 @@ func TestUDPConnectRequestCarriesTransportAndAttribution(t *testing.T) {
 	}
 	if !strings.HasSuffix(request, "\r\n\r\n") {
 		t.Fatalf("UDP CONNECT request does not end with a blank line: %q", request)
+	}
+	if !strings.HasSuffix(request, egressTransportHeaderLine()+"\r\n") {
+		t.Fatalf("UDP CONNECT request does not end with the transport header: %q", request)
 	}
 	if strings.Count(request, egressTransportHeaderLine()) != 1 {
 		t.Fatalf("UDP CONNECT request has the wrong transport header count:\n%s", request)

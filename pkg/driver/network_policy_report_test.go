@@ -217,7 +217,7 @@ func TestAdmissionReportAgreesWithTheCreationGate(t *testing.T) {
 		},
 	}
 	drivers := []string{RuntimeDriverDocker, RuntimeDriverBoxlite, RuntimeDriverMicrosandbox, RuntimeDriverK8s, "mystery"}
-	udpModes := []SandboxUDPEnforcement{SandboxUDPUnenforced, SandboxUDPProxyRelay, SandboxUDPDriverPolicy, SandboxUDPRefused}
+	udpModes := []SandboxUDPEnforcement{SandboxUDPUnenforced, SandboxUDPProxyRelay, SandboxUDPDriverPolicy}
 	for name, declaration := range declarations {
 		for _, driver := range drivers {
 			for _, mediated := range []bool{false, true} {
@@ -535,8 +535,7 @@ func TestReportAgentNetworkPolicyOmitsDockerInternalNetworkWhenNotSelected(t *te
 // udp or any transport entry does not opt into UDP, so its report states that
 // UDP remains refused and its implicit refusal is not a declared gap. A
 // default: deny-all declaration denies UDP even with no explicit UDP entry, so
-// a path that does not apply UDP leaves that default deny unapplied, while a
-// path that refuses external UDP satisfies it.
+// a path that does not apply UDP leaves that default deny unapplied.
 func TestReportAgentNetworkPolicyUDPOptInAndImplicitDefaultDeny(t *testing.T) {
 	udpAllow := egress.AllowEntry{Host: "dns.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP}
 	udpDeny := egress.DenyEntry{Host: "blocked.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP}

@@ -31,6 +31,11 @@ func TestIntegrationEgressTransportAndUDPWorkflows(t *testing.T) {
 	t.Run("compiled policy hash matches rebuilt", TestCompiledPolicyHashMatchesRebuiltPolicy)
 	t.Run("compiled policy rules are canonical", TestCompiledPolicyRulesAreCanonical)
 	t.Run("old allow-all hashes UDP opt-in refusal", TestOldAllowAllCompiledPolicyHashesTheUDPOptInRefusal)
+	t.Run("UDP frame round trip", TestUDPFrameRoundTrip)
+	t.Run("UDP frame invalid and short scratch", TestReadUDPFrameRejectsInvalidFramesAndShortScratch)
+	t.Run("UDP frame encode buffer reuse", TestEncodeUDPFrameReusesBufferAndRejectsOversized)
+	t.Run("UDP frame buffered single write", TestWriteBufferedUDPFrameWritesOneWritePerFrame)
+	t.Run("UDP frame write all short writes", TestWriteAllCompletesShortWrites)
 }
 
 func TestE2EEgressTransportAndUDPWorkflows(t *testing.T) {

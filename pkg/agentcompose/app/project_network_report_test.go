@@ -10,7 +10,6 @@ import (
 	"github.com/chaitin/agent-compose/pkg/apierror"
 	"github.com/chaitin/agent-compose/pkg/compose"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
-	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	"github.com/chaitin/agent-compose/pkg/egress"
 	"github.com/chaitin/agent-compose/proto/agentcompose/v2/errdetail"
 )
@@ -998,37 +997,6 @@ func TestAgentNetworkPolicyReportsBoxLiteInitUDPRelay(t *testing.T) {
 				if !strings.Contains(limitations, want) {
 					t.Fatalf("Limitations = %v, want it to contain %q", report.Limitations, want)
 				}
-			}
-		})
-	}
-}
-
-// TestProjectSandboxUDPEnforcement pins the path capability switch directly:
-// BoxLite follows the same init-mediated relay rule as Docker and Kubernetes,
-// so it relays UDP only when initMediated is true and stays unenforced on a
-// proxy-only path. Microsandbox keeps its own SDK network-policy capability.
-func TestProjectSandboxUDPEnforcement(t *testing.T) {
-	config := &appconfig.Config{SandboxInitEnabled: true, SandboxInitEgress: "enforce"}
-	tests := []struct {
-		name         string
-		driver       string
-		initMediated bool
-		want         driverpkg.SandboxUDPEnforcement
-	}{
-		{name: "docker init relay", driver: "docker", initMediated: true, want: driverpkg.SandboxUDPProxyRelay},
-		{name: "docker proxy-only", driver: "docker", initMediated: false, want: driverpkg.SandboxUDPUnenforced},
-		{name: "k8s init relay", driver: "k8s", initMediated: true, want: driverpkg.SandboxUDPProxyRelay},
-		{name: "k8s proxy-only", driver: "k8s", initMediated: false, want: driverpkg.SandboxUDPUnenforced},
-		{name: "boxlite init relay", driver: "boxlite", initMediated: true, want: driverpkg.SandboxUDPProxyRelay},
-		{name: "boxlite proxy-only", driver: "boxlite", initMediated: false, want: driverpkg.SandboxUDPUnenforced},
-		{name: "microsandbox driver filter", driver: "microsandbox", initMediated: false, want: driverpkg.SandboxUDPDriverPolicy},
-		{name: "unnamed driver falls back to unenforced", driver: "mystery", initMediated: true, want: driverpkg.SandboxUDPUnenforced},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			if got := projectSandboxUDPEnforcement(test.driver, config, test.initMediated); got != test.want {
-				t.Fatalf("projectSandboxUDPEnforcement(%q, initMediated=%v) = %q, want %q",
-					test.driver, test.initMediated, got, test.want)
 			}
 		})
 	}

@@ -13,38 +13,84 @@ import (
 )
 
 const (
-	dnsRecvmsgPendingLimit   = 1024
-	dnsRecvmsgPollRetryDelay = 10 * time.Millisecond
+	recvPendingLimit   = 1024
+	recvPollSweep      = 100 * time.Millisecond
+	recvPollRetryDelay = 10 * time.Millisecond
+	recvIntakePerTurn  = 32
 )
 
-// One worker per supervisor serializes receives across exec listeners. A single
-// poll waits for socket readiness and the eventfd; cancellation is swept at
-// most every 100ms, rather than issuing an ioctl and poll per entry every 5ms.
-type dnsRecvmsgQueue struct {
-	add    chan *dnsRecvmsg
+// recvRequest is one intercepted receive call awaiting data, cancellation, or
+// its timeout. Preparation snapshots each syscall's own ABI layout, socket
+// mapping, and wait budget before submission; the worker owns polling, the
+// retained-packet cache, and notification liveness. Implementations keep their
+// ABI-specific delivery semantics.
+type recvRequest interface {
+	recvInode() uint64
+	recvFD() int
+	recvListenerFD() int
+	recvNotifID() uint64
+	recvNonblocking() bool
+	recvExpired(now time.Time) bool
+	// recvPollWait bounds how long the request may wait before another expiry
+	// check is needed. The worker applies the periodic sweep bound as well.
+	recvPollWait(now time.Time) time.Duration
+	// recvAttempt advances the request without blocking and reports whether it
+	// finished. A finished request is released by the worker.
+	recvAttempt(w *recvWorker, now time.Time) bool
+	// recvAbandon drops a request that is no longer waiting without replying,
+	// retaining any data it already consumed.
+	recvAbandon(w *recvWorker)
+	close()
+}
+
+// One worker per supervisor serializes receives across exec listeners and both
+// recvmsg and recvmmsg call shapes. A single poll waits for socket readiness and
+// the eventfd; cancellation is swept at most every 100ms, rather than issuing an
+// ioctl and poll per entry. The worker also owns the shared retained-packet
+// cache and reusable receive scratch, which are never touched by other
+// goroutines.
+type recvWorker struct {
+	add    chan recvRequest
 	slots  chan struct{}
 	stop   chan struct{}
 	done   chan struct{}
 	wake   int
 	mu     sync.Mutex
 	closed bool
+
+	retained recvPacketCache
+
+	payload    []byte
+	control    []byte
+	controlOut []byte
+	arena      []byte
+	peekPacket recvPacket
 }
 
-func newDNSRecvmsgQueue() (*dnsRecvmsgQueue, error) {
+func newRecvWorker() (*recvWorker, error) {
 	wake, err := unix.Eventfd(0, unix.EFD_NONBLOCK|unix.EFD_CLOEXEC)
 	if err != nil {
-		return nil, fmt.Errorf("create DNS receive wakeup: %w", err)
+		return nil, fmt.Errorf("create receive wakeup: %w", err)
 	}
-	q := &dnsRecvmsgQueue{add: make(chan *dnsRecvmsg, dnsRecvmsgPendingLimit), slots: make(chan struct{}, dnsRecvmsgPendingLimit), stop: make(chan struct{}), done: make(chan struct{}), wake: wake}
-	go q.run()
-	return q, nil
+	w := &recvWorker{
+		add:      make(chan recvRequest, recvPendingLimit),
+		slots:    make(chan struct{}, recvPendingLimit),
+		stop:     make(chan struct{}),
+		done:     make(chan struct{}),
+		wake:     wake,
+		retained: newRecvPacketCache(),
+		payload:  make([]byte, egressDatagramLimit),
+		control:  make([]byte, egressControlDataLimit),
+	}
+	go w.run()
+	return w, nil
 }
 
-func (q *dnsRecvmsgQueue) signal() {
+func (w *recvWorker) signal() {
 	var value [8]byte
 	binary.NativeEndian.PutUint64(value[:], 1)
 	for {
-		_, err := unix.Write(q.wake, value[:])
+		_, err := unix.Write(w.wake, value[:])
 		if errors.Is(err, unix.EINTR) {
 			continue
 		}
@@ -52,130 +98,117 @@ func (q *dnsRecvmsgQueue) signal() {
 	}
 }
 
-func (q *dnsRecvmsgQueue) submit(r *dnsRecvmsg) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if !q.closed {
+func (w *recvWorker) submit(r recvRequest) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.closed {
 		select {
-		case q.slots <- struct{}{}:
-			q.add <- r
-			q.signal()
+		case w.slots <- struct{}{}:
+			w.add <- r
+			w.signal()
 			return
 		default:
 		}
 	}
 	// EAGAIN keeps the receive retryable. ENOMEM makes some resolvers abandon
 	// the query instead of polling the socket again.
-	replyConnect(r.listenerFD, r.request.ID, unix.EAGAIN)
+	replyConnect(r.recvListenerFD(), r.recvNotifID(), unix.EAGAIN)
 	r.close()
 }
 
-func (q *dnsRecvmsgQueue) close() {
-	q.mu.Lock()
-	if !q.closed {
-		q.closed = true
-		close(q.stop)
-		q.signal()
+func (w *recvWorker) close() {
+	w.mu.Lock()
+	if !w.closed {
+		w.closed = true
+		close(w.stop)
+		w.signal()
 	}
-	q.mu.Unlock()
-	<-q.done
+	w.mu.Unlock()
+	<-w.done
 }
 
-func (q *dnsRecvmsgQueue) release(r *dnsRecvmsg) { r.close(); <-q.slots }
+func (w *recvWorker) release(r recvRequest) {
+	r.close()
+	<-w.slots
+}
 
-func (q *dnsRecvmsgQueue) run() {
-	defer close(q.done)
-	defer func() { _ = unix.Close(q.wake) }()
-	var pending []*dnsRecvmsg
-	saved := make(dnsRecvmsgPackets)
-	defer func() {
-		q.mu.Lock()
-		q.closed = true
-		q.mu.Unlock()
-		for _, r := range pending {
-			replyConnect(r.listenerFD, r.request.ID, unix.EIO)
-			q.release(r)
-		}
-		for {
-			select {
-			case r := <-q.add:
-				replyConnect(r.listenerFD, r.request.ID, unix.EIO)
-				q.release(r)
-			default:
-				goto drained
-			}
-		}
-	drained:
-		for _, p := range saved {
-			_ = unix.Close(p.fd)
-		}
-	}()
-	sweep := time.Now().Add(100 * time.Millisecond)
+func (w *recvWorker) run() {
+	defer close(w.done)
+	var pending []recvRequest
+	defer w.shutdown(&pending)
+	if w.retained.sockets == nil {
+		w.retained = newRecvPacketCache()
+	}
+	if w.payload == nil {
+		w.payload = make([]byte, egressDatagramLimit)
+	}
+	if w.control == nil {
+		w.control = make([]byte, egressControlDataLimit)
+	}
+	sweep := time.Now().Add(recvPollSweep)
 	for {
 		select {
-		case <-q.stop:
+		case <-w.stop:
 			return
 		default:
 		}
 		// Bound intake per turn so new work cannot starve already readable sockets.
-		for count := 0; count < 32; count++ {
+		for count := 0; count < recvIntakePerTurn; count++ {
 			select {
-			case r := <-q.add:
+			case r := <-w.add:
 				pending = append(pending, r)
 			default:
-				count = 32
+				count = recvIntakePerTurn
 			}
 		}
+		now := time.Now()
 		polls := make([]unix.PollFd, len(pending)+1)
-		polls[0] = unix.PollFd{Fd: int32(q.wake), Events: unix.POLLIN}
-		wait := time.Until(sweep)
+		polls[0] = unix.PollFd{Fd: int32(w.wake), Events: unix.POLLIN}
+		wait := sweep.Sub(now)
 		for i, r := range pending {
-			polls[i+1] = unix.PollFd{Fd: int32(r.fd), Events: unix.POLLIN}
-			wait = min(wait, r.waitTime())
-			if saved[r.inode] != nil {
+			polls[i+1] = unix.PollFd{Fd: int32(r.recvFD()), Events: unix.POLLIN}
+			wait = min(wait, r.recvPollWait(now))
+			if w.retained.peek(r.recvInode()) != nil {
 				wait = 0
 			}
 		}
-		if len(q.add) > 0 {
+		if len(w.add) > 0 {
 			wait = 0
 		}
 		timeout := max(0, int((wait+time.Millisecond-1)/time.Millisecond))
-		if len(pending) == 0 && len(saved) == 0 && len(q.add) == 0 {
+		if len(pending) == 0 && w.retained.empty() && len(w.add) == 0 {
 			timeout = -1
 		}
-		_, err := unix.Poll(polls, timeout)
-		if err != nil {
-			if !errors.Is(err, unix.EINTR) {
-				// A transient poll failure must not permanently disable DNS
-				// receives while the supervisor keeps serving notifications.
-				// Keep ownership of pending requests and retry after a pause.
-				time.Sleep(dnsRecvmsgPollRetryDelay)
-			}
+		if _, err := unix.Poll(polls, timeout); err != nil && !errors.Is(err, unix.EINTR) {
+			// A transient poll failure must not permanently disable receives
+			// while the supervisor keeps serving notifications. Pending requests
+			// stay owned and are retried after a short pause.
+			time.Sleep(recvPollRetryDelay)
 		}
 		if polls[0].Revents != 0 {
 			var value [8]byte
-			_, _ = unix.Read(q.wake, value[:])
+			_, _ = unix.Read(w.wake, value[:])
 		}
-		maintenance := !time.Now().Before(sweep)
+		now = time.Now()
+		maintenance := !now.Before(sweep)
 		kept := pending[:0]
 		for i, r := range pending {
-			packet := saved[r.inode]
-			if polls[i+1].Revents == 0 && packet == nil && !r.nonblocking {
-				if maintenance && !notificationIDValid(r.listenerFD, r.request.ID) {
-					q.release(r)
+			ready := polls[i+1].Revents != 0 || r.recvNonblocking() || w.retained.peek(r.recvInode()) != nil
+			if !ready {
+				if maintenance && !notificationIDValid(r.recvListenerFD(), r.recvNotifID()) {
+					r.recvAbandon(w)
+					w.release(r)
 					continue
 				}
-				if r.expired() {
-					replyConnect(r.listenerFD, r.request.ID, unix.EAGAIN)
-					q.release(r)
+				if !r.recvExpired(now) {
+					kept = append(kept, r)
 					continue
 				}
-				kept = append(kept, r)
-				continue
+				// The wait deadline expired without socket readiness; the
+				// attempt reports EAGAIN or an already received partial count.
 			}
-			done := saved.receive(r)
-			if done {
-				q.release(r)
+			if r.recvAttempt(w, now) {
+				w.release(r)
 			} else {
 				kept = append(kept, r)
 			}
@@ -183,30 +216,32 @@ func (q *dnsRecvmsgQueue) run() {
 		clear(pending[len(kept):])
 		pending = kept
 		if maintenance {
-			for inode, p := range saved {
-				if time.Now().After(p.expires) {
-					_ = unix.Close(p.fd)
-					delete(saved, inode)
-				}
-			}
-			sweep = time.Now().Add(100 * time.Millisecond)
+			w.retained.expire(now)
+			sweep = now.Add(recvPollSweep)
 		}
 	}
 }
 
-// Clamp before converting timeval to Duration so huge socket timeouts cannot
-// overflow. The periodic bound is for cancellation checks, not receive expiry.
-func (r *dnsRecvmsg) waitTime() time.Duration {
-	if r.nonblocking || r.expired() {
-		return 0
+// shutdown fails every request still owned by the worker and releases the
+// retained cache. It runs on the worker goroutine before the wakeup fd closes,
+// after the closed flag has blocked further submissions.
+func (w *recvWorker) shutdown(pending *[]recvRequest) {
+	w.mu.Lock()
+	w.closed = true
+	w.mu.Unlock()
+	for _, r := range *pending {
+		replyConnect(r.recvListenerFD(), r.recvNotifID(), unix.EIO)
+		w.release(r)
 	}
-	if r.timeout.Sec == 0 && r.timeout.Usec == 0 {
-		return 100 * time.Millisecond
+	for {
+		select {
+		case r := <-w.add:
+			replyConnect(r.recvListenerFD(), r.recvNotifID(), unix.EIO)
+			w.release(r)
+		default:
+			w.retained.close()
+			_ = unix.Close(w.wake)
+			return
+		}
 	}
-	elapsed := time.Since(r.started)
-	seconds := r.timeout.Sec - int64(elapsed/time.Second)
-	if seconds > 1 {
-		return 100 * time.Millisecond
-	}
-	return min(100*time.Millisecond, time.Duration(seconds)*time.Second+time.Duration(r.timeout.Usec)*time.Microsecond-elapsed%time.Second)
 }

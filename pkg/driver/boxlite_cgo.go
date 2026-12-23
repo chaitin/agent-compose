@@ -471,7 +471,7 @@ func (r *cgoSandboxRuntime) EnsureSandbox(ctx context.Context, sandbox *Sandbox,
 	// proxy-only path; without init enforcement there is no UDP relay and
 	// declared UDP rules remain unapplied.
 	if err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverBoxlite, sandbox.Summary.ID, sandbox.NetworkPolicy,
-		sandboxInitUDPEnforcement(r.config, vmState, false), r.config.EgressUnenforceablePolicy); err != nil {
+		sandboxInitUDPEnforcement(r.config, vmState), r.config.EgressUnenforceablePolicy); err != nil {
 		return SandboxVMInfo{}, err
 	}
 	if _, err := sandboxWorkspaceMount(sandbox, RuntimeDriverBoxlite); err != nil {
