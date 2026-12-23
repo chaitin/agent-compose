@@ -26,6 +26,8 @@ import (
 	"github.com/docker/docker/pkg/stdcopy"
 	"github.com/docker/go-connections/nat"
 	"github.com/google/uuid"
+
+	"github.com/chaitin/agent-compose/pkg/sandboxinit"
 )
 
 const (
@@ -1100,6 +1102,7 @@ func (r *dockerRuntime) getOrCreateContainer(ctx context.Context, dockerClient *
 		Labels:       labels,
 	}
 	hostConfig := dockerSandboxHostConfig(mounts, portBindings, networkMode)
+	hostConfig.DNSOptions = append(hostConfig.DNSOptions, dockerSandboxDNSOptions(r.config, supervisorMode)...)
 	applyDockerResourceLimits(hostConfig, sandbox.ResourceLimits)
 	if initEnabled {
 		useInit := false
@@ -1228,6 +1231,22 @@ func dockerFallbackContextIfDone(ctx context.Context) (context.Context, context.
 		return ctx, func() {}
 	}
 	return context.WithTimeout(context.Background(), dockerStopFallbackActionTimeout)
+}
+
+// dockerSandboxDNSOptions keeps the policy DNS resolver authoritative for
+// short names. A sandbox that joins no network (the supervisor/no-NIC path) or
+// the default bridge inherits the host resolver's search list; without
+// ndots:0, a single-label engine or policy name is search-expanded first, and
+// the policy resolver's synthetic answer for that expanded name never maps
+// back to the declared name. User-defined Docker networks already set ndots:0.
+func dockerSandboxDNSOptions(config *appconfig.Config, supervisorMode bool) []string {
+	if supervisorMode {
+		return []string{"ndots:0"}
+	}
+	if config != nil && config.SandboxInitEnabled && strings.TrimSpace(config.SandboxInitEgress) == string(sandboxinit.EgressModeEnforce) {
+		return []string{"ndots:0"}
+	}
+	return nil
 }
 
 func dockerSandboxHostConfig(mounts []mountapi.Mount, portBindings nat.PortMap, networkMode containerapi.NetworkMode) *containerapi.HostConfig {
