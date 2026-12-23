@@ -22,6 +22,23 @@ describe("Pi MCP configuration", () => {
     expect(await fs.readdir(dir)).not.toContain("mcp.json");
   });
 
+  it("enables explicit off for managed reasoning models without changing the default catalog", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-effort-"));
+    roots.push(root);
+    const managed = path.join(root, "managed");
+    await fs.mkdir(managed);
+    const models = [{ id: "managed" }, { id: "text-only", reasoning: false }];
+    const original = JSON.stringify({ providers: { "agent-compose": { models } } });
+    await fs.writeFile(path.join(managed, "models.json"), original);
+    expect(await preparePiAgentDir(managed, root)).toBe(managed);
+    const dir = await preparePiAgentDir(managed, root, undefined, "off");
+    const cfg = JSON.parse(await fs.readFile(path.join(dir, "models.json"), "utf8"));
+    expect(cfg.providers["agent-compose"].models).toEqual([
+      { id: "managed", reasoning: true }, { id: "text-only", reasoning: false },
+    ]);
+    expect(await fs.readFile(path.join(managed, "models.json"), "utf8")).toBe(original);
+  });
+
   it("mirrors the managed agent dir and writes a native mcp.json", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-mcp-test-"));
     roots.push(root);

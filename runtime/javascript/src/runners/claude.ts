@@ -47,6 +47,14 @@ function claudeEnvironment(options: RunnerOptions): NodeJS.ProcessEnv {
   if (!env.ANTHROPIC_BASE_URL && env.LLM_API_ENDPOINT) {
     env.ANTHROPIC_BASE_URL = env.LLM_API_ENDPOINT;
   }
+  // Claude Code's SDK can disable its local thinking mode without sending
+  // thinking.type=disabled. Tell the managed facade to preserve that intent.
+  if (options.effort === "off" && env.AGENT_COMPOSE_SANDBOX_TOKEN && env.LLM_API_ENDPOINT &&
+      env.ANTHROPIC_BASE_URL === env.LLM_API_ENDPOINT) {
+    const headers = (env.ANTHROPIC_CUSTOM_HEADERS ?? "").split("\n")
+      .filter(line => line.split(":", 1)[0].trim().toLowerCase() !== "x-agent-compose-reasoning");
+    env.ANTHROPIC_CUSTOM_HEADERS = [...headers.filter(line => line.trim()), "X-Agent-Compose-Reasoning: off"].join("\n");
+  }
   return env;
 }
 

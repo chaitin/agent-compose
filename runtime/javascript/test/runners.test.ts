@@ -210,6 +210,24 @@ describe("ClaudeRunner", () => {
     });
   });
 
+  it("sends explicit off only to the managed Claude endpoint", async () => {
+    await withTempSession(async (root) => {
+      const endpoint = "http://agent-compose:7410/api/runtime/sandboxes/sandbox/llm/anthropic";
+      vi.stubEnv("AGENT_COMPOSE_SANDBOX_TOKEN", "managed-token");
+      vi.stubEnv("LLM_API_ENDPOINT", endpoint);
+      vi.stubEnv("ANTHROPIC_BASE_URL", endpoint);
+      vi.stubEnv("ANTHROPIC_CUSTOM_HEADERS", "X-Example: keep");
+      const base = runnerOptions(root, "", "claude");
+      const headers = (effort?: "off" | "low") =>
+        (new ClaudeRunner({ ...base, effort }).queryOptions(null).env as NodeJS.ProcessEnv).ANTHROPIC_CUSTOM_HEADERS;
+      expect(headers()).toBe("X-Example: keep");
+      expect(headers("low")).toBe("X-Example: keep");
+      expect(headers("off")).toBe("X-Example: keep\nX-Agent-Compose-Reasoning: off");
+      vi.stubEnv("ANTHROPIC_BASE_URL", "https://other.example.invalid");
+      expect(headers("off")).toBe("X-Example: keep");
+    });
+  });
+
   it("bridges generic LLM settings into Claude SDK environment variables", async () => {
     await withTempSession(async (root) => {
       vi.stubEnv("LLM_API_KEY", "generic-key");

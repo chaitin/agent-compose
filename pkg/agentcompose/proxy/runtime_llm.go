@@ -126,6 +126,12 @@ func (h runtimeLLMHandler) authorizeAndResolveRuntimeLLMRequest(c echo.Context, 
 	if err != nil {
 		return resolvedRuntimeLLMRequest{}, true, c.JSON(http.StatusBadRequest, map[string]string{"error": "read llm request failed"})
 	}
+	if inboundProtocol == protocolbridge.ProtocolAnthropicMessages && c.Request().Header.Get(llms.RuntimeReasoningHeader) == "off" {
+		body, err = disableAnthropicRequestThinking(body)
+		if err != nil {
+			return resolvedRuntimeLLMRequest{}, true, c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid anthropic messages request"})
+		}
+	}
 	inboundAdapter, err := llms.ProtocolAdapter(inboundProtocol)
 	if err != nil {
 		return resolvedRuntimeLLMRequest{}, true, c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -183,6 +189,38 @@ func (h runtimeLLMHandler) authorizeAndResolveRuntimeLLMRequest(c echo.Context, 
 		UpstreamProtocol: upstreamProtocol,
 		UpstreamEndpoint: upstreamEndpoint,
 	}, false, nil
+}
+
+// Apply the managed Claude runner's explicit off before both transparent
+// forwarding and protocol conversion. Preserve unrelated fields verbatim.
+func disableAnthropicRequestThinking(body []byte) ([]byte, error) {
+	var request map[string]json.RawMessage
+	if err := json.Unmarshal(body, &request); err != nil {
+		return nil, err
+	}
+	if request == nil {
+		return nil, errors.New("expected anthropic messages request object")
+	}
+	request["thinking"] = json.RawMessage(`{"type":"disabled"}`)
+	if raw, ok := request["output_config"]; ok {
+		var config map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &config); err != nil {
+			return nil, err
+		}
+		if _, ok := config["effort"]; ok {
+			delete(config, "effort")
+			if len(config) == 0 {
+				delete(request, "output_config")
+			} else {
+				encoded, err := json.Marshal(config)
+				if err != nil {
+					return nil, err
+				}
+				request["output_config"] = encoded
+			}
+		}
+	}
+	return json.Marshal(request)
 }
 
 func (h runtimeLLMHandler) handle(c echo.Context, inboundProtocol protocolbridge.Protocol, facadeWireAPI string) error {

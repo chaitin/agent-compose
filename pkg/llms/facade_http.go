@@ -12,6 +12,10 @@ import (
 	protocolbridge "github.com/chaitin/ai-api-protocol-bridge"
 )
 
+// RuntimeReasoningHeader carries a runner's reasoning preference to the facade
+// when the client SDK cannot express it explicitly on the wire.
+const RuntimeReasoningHeader = "X-Agent-Compose-Reasoning"
+
 func BearerToken(value string) string {
 	value = strings.TrimSpace(value)
 	if len(value) >= 7 && strings.EqualFold(value[:7], "Bearer ") {
@@ -103,7 +107,8 @@ func ForbiddenRuntimeHeader(name string) bool {
 		return true
 	}
 	switch lower {
-	case "authorization", "proxy-authorization", "cookie", "set-cookie", "host", "content-length", "accept-encoding":
+	case "authorization", "proxy-authorization", "cookie", "set-cookie", "host", "content-length", "accept-encoding",
+		"x-agent-compose-reasoning":
 		return true
 	default:
 		return false

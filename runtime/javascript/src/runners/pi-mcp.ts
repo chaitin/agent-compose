@@ -19,7 +19,9 @@ export async function preparePiAgentDir(
   effort?: Effort,
 ): Promise<string> {
   const servers = piMCPServers(configured);
-  const catalog = effort && effort !== "off" ? await reasoningCatalog(managedAgentDir, effort) : undefined;
+  // Pi's Responses adapter only sends explicit "none" for a reasoning model,
+  // even though the CLI already understands --thinking off.
+  const catalog = effort ? await reasoningCatalog(managedAgentDir, effort) : undefined;
   if (!servers && !catalog) return managedAgentDir;
 
   const isolated = path.join(invocationDir, "agent");
