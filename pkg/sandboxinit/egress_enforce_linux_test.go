@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -738,6 +739,67 @@ func TestInitEgressEnforceRelayRoutesSyntheticEngineHostThroughProxy(t *testing.
 	if len(requests) != 1 || !strings.Contains(requests[0], "CONNECT allowed.example:443 HTTP/1.1") {
 		t.Fatalf("proxy requests = %v, want CONNECT allowed.example:443 through the relay and proxy", requests)
 	}
+}
+
+func TestInitEgressEnforceProxyHostnameConnectsDirectlyToProxyAddress(t *testing.T) {
+	requireEnforceSupport(t)
+	echoAddress := startRelayEchoServer(t)
+	_, portText, err := net.SplitHostPort(echoAddress)
+	if err != nil {
+		t.Fatalf("split echo address: %v", err)
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		t.Fatalf("parse echo port: %v", err)
+	}
+	t.Setenv("HTTP_PROXY", fmt.Sprintf("http://sandbox-1:secret@localhost:%d", port))
+	events := make(chan EgressAuditEvent, 16)
+	_, socket := startTestInitWithOptions(t, Options{
+		SandboxID:       "sandbox-1",
+		MainShell:       "sleep 120",
+		EgressMode:      EgressModeEnforce,
+		EgressAuditSink: func(event EgressAuditEvent) { events <- event },
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	waitForDNSPort(t)
+
+	output, err := runEgressHelperPolicyDNS(ctx, socket, "localhost", portText)
+	if err != nil {
+		t.Fatalf("run helper: %v", err)
+	}
+	if !strings.Contains(output, "synthetic 198.1") {
+		t.Fatalf("helper output = %q, want a synthetic DNS answer for the proxy hostname", output)
+	}
+	if !strings.Contains(output, "tunnel-ok ping") {
+		t.Fatalf("helper output = %q, want the directly echoed proxy connection", output)
+	}
+	for {
+		select {
+		case event := <-events:
+			if event.Host == "localhost" && event.Port == port {
+				if event.Decision != "allow" {
+					t.Fatalf("proxy direct event = %+v, want an allowed connection", event)
+				}
+				return
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("no audit event recorded the proxy hostname instead of the synthetic address")
+		}
+	}
+}
+
+func runEgressHelperPolicyDNS(ctx context.Context, socket, name, port string) (string, error) {
+	return runEgressHelperRequest(ctx, socket, Request{
+		Command: os.Args[0],
+		Args:    []string{"-test.run=^TestEgressHelperProcess$"},
+		Env: map[string]string{
+			"GO_WANT_INIT_EGRESS_HELPER":  "1",
+			"INIT_EGRESS_HELPER_MODE":     "policy-dns-proxy",
+			"INIT_EGRESS_HELPER_DNS_NAME": name,
+			"INIT_EGRESS_HELPER_TARGET":   port,
+		},
+	})
 }
 
 func startRelayEgressInit(t *testing.T, proxyURL, relayToken string) string {

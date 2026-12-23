@@ -54,6 +54,7 @@ func TestSandboxInitCoreIntegration(t *testing.T) {
 		{"dns/socket-transfer", TestDNSSocketTransferredLifecycleIntegration},
 		{"dns/recvmsg-source", TestDNSRecvmsgActualSourceIntegration},
 		{"dns/recvmsg-closed", TestDNSRecvmsgClosedQueue},
+		{"enforce/proxy-hostname", TestInitEgressEnforceProxyHostnameConnectsDirectlyToProxyAddress},
 		{"config/egress", TestConfigureEgressSendsTheTokenOverTheControlSocket},
 		{"config/egress-reject", TestConfigureEgressSurfacesARejectedRequest},
 		{"init/no-main", TestInitRunsWithoutAMainShell},
