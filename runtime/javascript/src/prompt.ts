@@ -14,7 +14,7 @@ import { PiRunner } from "./runners/pi.js";
 import { readMCPConfig } from "./mcp-config.js";
 import { agentSystemPromptPath, buildSystemContext, readSystemPromptFile } from "./system-context.js";
 import type { AgentEventSink } from "./agent-event.js";
-import type { AgentResult, RuntimeJsonSchema } from "./types.js";
+import type { AgentResult, Effort, RuntimeJsonSchema } from "./types.js";
 
 export interface PromptCommandOptions {
   provider?: string;
@@ -25,7 +25,7 @@ export interface PromptCommandOptions {
   workspace?: string;
   home?: string;
   model?: string;
-  effort?: "low" | "medium" | "high" | "xhigh" | "max";
+  effort?: Effort;
   outputSchemaFile?: string;
   outputSchema?: RuntimeJsonSchema;
   skills?: string[];

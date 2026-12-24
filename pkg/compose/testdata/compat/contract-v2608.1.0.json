@@ -138,6 +138,11 @@
       "optional": true
     },
     {
+      "path": "agents.*.effort",
+      "go_type": "string",
+      "optional": true
+    },
+    {
       "path": "agents.*.enabled",
       "go_type": "optional\u003cbool\u003e",
       "optional": true

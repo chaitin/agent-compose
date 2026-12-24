@@ -127,6 +127,7 @@ func NewAgentDefinitionFromSpec(project domain.ProjectRecord, revision int64, ag
 		Enabled:         agent.Enabled,
 		Provider:        agent.Provider,
 		Model:           agent.Model,
+		Effort:          agent.Effort,
 		SystemPrompt:    agent.SystemPrompt,
 		Driver:          driver,
 		GuestImage:      agent.Image,

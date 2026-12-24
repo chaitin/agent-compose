@@ -33,21 +33,19 @@
         apiKeyEnv: LLM_API_KEY
         api: !!js process.env.DSH_WIRE_API || 'openai-completions'
         baseURL: !!js process.env.LLM_API_ENDPOINT
-        # DSH_REASONING_EFFORT is normalized by dsh.ts from agent-compose's
-        # effort levels and consumed as the route's default reasoning level.
-        # The 'max' fallback is load-bearing rather than a taste call: the
-        # llm-deepseek row this route replaces carried a static
-        # `thinking: enabled` + `reasoningEffort: 'max'`, and no daemon-driven
-        # path sets DSH_REASONING_EFFORT today (neither the prompt exec spec
-        # nor the prompt-attach start frame carries an effort). Leaving this
-        # undefined would silently downgrade every dsh run.
+        # The runner passes the requested level unchanged. Keep max as the
+        # historical default when the project does not set a level.
         reasoning: !!js process.env.DSH_REASONING_EFFORT || 'max'
         models:
           - id: !!js process.env.DSH_MODEL || 'deepseek-v4-flash'
+            # Only declare levels understood by the bundled pi-ai adapter.
             reasoningEfforts:
               off:
+              minimal: minimal
               low: low
+              medium: medium
               high: high
+              xhigh: xhigh
               max: max
 
 - id: agent-default-model

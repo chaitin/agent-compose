@@ -163,21 +163,17 @@ describe("DshRunner", () => {
     });
   });
 
-  it.each([
-    ["low", "low"],
-    ["medium", "high"],
-    ["high", "high"],
-    ["xhigh", "max"],
-    ["max", "max"],
-  ] as const)("maps effort %s to DSH_REASONING_EFFORT=%s", async (effort, expected) => {
-    const { DshRunner } = await import("../src/runners/dsh.js");
-    await withTempSession(async (root) => {
-      processState.lines = [];
-      await new DshRunner({ ...runnerOptions(root, "", "dsh"), effort }).runPrompt("prompt");
-      const env = processState.calls[0].options.env as Record<string, string>;
-      expect(env.DSH_REASONING_EFFORT).toBe(expected);
-    });
-  });
+  it.each(["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const)(
+    "passes %s through as DSH_REASONING_EFFORT", async (effort) => {
+      const { DshRunner } = await import("../src/runners/dsh.js");
+      await withTempSession(async (root) => {
+        processState.lines = [];
+        await new DshRunner({ ...runnerOptions(root, "", "dsh"), effort }).runPrompt("prompt");
+        const env = processState.calls[0].options.env as Record<string, string>;
+        expect(env.DSH_REASONING_EFFORT).toBe(effort);
+      });
+    },
+  );
 
   it("does not set DSH_REASONING_EFFORT when effort is unset", async () => {
     const { DshRunner } = await import("../src/runners/dsh.js");

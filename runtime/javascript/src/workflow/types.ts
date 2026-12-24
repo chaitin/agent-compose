@@ -1,4 +1,4 @@
-import type { Provider, RuntimeJsonSchema } from "../types.js";
+import type { Effort, Provider, RuntimeJsonSchema } from "../types.js";
 
 export interface WorkflowMeta {
   name: string;
@@ -13,7 +13,7 @@ export interface WorkflowMeta {
 
 export type WorkflowStatus = "running" | "completed" | "failed" | "aborted" | "interrupted";
 export type WorkflowAgentStatus = "queued" | "running" | "done" | "error" | "cached" | "skipped" | "interrupted";
-export type WorkflowEffort = "low" | "medium" | "high" | "xhigh" | "max";
+export type WorkflowEffort = Effort;
 
 export interface WorkflowAgentOptions {
   key?: string;

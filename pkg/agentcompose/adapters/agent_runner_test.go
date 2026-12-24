@@ -19,6 +19,15 @@ import (
 	"github.com/chaitin/agent-compose/pkg/storage/sandboxstore"
 )
 
+func TestPromptEffortArgs(t *testing.T) {
+	for _, effort := range []string{"", "medium", "minimal"} {
+		args := agentPromptArgs(&appconfig.Config{}, AgentExecSpecRequest{Agent: "codex", Effort: effort})
+		if strings.Contains(strings.Join(args, " "), "--effort") != (effort != "") || effort != "" && args[len(args)-1] != effort {
+			t.Fatalf("effort %q: %v", effort, args)
+		}
+	}
+}
+
 type fakeAgentDefinitionStore struct {
 	agent domain.AgentDefinition
 	err   error

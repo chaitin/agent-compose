@@ -205,9 +205,6 @@ export class CodexRunner {
   }
 
   threadOptions(): Record<string, unknown> {
-    if (this.options.effort === "max") {
-      throw new Error("Codex runner does not support reasoning effort max");
-    }
     return {
       workingDirectory: this.options.workspace,
       additionalDirectories: uniqueDirectories([this.options.stateRoot, this.options.home, this.options.runtimeRoot]),
@@ -216,7 +213,7 @@ export class CodexRunner {
       approvalPolicy: "never",
       networkAccessEnabled: true,
       ...(this.options.model ? { model: this.options.model } : {}),
-      ...(this.options.effort ? { modelReasoningEffort: this.options.effort } : {}),
+      ...(this.options.effort ? { modelReasoningEffort: this.options.effort === "off" ? "none" : this.options.effort } : {}),
     };
   }
 

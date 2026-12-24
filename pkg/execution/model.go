@@ -64,6 +64,7 @@ type ExecuteAgentRequest struct {
 	Agent             string
 	AgentDefinitionID string
 	Model             string
+	Effort            string
 	ProviderEnvItems  []domain.SandboxEnvVar
 	RunID             string
 	Message           string

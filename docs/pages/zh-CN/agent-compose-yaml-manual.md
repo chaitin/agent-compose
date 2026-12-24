@@ -571,6 +571,7 @@ agents:
 | `description` | string | 空 | Agent 职责的可读说明。 |
 | `provider` | string | `codex` | Agent CLI/provider：`codex`、`claude`、`opencode`、`pi` 或 `dsh`。兼容别名会在持久化边界归一化。 |
 | `model` | string | daemon 默认模型 | 不透明的模型名；省略时使用 daemon 的默认模型；支持 `${NAME}` 插值。 |
+| `effort` | string | 运行器默认 | 接受 `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`。`off` 请求关闭推理，省略则使用默认值。请先确认所选运行器、模型和上游接口支持此档位。DSH 原样接收设置。 |
 | `system_prompt` | string | 空 | 附加的系统提示，适合使用 YAML `|` 多行标量。 |
 | `image` | string | daemon 默认镜像 | Guest 镜像引用，也会作为 `build` 的一个输出 tag。 |
 | `build` | string/object | 无 | `agent-compose build` 使用的镜像构建配置。 |
@@ -599,6 +600,8 @@ agents:
 ```
 
 Provider 支持 `codex`、`claude`、`opencode`、`pi` 和 `dsh`。当前兼容归一化还接受 `claude-code` / `claude_code`、`open-code` / `open_code`、`pi-agent` / `pi_agent`、`deepseek` / `deepseek-harness` / `deepseek_harness`，新配置建议使用规范名称。
+
+Claude Code 会把 `minimal` 转为 `low`。OpenCode 使用 AC 管理的 Anthropic provider 时，也会对支持推理强度的模型做同样的转换。对旧版 Claude 模型，OpenCode 不会因设置非 `off` 档位而改变思考模式；模型不支持调整推理强度时，沿用运行器默认行为。
 
 Codex 在 `system_prompt` 或组合后的系统上下文变化时保留原有对话 thread。
 Runtime 会向 Codex 传入当前指令，但受[上游恢复问题](https://github.com/openai/codex/issues/19045)

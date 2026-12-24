@@ -92,6 +92,7 @@ func AgentDefinitionUnchanged(existing, current domain.AgentDefinition) bool {
 		existing.Enabled == current.Enabled &&
 		existing.Provider == current.Provider &&
 		existing.Model == current.Model &&
+		existing.Effort == current.Effort &&
 		existing.SystemPrompt == current.SystemPrompt &&
 		existing.Driver == current.Driver &&
 		existing.GuestImage == current.GuestImage &&

@@ -16,7 +16,7 @@ describe("commander CLI", () => {
     vi.restoreAllMocks();
   });
 
-  it("prints the prefixed result for prompt command", async () => {
+  it.each(["high", "minimal"] as const)("prints the prefixed result for prompt effort %s", async (effort) => {
     const runPrompt = vi.spyOn(promptModule, "runPromptCommand").mockResolvedValue({
       provider: "codex",
       threadId: "s1",
@@ -44,6 +44,8 @@ describe("commander CLI", () => {
         "/data/home",
         "--model",
         "anthropic/claude-sonnet-4-5",
+        "--effort",
+        effort,
         "--output-schema-file",
         "/tmp/schema.json",
         "--skill",
@@ -62,6 +64,7 @@ describe("commander CLI", () => {
       workspace: "/data/workspace",
       home: "/data/home",
       model: "anthropic/claude-sonnet-4-5",
+      effort,
       outputSchemaFile: "/tmp/schema.json",
       skills: ["pdf", "docx"],
       abortController: expect.any(AbortController),

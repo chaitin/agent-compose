@@ -68,6 +68,14 @@ function claudeEnvironment(options: RunnerOptions): NodeJS.ProcessEnv {
   if (!env.ANTHROPIC_BASE_URL && env.LLM_API_ENDPOINT) {
     env.ANTHROPIC_BASE_URL = env.LLM_API_ENDPOINT;
   }
+  // Claude Code's SDK can disable its local thinking mode without sending
+  // thinking.type=disabled. Tell the managed facade to preserve that intent.
+  if (options.effort === "off" && env.AGENT_COMPOSE_SANDBOX_TOKEN && env.LLM_API_ENDPOINT &&
+      env.ANTHROPIC_BASE_URL === env.LLM_API_ENDPOINT) {
+    const headers = (env.ANTHROPIC_CUSTOM_HEADERS ?? "").split("\n")
+      .filter(line => line.split(":", 1)[0].trim().toLowerCase() !== "x-agent-compose-reasoning");
+    env.ANTHROPIC_CUSTOM_HEADERS = [...headers.filter(line => line.trim()), "X-Agent-Compose-Reasoning: off"].join("\n");
+  }
   return env;
 }
 
@@ -117,6 +125,7 @@ export class ClaudeRunner {
   queryOptions(stored: StoredThread | null): Record<string, unknown> {
     const executable = claudeExecutable();
     const mcpServers = toClaudeMCPConfig(this.options.mcpConfig as Record<string, unknown> | undefined);
+    const effort = this.options.effort === "minimal" ? "low" : this.options.effort;
     return {
       cwd: this.options.workspace,
       env: claudeEnvironment(this.options),
@@ -127,7 +136,7 @@ export class ClaudeRunner {
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
       ...(this.options.model ? { model: this.options.model } : {}),
-      ...(this.options.effort ? { effort: this.options.effort } : {}),
+      ...(effort === "off" ? { thinking: { type: "disabled" } } : effort ? { effort } : {}),
       resume: stored?.threadId,
       ...(mcpServers ? {
         mcpServers,

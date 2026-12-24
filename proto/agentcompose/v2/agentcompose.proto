@@ -1117,6 +1117,8 @@ message AgentSpec {
   string display_name = 17;
   string description = 18;
   SandboxSpec sandbox = 19;
+  // Empty selects the runner's default reasoning effort.
+  string effort = 20;
 }
 
 message SandboxSpec {

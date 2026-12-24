@@ -25,6 +25,7 @@ type AgentDefinition struct {
 	DeletedAt    time.Time         `json:"deleted_at,omitempty"`
 	Provider     string            `json:"provider"`
 	Model        string            `json:"model,omitempty"`
+	Effort       string            `json:"effort,omitempty"`
 	SystemPrompt string            `json:"system_prompt,omitempty"`
 	Driver       string            `json:"driver,omitempty"`
 	GuestImage   string            `json:"guest_image,omitempty"`

@@ -12,11 +12,13 @@ import { lineDiagnostic, TranscriptWriter, writeDiagnostic, type TranscriptTextW
 import type { AgentEvent } from "../agent-event.js";
 import { addTokenBreakdown, toolKindForName, toolOutputText } from "../agent-event.js";
 import type { AgentResult, RunnerOptions, StoredThread } from "../types.js";
+import { effortLevels, type Effort } from "../types.js";
 import { flattenEnvMap } from "../mcp-config.js";
 import { cancellationRequested } from "../shutdown.js";
 import { waitForChildExit } from "../child-process.js";
 
 export class OpenCodeRunner {
+  private variant?: Effort;
   private skillsConfigDir?: string;
   private step = 0;
   private providerMessageID = "";
@@ -25,7 +27,9 @@ export class OpenCodeRunner {
   constructor(
     private readonly options: RunnerOptions,
     private readonly writer: TranscriptTextWriter = new TranscriptWriter(),
-  ) {}
+  ) {
+    this.variant = options.effort;
+  }
 
   async writeMCPConfig(): Promise<void> {
     const mcps = this.options.mcpConfig as Record<string, Record<string, unknown>> | undefined;
@@ -71,10 +75,12 @@ export class OpenCodeRunner {
       "--dir", this.options.workspace,
       "--dangerously-skip-permissions",
     ];
-    const model = String(this.options.model || "").trim();
+    // Run the same model whose variant was selected, including on resume.
+    const model = this.variant ? this.modelForVariant() : this.options.model?.trim();
     if (model) {
       args.push("--model", model);
     }
+    if (this.variant) args.push("--variant", this.variant);
     if (stored?.threadId) {
       args.push("--session", stored.threadId);
     }
@@ -87,8 +93,18 @@ export class OpenCodeRunner {
       OPENCODE_DISABLE_AUTOUPDATE: process.env.OPENCODE_DISABLE_AUTOUPDATE || "true",
       OPENCODE_DISABLE_MODELS_FETCH: process.env.OPENCODE_DISABLE_MODELS_FETCH || "1",
     };
-    if (this.options.skills && this.options.skills.length > 0) {
-      const configPath = await this.writeSkillsConfig(this.baseConfigPath(process.env.OPENCODE_CONFIG));
+    if (this.options.skills?.length || this.options.effort) {
+      let configPath: string;
+      try {
+        configPath = await this.writeSkillsConfig(this.baseConfigPath(process.env.OPENCODE_CONFIG));
+      } catch (error) {
+        // A native config (e.g. JSONC) may be readable only by OpenCode.
+        // Optional effort must not prevent it from running with that config.
+        if (this.options.skills?.length || !this.options.effort) throw error;
+        this.variant = undefined;
+        await this.cleanupSkillsConfig();
+        return env;
+      }
       env.OPENCODE_CONFIG = configPath;
       env.AGENT_COMPOSE_OPENCODE_CONFIG = configPath;
     }
@@ -107,16 +123,20 @@ export class OpenCodeRunner {
     const configPath = path.join(dir, "opencode.json");
     const skillsRoot = path.join(this.options.home, ".agents", "skills");
     const config = await readOpenCodeConfig(baseConfigPath);
-    const existingSkills = isRecord(config.skills) ? config.skills : {};
-    const existingPaths = Array.isArray(existingSkills.paths)
-      ? existingSkills.paths.filter((value): value is string => typeof value === "string" && value.trim() !== "")
-      : [];
-    config.skills = {
-      ...existingSkills,
-      paths: uniqueStrings([...existingPaths, skillsRoot]),
-    };
+    if (this.options.skills?.length) {
+      const existingSkills = isRecord(config.skills) ? config.skills : {};
+      const existingPaths = Array.isArray(existingSkills.paths)
+        ? existingSkills.paths.filter((value): value is string => typeof value === "string" && value.trim() !== "")
+        : [];
+      config.skills = { ...existingSkills, paths: uniqueStrings([...existingPaths, skillsRoot]) };
+    }
+    this.variant = configureVariant(config, this.modelForVariant(), this.options.effort);
     await fs.writeFile(configPath, JSON.stringify(config, null, 2) + "\n", "utf8");
     return configPath;
+  }
+
+  private modelForVariant(): string | undefined {
+    return this.options.model?.trim() || process.env.AGENT_COMPOSE_RESOLVED_MODEL?.trim();
   }
 
   async cleanupSkillsConfig(): Promise<void> {
@@ -323,9 +343,10 @@ export class OpenCodeRunner {
     };
 
     try {
+      const env = await this.environment();
       const child = spawn("opencode", this.buildArgs(promptText, stored), {
         cwd: this.options.workspace,
-        env: await this.environment(),
+        env,
         stdio: ["ignore", "pipe", "pipe"],
         signal: this.options.abortController?.signal,
       });
@@ -395,6 +416,64 @@ function stringField(record: Record<string, unknown>, ...keys: string[]): string
     }
   }
   return "";
+}
+
+// OpenCode selects named variants. Keep provider-owned definitions and never
+// round a request for disabled thinking up to a positive effort.
+function configureVariant(config: Record<string, unknown>, model: string | undefined, effort?: Effort): Effort | undefined {
+  if (!effort) return;
+  const [name, ...parts] = (model ?? "").split("/");
+  const modelID = parts.join("/");
+  const provider = isRecord(config.provider) ? config.provider[name] : undefined;
+  const entry = isRecord(provider) && isRecord(provider.models) ? provider.models[modelID] : undefined;
+  if (!isRecord(entry) || !isRecord(provider)) return effort === "off" ? undefined : effort;
+  if (entry.reasoning === false) return;
+  if (isRecord(entry.variants)) {
+    const variants = entry.variants;
+    const candidates = effort === "off" ? [effort] : effortLevels.slice(1, effortLevels.indexOf(effort) + 1).reverse();
+    return candidates.find(level => {
+      const value = variants[level];
+      return isRecord(value) && !value.disabled;
+    });
+  }
+  if (name !== "agent-compose") return effort === "off" ? undefined : effort;
+  let options: Record<string, unknown> | undefined;
+  if (provider.npm === "@ai-sdk/anthropic") {
+    options = anthropicVariant(modelID, effort);
+  } else if (provider.npm === "@ai-sdk/openai-compatible") {
+    options = { reasoningEffort: effort === "off" ? "none" : effort };
+  }
+  if (!options) return;
+  entry.reasoning = true;
+  entry.variants = { [effort]: options };
+  return effort;
+}
+
+function anthropicVariant(modelID: string, effort: Effort): Record<string, unknown> | undefined {
+  if (effort === "off") return { thinking: { type: "disabled" } };
+
+  // The Anthropic SDK accepts low through max, but not minimal.
+  const level = effort === "minimal" ? "low" : effort;
+  // Match both Claude ID orders without treating a date suffix as a minor version.
+  const claude = /(?:^|[./])claude-(?:(opus|sonnet|haiku)-)?(\d+)(?:[.-](\d{1,2}))?(?:-(opus|sonnet|haiku))?(?=[.@:/-]|$)/
+    .exec(modelID.toLowerCase());
+  if (claude) {
+    const major = Number(claude[2]);
+    const minor = Number(claude[3] ?? 0);
+    const family = claude[1] ?? claude[4];
+    if (major < 4 || (major === 4 && minor < 6)) {
+      // Opus 4.5 supports effort independently of thinking. Leave its
+      // thinking mode alone rather than guessing a manual token budget.
+      if (major === 4 && minor === 5 && family === "opus") {
+        return { effort: level === "xhigh" || level === "max" ? "high" : level };
+      }
+      return;
+    }
+    if (major === 4 && minor === 6 && level === "xhigh") {
+      return { thinking: { type: "adaptive" }, effort: "high" };
+    }
+  }
+  return { thinking: { type: "adaptive" }, effort: level };
 }
 
 async function readOpenCodeConfig(configPath?: string): Promise<Record<string, unknown>> {

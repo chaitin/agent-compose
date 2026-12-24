@@ -56,8 +56,9 @@ export class PiRunner {
       // path. Supplying a new --session-id is treated as a resume miss and
       // intentionally produces a warning; only pass IDs Pi already emitted.
       const managedAgentDir = process.env.PI_CODING_AGENT_DIR || path.join(this.options.home, ".pi", "agent");
-      const agentDir = await preparePiAgentDir(managedAgentDir, invocationDir, this.options.mcpConfig);
-      const args = await this.buildArgs(promptText, stored?.threadId, sessionDir, invocationDir, agentDir !== managedAgentDir);
+      const agentDir = await preparePiAgentDir(managedAgentDir, invocationDir, this.options.mcpConfig, this.options.effort);
+      const mcpEnabled = agentDir !== managedAgentDir && await fs.stat(path.join(agentDir, "mcp.json")).then(() => true, () => false);
+      const args = await this.buildArgs(promptText, stored?.threadId, sessionDir, invocationDir, mcpEnabled);
       const child = spawn("pi", args, {
         cwd: this.options.workspace,
         env: {
@@ -151,6 +152,7 @@ export class PiRunner {
     if (model) {
       args.push("--model", model);
     }
+    if (this.options.effort) args.push("--thinking", this.options.effort);
     if (this.options.systemContext) {
       const systemPath = path.join(invocationDir, "system-context.md");
       await fs.writeFile(systemPath, this.options.systemContext, { encoding: "utf8", mode: 0o600 });

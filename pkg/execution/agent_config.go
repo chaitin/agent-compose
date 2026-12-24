@@ -10,6 +10,7 @@ type AgentConfig struct {
 	Provider          string
 	AgentDefinitionID string
 	Model             string
+	Effort            string
 	EnvItems          []domain.SandboxEnvVar
 }
 
@@ -30,6 +31,7 @@ func AgentConfigFromDefinition(agent domain.AgentDefinition, fallbackProvider st
 		Provider:          provider,
 		AgentDefinitionID: strings.TrimSpace(agent.ID),
 		Model:             model,
+		Effort:            strings.TrimSpace(agent.Effort),
 		EnvItems:          append([]domain.SandboxEnvVar(nil), agent.EnvItems...),
 	}
 }

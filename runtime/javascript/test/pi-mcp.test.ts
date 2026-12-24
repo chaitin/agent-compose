@@ -8,6 +8,61 @@ describe("Pi MCP configuration", () => {
   const roots: string[] = [];
   afterEach(async () => Promise.all(roots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true }))));
 
+  it("enables max only in the invocation catalog without enabling MCP", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-effort-"));
+    roots.push(root);
+    const managed = path.join(root, "managed");
+    await fs.mkdir(managed);
+    const original = JSON.stringify({ providers: { "agent-compose": { models: [{ id: "test" }] } } });
+    await fs.writeFile(path.join(managed, "models.json"), original);
+    const dir = await preparePiAgentDir(managed, root, undefined, "max");
+    const cfg = JSON.parse(await fs.readFile(path.join(dir, "models.json"), "utf8"));
+    expect(cfg.providers["agent-compose"].models[0]).toMatchObject({ reasoning: true, thinkingLevelMap: { max: "max" } });
+    expect(await fs.readFile(path.join(managed, "models.json"), "utf8")).toBe(original);
+    expect(await fs.readdir(dir)).not.toContain("mcp.json");
+  });
+
+  it("enables explicit off for managed reasoning models without changing the default catalog", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-effort-"));
+    roots.push(root);
+    const managed = path.join(root, "managed");
+    await fs.mkdir(managed);
+    const models = [{ id: "managed" }, { id: "text-only", reasoning: false }];
+    const original = JSON.stringify({ providers: { "agent-compose": { models } } });
+    await fs.writeFile(path.join(managed, "models.json"), original);
+    expect(await preparePiAgentDir(managed, root)).toBe(managed);
+    const dir = await preparePiAgentDir(managed, root, undefined, "off");
+    const cfg = JSON.parse(await fs.readFile(path.join(dir, "models.json"), "utf8"));
+    expect(cfg.providers["agent-compose"].models).toEqual([
+      { id: "managed", reasoning: true }, { id: "text-only", reasoning: false },
+    ]);
+    expect(await fs.readFile(path.join(managed, "models.json"), "utf8")).toBe(original);
+  });
+
+  it("makes off explicit for managed Chat Completions without overriding model limits", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-effort-chat-"));
+    roots.push(root);
+    const managed = path.join(root, "managed");
+    await fs.mkdir(managed);
+    const models = [
+      { id: "chat", thinkingLevelMap: { high: "high" } },
+      { id: "provider-off", thinkingLevelMap: { off: "disabled" } },
+      { id: "no-off", thinkingLevelMap: { off: null } },
+      { id: "text-only", reasoning: false },
+    ];
+    const original = JSON.stringify({ providers: { "agent-compose": { api: "openai-completions", models } } });
+    await fs.writeFile(path.join(managed, "models.json"), original);
+    const dir = await preparePiAgentDir(managed, root, undefined, "off");
+    const cfg = JSON.parse(await fs.readFile(path.join(dir, "models.json"), "utf8"));
+    expect(cfg.providers["agent-compose"].models).toEqual([
+      { id: "chat", reasoning: true, thinkingLevelMap: { high: "high", off: "none" } },
+      { ...models[1], reasoning: true },
+      { ...models[2], reasoning: true },
+      models[3],
+    ]);
+    expect(await fs.readFile(path.join(managed, "models.json"), "utf8")).toBe(original);
+  });
+
   it("mirrors the managed agent dir and writes a native mcp.json", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-mcp-test-"));
     roots.push(root);

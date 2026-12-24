@@ -120,6 +120,9 @@ func AgentYAMLMap(agents []*agentcomposev2.AgentSpec) (map[string]any, []*agentc
 		if strings.TrimSpace(agent.GetModel()) != "" {
 			raw["model"] = agent.GetModel()
 		}
+		if agent.GetEffort() != "" {
+			raw["effort"] = agent.GetEffort()
+		}
 		if agent.GetSystemPrompt() != "" {
 			raw["system_prompt"] = agent.GetSystemPrompt()
 		}

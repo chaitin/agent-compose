@@ -806,7 +806,7 @@ describe("runner execution", () => {
       expect(call?.command).toBe("dsh");
       const env = call?.options.env as Record<string, string>;
       expect(env.DSH_MODEL).toBe("org/deepseek-v4");
-      expect(env.DSH_REASONING_EFFORT).toBe("max");
+      expect(env.DSH_REASONING_EFFORT).toBe("xhigh");
       expect(env.DSH_SKILL_DIRS).toBe(await fs.realpath(skillDir));
       const mcpServers = JSON.parse(env.DSH_MCP_SERVERS) as Array<Record<string, unknown>>;
       expect(mcpServers[0]).toMatchObject({ transport: "stdio", command: "npx" });

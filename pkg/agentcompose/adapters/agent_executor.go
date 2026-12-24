@@ -156,6 +156,7 @@ func (e *AgentExecutor) ExecuteAgentRequest(ctx context.Context, session *domain
 		Agent:             agent,
 		AgentDefinitionID: request.AgentDefinitionID,
 		Model:             model,
+		Effort:            request.Effort,
 		RunID:             request.RunID,
 		Message:           message,
 		Input:             request.Input,

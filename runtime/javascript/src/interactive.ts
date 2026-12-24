@@ -20,7 +20,7 @@ export interface InteractiveStartOptions {
   workspace?: string;
   home?: string;
   model?: string;
-  effort?: "low" | "medium" | "high" | "xhigh" | "max";
+  effort?: RunnerOptions["effort"];
   skills?: string[];
   outputSchemaFile?: string;
   abortController?: AbortController;

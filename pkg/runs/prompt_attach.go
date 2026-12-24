@@ -413,6 +413,9 @@ func (w *promptWrapperInput) Start(start promptStartFrame) error {
 	if strings.TrimSpace(agent.Model) != "" {
 		frame["model"] = strings.TrimSpace(agent.Model)
 	}
+	if agent.Effort != "" {
+		frame["effort"] = agent.Effort
+	}
 	if strings.TrimSpace(schemaPath) != "" {
 		frame["outputSchemaFile"] = strings.TrimSpace(schemaPath)
 	}

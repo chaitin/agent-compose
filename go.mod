@@ -6,7 +6,7 @@ require (
 	connectrpc.com/connect v1.19.2
 	entgo.io/ent v0.14.6
 	github.com/chaitin/agent-compose/proto v0.1.31
-	github.com/chaitin/ai-api-protocol-bridge v1.2.1-0.20261014111939-58ae8a3baf41
+	github.com/chaitin/ai-api-protocol-bridge v1.2.1-0.20261223091311-f41b91e5efca
 	github.com/chzyer/readline v1.5.1
 	github.com/containerd/errdefs v1.0.0
 	github.com/creack/pty v1.1.18

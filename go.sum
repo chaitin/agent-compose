@@ -26,6 +26,8 @@ github.com/chaitin/agent-compose/proto v0.1.31 h1:Nkd1PUCRGqcz05bJ4iisqCS4aRTMkp
 github.com/chaitin/agent-compose/proto v0.1.31/go.mod h1:ctLhXiWw/iKsBeanJ6J0bllf+WCFFpY5rrcN7tm6bgU=
 github.com/chaitin/ai-api-protocol-bridge v1.2.1-0.20261014111939-58ae8a3baf41 h1:Q39Mx+mo/4KrQ8jJBK5c62LmGqM+chvGKllP80FYt8M=
 github.com/chaitin/ai-api-protocol-bridge v1.2.1-0.20261014111939-58ae8a3baf41/go.mod h1:hSbqFEyrkL/j6r4k9NooMaV3gkjXzMR96GddRH/AObA=
+github.com/chaitin/ai-api-protocol-bridge v1.2.1-0.20261223091311-f41b91e5efca h1:zo0RLFrb+RG3+eWuIRlo3tMS7O0K+ZEMDlAvk/0A+hk=
+github.com/chaitin/ai-api-protocol-bridge v1.2.1-0.20261223091311-f41b91e5efca/go.mod h1:hSbqFEyrkL/j6r4k9NooMaV3gkjXzMR96GddRH/AObA=
 github.com/chzyer/logex v1.2.1 h1:XHDu3E6q+gdHgsdTPH6ImJMIp436vR6MPtH8gP05QzM=
 github.com/chzyer/logex v1.2.1/go.mod h1:JLbx6lG2kDbNRFnfkgvh4eRJRPX1QCoOIWomwysCBrQ=
 github.com/chzyer/readline v1.5.1 h1:upd/6fQk4src78LMRzh5vItIt361/o4uq553V8B5sGI=

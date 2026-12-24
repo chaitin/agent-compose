@@ -573,6 +573,7 @@ agents:
 | `description` | string | Empty | Human-readable explanation of the agent's role. |
 | `provider` | string | `codex` | Agent provider: `codex`, `claude`, `opencode`, `pi`, or `dsh`. Compatibility aliases are normalized at persistence boundaries. |
 | `model` | string | Daemon default model | Opaque model name. Omitting it selects the daemon's default model. Supports `${NAME}` interpolation. |
+| `effort` | string | Runner default | One of `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. `off` requests that reasoning be disabled; omitting the field keeps the default. Verify the selected runner, model, and API support the level before using it. DSH receives the level unchanged. |
 | `system_prompt` | string | Empty | Additional system instructions; YAML block scalars are recommended for multiline text. |
 | `image` | string | Daemon default image | Guest image reference and an output tag when `build` is used. |
 | `build` | string/object | None | Image build configuration used by `agent-compose build`. |
@@ -601,6 +602,8 @@ agents:
 ```
 
 Canonical providers are `codex`, `claude`, `opencode`, `pi`, and `dsh`. Compatibility normalization also accepts `claude-code` / `claude_code`, `open-code` / `open_code`, `pi-agent` / `pi_agent`, and `deepseek` / `deepseek-harness` / `deepseek_harness`; new files should use canonical names.
+
+Claude Code maps `minimal` to `low`. With the managed Anthropic provider, OpenCode does the same for models that support effort. On older Claude models, OpenCode leaves the thinking mode unchanged for positive effort levels and uses the runner default if the model does not support effort.
 
 Codex preserves an existing conversation thread when `system_prompt` or its
 composed system context changes. The runtime passes the current instructions

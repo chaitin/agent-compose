@@ -16,6 +16,23 @@ import (
 	"github.com/chaitin/agent-compose/pkg/execution"
 )
 
+func TestPromptAttachEffort(t *testing.T) {
+	for _, effort := range []string{"", "high", "minimal"} {
+		interaction := &closingRuntimeInteraction{}
+		input := &promptWrapperInput{interaction: interaction}
+		if err := input.Start(promptStartFrame{Agent: execution.AgentConfig{Provider: "codex", Effort: effort}, Config: &appconfig.Config{}}); err != nil {
+			t.Fatal(err)
+		}
+		var frame map[string]any
+		if err := json.Unmarshal(interaction.sent[0].Data, &frame); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := frame["effort"]; ok != (effort != "") || ok && got != effort {
+			t.Fatalf("effort %q: %#v", effort, frame)
+		}
+	}
+}
+
 // A runner that only loads explicitly named skills sees none unless the start
 // frame names them, so the frame must carry what sandbox preparation published.
 // Providers that discover skills themselves keep a frame without names.
