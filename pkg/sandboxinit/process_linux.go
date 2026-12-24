@@ -456,7 +456,7 @@ func (e *childEgress) handoff(supervisor *egressSupervisor, p *process) {
 	}
 	parent := e.parent
 	e.parent = nil
-	supervisor.adopt(parent, p.id, p.marker, p.done)
+	supervisor.adopt(parent, p.pid, p.id, p.marker, p.done)
 }
 
 // appendEnvOverride replaces an existing environment entry instead of leaving a

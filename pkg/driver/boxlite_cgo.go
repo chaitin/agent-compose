@@ -464,8 +464,14 @@ func (r *cgoSandboxRuntime) EnsureSandbox(ctx context.Context, sandbox *Sandbox,
 	// BoxLite binds network_enabled unconditionally and has no verified FFI
 	// binding for an allowance list, so a declared restricting policy the
 	// engine cannot mediate must fail closed here rather than run a sandbox
-	// with unrestricted egress.
-	if err := RequireSandboxNetworkEnforcement(RuntimeDriverBoxlite, sandbox.Summary.ID, sandbox.NetworkPolicy, r.config.EgressUnenforceablePolicy); err != nil {
+	// with unrestricted egress. When sandbox-init egress enforcement is
+	// configured and the sandbox uses init, init relays UDP through the
+	// forward proxy exactly as it does for Docker and Kubernetes, so the UDP
+	// capability comes from the shared init helper instead of assuming a
+	// proxy-only path; without init enforcement there is no UDP relay and
+	// declared UDP rules remain unapplied.
+	if err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverBoxlite, sandbox.Summary.ID, sandbox.NetworkPolicy,
+		sandboxInitUDPEnforcement(r.config, vmState), r.config.EgressUnenforceablePolicy); err != nil {
 		return SandboxVMInfo{}, err
 	}
 	if _, err := sandboxWorkspaceMount(sandbox, RuntimeDriverBoxlite); err != nil {

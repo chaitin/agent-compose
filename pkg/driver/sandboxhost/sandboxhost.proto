@@ -115,6 +115,11 @@ message AllowEntry {
   repeated string allowed_ips = 4;
   repeated string binaries = 5;
   string enforcement = 6;
+  // The L4 transport the allowance covers: "tcp" (the omitted/empty default),
+  // "udp", or "any". The field is additive; a host that predates it drops it,
+  // so the daemon refuses a non-TCP policy against a host without the
+  // "network_transport" handshake feature instead of applying it as TCP.
+  string transport = 7;
 }
 
 // DenyEntry is one declared refusal. It mirrors egress.DenyEntry and, unlike
@@ -125,6 +130,9 @@ message DenyEntry {
   int32 port = 2;
   string protocol = 3;
   repeated string binaries = 4;
+  // The L4 transport the denial covers: "tcp" (the omitted/empty default),
+  // "udp", or "any". Additive and gated the same way as AllowEntry.transport.
+  string transport = 5;
 }
 
 message EngineEndpoint {

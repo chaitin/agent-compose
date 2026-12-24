@@ -565,6 +565,9 @@ func TestSandboxHostHandshake(t *testing.T) {
 	if !connector.HasFeature(sandboxHostFeatureResourceLimits) {
 		t.Fatalf("connector features after handshake do not include %q (host sent %v)", sandboxHostFeatureResourceLimits, resp.GetFeatures())
 	}
+	if !connector.HasFeature(sandboxHostFeatureNetworkTransport) {
+		t.Fatalf("connector features after handshake do not include %q (host sent %v)", sandboxHostFeatureNetworkTransport, resp.GetFeatures())
+	}
 }
 
 func envVarsEqual(a, b []SandboxEnvVar) bool {

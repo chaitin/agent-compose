@@ -58,7 +58,7 @@ func loadGlobalNetworkPolicy() (*egress.NetworkDeclaration, GlobalNetworkPolicyI
 	digest := sha256.Sum256(data)
 	info := GlobalNetworkPolicyInfo{Path: path, SHA256: hex.EncodeToString(digest[:])}
 	if legacyProtocolPresent(data) {
-		return nil, info, fmt.Errorf("validate %s %q: protocol was removed from network entries; remove it, entries match any protocol", EgressGlobalPolicyFileEnv, path)
+		return nil, info, fmt.Errorf("validate %s %q: protocol was removed from network entries; remove it and use transport to select tcp, udp, or any", EgressGlobalPolicyFileEnv, path)
 	}
 	var spec compose.SandboxNetworkSpec
 	decoder := yaml.NewDecoder(bytes.NewReader(data))

@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -49,14 +50,7 @@ func TestDNSRecvmsgActualSourceIntegration(t *testing.T) {
 			if err := unix.Sendto(sender, bytes.Repeat([]byte("dns-response"), 8), 0, to); err != nil {
 				t.Fatal(err)
 			}
-			done, packet := r.try(nil)
-			// try owns the duplicate after consuming; a peek keeps caller ownership.
-			if r.fd < 0 {
-				duplicate = -1
-			}
-			if packet != nil {
-				_ = unix.Close(packet.fd)
-			}
+			done, packet := r.try(nil, time.Now())
 			if !done || packet != nil {
 				t.Fatal("receive did not commit")
 			}

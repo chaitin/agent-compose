@@ -2719,8 +2719,9 @@ type DeclaredNetworkAllowance struct {
 	// The canonical host:port/* pattern.
 	Endpoint string `protobuf:"bytes,1,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
 	// Deprecated: kept for wire compatibility with clients built before the entry
-	// protocol was removed. Reports never set it: entries match any protocol now,
-	// so no allowance is L7-inspected and the reported value is always false.
+	// protocol was removed. Reports never set it; use methods, paths, and
+	// transport to tell whether an allowance is L7-inspected and which L4
+	// transport it covers.
 	//
 	// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
 	Inspectable bool `protobuf:"varint,2,opt,name=inspectable,proto3" json:"inspectable,omitempty"`
@@ -2742,8 +2743,11 @@ type DeclaredNetworkAllowance struct {
 	// Header names the proxy injects into allowed requests; values are never
 	// exposed in the report.
 	InjectedHeaders []string `protobuf:"bytes,9,rep,name=injected_headers,json=injectedHeaders,proto3" json:"injected_headers,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The L4 transport the allowance applies to: "tcp", "udp", or "any". An
+	// omitted declaration transport is reported as "tcp".
+	Transport     string `protobuf:"bytes,10,opt,name=transport,proto3" json:"transport,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DeclaredNetworkAllowance) Reset() {
@@ -2840,6 +2844,13 @@ func (x *DeclaredNetworkAllowance) GetInjectedHeaders() []string {
 	return nil
 }
 
+func (x *DeclaredNetworkAllowance) GetTransport() string {
+	if x != nil {
+		return x.Transport
+	}
+	return ""
+}
+
 // DeclaredNetworkDenial is one declared refusal as it appears in a report.
 type DeclaredNetworkDenial struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2850,7 +2861,10 @@ type DeclaredNetworkDenial struct {
 	Sources []string `protobuf:"bytes,3,rep,name=sources,proto3" json:"sources,omitempty"`
 	// The absolute executable paths this denial is scoped to. Empty when the
 	// denial is not scoped to a binary.
-	Binaries      []string `protobuf:"bytes,4,rep,name=binaries,proto3" json:"binaries,omitempty"`
+	Binaries []string `protobuf:"bytes,4,rep,name=binaries,proto3" json:"binaries,omitempty"`
+	// The L4 transport the denial applies to: "tcp", "udp", or "any". An
+	// omitted declaration transport is reported as "tcp".
+	Transport     string `protobuf:"bytes,5,opt,name=transport,proto3" json:"transport,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2904,6 +2918,13 @@ func (x *DeclaredNetworkDenial) GetBinaries() []string {
 		return x.Binaries
 	}
 	return nil
+}
+
+func (x *DeclaredNetworkDenial) GetTransport() string {
+	if x != nil {
+		return x.Transport
+	}
+	return ""
 }
 
 type PatchProjectRequest struct {
@@ -7260,8 +7281,9 @@ type SandboxNetworkAllowSpec struct {
 	// representation always carries a single port here.
 	Port int32 `protobuf:"varint,2,opt,name=port,proto3" json:"port,omitempty"`
 	// Deprecated: kept for wire compatibility with clients built before protocol
-	// matching was removed. Entries match any protocol now, and the daemon rejects
-	// a non-empty value so an old client cannot silently widen its declaration.
+	// matching was removed. Entries now select their L4 transport with the
+	// transport field (default "tcp"), and the daemon rejects a non-empty value
+	// so an old client cannot silently widen its declaration.
 	//
 	// Deprecated: Marked as deprecated in agentcompose/v2/agentcompose.proto.
 	Protocol string `protobuf:"bytes,3,opt,name=protocol,proto3" json:"protocol,omitempty"`
@@ -7286,6 +7308,11 @@ type SandboxNetworkAllowSpec struct {
 	// Optional. Header templates the proxy injects. Values reference daemon
 	// environment variables with ${NAME}; the guest never sees the value.
 	InjectHeaders map[string]string `protobuf:"bytes,9,rep,name=inject_headers,json=injectHeaders,proto3" json:"inject_headers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Optional. The L4 transport this allowance covers: "tcp" (the omitted
+	// default), "udp", or "any". Entries match only requests on the named
+	// transport. "udp" and "any" entries are L4-only: methods, paths, and
+	// inject_headers require "tcp" (or the omitted default).
+	Transport     string `protobuf:"bytes,10,opt,name=transport,proto3" json:"transport,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7384,6 +7411,13 @@ func (x *SandboxNetworkAllowSpec) GetInjectHeaders() map[string]string {
 	return nil
 }
 
+func (x *SandboxNetworkAllowSpec) GetTransport() string {
+	if x != nil {
+		return x.Transport
+	}
+	return ""
+}
+
 // SandboxNetworkDenySpec is one declared refusal. It has no allowed_ips: a
 // denial refuses the destination itself.
 type SandboxNetworkDenySpec struct {
@@ -7396,7 +7430,10 @@ type SandboxNetworkDenySpec struct {
 	Port int32 `protobuf:"varint,2,opt,name=port,proto3" json:"port,omitempty"`
 	// Optional. Absolute executable paths this denial is scoped to. Empty leaves
 	// the denial unscoped; an unknown request binary is still refused.
-	Binaries      []string `protobuf:"bytes,4,rep,name=binaries,proto3" json:"binaries,omitempty"`
+	Binaries []string `protobuf:"bytes,4,rep,name=binaries,proto3" json:"binaries,omitempty"`
+	// Optional. The L4 transport this denial covers: "tcp" (the omitted
+	// default), "udp", or "any".
+	Transport     string `protobuf:"bytes,5,opt,name=transport,proto3" json:"transport,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7450,6 +7487,13 @@ func (x *SandboxNetworkDenySpec) GetBinaries() []string {
 		return x.Binaries
 	}
 	return nil
+}
+
+func (x *SandboxNetworkDenySpec) GetTransport() string {
+	if x != nil {
+		return x.Transport
+	}
+	return ""
 }
 
 type MCPServerSpec struct {
@@ -26585,7 +26629,7 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\x14daemon_policy_source\x18\x10 \x01(\tR\x12daemonPolicySource\x120\n" +
 	"\x14daemon_policy_sha256\x18\x11 \x01(\tR\x12daemonPolicySha256\x12\x1c\n" +
 	"\tunapplied\x18\v \x03(\tR\tunapplied\x12\x18\n" +
-	"\awarning\x18\f \x01(\tR\awarning\"\xb0\x02\n" +
+	"\awarning\x18\f \x01(\tR\awarning\"\xce\x02\n" +
 	"\x18DeclaredNetworkAllowance\x12\x1a\n" +
 	"\bendpoint\x18\x01 \x01(\tR\bendpoint\x12$\n" +
 	"\vinspectable\x18\x02 \x01(\bB\x02\x18\x01R\vinspectable\x12\x1f\n" +
@@ -26596,11 +26640,14 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\venforcement\x18\x06 \x01(\tR\venforcement\x12\x18\n" +
 	"\amethods\x18\a \x03(\tR\amethods\x12\x14\n" +
 	"\x05paths\x18\b \x03(\tR\x05paths\x12)\n" +
-	"\x10injected_headers\x18\t \x03(\tR\x0finjectedHeaders\"|\n" +
+	"\x10injected_headers\x18\t \x03(\tR\x0finjectedHeaders\x12\x1c\n" +
+	"\ttransport\x18\n" +
+	" \x01(\tR\ttransport\"\x9a\x01\n" +
 	"\x15DeclaredNetworkDenial\x12\x1a\n" +
 	"\bendpoint\x18\x01 \x01(\tR\bendpoint\x12\x18\n" +
 	"\asources\x18\x03 \x03(\tR\asources\x12\x1a\n" +
-	"\bbinaries\x18\x04 \x03(\tR\bbinariesJ\x04\b\x02\x10\x03R\vinspectable\"\xd4\x01\n" +
+	"\bbinaries\x18\x04 \x03(\tR\bbinaries\x12\x1c\n" +
+	"\ttransport\x18\x05 \x01(\tR\ttransportJ\x04\b\x02\x10\x03R\vinspectable\"\xd4\x01\n" +
 	"\x13PatchProjectRequest\x125\n" +
 	"\aproject\x18\x01 \x01(\v2\x1b.agentcompose.v2.ProjectRefR\aproject\x12;\n" +
 	"\x1aexpected_current_spec_hash\x18\x02 \x01(\tR\x17expectedCurrentSpecHash\x120\n" +
@@ -27004,7 +27051,7 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\x12SandboxNetworkSpec\x12\x18\n" +
 	"\adefault\x18\x01 \x01(\tR\adefault\x12>\n" +
 	"\x05allow\x18\x02 \x03(\v2(.agentcompose.v2.SandboxNetworkAllowSpecR\x05allow\x12;\n" +
-	"\x04deny\x18\x03 \x03(\v2'.agentcompose.v2.SandboxNetworkDenySpecR\x04deny\"\x96\x03\n" +
+	"\x04deny\x18\x03 \x03(\v2'.agentcompose.v2.SandboxNetworkDenySpecR\x04deny\"\xb4\x03\n" +
 	"\x17SandboxNetworkAllowSpec\x12\x12\n" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x12\n" +
 	"\x04port\x18\x02 \x01(\x05R\x04port\x12\x1e\n" +
@@ -27015,14 +27062,17 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\venforcement\x18\x06 \x01(\tR\venforcement\x12\x18\n" +
 	"\amethods\x18\a \x03(\tR\amethods\x12\x14\n" +
 	"\x05paths\x18\b \x03(\tR\x05paths\x12b\n" +
-	"\x0einject_headers\x18\t \x03(\v2;.agentcompose.v2.SandboxNetworkAllowSpec.InjectHeadersEntryR\rinjectHeaders\x1a@\n" +
+	"\x0einject_headers\x18\t \x03(\v2;.agentcompose.v2.SandboxNetworkAllowSpec.InjectHeadersEntryR\rinjectHeaders\x12\x1c\n" +
+	"\ttransport\x18\n" +
+	" \x01(\tR\ttransport\x1a@\n" +
 	"\x12InjectHeadersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"l\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x8a\x01\n" +
 	"\x16SandboxNetworkDenySpec\x12\x12\n" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x12\n" +
 	"\x04port\x18\x02 \x01(\x05R\x04port\x12\x1a\n" +
-	"\bbinaries\x18\x04 \x03(\tR\bbinariesJ\x04\b\x03\x10\x04R\bprotocol\"\xfb\x01\n" +
+	"\bbinaries\x18\x04 \x03(\tR\bbinaries\x12\x1c\n" +
+	"\ttransport\x18\x05 \x01(\tR\ttransportJ\x04\b\x03\x10\x04R\bprotocol\"\xfb\x01\n" +
 	"\rMCPServerSpec\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12\x1c\n" +

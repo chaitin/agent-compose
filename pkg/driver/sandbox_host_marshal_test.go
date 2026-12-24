@@ -35,8 +35,15 @@ func TestSandboxHostMarshalRoundTrip(t *testing.T) {
 		RuntimeEnvItems: []SandboxEnvVar{{Name: "AGENT_COMPOSE_FACADE_TOKEN", Value: "tok", Secret: true}},
 		NetworkPolicy: &SandboxNetworkPolicy{
 			Default: egress.Deny,
-			Allow:   []egress.AllowEntry{{Host: "example.com", Port: 443, Protocol: "tcp", AllowedIPs: []string{"10.0.0.0/8"}}},
-			Deny:    []egress.DenyEntry{{Host: "blocked.example.com", Port: 22, Protocol: "tcp"}},
+			Allow: []egress.AllowEntry{
+				{Host: "example.com", Port: 443, Protocol: "tcp", Transport: egress.TransportTCP, AllowedIPs: []string{"10.0.0.0/8"}},
+				{Host: "example.com", Port: 53, Protocol: "any", Transport: egress.TransportUDP},
+				{Host: "example.com", Port: 8080, Protocol: "any", Transport: egress.TransportAny},
+			},
+			Deny: []egress.DenyEntry{
+				{Host: "blocked.example.com", Port: 22, Protocol: "tcp", Transport: egress.TransportTCP},
+				{Host: "blocked.example.com", Port: 53, Protocol: "any", Transport: egress.TransportUDP},
+			},
 			EngineEndpoints: []egress.EngineEndpoint{{
 				Purpose: egress.PurposeLLMFacade, Endpoint: egress.Endpoint{Host: "facade", Port: 7410, Protocol: "tcp"}, Source: "runtime_base_url",
 			}},
@@ -132,6 +139,37 @@ func TestSandboxHostNilRoundTrip(t *testing.T) {
 	}
 }
 
+// TestSandboxHostLegacyWireTransportDefaultsToTCP pins wire compatibility for
+// a message written before transport existed: an absent field decodes as the
+// omitted TCP default, stays omitted when re-marshalled, and passes the
+// transport gate on an old host. Existing behavior is unchanged for every
+// pre-transport policy.
+func TestSandboxHostLegacyWireTransportDefaultsToTCP(t *testing.T) {
+	legacy := &sandboxhost.NetworkPolicy{
+		DefaultAction: string(egress.Deny),
+		Allow: []*sandboxhost.AllowEntry{
+			{Host: "api.example.com", Port: 443, Protocol: string(egress.ProtocolHTTPS)},
+		},
+		Deny: []*sandboxhost.DenyEntry{
+			{Host: "blocked.example.com", Port: 22, Protocol: string(egress.ProtocolTCP)},
+		},
+	}
+	policy := unmarshalNetworkPolicy(legacy)
+	if policy == nil || len(policy.Allow) != 1 || len(policy.Deny) != 1 {
+		t.Fatalf("unmarshalNetworkPolicy(legacy) = %+v", policy)
+	}
+	if policy.Allow[0].Transport != "" || policy.Deny[0].Transport != "" {
+		t.Fatalf("legacy transport decoded as allow=%q deny=%q, want the omitted default", policy.Allow[0].Transport, policy.Deny[0].Transport)
+	}
+	if err := requireTransportFeature(false, policy); err != nil {
+		t.Fatalf("legacy policy without transport must pass the transport gate as TCP: %v", err)
+	}
+	reencoded := marshalNetworkPolicy(policy)
+	if reencoded.GetAllow()[0].GetTransport() != "" || reencoded.GetDeny()[0].GetTransport() != "" {
+		t.Fatalf("omitted transport was not preserved on the wire: allow=%q deny=%q", reencoded.GetAllow()[0].GetTransport(), reencoded.GetDeny()[0].GetTransport())
+	}
+}
+
 func TestSandboxVMInfoRoundTripPreservesNilProxyState(t *testing.T) {
 	info := SandboxVMInfo{BoxID: "b", JupyterURL: "http://jupyter", RuntimeCreated: true, SandboxInitState: SandboxInitStateEnabled}
 	assertMarshalRoundTrip(t, info, marshalSandboxVMInfo, unmarshalSandboxVMInfo)
@@ -187,6 +225,82 @@ func TestRequireDenyProtocolVersion(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 		})
+	}
+}
+
+func TestRequireTransportFeature(t *testing.T) {
+	tcpOmitted := &SandboxNetworkPolicy{Allow: []egress.AllowEntry{{Host: "api.example.com", Port: 443, Protocol: egress.ProtocolAny}}}
+	tcpExplicit := &SandboxNetworkPolicy{Allow: []egress.AllowEntry{{Host: "api.example.com", Port: 443, Protocol: egress.ProtocolAny, Transport: egress.TransportTCP}}}
+	udpAllow := &SandboxNetworkPolicy{Allow: []egress.AllowEntry{{Host: "dns.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP}}}
+	anyDeny := &SandboxNetworkPolicy{Deny: []egress.DenyEntry{{Host: "metadata.example.com", Port: 80, Protocol: egress.ProtocolAny, Transport: egress.TransportAny}}}
+	invalid := &SandboxNetworkPolicy{Allow: []egress.AllowEntry{{Host: "api.example.com", Port: 443, Protocol: egress.ProtocolAny, Transport: "sctp"}}}
+
+	tests := []struct {
+		name       string
+		hasFeature bool
+		policy     *SandboxNetworkPolicy
+		wantErr    bool
+	}{
+		{name: "nil policy is accepted", hasFeature: false, policy: nil},
+		{name: "omitted transport means TCP and is accepted on an old host", hasFeature: false, policy: tcpOmitted},
+		{name: "explicit TCP is accepted on an old host", hasFeature: false, policy: tcpExplicit},
+		{name: "UDP allowance fails closed without the feature", hasFeature: false, policy: udpAllow, wantErr: true},
+		{name: "any-transport denial fails closed without the feature", hasFeature: false, policy: anyDeny, wantErr: true},
+		{name: "invalid transport fails closed without the feature", hasFeature: false, policy: invalid, wantErr: true},
+		{name: "UDP allowance is accepted with the feature", hasFeature: true, policy: udpAllow},
+		{name: "any-transport denial is accepted with the feature", hasFeature: true, policy: anyDeny},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := requireTransportFeature(tt.hasFeature, tt.policy)
+			if tt.wantErr {
+				if !errors.Is(err, ErrSandboxNetworkEnforcementUnavailable) {
+					t.Fatalf("requireTransportFeature() error = %v, want ErrSandboxNetworkEnforcementUnavailable", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("requireTransportFeature() error = %v", err)
+			}
+		})
+	}
+}
+
+// TestRemoteSandboxRuntimeRefusesNonTCPTransportOnHostWithoutFeature pins the
+// fail-closed gate at the remote boundary: an old host without the transport
+// feature must not receive a UDP or any-transport policy that it would apply as
+// TCP, while a TCP-only policy keeps working against it.
+func TestRemoteSandboxRuntimeRefusesNonTCPTransportOnHostWithoutFeature(t *testing.T) {
+	fake := newFakeSandboxHostRuntime()
+	connector := startSandboxHostTestServer(t, map[string]SandboxRuntime{RuntimeDriverBoxlite: fake})
+	remote := newRemoteSandboxRuntime(RuntimeDriverBoxlite, connector.Client, nil, func(name string) bool {
+		return name != sandboxHostFeatureNetworkTransport
+	})
+
+	udpSandbox := &Sandbox{
+		Summary: SandboxSummary{Driver: RuntimeDriverBoxlite, ID: "sandbox-1"},
+		NetworkPolicy: &SandboxNetworkPolicy{
+			Default: egress.Deny,
+			Allow: []egress.AllowEntry{
+				{Host: "dns.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP},
+			},
+		},
+	}
+	if _, err := remote.EnsureSandbox(context.Background(), udpSandbox, VMState{}, ProxyState{}); !errors.Is(err, ErrSandboxNetworkEnforcementUnavailable) {
+		t.Fatalf("EnsureSandbox(UDP) error = %v, want ErrSandboxNetworkEnforcementUnavailable", err)
+	}
+
+	tcpSandbox := &Sandbox{
+		Summary: SandboxSummary{Driver: RuntimeDriverBoxlite, ID: "sandbox-1"},
+		NetworkPolicy: &SandboxNetworkPolicy{
+			Default: egress.Deny,
+			Allow: []egress.AllowEntry{
+				{Host: "api.example.com", Port: 443, Protocol: egress.ProtocolAny, Transport: egress.TransportTCP},
+			},
+		},
+	}
+	if _, err := remote.EnsureSandbox(context.Background(), tcpSandbox, VMState{}, ProxyState{}); err != nil {
+		t.Fatalf("EnsureSandbox(TCP) on a host without the transport feature error = %v, want nil", err)
 	}
 }
 

@@ -160,6 +160,10 @@ type SandboxNetworkAllowSpec struct {
 	// Specifying both is rejected so the declaration has no ambiguous meaning.
 	Port  int   `yaml:"port,omitempty" json:"port,omitempty"`
 	Ports []int `yaml:"ports,omitempty" json:"ports,omitempty"`
+	// Transport is the L4 transport this allowance covers: "tcp" (the omitted
+	// default), "udp", or "any". UDP and any entries are L4-only: methods,
+	// paths, and inject_headers require TCP.
+	Transport string `yaml:"transport,omitempty" json:"transport,omitempty"`
 	// AllowedIPs optionally restricts which addresses Host may resolve to. Each
 	// entry is an IP address or a CIDR range; a name that resolves outside them
 	// is not covered by this allowance, so a name the declaration trusts cannot
@@ -202,6 +206,9 @@ type SandboxNetworkDenySpec struct {
 	// expands each listed port into its own canonical denial.
 	Port  int   `yaml:"port,omitempty" json:"port,omitempty"`
 	Ports []int `yaml:"ports,omitempty" json:"ports,omitempty"`
+	// Transport is the L4 transport this denial covers: "tcp" (the omitted
+	// default), "udp", or "any".
+	Transport string `yaml:"transport,omitempty" json:"transport,omitempty"`
 	// Binaries optionally scopes the denial to processes whose executable is
 	// one of these absolute paths. An unknown executable is still refused by a
 	// binary-scoped denial, so dropping the attribution cannot bypass it.
@@ -738,6 +745,7 @@ func validateSandboxNetworkAllowList(node *yaml.Node, path string) error {
 			"host":           validateScalar,
 			"port":           validateInt,
 			"ports":          validateIntSequence,
+			"transport":      validateScalar,
 			"allowed_ips":    validateStringList,
 			"binaries":       validateStringList,
 			"methods":        validateStringList,
@@ -758,10 +766,11 @@ func validateSandboxNetworkDenyList(node *yaml.Node, path string) error {
 	for index, item := range node.Content {
 		itemPath := fmt.Sprintf("%s[%d]", path, index)
 		if err := validateMapping(item, itemPath, map[string]nodeValidator{
-			"host":     validateScalar,
-			"port":     validateInt,
-			"ports":    validateIntSequence,
-			"binaries": validateStringList,
+			"host":      validateScalar,
+			"port":      validateInt,
+			"ports":     validateIntSequence,
+			"transport": validateScalar,
+			"binaries":  validateStringList,
 		}); err != nil {
 			return err
 		}
@@ -1113,7 +1122,7 @@ func validateMapping(node *yaml.Node, path string, fields map[string]nodeValidat
 		validator, ok := fields[key.Value]
 		if !ok {
 			if key.Value == "protocol" && networkEntryPath(path) {
-				return newParseError(key, fieldPath, `protocol was removed from network entries; remove this field, entries match any protocol`)
+				return newParseError(key, fieldPath, `protocol was removed from network entries; remove this field and use transport to select tcp, udp, or any`)
 			}
 			return newParseError(key, fieldPath, "unknown field")
 		}

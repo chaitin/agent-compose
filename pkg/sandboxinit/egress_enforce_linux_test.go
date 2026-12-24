@@ -22,6 +22,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/chaitin/agent-compose/pkg/egress"
 	"github.com/chaitin/agent-compose/pkg/sandboxsupervisor"
 	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/sys/unix"
@@ -651,10 +652,13 @@ func TestEgressProxyConnectRequestCarriesTheBinaryHeader(t *testing.T) {
 		Host:      "203.0.113.9",
 		Port:      443,
 		Binary:    "/usr/bin/python3",
-	}))
+	}, egress.TransportTCP))
 	want := "X-Agent-Compose-Binary-B64: " + base64.StdEncoding.EncodeToString([]byte("/usr/bin/python3")) + "\r\n"
 	if !strings.Contains(request, want) {
 		t.Fatalf("CONNECT request does not carry %q:\n%s", want, request)
+	}
+	if strings.Contains(request, egress.TransportHeader) {
+		t.Fatalf("TCP CONNECT request unexpectedly carries %s:\n%s", egress.TransportHeader, request)
 	}
 }
 
@@ -668,6 +672,27 @@ func TestProcessBinaryReportsTheRunningExecutable(t *testing.T) {
 	}
 	if got := processBinary(0); got != "" {
 		t.Fatalf("processBinary(0) = %q, want empty", got)
+	}
+}
+
+func TestRecordAuditResolvesBinaryLazily(t *testing.T) {
+	events := make(chan EgressAuditEvent, 3)
+	s := &egressSupervisor{sink: func(event EgressAuditEvent) { events <- event }}
+	wantBinary := processBinary(os.Getpid())
+	if wantBinary == "" {
+		t.Fatal("processBinary(self) returned empty")
+	}
+	s.recordAudit(EgressAuditEvent{SandboxID: "sandbox-1", PID: os.Getpid(), Decision: "deny", Reason: "test"})
+	if event := <-events; event.Binary != wantBinary {
+		t.Fatalf("lazily recorded Binary = %q, want %q", event.Binary, wantBinary)
+	}
+	s.recordAudit(EgressAuditEvent{PID: os.Getpid(), Binary: "/already/set"})
+	if event := <-events; event.Binary != "/already/set" {
+		t.Fatalf("recordAudit overwrote Binary = %q, want the existing attribution", event.Binary)
+	}
+	s.recordAudit(EgressAuditEvent{PID: 0})
+	if event := <-events; event.Binary != "" {
+		t.Fatalf("recordAudit attributed PID 0 to Binary = %q, want empty", event.Binary)
 	}
 }
 

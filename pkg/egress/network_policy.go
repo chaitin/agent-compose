@@ -11,6 +11,10 @@ type AllowEntry struct {
 	Host     string
 	Port     int
 	Protocol Protocol
+	// Transport is the L4 transport this allowance covers. An omitted value
+	// means TCP. UDP and any entries are L4-only: Methods, Paths, and
+	// InjectHeaders require TCP.
+	Transport Transport
 	// AllowedIPs constrains which addresses a name may resolve to for this
 	// allowance to apply. It is empty for an allowance that names an address
 	// directly (nothing is resolved) or that deliberately trusts every address
@@ -47,7 +51,10 @@ type DenyEntry struct {
 	Host     string
 	Port     int
 	Protocol Protocol
-	Binaries []string
+	// Transport is the L4 transport this refusal covers. An omitted value
+	// means TCP.
+	Transport Transport
+	Binaries  []string
 }
 
 // NetworkDeclaration is a declared sandbox outbound network policy. It is the
@@ -77,7 +84,9 @@ type NetworkDeclaration struct {
 	// daemon-policy layering or its outer-bound validation, and they are emitted
 	// after every declared denial and allowance, so an explicit denial still
 	// wins and engine-owned endpoints still precede them. They apply only when
-	// the declaration restricts; a permissive declaration ignores them.
+	// the declaration restricts; a permissive declaration ignores them. When
+	// UDP is refused entirely, a UDP-covering derived entry is narrowed to TCP
+	// or dropped like a declared allowance.
 	DerivedAllow []AllowEntry
 }
 
@@ -124,6 +133,9 @@ func (d NetworkDeclaration) Validate() error {
 		if _, err := ParseProtocol(string(entry.Protocol)); err != nil {
 			return fmt.Errorf("deny[%d]: %w", i, err)
 		}
+		if _, err := ParseTransport(string(entry.Transport)); err != nil {
+			return fmt.Errorf("deny[%d]: %w", i, err)
+		}
 		if _, err := NormalizeBinaries(entry.Binaries); err != nil {
 			return fmt.Errorf("deny[%d]: %w", i, err)
 		}
@@ -143,6 +155,13 @@ func validateAllowEntry(entry AllowEntry) error {
 	}
 	if _, err := ParseProtocol(string(entry.Protocol)); err != nil {
 		return err
+	}
+	transport, err := ParseTransport(string(entry.Transport))
+	if err != nil {
+		return err
+	}
+	if transport != TransportTCP && (len(entry.L7.Methods) > 0 || len(entry.L7.Paths) > 0 || len(entry.InjectHeaders) > 0) {
+		return fmt.Errorf("methods, paths, and inject_headers require transport %q, got %q", TransportTCP, transport)
 	}
 	for _, allowed := range entry.AllowedIPs {
 		if _, err := ParseAllowedIP(allowed); err != nil {
@@ -214,10 +233,41 @@ func (d NetworkDeclaration) derivedAllowEntries() []AllowEntry {
 func allowEntryEndpointKey(entry AllowEntry) string {
 	endpoint, err := NewEndpoint(entry.Host, entry.Port, entry.Protocol)
 	if err != nil {
-		return FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol)
+		return FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol) + "/" + normalizedAllowTransport(entry.Transport)
 	}
-	return endpoint.Name()
+	return endpoint.Name() + "/" + normalizedAllowTransport(entry.Transport)
 }
+
+// normalizedAllowTransport returns the transport a matching rule carries. An
+// omitted transport is the TCP default, so an allowance declared without one
+// and an explicit TCP allowance name the same entry.
+func normalizedAllowTransport(transport Transport) string {
+	parsed, err := ParseTransport(string(transport))
+	if err != nil {
+		return string(transport)
+	}
+	return string(parsed)
+}
+
+// UDPEnabled reports whether the declaration explicitly enables UDP by naming
+// a udp or any transport on at least one allowance or denial. A default
+// allow-all declaration without such an entry keeps UDP refused; a default
+// deny-all declaration denies UDP regardless, while explicit UDP allowances can
+// permit it.
+func (d NetworkDeclaration) UDPEnabled() bool {
+	return UDPEnabled(d.Allow, d.Deny)
+}
+
+const (
+	// udpNotEnabledRuleID names the implicit denial compiled under a default
+	// allow-all declaration that declares no udp or any transport entry. It
+	// keeps UDP refused as it was before UDP forwarding existed, while an
+	// explicit udp or any entry opts UDP in.
+	udpNotEnabledRuleID = "network.udp-not-enabled"
+	// udpNotEnabledDenialReason explains that implicit denial in decision
+	// records.
+	udpNotEnabledDenialReason = "the declaration does not explicitly enable UDP: under the allow-all default, declare a udp or any transport entry to forward UDP"
+)
 
 // CompileNetworkPolicy compiles a declared network policy into the single
 // egress decision model. Engine-owned endpoints are emitted first whenever the
@@ -233,6 +283,16 @@ func allowEntryEndpointKey(entry AllowEntry) string {
 func CompileNetworkPolicy(declaration NetworkDeclaration, engine []EngineEndpoint) (Policy, error) {
 	if err := declaration.Validate(); err != nil {
 		return Policy{}, err
+	}
+	udpEnabled := declaration.UDPEnabled()
+	if declaration.Default == Allow && !udpEnabled {
+		// A default-allow declaration that never names a udp or any transport
+		// entry refuses UDP entirely. Engine-derived allowances are not user
+		// entries and are not counted by UDPEnabled, so narrow or drop any UDP
+		// coverage they carry before it can shadow the implicit refusal.
+		if err := denyUDPInDeclaration(&declaration); err != nil {
+			return Policy{}, err
+		}
 	}
 	rules := make([]Rule, 0, len(engine)+len(declaration.Allow)+len(declaration.DerivedAllow)+len(declaration.Deny))
 	if declaration.Restricts() {
@@ -253,12 +313,17 @@ func CompileNetworkPolicy(declaration NetworkDeclaration, engine []EngineEndpoin
 		if err != nil {
 			return Policy{}, fmt.Errorf("deny entry %q port %d: %w", entry.Host, entry.Port, err)
 		}
+		transport, err := ParseTransport(string(entry.Transport))
+		if err != nil {
+			return Policy{}, fmt.Errorf("deny entry %q port %d: %w", entry.Host, entry.Port, err)
+		}
 		rules = append(rules, Rule{
-			ID:       "network.deny",
-			Match:    MatchEndpoint,
-			Names:    []string{FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol)},
-			Action:   Deny,
-			Binaries: binaries,
+			ID:        "network.deny",
+			Match:     MatchEndpoint,
+			Names:     []string{FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol)},
+			Action:    Deny,
+			Binaries:  binaries,
+			Transport: transport,
 		})
 	}
 	for _, entry := range declaration.Allow {
@@ -275,7 +340,23 @@ func CompileNetworkPolicy(declaration NetworkDeclaration, engine []EngineEndpoin
 		}
 		rules = append(rules, rule)
 	}
-	return NewPolicy(declaration.Default, rules...), nil
+	if declaration.Default == Allow && !udpEnabled {
+		// UDP forwarding is newer than declarations that omit transport, and an
+		// allow-all declaration that never mentioned UDP must not start
+		// admitting relayed UDP merely because the relay exists. Compile the
+		// refusal into the policy itself so the proxy, the driver decision
+		// helper, and decision records all see the same rule and rule ID. A
+		// default deny-all already denies UDP by its default, and a declaration
+		// that names any udp or any transport is an explicit opt-in.
+		rules = append(rules, Rule{
+			ID:        udpNotEnabledRuleID,
+			Match:     MatchEndpoint,
+			Action:    Deny,
+			Transport: TransportUDP,
+			Reason:    udpNotEnabledDenialReason,
+		})
+	}
+	return buildPolicy(declaration.Default, rules, udpEnabled), nil
 }
 
 // compileAllowRule renders one declared or derived allowance as a rule so the
@@ -305,11 +386,16 @@ func compileAllowRule(ruleID, label string, entry AllowEntry) (Rule, error) {
 	if err != nil {
 		return Rule{}, fmt.Errorf("%s entry %q port %d: %w", label, entry.Host, entry.Port, err)
 	}
+	transport, err := ParseTransport(string(entry.Transport))
+	if err != nil {
+		return Rule{}, fmt.Errorf("%s entry %q port %d: %w", label, entry.Host, entry.Port, err)
+	}
 	return Rule{
 		ID:            ruleID,
 		Match:         MatchEndpoint,
 		Names:         []string{FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol)},
 		Action:        Allow,
+		Transport:     transport,
 		AllowedIPs:    allowed,
 		Binaries:      binaries,
 		L7:            l7,
@@ -353,5 +439,10 @@ func EffectiveNetworkPolicy(declaration *NetworkDeclaration, engine []EngineEndp
 // egress request, so a caller records and decides it through the same entry
 // point as every other mediated path.
 func NetworkRequest(consumer string, endpoint Endpoint) Request {
-	return Request{Consumer: consumer, Kind: KindNetworkEndpoint, Name: endpoint.Name()}
+	return Request{
+		Consumer:  consumer,
+		Kind:      KindNetworkEndpoint,
+		Name:      endpoint.Name(),
+		Transport: TransportForProtocol(endpoint.Protocol),
+	}
 }

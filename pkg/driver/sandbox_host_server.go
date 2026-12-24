@@ -39,8 +39,14 @@ const sandboxHostDenyProtocolVersion = 2
 // drop a declared limit, so the daemon refuses a declaring sandbox against it.
 const sandboxHostFeatureResourceLimits = "resource_limits"
 
+// sandboxHostFeatureNetworkTransport is advertised by a host that reads
+// AllowEntry.transport and DenyEntry.transport. A host without it silently
+// treats every entry as TCP, so the daemon refuses a sandbox whose policy
+// declares a non-TCP transport instead of applying a different policy.
+const sandboxHostFeatureNetworkTransport = "network_transport"
+
 // sandboxHostFeatures is what this host advertises in its handshake.
-var sandboxHostFeatures = []string{sandboxHostFeatureResourceLimits}
+var sandboxHostFeatures = []string{sandboxHostFeatureResourceLimits, sandboxHostFeatureNetworkTransport}
 
 // sandboxHostHandshake is what the daemon learned from a host's handshake.
 type sandboxHostHandshake struct {

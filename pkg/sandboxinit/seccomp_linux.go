@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"runtime"
 	"strings"
 	"unsafe"
@@ -132,15 +131,20 @@ func parseKernelRelease(release string) (int, int, error) {
 // and refuses io_uring_setup, the known path around a seccomp-only egress
 // interceptor. It returns the user-notification listener.
 //
+// sendmmsg is notified only when notifySendmmsg is set: the legacy SCM_RIGHTS
+// handoff itself uses sendmmsg and would deadlock if that call were notified.
+// The pidfd handoff never calls sendmmsg, so notifySendmmsg closes the
+// unmediated-datagram path.
+//
 // The caller must set no_new_privs first and must run on the thread that is
 // about to exec the workload: seccomp filters are per-thread and inherited
 // across exec.
-func installEgressFilter() (int, error) {
+func installEgressFilter(notifySendmmsg bool) (int, error) {
 	arch, err := seccompFilterArch()
 	if err != nil {
 		return -1, err
 	}
-	program := buildEgressFilter(arch, egressFilterSyscalls{
+	syscalls := egressFilterSyscalls{
 		Connect:      uint32(unix.SYS_CONNECT),
 		IOUringSetup: uint32(unix.SYS_IO_URING_SETUP),
 		Sendto:       uint32(unix.SYS_SENDTO),
@@ -148,7 +152,12 @@ func installEgressFilter() (int, error) {
 		Recvfrom:     uint32(unix.SYS_RECVFROM),
 		Getpeername:  uint32(unix.SYS_GETPEERNAME),
 		Recvmsg:      uint32(unix.SYS_RECVMSG),
-	})
+		Recvmmsg:     uint32(unix.SYS_RECVMMSG),
+	}
+	if notifySendmmsg {
+		syscalls.Sendmmsg = uint32(unix.SYS_SENDMMSG)
+	}
+	program := buildEgressFilter(arch, syscalls)
 	fprog := unix.SockFprog{
 		Len:    uint16(len(program)),
 		Filter: &program[0],
@@ -160,32 +169,35 @@ func installEgressFilter() (int, error) {
 	return int(fd), nil
 }
 
-// buildEgressFilter returns the classic BPF program. connect is reported to
-// user space; io_uring_setup fails closed; an architecture mismatch kills the
-// process rather than letting a foreign ABI slip past the connect check.
 // buildEgressFilter returns the classic BPF program:
 //
 //	connect          -> user notification
 //	io_uring_setup   -> EPERM (io_uring bypasses seccomp connect checks)
 //	sendmsg          -> user notification (the name is only visible in memory)
+//	sendmmsg         -> user notification when syscalls.Sendmmsg is set
+//	recvfrom/recvmsg -> user notification
+//	recvmmsg         -> user notification
+//	getpeername      -> user notification
 //	sendto with a destination pointer -> user notification
 //	everything else  -> allow
 //
 // A connected sendto and a sendmsg without a name are left to the kernel: the
 // socket was already redirected to the policy DNS when it connected, and
 // notifying every stream write would add an upcall per write.
+//
+// The program is assembled sequentially so the optional sendmmsg check does not
+// require hand-maintained jump offsets. The sendto check skips its own five
+// non-terminal instructions to reach the final allow.
+
 // hardeningSyscalls are refused with EPERM by the second, listener-less filter
 // installed in enforce mode. The list is namespace, kernel, tracing, and
 // keyring primitives a sandboxed agent does not need and could use to escape
 // the mediated data plane.
 //
-// sendmmsg/recvmmsg are deliberately not in this list. The trampoline hands the
-// notification listener to init with sendmmsg, the only SCM_RIGHTS path the
-// filter does not notify; notifying sendmmsg would deadlock that handoff, and a
-// hard deny breaks resolvers (glibc's getaddrinfo uses it in the test
-// environment). The residual is arbitrary UDP egress, not only the policy
-// resolver, and the driver's network policy report discloses it. Closing it
-// needs a different listener handoff, not another deny entry.
+// sendmmsg is deliberately not in this list: glibc's resolver sends DNS with it
+// on a connected socket, and the filter mediates sendmmsg instead when the
+// pidfd handoff is available. recvmmsg is receive-only and carries no egress;
+// it is notified so mapped UDP sockets can restore reply source addresses.
 func hardeningSyscalls() []uint32 {
 	return []uint32{
 		uint32(unix.SYS_UNSHARE),
@@ -212,8 +224,7 @@ func hardeningSyscalls() []uint32 {
 
 // buildHardeningFilter returns a listener-less filter that refuses the listed
 // syscalls. It is installed after the notification listener has been handed to
-// init, so sendmmsg can be denied without blocking the trampoline's own
-// handoff. Filters only stack, so an agent cannot remove this later.
+// init. Filters only stack, so an agent cannot remove this later.
 func buildHardeningFilter(arch uint32, syscalls []uint32) []unix.SockFilter {
 	program := make([]unix.SockFilter, 0, 5+len(syscalls)*2)
 	program = append(program,
@@ -260,60 +271,74 @@ type egressFilterSyscalls struct {
 	IOUringSetup uint32
 	Sendto       uint32
 	Sendmsg      uint32
-	Recvfrom     uint32
-	Getpeername  uint32
-	Recvmsg      uint32
+	// Sendmmsg is zero when the listener is handed over with SCM_RIGHTS
+	// sendmmsg, because notifying that handoff call would deadlock it.
+	Sendmmsg    uint32
+	Recvfrom    uint32
+	Getpeername uint32
+	Recvmsg     uint32
+	Recvmmsg    uint32
 }
 
 func buildEgressFilter(arch uint32, syscalls egressFilterSyscalls) []unix.SockFilter {
-	return []unix.SockFilter{
+	program := make([]unix.SockFilter, 0, 27)
+	program = append(program,
 		// 0: A = seccomp_data.arch
-		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: seccompDataArch},
-		// 1: if arch matches continue at 2, otherwise kill at 22
-		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 0, Jf: 20, K: arch},
+		unix.SockFilter{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: seccompDataArch},
+	)
+	archCheck := len(program)
+	program = append(program,
+		// 1: if arch matches continue at 2, otherwise jump to kill (patched below)
+		unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: arch},
 		// 2: A = seccomp_data.nr
-		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: seccompDataNR},
+		unix.SockFilter{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: seccompDataNR},
 		// 3: connect -> 4, otherwise 5
-		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 0, Jf: 1, K: syscalls.Connect},
+		unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 0, Jf: 1, K: syscalls.Connect},
 		// 4: SECCOMP_RET_USER_NOTIF
-		{Code: unix.BPF_RET | unix.BPF_K, K: uint32(unix.SECCOMP_RET_USER_NOTIF)},
+		unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: uint32(unix.SECCOMP_RET_USER_NOTIF)},
 		// 5: io_uring_setup -> 6, otherwise 7
-		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 0, Jf: 1, K: syscalls.IOUringSetup},
+		unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 0, Jf: 1, K: syscalls.IOUringSetup},
 		// 6: SECCOMP_RET_ERRNO(EPERM)
-		{Code: unix.BPF_RET | unix.BPF_K, K: uint32(unix.SECCOMP_RET_ERRNO) | uint32(unix.EPERM)},
-		// 7: sendmsg -> 8 (always notify), otherwise 9
-		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 0, Jf: 1, K: syscalls.Sendmsg},
-		// 8: SECCOMP_RET_USER_NOTIF
-		{Code: unix.BPF_RET | unix.BPF_K, K: uint32(unix.SECCOMP_RET_USER_NOTIF)},
-		// 9: recvfrom -> 10 (the supervisor continues non-DNS sockets), otherwise 11
-		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 0, Jf: 1, K: syscalls.Recvfrom},
-		// 10: SECCOMP_RET_USER_NOTIF
-		{Code: unix.BPF_RET | unix.BPF_K, K: uint32(unix.SECCOMP_RET_USER_NOTIF)},
-		// 11: getpeername -> 12 (source spoofing for redirected DNS sockets), otherwise 13
-		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 0, Jf: 1, K: syscalls.Getpeername},
-		// 12: SECCOMP_RET_USER_NOTIF
-		{Code: unix.BPF_RET | unix.BPF_K, K: uint32(unix.SECCOMP_RET_USER_NOTIF)},
-		// 13: recvmsg -> 14 (temporary observation of resolver reads), otherwise 15
-		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 0, Jf: 1, K: syscalls.Recvmsg},
-		// 14: SECCOMP_RET_USER_NOTIF
-		{Code: unix.BPF_RET | unix.BPF_K, K: uint32(unix.SECCOMP_RET_USER_NOTIF)},
-		// 15: sendto -> 16, otherwise allow at 21
-		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 0, Jf: 5, K: syscalls.Sendto},
-		// 16: A = low word of args[4] (the destination pointer)
-		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: seccompDataArgs + 4*8},
-		// 17: a zero low word may still be a non-null pointer, so continue to the high word
-		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 0, Jf: 2, K: 0},
-		// 18: A = high word of args[4]
-		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: seccompDataArgs + 4*8 + 4},
-		// 19: both words are zero -> allow at 21, otherwise notify at 20
-		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 1, Jf: 0, K: 0},
-		// 20: SECCOMP_RET_USER_NOTIF
-		{Code: unix.BPF_RET | unix.BPF_K, K: uint32(unix.SECCOMP_RET_USER_NOTIF)},
-		// 21: SECCOMP_RET_ALLOW
-		{Code: unix.BPF_RET | unix.BPF_K, K: uint32(unix.SECCOMP_RET_ALLOW)},
-		// 22: SECCOMP_RET_KILL_PROCESS
-		{Code: unix.BPF_RET | unix.BPF_K, K: uint32(unix.SECCOMP_RET_KILL_PROCESS)},
+		unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: uint32(unix.SECCOMP_RET_ERRNO) | uint32(unix.EPERM)},
+	)
+	notify := func(syscall uint32) {
+		program = append(program,
+			unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 0, Jf: 1, K: syscall},
+			unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: uint32(unix.SECCOMP_RET_USER_NOTIF)},
+		)
 	}
+	notify(syscalls.Sendmsg)
+	if syscalls.Sendmmsg != 0 {
+		notify(syscalls.Sendmmsg)
+	}
+	notify(syscalls.Recvfrom)
+	notify(syscalls.Getpeername)
+	notify(syscalls.Recvmsg)
+	notify(syscalls.Recvmmsg)
+	program = append(program,
+		// sendto -> inspect args[4], otherwise skip its five instructions to
+		// reach the final allow.
+		unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 0, Jf: 5, K: syscalls.Sendto},
+		// A = low word of args[4] (the destination pointer)
+		unix.SockFilter{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: seccompDataArgs + 4*8},
+		// A zero low word may still be a non-null pointer, so check the high word.
+		unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 0, Jf: 2, K: 0},
+		// A = high word of args[4]
+		unix.SockFilter{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: seccompDataArgs + 4*8 + 4},
+		// Both words are zero -> allow, otherwise notify.
+		unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 1, Jf: 0, K: 0},
+		// SECCOMP_RET_USER_NOTIF
+		unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: uint32(unix.SECCOMP_RET_USER_NOTIF)},
+		// SECCOMP_RET_ALLOW
+		unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: uint32(unix.SECCOMP_RET_ALLOW)},
+	)
+	killIndex := len(program)
+	program = append(program,
+		// SECCOMP_RET_KILL_PROCESS
+		unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: uint32(unix.SECCOMP_RET_KILL_PROCESS)},
+	)
+	program[archCheck].Jf = uint8(killIndex - (archCheck + 1))
+	return program
 }
 
 func seccompSyscall(operation uintptr, flags uintptr, arg unsafe.Pointer) (uintptr, error) {
@@ -368,86 +393,6 @@ func notificationIDValid(listenerFD int, id uint64) bool {
 		}
 		return errno == 0
 	}
-}
-
-// rawMsghdr and rawMmsghdr mirror the kernel's sendmmsg ABI. The listener is
-// handed over with sendmmsg rather than sendmsg because the installed filter
-// notifies sendmsg: using sendmsg would make the trampoline wait for a
-// supervisor that cannot exist until the listener arrives.
-type rawMsghdr struct {
-	Name       uint64
-	Namelen    uint32
-	_          uint32
-	Iov        uint64
-	Iovlen     uint64
-	Control    uint64
-	Controllen uint64
-	Flags      int32
-	_          int32
-}
-
-type rawMmsghdr struct {
-	Msg    rawMsghdr
-	Msglen uint32
-	_      uint32
-}
-
-// sendListener sends the notification listener over the socketpair created by
-// init. The trampoline must not exec the workload if this fails: a filter whose
-// listener never reaches the supervisor answers connect with ENOSYS.
-func sendListener(sock *os.File, listenerFD int) error {
-	payload := []byte{1}
-	control := make([]byte, unix.CmsgSpace(4))
-	binary.NativeEndian.PutUint64(control[0:8], uint64(unix.CmsgLen(4)))
-	binary.NativeEndian.PutUint32(control[8:12], uint32(unix.SOL_SOCKET))
-	binary.NativeEndian.PutUint32(control[12:16], uint32(unix.SCM_RIGHTS))
-	binary.NativeEndian.PutUint32(control[16:20], uint32(listenerFD))
-	iov := []unix.Iovec{{Base: &payload[0], Len: 1}}
-	messages := []rawMmsghdr{{
-		Msg: rawMsghdr{
-			Iov:        uint64(uintptr(unsafe.Pointer(&iov[0]))),
-			Iovlen:     1,
-			Control:    uint64(uintptr(unsafe.Pointer(&control[0]))),
-			Controllen: uint64(len(control)),
-		},
-	}}
-	sent, _, errno := unix.Syscall6(unix.SYS_SENDMMSG, sock.Fd(), uintptr(unsafe.Pointer(&messages[0])), 1, 0, 0, 0)
-	if errno != 0 {
-		return fmt.Errorf("send sandbox init egress listener: %w", errno)
-	}
-	if sent != 1 {
-		return fmt.Errorf("send sandbox init egress listener: sent %d messages, want 1", sent)
-	}
-	return nil
-}
-
-// receiveListener receives the trampoline's notification listener.
-func receiveListener(sock *os.File) (int, error) {
-	data := make([]byte, 1)
-	oob := make([]byte, unix.CmsgSpace(4))
-	_, oobn, _, _, err := unix.Recvmsg(int(sock.Fd()), data, oob, 0)
-	if err != nil {
-		return -1, fmt.Errorf("receive sandbox init egress listener: %w", err)
-	}
-	if oobn == 0 {
-		return -1, errors.New("sandbox init trampoline exited without an egress listener")
-	}
-	messages, err := unix.ParseSocketControlMessage(oob[:oobn])
-	if err != nil {
-		return -1, fmt.Errorf("parse sandbox init egress listener message: %w", err)
-	}
-	if len(messages) != 1 {
-		return -1, fmt.Errorf("sandbox init egress listener message carried %d control blocks, want 1", len(messages))
-	}
-	fds, err := unix.ParseUnixRights(&messages[0])
-	if err != nil {
-		return -1, fmt.Errorf("parse sandbox init egress listener rights: %w", err)
-	}
-	if len(fds) != 1 {
-		return -1, fmt.Errorf("sandbox init egress listener message carried %d descriptors, want 1", len(fds))
-	}
-	unix.CloseOnExec(fds[0])
-	return fds[0], nil
 }
 
 // readConnectAddress copies the sockaddr of an intercepted connect out of the

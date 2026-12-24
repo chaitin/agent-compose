@@ -60,6 +60,12 @@ func PolicyHash(policy Policy) string {
 			writeHashField(h, rule.InjectHeaders[name])
 		}
 		writeHashField(h, string(rule.Enforcement))
+		// Transport is written only when it differs from the TCP default, so a
+		// policy that predates transport keeps its digest.
+		if transport := normalizeRuleTransport(rule.Transport); transport != TransportTCP {
+			writeHashField(h, "\x00transport")
+			writeHashField(h, string(transport))
+		}
 		writeHashField(h, "\x00rule")
 	}
 	return PolicyHashPrefix + hex.EncodeToString(h.Sum(nil))

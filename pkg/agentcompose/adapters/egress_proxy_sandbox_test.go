@@ -333,7 +333,7 @@ func TestDriverSandboxMediatesOnlyWhenTheProxyIsAvailable(t *testing.T) {
 			t.Fatalf("record = %+v, want the runtime recorded as mediated so a later start knows its traffic is decided per request", record)
 		}
 		// The seat is real: the driver's own gate must not warn or refuse.
-		if err := driverpkg.RequireSandboxNetworkEnforcement(driverpkg.RuntimeDriverDocker, session.Summary.ID, driverSandbox.NetworkPolicy, appconfig.EgressUnenforceableRefuse); err != nil {
+		if err := driverpkg.RequireSandboxNetworkEnforcementOnPath(driverpkg.RuntimeDriverDocker, session.Summary.ID, driverSandbox.NetworkPolicy, driverpkg.SandboxUDPProxyRelay, appconfig.EgressUnenforceableRefuse); err != nil {
 			t.Fatalf("RequireSandboxNetworkEnforcement() error = %v, want nil for a mediated policy", err)
 		}
 	})

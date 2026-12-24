@@ -542,13 +542,18 @@ func (x *Endpoint) GetProtocol() string {
 }
 
 type AllowEntry struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Host          string                 `protobuf:"bytes,1,opt,name=host,proto3" json:"host,omitempty"`
-	Port          int32                  `protobuf:"varint,2,opt,name=port,proto3" json:"port,omitempty"`
-	Protocol      string                 `protobuf:"bytes,3,opt,name=protocol,proto3" json:"protocol,omitempty"`
-	AllowedIps    []string               `protobuf:"bytes,4,rep,name=allowed_ips,json=allowedIps,proto3" json:"allowed_ips,omitempty"`
-	Binaries      []string               `protobuf:"bytes,5,rep,name=binaries,proto3" json:"binaries,omitempty"`
-	Enforcement   string                 `protobuf:"bytes,6,opt,name=enforcement,proto3" json:"enforcement,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Host        string                 `protobuf:"bytes,1,opt,name=host,proto3" json:"host,omitempty"`
+	Port        int32                  `protobuf:"varint,2,opt,name=port,proto3" json:"port,omitempty"`
+	Protocol    string                 `protobuf:"bytes,3,opt,name=protocol,proto3" json:"protocol,omitempty"`
+	AllowedIps  []string               `protobuf:"bytes,4,rep,name=allowed_ips,json=allowedIps,proto3" json:"allowed_ips,omitempty"`
+	Binaries    []string               `protobuf:"bytes,5,rep,name=binaries,proto3" json:"binaries,omitempty"`
+	Enforcement string                 `protobuf:"bytes,6,opt,name=enforcement,proto3" json:"enforcement,omitempty"`
+	// The L4 transport the allowance covers: "tcp" (the omitted/empty default),
+	// "udp", or "any". The field is additive; a host that predates it drops it,
+	// so the daemon refuses a non-TCP policy against a host without the
+	// "network_transport" handshake feature instead of applying it as TCP.
+	Transport     string `protobuf:"bytes,7,opt,name=transport,proto3" json:"transport,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -625,15 +630,25 @@ func (x *AllowEntry) GetEnforcement() string {
 	return ""
 }
 
+func (x *AllowEntry) GetTransport() string {
+	if x != nil {
+		return x.Transport
+	}
+	return ""
+}
+
 // DenyEntry is one declared refusal. It mirrors egress.DenyEntry and, unlike
 // AllowEntry, deliberately carries no allowed_ips: constraining a refusal to
 // selected addresses would make one entry mean two different things.
 type DenyEntry struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Host          string                 `protobuf:"bytes,1,opt,name=host,proto3" json:"host,omitempty"`
-	Port          int32                  `protobuf:"varint,2,opt,name=port,proto3" json:"port,omitempty"`
-	Protocol      string                 `protobuf:"bytes,3,opt,name=protocol,proto3" json:"protocol,omitempty"`
-	Binaries      []string               `protobuf:"bytes,4,rep,name=binaries,proto3" json:"binaries,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Host     string                 `protobuf:"bytes,1,opt,name=host,proto3" json:"host,omitempty"`
+	Port     int32                  `protobuf:"varint,2,opt,name=port,proto3" json:"port,omitempty"`
+	Protocol string                 `protobuf:"bytes,3,opt,name=protocol,proto3" json:"protocol,omitempty"`
+	Binaries []string               `protobuf:"bytes,4,rep,name=binaries,proto3" json:"binaries,omitempty"`
+	// The L4 transport the denial covers: "tcp" (the omitted/empty default),
+	// "udp", or "any". Additive and gated the same way as AllowEntry.transport.
+	Transport     string `protobuf:"bytes,5,opt,name=transport,proto3" json:"transport,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -694,6 +709,13 @@ func (x *DenyEntry) GetBinaries() []string {
 		return x.Binaries
 	}
 	return nil
+}
+
+func (x *DenyEntry) GetTransport() string {
+	if x != nil {
+		return x.Transport
+	}
+	return ""
 }
 
 type EngineEndpoint struct {
@@ -3476,7 +3498,7 @@ const file_sandboxhost_proto_rawDesc = "" +
 	"\bEndpoint\x12\x12\n" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x12\n" +
 	"\x04port\x18\x02 \x01(\x05R\x04port\x12\x1a\n" +
-	"\bprotocol\x18\x03 \x01(\tR\bprotocol\"\xaf\x01\n" +
+	"\bprotocol\x18\x03 \x01(\tR\bprotocol\"\xcd\x01\n" +
 	"\n" +
 	"AllowEntry\x12\x12\n" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x12\n" +
@@ -3485,12 +3507,14 @@ const file_sandboxhost_proto_rawDesc = "" +
 	"\vallowed_ips\x18\x04 \x03(\tR\n" +
 	"allowedIps\x12\x1a\n" +
 	"\bbinaries\x18\x05 \x03(\tR\bbinaries\x12 \n" +
-	"\venforcement\x18\x06 \x01(\tR\venforcement\"k\n" +
+	"\venforcement\x18\x06 \x01(\tR\venforcement\x12\x1c\n" +
+	"\ttransport\x18\a \x01(\tR\ttransport\"\x89\x01\n" +
 	"\tDenyEntry\x12\x12\n" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x12\n" +
 	"\x04port\x18\x02 \x01(\x05R\x04port\x12\x1a\n" +
 	"\bprotocol\x18\x03 \x01(\tR\bprotocol\x12\x1a\n" +
-	"\bbinaries\x18\x04 \x03(\tR\bbinaries\"x\n" +
+	"\bbinaries\x18\x04 \x03(\tR\bbinaries\x12\x1c\n" +
+	"\ttransport\x18\x05 \x01(\tR\ttransport\"x\n" +
 	"\x0eEngineEndpoint\x12\x18\n" +
 	"\apurpose\x18\x01 \x01(\tR\apurpose\x124\n" +
 	"\bendpoint\x18\x02 \x01(\v2\x18.sandboxhost.v1.EndpointR\bendpoint\x12\x16\n" +

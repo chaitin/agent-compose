@@ -26,6 +26,8 @@ import (
 	"github.com/docker/docker/pkg/stdcopy"
 	"github.com/docker/go-connections/nat"
 	"github.com/google/uuid"
+
+	"github.com/chaitin/agent-compose/pkg/sandboxinit"
 )
 
 const (
@@ -198,7 +200,8 @@ func (r *dockerRuntime) EnsureSandbox(ctx context.Context, sandbox *Sandbox, vmS
 			r.removeSandboxSupervisorRuntime(sandbox)
 		}
 	}()
-	if err := RequireSandboxNetworkEnforcement(RuntimeDriverDocker, sandbox.Summary.ID, sandbox.NetworkPolicy, r.config.EgressUnenforceablePolicy); err != nil {
+	if err := RequireSandboxNetworkEnforcementOnPath(RuntimeDriverDocker, sandbox.Summary.ID, sandbox.NetworkPolicy,
+		sandboxInitUDPEnforcement(r.config, vmState), r.config.EgressUnenforceablePolicy); err != nil {
 		return SandboxVMInfo{}, err
 	}
 	if _, err := workspaceRuntimeMountSpec(r.config, sandbox, RuntimeDriverDocker); err != nil {
@@ -1099,6 +1102,7 @@ func (r *dockerRuntime) getOrCreateContainer(ctx context.Context, dockerClient *
 		Labels:       labels,
 	}
 	hostConfig := dockerSandboxHostConfig(mounts, portBindings, networkMode)
+	hostConfig.DNSOptions = append(hostConfig.DNSOptions, dockerSandboxDNSOptions(r.config, initEnabled, supervisorMode)...)
 	applyDockerResourceLimits(hostConfig, sandbox.ResourceLimits)
 	if initEnabled {
 		useInit := false
@@ -1227,6 +1231,22 @@ func dockerFallbackContextIfDone(ctx context.Context) (context.Context, context.
 		return ctx, func() {}
 	}
 	return context.WithTimeout(context.Background(), dockerStopFallbackActionTimeout)
+}
+
+// dockerSandboxDNSOptions keeps the policy DNS resolver authoritative for
+// short names. A sandbox that joins no network (the supervisor/no-NIC path) or
+// the default bridge inherits the host resolver's search list; without
+// ndots:0, a single-label engine or policy name is search-expanded first, and
+// the policy resolver's synthetic answer for that expanded name never maps
+// back to the declared name. User-defined Docker networks already set ndots:0.
+// initEnabled is the sandbox's effective init state, not the daemon default:
+// a recreated legacy sandbox that does not start init has no policy resolver,
+// so its resolution order must stay untouched.
+func dockerSandboxDNSOptions(config *appconfig.Config, initEnabled, supervisorMode bool) []string {
+	if supervisorMode || (initEnabled && config != nil && strings.TrimSpace(config.SandboxInitEgress) == string(sandboxinit.EgressModeEnforce)) {
+		return []string{"ndots:0"}
+	}
+	return nil
 }
 
 func dockerSandboxHostConfig(mounts []mountapi.Mount, portBindings nat.PortMap, networkMode containerapi.NetworkMode) *containerapi.HostConfig {

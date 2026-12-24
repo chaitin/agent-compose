@@ -30,3 +30,117 @@ func TestBoxliteEnsureSandboxRefusesDeclaredDefaultDeny(t *testing.T) {
 		t.Fatalf("EnsureSandbox() error = %v, want ErrSandboxNetworkEnforcementUnavailable", err)
 	}
 }
+
+// TestBoxliteEnsureSandboxUDPCapabilityFollowsSandboxInitConfiguration pins
+// that the BoxLite creation gate derives its UDP capability from whether the
+// sandbox actually uses sandbox-init egress enforcement, not from a hardcoded
+// proxy-only assumption. BoxLite runs the same sandbox-init mediation and
+// capability handshake as Docker and Kubernetes, so an init-enforcing sandbox
+// relays declared UDP through the forward proxy and does not refuse a
+// restricting policy, while a sandbox without init enforcement keeps the
+// refusal. The error the gate-passing cases return comes from the deliberately
+// undecodable workspace mount, before any BoxLite FFI call, so these cases need
+// no KVM host; a live BoxLite UDP relay run remains separately outstanding.
+func TestBoxliteEnsureSandboxUDPCapabilityFollowsSandboxInitConfiguration(t *testing.T) {
+	udpAllow := []egress.AllowEntry{{Host: "dns.example.com", Port: 53, Protocol: egress.ProtocolAny, Transport: egress.TransportUDP}}
+	mediated := func(policy SandboxNetworkPolicy) SandboxNetworkPolicy {
+		policy.MediatedByForwardProxy = true
+		return policy
+	}
+	refuse := appconfig.EgressUnenforceableRefuse
+	tests := []struct {
+		name        string
+		config      *appconfig.Config
+		vmState     VMState
+		policy      SandboxNetworkPolicy
+		wantRefusal bool
+	}{
+		{
+			name: "init enabled with egress enforce relays declared UDP",
+			config: &appconfig.Config{
+				SandboxInitEnabled:        true,
+				SandboxInitEgress:         "enforce",
+				EgressUnenforceablePolicy: refuse,
+			},
+			policy: mediated(SandboxNetworkPolicy{Default: egress.Deny, Allow: udpAllow}),
+		},
+		{
+			name: "init disabled leaves declared UDP unenforced and refuses it",
+			config: &appconfig.Config{
+				SandboxInitEgress:         "enforce",
+				EgressUnenforceablePolicy: refuse,
+			},
+			policy:      mediated(SandboxNetworkPolicy{Default: egress.Deny, Allow: udpAllow}),
+			wantRefusal: true,
+		},
+		{
+			name: "init enabled without egress enforce keeps UDP unenforced",
+			config: &appconfig.Config{
+				SandboxInitEnabled:        true,
+				SandboxInitEgress:         "audit",
+				EgressUnenforceablePolicy: refuse,
+			},
+			policy:      mediated(SandboxNetworkPolicy{Default: egress.Deny, Allow: udpAllow}),
+			wantRefusal: true,
+		},
+		{
+			name: "init enabled with egress enforce covers implicit UDP default deny",
+			config: &appconfig.Config{
+				SandboxInitEnabled:        true,
+				SandboxInitEgress:         "enforce",
+				EgressUnenforceablePolicy: refuse,
+			},
+			policy: mediated(SandboxNetworkPolicy{Default: egress.Deny, Allow: []egress.AllowEntry{mustAllow(t, "api.example.com", 443, egress.ProtocolHTTPS)}}),
+		},
+		{
+			name: "recorded init enabled state enables relay when the flag is now off",
+			config: &appconfig.Config{
+				SandboxInitEgress:         "enforce",
+				EgressUnenforceablePolicy: refuse,
+			},
+			vmState: VMState{SandboxInitState: SandboxInitStateEnabled},
+			policy:  mediated(SandboxNetworkPolicy{Default: egress.Deny, Allow: udpAllow}),
+		},
+		{
+			name: "recorded init disabled state keeps UDP unenforced when the flag is now on",
+			config: &appconfig.Config{
+				SandboxInitEnabled:        true,
+				SandboxInitEgress:         "enforce",
+				EgressUnenforceablePolicy: refuse,
+			},
+			vmState:     VMState{SandboxInitState: SandboxInitStateDisabled},
+			policy:      mediated(SandboxNetworkPolicy{Default: egress.Deny, Allow: udpAllow}),
+			wantRefusal: true,
+		},
+		{
+			name: "unmediated init-enabled sandbox is still refused by the driver gate",
+			config: &appconfig.Config{
+				SandboxInitEnabled:        true,
+				SandboxInitEgress:         "enforce",
+				EgressUnenforceablePolicy: refuse,
+			},
+			policy:      SandboxNetworkPolicy{Default: egress.Deny, Allow: udpAllow},
+			wantRefusal: true,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			runtime := &cgoSandboxRuntime{config: test.config}
+			policy := test.policy
+			sandbox := &Sandbox{
+				Summary:       SandboxSummary{ID: "sandbox-boxlite-udp"},
+				NetworkPolicy: &policy,
+				// An undecodable workspace mount fails right after the gate so
+				// the test never reaches a BoxLite FFI call.
+				Workspace: &SandboxWorkspace{Type: "file", ConfigJSON: "{"},
+			}
+			_, err := runtime.EnsureSandbox(context.Background(), sandbox, test.vmState, ProxyState{})
+			if errors.Is(err, ErrSandboxNetworkEnforcementUnavailable) != test.wantRefusal {
+				t.Fatalf("EnsureSandbox() error = %v, want refusal = %v", err, test.wantRefusal)
+			}
+			if !test.wantRefusal && err == nil {
+				t.Fatal("EnsureSandbox() error = nil, want the workspace failure after the gate passed")
+			}
+		})
+	}
+}

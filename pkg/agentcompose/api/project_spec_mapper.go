@@ -104,6 +104,7 @@ func sandboxNetworkSpecToProto(spec *compose.NormalizedSandboxNetworkSpec) *agen
 		network.Allow = append(network.Allow, &agentcomposev2.SandboxNetworkAllowSpec{
 			Host:          entry.Host,
 			Port:          int32(entry.Port),
+			Transport:     entry.Transport,
 			AllowedIps:    append([]string(nil), entry.AllowedIPs...),
 			Binaries:      append([]string(nil), entry.Binaries...),
 			Enforcement:   entry.Enforcement,
@@ -114,9 +115,10 @@ func sandboxNetworkSpecToProto(spec *compose.NormalizedSandboxNetworkSpec) *agen
 	}
 	for _, entry := range spec.Deny {
 		network.Deny = append(network.Deny, &agentcomposev2.SandboxNetworkDenySpec{
-			Host:     entry.Host,
-			Port:     int32(entry.Port),
-			Binaries: append([]string(nil), entry.Binaries...),
+			Host:      entry.Host,
+			Port:      int32(entry.Port),
+			Transport: entry.Transport,
+			Binaries:  append([]string(nil), entry.Binaries...),
 		})
 	}
 	return network

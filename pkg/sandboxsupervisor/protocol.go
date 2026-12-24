@@ -20,6 +20,12 @@ const (
 	OpPing = "ping"
 	// OpConnect requests one relayed connection to Destination.
 	OpConnect = "connect"
+	// OpUDP requests one relayed UDP-over-TCP tunnel to Destination. The
+	// supervisor forwards it through the daemon proxy with the UDP transport
+	// header; it never interprets the framed datagrams itself. OpUDP does not
+	// change ProtocolVersion: an older supervisor refuses the unknown
+	// operation instead of downgrading it to OpConnect.
+	OpUDP = "udp"
 )
 
 // Limits bound what an untrusted client can allocate before authentication.
@@ -34,8 +40,10 @@ const (
 // line within MaxHandshakeBytes.
 var ErrHandshakeTooLarge = errors.New("sandbox supervisor handshake is too large")
 
-// Request is the line-oriented client handshake. Only OpConnect uses the
-// destination and attribution fields; OpPing uses the token alone.
+// Request is the line-oriented client handshake. Only OpConnect and OpUDP use
+// the destination and attribution fields; OpPing uses the token alone. A
+// supervisor that does not know an operation refuses it rather than falling
+// back to another transport.
 type Request struct {
 	Version   int    `json:"version"`
 	Op        string `json:"op"`

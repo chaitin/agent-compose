@@ -21,10 +21,10 @@ import (
 // the agent does not reference are absent from NormalizedAgentSpec.MCPServers,
 // local MCP servers are ignored, and octobus servers, workspaces, skills,
 // models, environment variables, and schedulers are not inputs at all. Each URL
-// is reduced to its exact host and port with any transport: the forward proxy
-// classifies only ports 80 and 443 by scheme and tunnels every other port as
-// opaque TCP, so a protocol-specific allowance would miss the guest's real
-// connection. The result is deterministic, deduplicated, and never widened to a
+// is reduced to its exact host and port with any protocol over TCP: the
+// forward proxy classifies only ports 80 and 443 by scheme and tunnels every
+// other port as opaque TCP, so a protocol-specific allowance would miss the
+// guest's real connection. The result is deterministic, deduplicated, and never widened to a
 // subnet or wildcard.
 //
 // A remote MCP URL the engine cannot parse is an error rather than a skipped

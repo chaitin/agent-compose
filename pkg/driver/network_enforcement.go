@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	config "github.com/chaitin/agent-compose/pkg/config"
 )
@@ -37,6 +38,58 @@ const (
 	// from a driver feature.
 	mechanismForwardProxy = "forward_proxy"
 )
+
+// SandboxUDPEnforcement describes whether and how a sandbox's egress path
+// applies declared UDP constraints. A driver name alone does not determine it:
+// the same driver applies UDP differently depending on whether sandbox init
+// relays UDP through the daemon proxy (directly or through the independent
+// supervisor), or the driver's own network filter maps UDP rules.
+type SandboxUDPEnforcement string
+
+const (
+	// SandboxUDPUnenforced means the path does not apply declared UDP
+	// constraints. A path without the sandbox-init UDP relay — a proxy-only
+	// path, or BoxLite without sandbox-init egress enforcement — does not relay
+	// UDP, so a declared UDP rule is left unapplied and UDP traffic is not
+	// decided by the declaration.
+	SandboxUDPUnenforced SandboxUDPEnforcement = ""
+	// SandboxUDPProxyRelay means sandbox init relays UDP through the engine's
+	// forward proxy, either directly or through the independent sandbox
+	// supervisor on the supervisor/no-NIC path. The proxy applies declared UDP
+	// and any-transport rules as opaque L4 datagrams. On the supervisor path the
+	// relay operation requires a supervisor and daemon pair that supports it and
+	// fails closed against an older supervisor.
+	SandboxUDPProxyRelay SandboxUDPEnforcement = "proxy_relay"
+	// SandboxUDPDriverPolicy means the driver's own network filter maps and
+	// applies UDP rules (the Microsandbox SDK network policy).
+	SandboxUDPDriverPolicy SandboxUDPEnforcement = "driver_policy"
+)
+
+// applies reports whether the path enforces declared UDP rules.
+func (u SandboxUDPEnforcement) applies() bool {
+	return u == SandboxUDPProxyRelay || u == SandboxUDPDriverPolicy
+}
+
+// SandboxUDPEnforcementForPath returns how the selected driver path applies
+// declared UDP constraints. Microsandbox maps UDP rules in its own SDK network
+// filter. Docker, Kubernetes, and BoxLite relay UDP through the daemon forward
+// proxy when the sandbox-init path enforces egress, directly or through the
+// independent supervisor; without that relay, declared UDP rules are left
+// unenforced and UDP traffic is not decided by the declaration. Every other
+// driver leaves UDP unenforced.
+func SandboxUDPEnforcementForPath(driver string, initMediated bool) SandboxUDPEnforcement {
+	switch resolveRuntimeDriver(driver) {
+	case RuntimeDriverMicrosandbox:
+		return SandboxUDPDriverPolicy
+	case RuntimeDriverDocker, RuntimeDriverK8s, RuntimeDriverBoxlite:
+		if !initMediated {
+			return SandboxUDPUnenforced
+		}
+		return SandboxUDPProxyRelay
+	default:
+		return SandboxUDPUnenforced
+	}
+}
 
 // SandboxNetworkEnforcement describes one runtime driver's egress enforcement.
 type SandboxNetworkEnforcement struct {
@@ -87,7 +140,7 @@ func SandboxNetworkEnforcementFor(driver string) SandboxNetworkEnforcement {
 			// every other address and port) and showed a limit the note records: an
 			// allowed HTTPS destination did not complete a TLS handshake there, so
 			// the engine's proxy is what carries an HTTPS allowance today.
-			Notes: "verified on a real KVM run: the SDK NetworkConfig applies the deny egress default and the allow rules (a name without an allowance fails to resolve, and an address allowance is refused on every other address and port), but it matches the name the sandbox asked for and does not constrain which addresses that name may resolve to; an allowed HTTPS destination did not complete a TLS handshake in that run, so the engine's forward proxy is what carries an HTTPS allowance when the sandbox can reach the daemon; the mechanism's own refusals are not recorded by the daemon",
+			Notes: "verified on a real KVM run: the SDK NetworkConfig applies the deny egress default and the allow rules (a name without an allowance fails to resolve, and an address allowance is refused on every other address and port), but it matches the name the sandbox asked for and does not constrain which addresses that name may resolve to; its firewall maps each declared transport to a TCP or UDP rule (any expands to separate TCP and UDP rules) and cannot inspect L7 payloads, but UDP rule enforcement was not exercised in that run; an allowed HTTPS destination did not complete a TLS handshake in that run, so the engine's forward proxy is what carries an HTTPS allowance when the sandbox can reach the daemon; the mechanism's own refusals are not recorded by the daemon",
 		}
 	case RuntimeDriverK8s:
 		// A per-sandbox egress NetworkPolicy would deny all egress, including
@@ -147,10 +200,10 @@ func SandboxNetworkEnforcementFor(driver string) SandboxNetworkEnforcement {
 // engine-owned endpoints, so the strength is an allowlist or denylist on every
 // driver whose guest reaches the daemon.
 //
-// The limit is the transport: a process that ignores the proxy environment dials
-// the internet directly and is not decided, until transparent capture puts every
-// connection through the proxy. The note says so rather than implying the
-// declaration covers traffic the proxy never saw.
+// On a path that relies only on the proxy environment, a process that ignores it
+// dials the internet directly and is not decided. Sandbox init enforcement
+// closes that gap for TCP and UDP by redirecting them; UDP is recorded as
+// relayed only when the caller's path capability says so.
 func SandboxEgressForwardProxyEnforcement(driver string) SandboxNetworkEnforcement {
 	return SandboxNetworkEnforcement{
 		Driver:                  resolveRuntimeDriver(driver),
@@ -161,7 +214,7 @@ func SandboxEgressForwardProxyEnforcement(driver string) SandboxNetworkEnforceme
 		AppliesEngineEndpoints:  true,
 		AppliesAllowedAddresses: true,
 		AppliesBinaries:         true,
-		Notes:                   "the engine's forward proxy decides every connection the sandbox routes through it: the declared allowances and the engine-owned endpoints are applied in the daemon, the guest is given the proxy as its egress path, and a change to the declaration reaches a running sandbox because the policy is read per request; the binary identity used to scope an entry comes from the sandbox init process reading /proc/<pid>/exe, so a connection that does not cross that process carries no executable attribution; a process that ignores the proxy environment is not decided until transparent capture is in place",
+		Notes:                   "the engine's forward proxy decides every connection the sandbox routes through it: the declared allowances and the engine-owned endpoints are applied in the daemon, the guest is given the proxy as its egress path, and a change to the declaration reaches a running sandbox because the policy is read per request; the binary identity used to scope an entry comes from the sandbox init process reading /proc/<pid>/exe, so a connection that does not cross that process carries no executable attribution; on a path that relies only on the proxy environment, a process that ignores it is not decided until transparent capture is in place; UDP is relayed when sandbox init redirects UDP sockets to the proxy, where it is decided as opaque L4 without payload inspection or QUIC man-in-the-middle",
 	}
 }
 
@@ -203,6 +256,17 @@ func egressPolicyFacts(driver string) RuntimeCapabilityDimensionFacts {
 // declaration to be real. Either way the sandbox is never presented as
 // constrained when it is not.
 func RequireSandboxNetworkEnforcement(driver, sandboxID string, policy *SandboxNetworkPolicy, mode config.EgressUnenforceablePolicy) error {
+	udp := SandboxUDPEnforcementForPath(driver, false)
+	return RequireSandboxNetworkEnforcementOnPath(driver, sandboxID, policy, udp, mode)
+}
+
+// RequireSandboxNetworkEnforcementOnPath is RequireSandboxNetworkEnforcement
+// with the UDP capability of the sandbox's concrete path. A driver that calls
+// the plain function only states what its own filter maps; a caller that knows
+// whether sandbox init relay, the supervisor/no-NIC mode, or a proxy-only path
+// is in effect passes that answer here so refuse mode refuses declarations the
+// path cannot apply instead of silently dropping their UDP rules.
+func RequireSandboxNetworkEnforcementOnPath(driver, sandboxID string, policy *SandboxNetworkPolicy, udp SandboxUDPEnforcement, mode config.EgressUnenforceablePolicy) error {
 	if policy == nil {
 		return nil
 	}
@@ -245,6 +309,9 @@ func RequireSandboxNetworkEnforcement(driver, sandboxID string, policy *SandboxN
 			return reportUndeclaredEnforcement(mode, sandboxID, enforcement, egressGapPartial,
 				fmt.Sprintf("%d declared denial(s) are not applied by %s", denied, enforcement.Mechanism))
 		}
+		if reason := sandboxUDPGapReason(policy, udp, enforcement.Mechanism); reason != "" {
+			return reportUndeclaredEnforcement(mode, sandboxID, enforcement, egressGapPartial, reason)
+		}
 		// A mediated sandbox can still have its deny domains applied by the
 		// driver's own in-guest filter, so the gap exists only when neither
 		// mechanism delivers them. No declaration carries deny domains yet, so a
@@ -259,6 +326,39 @@ func RequireSandboxNetworkEnforcement(driver, sandboxID string, policy *SandboxN
 		return nil
 	}
 	return reportUndeclaredEnforcement(mode, sandboxID, enforcement, egressGapUnrestricted, enforcement.Notes)
+}
+
+// sandboxUDPGapReason names the UDP rules or default deny a path cannot apply,
+// or returns "" when the path applies UDP or the declaration states nothing
+// about UDP. A default-deny declaration with no explicit UDP entries still
+// denies UDP, so a path that does not apply UDP leaves that default deny
+// unapplied and must report it rather than treating the declaration as fully
+// applied.
+func sandboxUDPGapReason(policy *SandboxNetworkPolicy, udp SandboxUDPEnforcement, mechanism string) string {
+	if udp.applies() {
+		return ""
+	}
+	allowances, denials := countUDPEntries(policy.Allow, policy.Deny)
+	reasons := make([]string, 0, 2)
+	if total := allowances + denials; total > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d declared UDP rule(s) are not applied by %s on this path", total, mechanism))
+	}
+	if policy.DenyByDefault() {
+		reasons = append(reasons, fmt.Sprintf("the default deny over UDP traffic is not applied by %s on this path", mechanism))
+	}
+	return strings.Join(reasons, "; ")
+}
+
+// sandboxInitUDPEnforcement derives the UDP capability of a path that uses
+// sandbox init and, when available, the daemon forward proxy. Without init
+// enforcement there is no UDP relay. The supervisor/no-NIC mode relays UDP
+// through the supervisor to the daemon proxy when the supervisor supports the
+// UDP relay operation, and fails closed against an older supervisor.
+func sandboxInitUDPEnforcement(daemonConfig *config.Config, vmState VMState) SandboxUDPEnforcement {
+	if !sandboxInitEgressRequiresPtrace(daemonConfig) || !SandboxInitEnabledFor(daemonConfig, vmState) {
+		return SandboxUDPUnenforced
+	}
+	return SandboxUDPProxyRelay
 }
 
 // egressGap is how much of a declaration the effective mechanism fails to

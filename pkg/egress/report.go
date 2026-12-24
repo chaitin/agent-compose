@@ -20,6 +20,9 @@ type AutoAllowedEndpoint struct {
 type DeclaredAllowance struct {
 	// Endpoint is the canonical host:port/* pattern.
 	Endpoint string
+	// Transport is the L4 transport the allowance applies to: "tcp", "udp",
+	// or "any". An omitted declaration transport is reported as "tcp".
+	Transport Transport
 	// AllowedIPs lists the canonical CIDR ranges this entry's name may resolve
 	// to. It is empty when the declaration left the addresses unconstrained,
 	// which the report must state rather than imply a constraint that is not
@@ -56,6 +59,9 @@ type DeclaredAllowance struct {
 type DeclaredDenial struct {
 	// Endpoint is the canonical host:port/* pattern.
 	Endpoint string
+	// Transport is the L4 transport the denial applies to: "tcp", "udp", or
+	// "any". An omitted declaration transport is reported as "tcp".
+	Transport Transport
 	// Binaries lists the absolute executable paths this denial is scoped to. It
 	// is empty when the denial is not scoped to a binary.
 	Binaries []string
@@ -79,6 +85,11 @@ type NetworkPolicyReport struct {
 	Restricts bool
 	// Default is the action applied to traffic no entry matches.
 	Default Action
+	// UDPEnabled reports whether the declaration explicitly enables UDP by
+	// declaring at least one udp or any transport entry. Under an allow-all
+	// default, a declaration without one keeps UDP refused; under a deny-all
+	// default, UDP is denied regardless.
+	UDPEnabled bool
 	// Allow lists the effective allowances in evaluation order: declared
 	// allowances followed by any derived allowances that apply when the policy
 	// restricts. It mirrors the compiled allow rules.
@@ -105,18 +116,37 @@ func ReportNetworkPolicy(declaration *NetworkDeclaration, engine []EngineEndpoin
 	if _, err := CompileNetworkPolicy(*declaration, engine); err != nil {
 		return NetworkPolicyReport{}, err
 	}
-	report := NetworkPolicyReport{Declared: true, Restricts: declaration.Restricts(), Default: declaration.Default}
+	// The compiled policy narrows UDP coverage away from a default-allow
+	// declaration that did not opt into UDP; report the same effective entries
+	// so the report cannot describe a UDP allowance the policy refuses.
+	effective := *declaration
+	if effective.Default == Allow && !effective.UDPEnabled() {
+		if err := denyUDPInDeclaration(&effective); err != nil {
+			return NetworkPolicyReport{}, err
+		}
+	}
+	report := NetworkPolicyReport{
+		Declared:   true,
+		Restricts:  effective.Restricts(),
+		Default:    effective.Default,
+		UDPEnabled: effective.UDPEnabled(),
+	}
 	// The report mirrors the compiled allow rules: declared allowances first,
 	// then the derived layer that only applies when the policy restricts. The
 	// Sources field stays empty here; admission annotates declaration layers so
 	// a pure report does not have to know which consumer reads it.
-	for _, entry := range declaration.EffectiveAllows() {
+	for _, entry := range effective.EffectiveAllows() {
 		enforcement, err := ParseEnforcement(string(entry.Enforcement))
+		if err != nil {
+			return NetworkPolicyReport{}, err
+		}
+		transport, err := ParseTransport(string(entry.Transport))
 		if err != nil {
 			return NetworkPolicyReport{}, err
 		}
 		report.Allow = append(report.Allow, DeclaredAllowance{
 			Endpoint:   FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol),
+			Transport:  transport,
 			AllowedIPs: append([]string(nil), entry.AllowedIPs...),
 
 			Binaries: append([]string(nil), entry.Binaries...),
@@ -127,10 +157,15 @@ func ReportNetworkPolicy(declaration *NetworkDeclaration, engine []EngineEndpoin
 			InjectedHeaders: InjectedHeaderNames(entry.InjectHeaders),
 		})
 	}
-	for _, entry := range declaration.Deny {
+	for _, entry := range effective.Deny {
+		transport, err := ParseTransport(string(entry.Transport))
+		if err != nil {
+			return NetworkPolicyReport{}, err
+		}
 		report.Deny = append(report.Deny, DeclaredDenial{
-			Endpoint: FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol),
-			Binaries: append([]string(nil), entry.Binaries...),
+			Endpoint:  FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol),
+			Transport: transport,
+			Binaries:  append([]string(nil), entry.Binaries...),
 		})
 	}
 	if !report.Restricts {

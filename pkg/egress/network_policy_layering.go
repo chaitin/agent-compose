@@ -20,61 +20,91 @@ import (
 // case, two allowlists, keeps only the inner allowances that are provably inside
 // an outer allowance; an allowance that is not provably inside is rejected
 // rather than silently widening the daemon boundary.
+//
+// UDP opt-in is part of the intersection. A layer whose default is allow and
+// which names no udp or any transport entry refuses UDP entirely through the
+// compiler's implicit opt-in denial, so when either layer is such a layer the
+// effective declaration refuses UDP too: transport:any entries keep only their
+// TCP half, udp-only entries are dropped, derived allowances are narrowed the
+// same way, and colliding TCP allowances are normalized. TCP permissions and
+// denials keep their intersection semantics.
 func LayerNetworkDeclarations(outer, inner *NetworkDeclaration) (*NetworkDeclaration, error) {
 	if outer == nil {
-		return cloneNetworkDeclaration(inner), nil
+		layered := cloneNetworkDeclaration(inner)
+		if layerDisallowsUDP(inner) {
+			if err := denyUDPInDeclaration(layered); err != nil {
+				return nil, err
+			}
+		}
+		return layered, nil
 	}
 	if err := outer.Validate(); err != nil {
 		return nil, fmt.Errorf("daemon network policy: %w", err)
 	}
 	if inner == nil {
-		return cloneNetworkDeclaration(outer), nil
+		layered := cloneNetworkDeclaration(outer)
+		if layerDisallowsUDP(outer) {
+			if err := denyUDPInDeclaration(layered); err != nil {
+				return nil, err
+			}
+		}
+		return layered, nil
 	}
 	if err := inner.Validate(); err != nil {
 		return nil, fmt.Errorf("agent network policy: %w", err)
 	}
 	// Derived allowances are engine-side entries, not a declaration layer: they
-	// are carried through layering untouched and are never validated against the
-	// daemon outer bound or counted by Restricts.
+	// are never validated against the daemon outer bound or counted by
+	// Restricts, though they follow the UDP-denial boundary applied below.
 	derived := mergeDerivedAllowances(outer.DerivedAllow, inner.DerivedAllow)
-	if !outer.Restricts() {
-		layered := cloneNetworkDeclaration(inner)
-		layered.DerivedAllow = derived
-		return layered, nil
-	}
-	if !inner.Restricts() {
-		layered := cloneNetworkDeclaration(outer)
-		layered.DerivedAllow = derived
-		return layered, nil
-	}
+	udpDenied := layerDisallowsUDP(outer) || layerDisallowsUDP(inner)
 
-	layered := &NetworkDeclaration{
-		Default:      Deny,
-		Deny:         mergeDenyEntries(outer.Deny, inner.Deny),
-		DerivedAllow: derived,
-	}
+	var layered *NetworkDeclaration
 	switch {
-	case outer.Default == Allow:
-		// The daemon layer is a denylist. The agent may choose either mode;
-		// its allowlist becomes the positive set and the daemon denials still
-		// subtract from it.
-		layered.Default = inner.Default
-		if inner.Default == Deny {
-			layered.Allow = cloneAllowEntries(inner.Allow)
+	case !outer.Restricts():
+		layered = cloneNetworkDeclaration(inner)
+	case !inner.Restricts() && outer.Default != Allow:
+		layered = cloneNetworkDeclaration(outer)
+	default:
+		layered = &NetworkDeclaration{
+			Default:      Deny,
+			Deny:         mergeDenyEntries(outer.Deny, inner.Deny),
+			DerivedAllow: derived,
 		}
-	case inner.Default == Deny:
-		// Both layers are allowlists: the agent's allowances must be inside
-		// the daemon's allowances.
-		allow, err := restrictAllowances(inner.Allow, outer.Allow)
-		if err != nil {
+		switch {
+		case outer.Default == Allow:
+			// The daemon layer is a denylist. The agent may choose either mode;
+			// its allowlist becomes the positive set and the daemon denials
+			// still subtract from it. When both layers default to allow, both
+			// allowance lists are merged so an explicit UDP opt-in survives
+			// when both layers opted in; the UDP-denial pass below removes
+			// UDP entries when either layer did not opt in.
+			layered.Default = inner.Default
+			if inner.Default == Deny {
+				layered.Allow = cloneAllowEntries(inner.Allow)
+			} else {
+				layered.Allow = mergeAllowEntries(outer.Allow, inner.Allow)
+			}
+		case inner.Default == Deny:
+			// Both layers are allowlists: the agent's allowances must be
+			// inside the daemon's allowances.
+			allow, err := restrictAllowances(inner.Allow, outer.Allow)
+			if err != nil {
+				return nil, err
+			}
+			layered.Allow = allow
+		default:
+			// The agent is a denylist inside a daemon allowlist. It cannot add
+			// a positive destination, so the daemon's allowances remain the
+			// set and the agent's denials subtract from it.
+			layered.Allow = cloneAllowEntries(outer.Allow)
+		}
+	}
+	layered.DerivedAllow = derived
+	if udpDenied {
+		if err := denyUDPInDeclaration(layered); err != nil {
 			return nil, err
 		}
-		layered.Allow = allow
-	default:
-		// The agent is a denylist inside a daemon allowlist. It cannot add a
-		// positive destination, so the daemon's allowances remain the set and
-		// the agent's denials subtract from it.
-		layered.Allow = cloneAllowEntries(outer.Allow)
 	}
 	return layered, nil
 }
@@ -112,6 +142,11 @@ func AssembleEffectiveNetworkDeclaration(
 			return nil, fmt.Errorf("derive remote MCP allowances: %w", err)
 		}
 		layered.DerivedAllow = append(layered.DerivedAllow, derived...)
+	}
+	if layerDisallowsUDP(layered) || layerDisallowsUDP(global) || layerDisallowsUDP(agent) {
+		if err := denyUDPInDeclaration(layered); err != nil {
+			return nil, fmt.Errorf("apply the UDP opt-in boundary: %w", err)
+		}
 	}
 	return layered, nil
 }
@@ -179,11 +214,22 @@ func restrictAllowances(inner, outer []AllowEntry) ([]AllowEntry, error) {
 }
 
 func coveringAllowance(inner AllowEntry, outer []AllowEntry) (AllowEntry, bool) {
+	innerTransport, err := ParseTransport(string(inner.Transport))
+	if err != nil {
+		return AllowEntry{}, false
+	}
 	for _, candidate := range outer {
 		if candidate.Port != inner.Port {
 			continue
 		}
 		if candidate.Protocol != ProtocolAny && inner.Protocol != candidate.Protocol {
+			continue
+		}
+		candidateTransport, err := ParseTransport(string(candidate.Transport))
+		if err != nil {
+			continue
+		}
+		if candidateTransport != TransportAny && candidateTransport != innerTransport {
 			continue
 		}
 		if !hostCoveredBy(inner.Host, candidate.Host) {
@@ -353,6 +399,34 @@ func cloneAllowEntries(entries []AllowEntry) []AllowEntry {
 	return cloned
 }
 
+// mergeAllowEntries keeps one entry per endpoint pattern and transport for a
+// layered allow-all declaration. Allowances in that mode do not restrict, so
+// their only effective role is opting UDP into the declaration; keeping both
+// layers' entries preserves that opt-in and provenance without producing
+// duplicates the driver boundary would reject.
+func mergeAllowEntries(outer, inner []AllowEntry) []AllowEntry {
+	if len(outer) == 0 && len(inner) == 0 {
+		return nil
+	}
+	merged := make([]AllowEntry, 0, len(outer)+len(inner))
+	seen := make(map[string]struct{}, len(outer)+len(inner))
+	for _, entries := range [][]AllowEntry{outer, inner} {
+		for _, entry := range entries {
+			transport, err := ParseTransport(string(entry.Transport))
+			if err != nil {
+				transport = Transport(strings.TrimSpace(string(entry.Transport)))
+			}
+			key := FormatEndpointPattern(entry.Host, entry.Port, entry.Protocol) + "\x00" + string(transport)
+			if _, duplicate := seen[key]; duplicate {
+				continue
+			}
+			seen[key] = struct{}{}
+			merged = append(merged, cloneAllowEntry(entry))
+		}
+	}
+	return merged
+}
+
 func cloneAllowEntry(entry AllowEntry) AllowEntry {
 	entry.AllowedIPs = append([]string(nil), entry.AllowedIPs...)
 	entry.Binaries = append([]string(nil), entry.Binaries...)
@@ -415,10 +489,17 @@ func cloneDenyEntry(entry DenyEntry) DenyEntry {
 
 func denyEntryKey(entry DenyEntry) string {
 	endpoint, err := NewEndpoint(entry.Host, entry.Port, entry.Protocol)
+	var name string
 	if err != nil {
-		return fmt.Sprintf("%s\x00%d\x00%s", entry.Host, entry.Port, entry.Protocol)
+		name = fmt.Sprintf("%s\x00%d\x00%s", entry.Host, entry.Port, entry.Protocol)
+	} else {
+		name = endpoint.Name()
 	}
-	return endpoint.Name()
+	transport, err := ParseTransport(string(entry.Transport))
+	if err != nil {
+		transport = Transport(strings.TrimSpace(string(entry.Transport)))
+	}
+	return name + "\x00" + string(transport)
 }
 
 func cloneDenyEntries(entries []DenyEntry) []DenyEntry {

@@ -49,7 +49,7 @@ func TestDNSRecvmsgQueueRoundTripIntegration(t *testing.T) {
 				r.close()
 				t.Fatal(errno)
 			}
-			q, err := newDNSRecvmsgQueue()
+			q, err := newRecvWorker()
 			if err != nil {
 				r.close()
 				t.Fatal(err)
@@ -89,9 +89,10 @@ func TestDNSRecvmsgFullRecoveryCacheIntegration(t *testing.T) {
 	if err := unix.SetsockoptInt(pair[0], unix.SOL_SOCKET, unix.SO_TIMESTAMP, 1); err != nil {
 		t.Fatal(err)
 	}
-	saved := make(dnsRecvmsgPackets)
-	for inode := uint64(1); inode <= dnsRecvmsgPendingLimit; inode++ {
-		saved[inode] = &dnsRecvmsgPacket{fd: -1, expires: time.Now().Add(dnsRecvmsgPacketLifetime)}
+	saved := newRecvPacketCache()
+	noFD := -1
+	for inode := uint64(1); inode <= recvRetainedSocketLimit; inode++ {
+		saved.restore(inode, nil, &noFD, []*recvPacket{{}})
 	}
 	helper := startDNSRecvmsgReviewHelper(t, pair[0], "normal")
 	request := receiveDNSRecvmsgReview(t, helper.listener)
@@ -99,7 +100,7 @@ func TestDNSRecvmsgFullRecoveryCacheIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &dnsRecvmsg{request: request, listenerFD: helper.listener, fd: fd, inode: dnsRecvmsgPendingLimit + 1}
+	r := &dnsRecvmsg{request: request, listenerFD: helper.listener, fd: fd, inode: recvRetainedSocketLimit + 1}
 	defer func() {
 		if r.fd >= 0 {
 			_ = unix.Close(r.fd)
@@ -111,14 +112,15 @@ func TestDNSRecvmsgFullRecoveryCacheIntegration(t *testing.T) {
 	if err := unix.Sendto(pair[1], bytes.Repeat([]byte("dns-response"), 8), 0, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !saved.receive(r) {
+	w := &recvWorker{retained: saved}
+	if !r.recvAttempt(w, time.Now()) {
 		t.Fatal("live receive remained blocked by full recovery cache")
 	}
 	output, err := helper.outputAndWait()
 	if err != nil || !strings.Contains(output, "replay-ok") {
 		t.Fatalf("full-cache receive: %v %s", err, output)
 	}
-	if len(saved) != dnsRecvmsgPendingLimit {
+	if len(saved.sockets) != recvRetainedSocketLimit {
 		t.Fatal("successful receive unnecessarily evicted a canceled reply")
 	}
 }

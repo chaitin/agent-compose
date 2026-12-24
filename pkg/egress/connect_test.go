@@ -37,6 +37,49 @@ func TestBuildConnectRequestIncludesHeadersAndSanitizesValues(t *testing.T) {
 	if !strings.HasSuffix(raw, "\r\n\r\n") {
 		t.Fatalf("CONNECT request missing header terminator:\n%q", raw)
 	}
+	if strings.Contains(raw, TransportHeader) {
+		t.Fatalf("TCP CONNECT request unexpectedly carries %s:\n%s", TransportHeader, raw)
+	}
+}
+
+func TestBuildConnectRequestTransport(t *testing.T) {
+	tests := map[string]struct {
+		transport Transport
+		want      string
+	}{
+		"empty defaults to TCP": {transport: "", want: ""},
+		"explicit TCP":          {transport: TransportTCP, want: ""},
+		"UDP":                   {transport: TransportUDP, want: TransportHeaderUDP},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			raw := string(BuildConnectRequest(ConnectRequest{
+				Authority:  "example.com:5353",
+				AuthHeader: "Basic dXNlcjpwYXNz",
+				SandboxID:  "sb-1",
+				Transport:  test.transport,
+			}))
+			if !strings.HasSuffix(raw, "\r\n\r\n") {
+				t.Fatalf("CONNECT request missing header terminator:\n%q", raw)
+			}
+			headerLine := TransportHeader + ": " + test.want
+			if test.want == "" {
+				if strings.Contains(raw, TransportHeader) {
+					t.Fatalf("CONNECT request unexpectedly carries %s:\n%s", TransportHeader, raw)
+				}
+				return
+			}
+			if !strings.Contains(raw, headerLine+"\r\n") {
+				t.Fatalf("CONNECT request missing %q:\n%s", headerLine, raw)
+			}
+			if strings.Count(raw, TransportHeader) != 1 {
+				t.Fatalf("CONNECT request carries %s %d times, want 1:\n%s", TransportHeader, strings.Count(raw, TransportHeader), raw)
+			}
+			if !strings.Contains(raw, "CONNECT example.com:5353 HTTP/1.1\r\n") {
+				t.Fatalf("CONNECT request lost its request line:\n%s", raw)
+			}
+		})
+	}
 }
 
 func TestClassifyConnectResponse(t *testing.T) {

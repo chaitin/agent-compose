@@ -67,6 +67,14 @@ func (n *NormalizedSandboxNetworkSpec) EgressDeclaration() (egress.NetworkDeclar
 	}
 	declaration := egress.NetworkDeclaration{Default: defaultAction}
 	for _, entry := range n.Allow {
+		transport, err := egress.ParseTransport(entry.Transport)
+		if err != nil {
+			return egress.NetworkDeclaration{}, fmt.Errorf("allow entry %q port %d: %w", entry.Host, entry.Port, err)
+		}
+		if transport != egress.TransportTCP && (len(entry.Methods) > 0 || len(entry.Paths) > 0 || len(entry.InjectHeaders) > 0) {
+			return egress.NetworkDeclaration{}, fmt.Errorf("allow entry %q port %d: methods, paths, and inject_headers require transport %q, got %q",
+				entry.Host, entry.Port, egress.TransportTCP, transport)
+		}
 		l7, err := egress.NormalizeL7Constraint(entry.Methods, entry.Paths)
 		if err != nil {
 			return egress.NetworkDeclaration{}, fmt.Errorf("allow entry %q port %d: %w", entry.Host, entry.Port, err)
@@ -86,6 +94,7 @@ func (n *NormalizedSandboxNetworkSpec) EgressDeclaration() (egress.NetworkDeclar
 			Host:          entry.Host,
 			Port:          entry.Port,
 			Protocol:      egress.ProtocolAny,
+			Transport:     transport,
 			AllowedIPs:    append([]string(nil), entry.AllowedIPs...),
 			Binaries:      append([]string(nil), entry.Binaries...),
 			L7:            l7,
@@ -94,11 +103,16 @@ func (n *NormalizedSandboxNetworkSpec) EgressDeclaration() (egress.NetworkDeclar
 		})
 	}
 	for _, entry := range n.Deny {
+		transport, err := egress.ParseTransport(entry.Transport)
+		if err != nil {
+			return egress.NetworkDeclaration{}, fmt.Errorf("deny entry %q port %d: %w", entry.Host, entry.Port, err)
+		}
 		declaration.Deny = append(declaration.Deny, egress.DenyEntry{
-			Host:     entry.Host,
-			Port:     entry.Port,
-			Protocol: egress.ProtocolAny,
-			Binaries: append([]string(nil), entry.Binaries...),
+			Host:      entry.Host,
+			Port:      entry.Port,
+			Protocol:  egress.ProtocolAny,
+			Transport: transport,
+			Binaries:  append([]string(nil), entry.Binaries...),
 		})
 	}
 	return declaration, nil
@@ -164,6 +178,11 @@ func normalizeSandboxNetworkDeny(path string, values []SandboxNetworkDenySpec) (
 		if err != nil {
 			return nil, &ValidationError{Path: entryPath + ".host", Message: err.Error()}
 		}
+		transport, err := egress.ParseTransport(value.Transport)
+		if err != nil {
+			return nil, &ValidationError{Path: entryPath + ".transport", Message: err.Error()}
+		}
+		normalizedTransport := normalizedNetworkTransport(transport)
 		ports, err := normalizeSandboxNetworkPorts(entryPath, value.Port, value.Ports, maxSandboxNetworkDenyEntries)
 		if err != nil {
 			return nil, err
@@ -173,15 +192,16 @@ func normalizeSandboxNetworkDeny(path string, values []SandboxNetworkDenySpec) (
 			return nil, &ValidationError{Path: entryPath + ".binaries", Message: err.Error()}
 		}
 		for _, port := range ports {
-			dedupeKey := fmt.Sprintf("%s\x00%d", host, port)
+			dedupeKey := fmt.Sprintf("%s\x00%d\x00%s", host, port, normalizedTransport)
 			if _, duplicate := seen[dedupeKey]; duplicate {
 				return nil, &ValidationError{Path: entryPath, Message: fmt.Sprintf("duplicate deny entry for %q port %d", host, port)}
 			}
 			seen[dedupeKey] = struct{}{}
 			normalized = append(normalized, NormalizedSandboxNetworkDenySpec{
-				Host:     host,
-				Port:     port,
-				Binaries: append([]string(nil), binaries...),
+				Host:      host,
+				Port:      port,
+				Transport: normalizedTransport,
+				Binaries:  append([]string(nil), binaries...),
 			})
 		}
 		if len(normalized) > maxSandboxNetworkDenyEntries {
@@ -197,7 +217,7 @@ func normalizeSandboxNetworkDeny(path string, values []SandboxNetworkDenySpec) (
 		if a.Port != b.Port {
 			return a.Port - b.Port
 		}
-		return 0
+		return strings.Compare(a.Transport, b.Transport)
 	})
 	return normalized, nil
 }
@@ -217,6 +237,19 @@ func normalizeSandboxNetworkAllow(path string, values []SandboxNetworkAllowSpec)
 		if err != nil {
 			return nil, &ValidationError{Path: entryPath + ".host", Message: err.Error()}
 		}
+		transport, err := egress.ParseTransport(value.Transport)
+		if err != nil {
+			return nil, &ValidationError{Path: entryPath + ".transport", Message: err.Error()}
+		}
+		switch {
+		case transport != egress.TransportTCP && len(value.Methods) > 0:
+			return nil, &ValidationError{Path: entryPath + ".methods", Message: fmt.Sprintf("methods require transport %q, got %q", egress.TransportTCP, transport)}
+		case transport != egress.TransportTCP && len(value.Paths) > 0:
+			return nil, &ValidationError{Path: entryPath + ".paths", Message: fmt.Sprintf("paths require transport %q, got %q", egress.TransportTCP, transport)}
+		case transport != egress.TransportTCP && len(value.InjectHeaders) > 0:
+			return nil, &ValidationError{Path: entryPath + ".inject_headers", Message: fmt.Sprintf("inject_headers require transport %q, got %q", egress.TransportTCP, transport)}
+		}
+		normalizedTransport := normalizedNetworkTransport(transport)
 		if len(value.AllowedIPs) > maxSandboxNetworkAllowAllowedIPs {
 			return nil, &ValidationError{Path: entryPath + ".allowed_ips", Message: fmt.Sprintf("at most %d allowed addresses are supported per entry, got %d", maxSandboxNetworkAllowAllowedIPs, len(value.AllowedIPs))}
 		}
@@ -256,7 +289,7 @@ func normalizeSandboxNetworkAllow(path string, values []SandboxNetworkAllowSpec)
 			return nil, &ValidationError{Path: entryPath + ".binaries", Message: err.Error()}
 		}
 		for _, port := range ports {
-			dedupeKey := fmt.Sprintf("%s\x00%d", host, port)
+			dedupeKey := fmt.Sprintf("%s\x00%d\x00%s", host, port, normalizedTransport)
 			if _, duplicate := seen[dedupeKey]; duplicate {
 				return nil, &ValidationError{Path: entryPath, Message: fmt.Sprintf("duplicate allow entry for %q port %d", host, port)}
 			}
@@ -264,6 +297,7 @@ func normalizeSandboxNetworkAllow(path string, values []SandboxNetworkAllowSpec)
 			normalized = append(normalized, NormalizedSandboxNetworkAllowSpec{
 				Host:          host,
 				Port:          port,
+				Transport:     normalizedTransport,
 				AllowedIPs:    append([]string(nil), allowedIPs...),
 				Binaries:      append([]string(nil), binaries...),
 				Methods:       append([]string(nil), l7.Methods...),
@@ -285,9 +319,20 @@ func normalizeSandboxNetworkAllow(path string, values []SandboxNetworkAllowSpec)
 		if a.Port != b.Port {
 			return a.Port - b.Port
 		}
-		return 0
+		return strings.Compare(a.Transport, b.Transport)
 	})
 	return normalized, nil
+}
+
+// normalizedNetworkTransport returns the persisted spelling of a transport.
+// The TCP default is stored empty so a declaration that omits transport keeps
+// its canonical JSON and spec hash byte-identical; "udp" and "any" are stored
+// explicitly so the decision model can match them.
+func normalizedNetworkTransport(transport egress.Transport) string {
+	if transport == egress.TransportTCP {
+		return ""
+	}
+	return string(transport)
 }
 
 // normalizeSandboxNetworkPorts resolves the single-port and multi-port forms

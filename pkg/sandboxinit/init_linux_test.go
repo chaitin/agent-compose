@@ -113,12 +113,22 @@ func TestInitPingAndList(t *testing.T) {
 	if err := client.Ping(ctx); err != nil {
 		t.Fatalf("Ping() error = %v", err)
 	}
-	processes, err := client.List(ctx)
-	if err != nil {
-		t.Fatalf("List() error = %v", err)
-	}
-	if len(processes) != 1 || !processes[0].Main {
-		t.Fatalf("List() = %#v, want exactly the main process", processes)
+	// The control socket accepts before Run registers the main process, so a
+	// loaded host can answer the first List request before it appears. Poll the
+	// same observable contract instead of assuming startup order.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		processes, err := client.List(ctx)
+		if err != nil {
+			t.Fatalf("List() error = %v", err)
+		}
+		if len(processes) == 1 && processes[0].Main {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("List() = %#v, want exactly the main process", processes)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

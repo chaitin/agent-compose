@@ -122,6 +122,7 @@ func marshalNetworkPolicy(p *SandboxNetworkPolicy) *sandboxhost.NetworkPolicy {
 			Host:        entry.Host,
 			Port:        int32(entry.Port),
 			Protocol:    string(entry.Protocol),
+			Transport:   string(entry.Transport),
 			AllowedIps:  append([]string(nil), entry.AllowedIPs...),
 			Binaries:    append([]string(nil), entry.Binaries...),
 			Enforcement: string(entry.Enforcement),
@@ -129,10 +130,11 @@ func marshalNetworkPolicy(p *SandboxNetworkPolicy) *sandboxhost.NetworkPolicy {
 	}
 	for _, entry := range p.Deny {
 		policy.Deny = append(policy.Deny, &sandboxhost.DenyEntry{
-			Host:     entry.Host,
-			Port:     int32(entry.Port),
-			Protocol: string(entry.Protocol),
-			Binaries: append([]string(nil), entry.Binaries...),
+			Host:      entry.Host,
+			Port:      int32(entry.Port),
+			Protocol:  string(entry.Protocol),
+			Binaries:  append([]string(nil), entry.Binaries...),
+			Transport: string(entry.Transport),
 		})
 	}
 	for _, endpoint := range p.EngineEndpoints {
@@ -163,6 +165,7 @@ func unmarshalNetworkPolicy(p *sandboxhost.NetworkPolicy) *SandboxNetworkPolicy 
 			Host:        entry.GetHost(),
 			Port:        int(entry.GetPort()),
 			Protocol:    egress.Protocol(entry.GetProtocol()),
+			Transport:   egress.Transport(entry.GetTransport()),
 			AllowedIPs:  append([]string(nil), entry.GetAllowedIps()...),
 			Binaries:    append([]string(nil), entry.GetBinaries()...),
 			Enforcement: egress.Enforcement(entry.GetEnforcement()),
@@ -170,10 +173,11 @@ func unmarshalNetworkPolicy(p *sandboxhost.NetworkPolicy) *SandboxNetworkPolicy 
 	}
 	for _, entry := range p.GetDeny() {
 		policy.Deny = append(policy.Deny, egress.DenyEntry{
-			Host:     entry.GetHost(),
-			Port:     int(entry.GetPort()),
-			Protocol: egress.Protocol(entry.GetProtocol()),
-			Binaries: append([]string(nil), entry.GetBinaries()...),
+			Host:      entry.GetHost(),
+			Port:      int(entry.GetPort()),
+			Protocol:  egress.Protocol(entry.GetProtocol()),
+			Transport: egress.Transport(entry.GetTransport()),
+			Binaries:  append([]string(nil), entry.GetBinaries()...),
 		})
 	}
 	for _, endpoint := range p.GetEngineEndpoints() {

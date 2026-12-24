@@ -85,8 +85,8 @@ func TestLoadGlobalNetworkPolicyRejectsInvalidConfig(t *testing.T) {
 			}
 			switch tt.name {
 			case "protocol field removed":
-				if !strings.Contains(err.Error(), "protocol was removed") {
-					t.Fatalf("error = %q, want the protocol migration message", err)
+				if !strings.Contains(err.Error(), "protocol was removed") || !strings.Contains(err.Error(), "transport") || strings.Contains(err.Error(), "match any protocol") {
+					t.Fatalf("error = %q, want the protocol migration message to point at transport", err)
 				}
 			case "missing default":
 				if !strings.Contains(err.Error(), "default is required") {

@@ -65,6 +65,30 @@ type EgressProxyOptions struct {
 	// DialTimeout bounds the connection this proxy opens on the sandbox's
 	// behalf. Zero uses DefaultEgressDialTimeout.
 	DialTimeout time.Duration
+	// UDPIdleTimeout bounds how long a UDP tunnel may carry no datagram in
+	// either direction before the proxy closes it. Zero uses
+	// DefaultEgressUDPIdleTimeout.
+	UDPIdleTimeout time.Duration
+	// UDPMaxTunnelsPerSandbox bounds how many UDP tunnels one sandbox may hold
+	// active at once. Zero or negative uses DefaultEgressUDPMaxTunnelsPerSandbox.
+	// An over-limit CONNECT is refused with 429 and recorded as a deny under
+	// EgressRuleUDPTunnelLimit.
+	UDPMaxTunnelsPerSandbox int
+	// UDPDatagramRate and UDPDatagramBurst bound the datagrams one UDP tunnel
+	// may relay in both directions combined: UDPDatagramRate is the sustained
+	// rate per second and UDPDatagramBurst is the token-bucket size. Zero or
+	// negative uses DefaultEgressUDPDatagramRate or
+	// DefaultEgressUDPDatagramBurst. Over-budget datagrams are dropped without
+	// closing the tunnel.
+	UDPDatagramRate  int
+	UDPDatagramBurst int
+	// UDPByteRate and UDPByteBurst bound the payload bytes one UDP tunnel may
+	// relay in both directions combined, in bytes per second and token-bucket
+	// size. Zero or negative uses DefaultEgressUDPByteRate or
+	// DefaultEgressUDPByteBurst. A datagram larger than UDPByteBurst can never
+	// pass, so keep the burst above the 65507-byte maximum datagram.
+	UDPByteRate  int64
+	UDPByteBurst int64
 	// Dial opens the upstream connection. It is nil in production, where the
 	// proxy uses its own dialer; a test injects one to exercise the decision
 	// and forwarding paths without reaching a real network.
@@ -86,6 +110,12 @@ type EgressProxyOptions struct {
 // DefaultEgressDialTimeout bounds how long the proxy waits for an upstream
 // connection it opened for a sandbox.
 const DefaultEgressDialTimeout = 30 * time.Second
+
+// DefaultEgressUDPIdleTimeout bounds how long a UDP tunnel may carry no
+// datagram in either direction before the proxy closes both sides. Sandbox
+// init also bounds idle UDP flows; this daemon-side bound prevents an abandoned
+// tunnel from pinning a daemon connection and its relay goroutines.
+const DefaultEgressUDPIdleTimeout = 2 * time.Minute
 
 // Engine-owned rule IDs. They are stable so a decision record names the rule
 // that produced it, and a deny reason never depends on a project's wording.
@@ -116,6 +146,12 @@ const (
 	// allowance: either the deployment opts into TLS interception (and the guest
 	// trusts the CA) or the connection is refused.
 	EgressRuleL7Unavailable = "engine.l7-inspection-unavailable"
+	// EgressRuleUDPTunnelLimit refuses a UDP tunnel when the sandbox already
+	// holds the daemon's maximum active UDP tunnels. It is an engine resource
+	// limit, recorded as a deny even when the declared policy allows the
+	// destination, and answered with 429 so the client can retry after a tunnel
+	// ends.
+	EgressRuleUDPTunnelLimit = "engine.udp-tunnel-limit"
 )
 
 // blockedEnginePorts is the set of control-plane ports the proxy refuses
@@ -147,6 +183,10 @@ type EgressProxy struct {
 	lookupIP          func(ctx context.Context, host string) ([]net.IP, error)
 	dial              func(ctx context.Context, network, address string) (net.Conn, error)
 	dialTimeout       time.Duration
+	udpIdleTimeout    time.Duration
+	udpLimits         udpRateLimits
+	udpTunnels        *udpTunnelTable
+	udpNow            func() time.Time
 	mitm              *egressMITMCA
 	upstreamTLSConfig *tls.Config
 }
@@ -171,11 +211,16 @@ func NewEgressProxy(options EgressProxyOptions) (*EgressProxy, error) {
 	if dialTimeout <= 0 {
 		dialTimeout = DefaultEgressDialTimeout
 	}
+	udpIdleTimeout := options.UDPIdleTimeout
+	if udpIdleTimeout <= 0 {
+		udpIdleTimeout = DefaultEgressUDPIdleTimeout
+	}
 	dial := options.Dial
 	if dial == nil {
 		dialer := &net.Dialer{Timeout: dialTimeout}
 		dial = dialer.DialContext
 	}
+	udpLimits, udpMaxTunnels := normalizeUDPRateLimits(options)
 	proxy := &EgressProxy{
 		authorizer:        options.Authorizer,
 		policies:          options.Policies,
@@ -185,6 +230,10 @@ func NewEgressProxy(options EgressProxyOptions) (*EgressProxy, error) {
 		lookupIP:          lookupIP,
 		dial:              dial,
 		dialTimeout:       dialTimeout,
+		udpIdleTimeout:    udpIdleTimeout,
+		udpLimits:         udpLimits,
+		udpTunnels:        newUDPTunnelTable(udpMaxTunnels),
+		udpNow:            time.Now,
 		upstreamTLSConfig: options.UpstreamTLSConfig,
 	}
 	if options.TLSMITM {
@@ -220,10 +269,20 @@ func (p *EgressProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "agent-compose egress proxy: "+err.Error(), http.StatusForbidden)
 		return
 	}
+	transport, err := egressTransportFromRequest(r)
+	if err != nil {
+		http.Error(w, "agent-compose egress proxy: "+err.Error(), http.StatusBadRequest)
+		return
+	}
 	destination, err := egressDestinationFromRequest(r)
 	if err != nil {
 		http.Error(w, "agent-compose egress proxy: "+err.Error(), http.StatusBadRequest)
 		return
+	}
+	// A UDP negotiation selects UDP explicitly: the destination port must not
+	// infer HTTP or HTTPS for a transport the proxy decides as an L4 endpoint.
+	if transport == egress.TransportUDP {
+		destination.protocol = egress.ProtocolUDP
 	}
 	endpoint, err := egress.NewEndpoint(destination.host, destination.port, destination.protocol)
 	if err != nil {
@@ -236,12 +295,24 @@ func (p *EgressProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	request.ProcessID = identity.ProcessID
 	request.Binary = identity.Binary
 	applyEgressRequestLayer(&request, r)
-	// An HTTPS allowance that declares methods or paths can only be decided
-	// after the request line is visible. When interception is enabled, the
-	// CONNECT itself is decided with the L7 check deferred to the terminated
-	// requests; when it is not, the deferral is absent and such an allowance does
-	// not match the tunnel, so the declaration fails closed.
-	request.DeferL7 = r.Method == http.MethodConnect && (destination.protocol != egress.ProtocolHTTPS || p.mitm != nil)
+	if transport == egress.TransportUDP {
+		// UDP is an L4-only decision: no method or path is observed, no L7
+		// constraint is deferred, and no header can be injected into a
+		// datagram. The request still carries the transport that was negotiated
+		// so transport-scoped rules decide it.
+		request.Transport = egress.TransportUDP
+		request.Layer = egress.LayerL4
+		request.Method = ""
+		request.Path = ""
+		request.DeferL7 = false
+	} else {
+		// An HTTPS allowance that declares methods or paths can only be decided
+		// after the request line is visible. When interception is enabled, the
+		// CONNECT itself is decided with the L7 check deferred to the terminated
+		// requests; when it is not, the deferral is absent and such an allowance does
+		// not match the tunnel, so the declaration fails closed.
+		request.DeferL7 = r.Method == http.MethodConnect && (destination.protocol != egress.ProtocolHTTPS || p.mitm != nil)
+	}
 
 	policy, err := p.egressPolicy(r.Context(), sandboxID, identity)
 	if err != nil {
@@ -312,28 +383,37 @@ func (p *EgressProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.deny(w, r, egressDenial{sandboxID: sandboxID, destination: destination, request: request, result: result})
 		return
 	}
-	injected, injectErr := expandEgressInjectedHeaders(result.InjectHeaders)
-	if injectErr != nil {
-		denial := egress.Result{
-			Action:     egress.Deny,
-			RuleID:     EgressRuleCredentialUnavailable,
-			Reason:     injectErr.Error(),
-			Generation: result.Generation,
+	// The UDP tunnel carries opaque datagrams, so no header can be injected and
+	// a matched rule's templates are deliberately not resolved.
+	var injected map[string]string
+	if transport != egress.TransportUDP {
+		var injectErr error
+		injected, injectErr = expandEgressInjectedHeaders(result.InjectHeaders)
+		if injectErr != nil {
+			denial := egress.Result{
+				Action:     egress.Deny,
+				RuleID:     EgressRuleCredentialUnavailable,
+				Reason:     injectErr.Error(),
+				Generation: result.Generation,
+			}
+			p.deny(w, r, egressDenial{sandboxID: sandboxID, destination: destination, request: request, result: denial})
+			return
 		}
-		p.deny(w, r, egressDenial{sandboxID: sandboxID, destination: destination, request: request, result: denial})
-		return
 	}
-	if !isWebSocketUpgrade(r) {
-		p.record(r.Context(), request, result, http.StatusOK)
+	if transport == egress.TransportUDP {
+		// A UDP tunnel holds daemon resources until it ends, so the daemon
+		// bounds the active tunnels per sandbox itself instead of trusting
+		// sandbox-init. Admission runs only after the policy allows the
+		// tunnel, and the deferred release returns the slot on every exit.
+		release, admitted := p.admitUDPTunnel(w, r, udpTunnelAdmission{
+			sandboxID: sandboxID, destination: destination, request: request, policy: policy,
+		})
+		if !admitted {
+			return
+		}
+		defer release()
 	}
-	if result.Audit {
-		// The decision is an observation, not an enforcement: the request is
-		// still forwarded, and the record and log both state the distinct
-		// reason so an audit allowance cannot be mistaken for an enforced one.
-		p.logger.InfoContext(r.Context(), "egress proxy allowed a request in audit mode",
-			"sandbox_id", sandboxID, "host", destination.host, "port", destination.port,
-			"protocol", string(destination.protocol), "rule", result.RuleID, "reason", result.Reason)
-	}
+	p.recordAllowed(r, destination, request, result)
 	target := addresses[0]
 	if result.L7Deferred {
 		if err := p.forwardL7(w, r, sandboxID, identity, destination, target); err != nil {
@@ -343,10 +423,28 @@ func (p *EgressProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if err := p.forward(w, r, destination, target, injected, request, result); err != nil {
+	if err := p.forward(w, r, sandboxID, destination, target, injected, request, result); err != nil {
 		p.logger.WarnContext(r.Context(), "egress proxy forward failed",
 			"sandbox_id", sandboxID, "host", destination.host, "port", destination.port,
 			"address", target.String(), "rule", result.RuleID, "error", err)
+	}
+}
+
+// recordAllowed records an allowed egress decision and, when the matched
+// allowance is in audit mode, logs that the request was only observed. A
+// WebSocket upgrade records its status when the upgrade finishes instead, and
+// a UDP tunnel records its allowed decision once when it is set up.
+func (p *EgressProxy) recordAllowed(r *http.Request, destination egressDestination, request egress.Request, result egress.Result) {
+	if request.Transport == egress.TransportUDP || !isWebSocketUpgrade(r) {
+		p.record(r.Context(), request, result, http.StatusOK)
+	}
+	if result.Audit {
+		// The decision is an observation, not an enforcement: the request is
+		// still forwarded, and the record and log both state the distinct
+		// reason so an audit allowance cannot be mistaken for an enforced one.
+		p.logger.InfoContext(r.Context(), "egress proxy allowed a request in audit mode",
+			"sandbox_id", request.Consumer, "host", destination.host, "port", destination.port,
+			"protocol", string(destination.protocol), "rule", result.RuleID, "reason", result.Reason)
 	}
 }
 
@@ -558,17 +656,58 @@ type egressDenial struct {
 
 // deny writes the refusal and records the decision behind it.
 func (p *EgressProxy) deny(w http.ResponseWriter, r *http.Request, denial egressDenial) {
-	p.record(r.Context(), denial.request, denial.result, http.StatusForbidden)
+	p.denyWithStatus(w, r, denial, http.StatusForbidden)
+}
+
+// denyWithStatus writes a refusal with the status the refusing boundary
+// chose and records the decision. A policy refusal is 403; an engine resource
+// limit is 429. Every refusal sets the rule and reason headers and keeps
+// credentials out of the response and log.
+func (p *EgressProxy) denyWithStatus(w http.ResponseWriter, r *http.Request, denial egressDenial, status int) {
+	p.record(r.Context(), denial.request, denial.result, status)
 	reason := strings.TrimSpace(denial.result.Reason)
 	if reason == "" {
 		reason = "the sandbox network policy does not allow this destination"
 	}
 	w.Header().Set("X-Agent-Compose-Egress-Rule", denial.result.RuleID)
 	w.Header().Set("X-Agent-Compose-Egress-Reason", reason)
-	http.Error(w, fmt.Sprintf("agent-compose egress proxy: %s (rule %s)", reason, denial.result.RuleID), http.StatusForbidden)
+	http.Error(w, fmt.Sprintf("agent-compose egress proxy: %s (rule %s)", reason, denial.result.RuleID), status)
 	p.logger.InfoContext(r.Context(), "egress proxy denied a request",
 		"sandbox_id", denial.sandboxID, "host", denial.destination.host, "port", denial.destination.port,
 		"protocol", string(denial.destination.protocol), "rule", denial.result.RuleID, "reason", reason)
+}
+
+// udpTunnelAdmission carries an already-allowed UDP request into the
+// daemon-side tunnel cap check.
+type udpTunnelAdmission struct {
+	sandboxID   string
+	destination egressDestination
+	request     egress.Request
+	policy      egress.Policy
+}
+
+// admitUDPTunnel enforces the active UDP tunnel cap after the policy has
+// allowed the tunnel. It returns a release callback when admitted; when the
+// sandbox already holds its cap it writes and records a 429 refusal and
+// reports false. The caller defers release so every exit path returns the
+// slot.
+func (p *EgressProxy) admitUDPTunnel(w http.ResponseWriter, r *http.Request, admission udpTunnelAdmission) (func(), bool) {
+	release, admitted := p.udpTunnels.acquire(admission.sandboxID)
+	if admitted {
+		return release, true
+	}
+	p.denyWithStatus(w, r, egressDenial{
+		sandboxID:   admission.sandboxID,
+		destination: admission.destination,
+		request:     admission.request,
+		result: egress.Result{
+			Action:     egress.Deny,
+			RuleID:     EgressRuleUDPTunnelLimit,
+			Reason:     fmt.Sprintf("the sandbox already holds %d active UDP tunnels, the engine per-sandbox limit", p.udpTunnels.limit),
+			Generation: admission.policy.Generation(),
+		},
+	}, http.StatusTooManyRequests)
+	return nil, false
 }
 
 func (p *EgressProxy) record(ctx context.Context, request egress.Request, result egress.Result, status int) {
@@ -584,8 +723,11 @@ func (p *EgressProxy) record(ctx context.Context, request egress.Request, result
 // forwarded over a connection pinned the same way.
 //
 //nolint:revive // the relay threads the request identity and decision through the call boundary
-func (p *EgressProxy) forward(w http.ResponseWriter, r *http.Request, destination egressDestination, target net.IP, injected map[string]string, networkRequest egress.Request, decision egress.Result) error {
+func (p *EgressProxy) forward(w http.ResponseWriter, r *http.Request, sandboxID string, destination egressDestination, target net.IP, injected map[string]string, networkRequest egress.Request, decision egress.Result) error {
 	if r.Method == http.MethodConnect {
+		if destination.protocol == egress.ProtocolUDP {
+			return p.forwardUDP(w, r, sandboxID, destination, target)
+		}
 		return p.tunnel(w, r, destination, target)
 	}
 	return p.forwardHTTP(w, r, destination, target, injected, networkRequest, decision)

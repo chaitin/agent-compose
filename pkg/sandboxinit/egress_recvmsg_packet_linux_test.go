@@ -66,24 +66,22 @@ func BenchmarkDNSRecvmsgPacket(b *testing.B) {
 }
 
 func TestDNSRecvmsgRecoveryCacheBound(t *testing.T) {
-	saved := make(dnsRecvmsgPackets)
+	cache := newRecvPacketCache()
 	fd, err := unix.Dup(0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
-		if p := saved[1]; p != nil {
-			_ = unix.Close(p.fd)
-		}
-	}()
+	defer cache.close()
 	oldest := time.Now()
-	saved[1] = &dnsRecvmsgPacket{fd: fd, expires: oldest}
-	for inode := uint64(2); inode <= dnsRecvmsgPendingLimit; inode++ {
-		saved[inode] = &dnsRecvmsgPacket{fd: -1, expires: oldest.Add(time.Second)}
+	cache.sockets[1] = &recvPacketEntry{fd: fd, packets: []*recvPacket{{}}, expires: oldest}
+	for inode := uint64(2); inode <= recvRetainedSocketLimit; inode++ {
+		cache.sockets[inode] = &recvPacketEntry{fd: -1, packets: []*recvPacket{{}}, expires: oldest.Add(time.Second)}
 	}
-	fresh := &dnsRecvmsgPacket{fd: -1, expires: oldest.Add(time.Minute)}
-	saved.retain(dnsRecvmsgPendingLimit+1, fresh)
-	if len(saved) != dnsRecvmsgPendingLimit || saved[1] != nil || saved[dnsRecvmsgPendingLimit+1] != fresh {
+	cache.packets = int(recvRetainedSocketLimit)
+	fresh := &recvPacket{payload: []byte("fresh")}
+	pinFD, requestFD := -1, -1
+	cache.restore(recvRetainedSocketLimit+1, &pinFD, &requestFD, []*recvPacket{fresh})
+	if len(cache.sockets) != recvRetainedSocketLimit || cache.sockets[1] != nil || cache.peek(recvRetainedSocketLimit+1) != fresh {
 		t.Fatal("recovery cache was not bounded or evicted the wrong reply")
 	}
 	if _, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); !errors.Is(err, unix.EBADF) {

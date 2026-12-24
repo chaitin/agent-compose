@@ -23,10 +23,14 @@ type ConnectRequest struct {
 	Marker     string
 	PID        int
 	Binary     string
+	// Transport optionally negotiates a non-TCP tunnel. Empty and
+	// TransportTCP keep the historical TCP CONNECT request unchanged; UDP adds
+	// the TransportHeader so the proxy opens a UDP tunnel.
+	Transport Transport
 }
 
 // BuildConnectRequest renders an HTTP/1.1 CONNECT request with sanitized
-// attribution headers.
+// attribution headers and an optional transport negotiation header.
 func BuildConnectRequest(req ConnectRequest) []byte {
 	var builder strings.Builder
 	builder.WriteString("CONNECT ")
@@ -50,6 +54,9 @@ func BuildConnectRequest(req ConnectRequest) []byte {
 		// line or injecting another header. The proxy validates the decoded
 		// value as an absolute executable path.
 		writeConnectHeader(&builder, IdentityHeaderBinary, base64.StdEncoding.EncodeToString([]byte(req.Binary)))
+	}
+	if transport := strings.TrimSpace(string(req.Transport)); transport != "" && !strings.EqualFold(transport, string(TransportTCP)) {
+		writeConnectHeader(&builder, TransportHeader, transport)
 	}
 	builder.WriteString("\r\n")
 	return []byte(builder.String())

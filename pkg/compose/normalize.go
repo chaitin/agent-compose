@@ -107,6 +107,10 @@ type NormalizedSandboxNetworkSpec struct {
 type NormalizedSandboxNetworkAllowSpec struct {
 	Host string `yaml:"host" json:"host"`
 	Port int    `yaml:"port" json:"port"`
+	// Transport is the normalized L4 transport. It is empty for the TCP
+	// default, which keeps an existing declaration's canonical JSON and spec
+	// hash byte-identical, and "udp" or "any" otherwise.
+	Transport string `yaml:"transport,omitempty" json:"transport,omitempty"`
 	// AllowedIPs are the canonical CIDRs a name may resolve to for this
 	// allowance to apply. It is empty when the declaration left the addresses
 	// unconstrained, and it participates in the canonical JSON and spec hash.
@@ -135,6 +139,9 @@ type NormalizedSandboxNetworkAllowSpec struct {
 type NormalizedSandboxNetworkDenySpec struct {
 	Host string `yaml:"host" json:"host"`
 	Port int    `yaml:"port" json:"port"`
+	// Transport is the normalized L4 transport. It is empty for the TCP
+	// default and "udp" or "any" otherwise, matching an allowance entry.
+	Transport string `yaml:"transport,omitempty" json:"transport,omitempty"`
 	// Binaries are the canonical absolute executable paths this denial is
 	// scoped to. It is empty when the denial applies to every executable.
 	Binaries []string `yaml:"binaries,omitempty" json:"binaries,omitempty"`

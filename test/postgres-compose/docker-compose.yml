@@ -33,7 +33,7 @@ services:
       RUNTIME_DRIVER: docker
       DEFAULT_IMAGE: ${GUEST_IMAGE:-agent-compose-guest:local}
       AGENT_COMPOSE_RUNTIME_BASE_URL: http://acpg-daemon:7410
-      SANDBOX_INIT_SOCKET_DIR: /data/run/agent-compose
+      SANDBOX_INIT_SOCKET_DIR: /data/run/agent
       LLM_API_ENDPOINT: ${LLM_API_ENDPOINT:-}
       LLM_API_PROTOCOL: ${LLM_API_PROTOCOL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
@@ -64,7 +64,7 @@ services:
       RUNTIME_DRIVER: docker
       DEFAULT_IMAGE: ${GUEST_IMAGE:-agent-compose-guest:local}
       AGENT_COMPOSE_RUNTIME_BASE_URL: http://acpg-sqlite:7410
-      SANDBOX_INIT_SOCKET_DIR: /data/run/agent-compose
+      SANDBOX_INIT_SOCKET_DIR: /data/run/agent
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - sqlite_data:/data

@@ -48,6 +48,11 @@ type Rule struct {
 	ID string
 	// Match selects how Names are interpreted. The zero value is MatchExact.
 	Match MatchMode
+	// Transport is the L4 transport this rule matches. An omitted value means
+	// TCP. TransportAny matches every transport. A non-network request is not
+	// filtered by transport, so rules for other resource kinds keep matching
+	// unchanged.
+	Transport Transport
 	// Names are the resource names this rule matches, interpreted according to
 	// Match. Empty matches any name.
 	Names []string
@@ -93,6 +98,11 @@ type Policy struct {
 	defaultAction Action
 	rules         []Rule
 	generation    Generation
+	// udpEnabled records whether UDP was explicitly opted into: for a compiled
+	// policy, whether the declaration named a udp or any transport entry; for a
+	// rule-built policy, whether any rule covers UDP. Under an allow-all
+	// default, a policy that does not explicitly enable UDP refuses it.
+	udpEnabled bool
 }
 
 // NewPolicy returns a policy that denies any request no rule matches unless
@@ -100,11 +110,45 @@ type Policy struct {
 // rebuilding the same rules yields the same generation and any change to a
 // rule, the rule order, or the default action yields a new one.
 func NewPolicy(defaultAction Action, rules ...Rule) Policy {
+	normalized := normalizePolicyRules(rules)
+	udpEnabled := false
+	for _, rule := range normalized {
+		if TransportCoversUDP(rule.Transport) {
+			udpEnabled = true
+			break
+		}
+	}
+	return buildNormalizedPolicy(defaultAction, normalized, udpEnabled)
+}
+
+// buildPolicy is the single constructor for a decision Policy. It normalizes
+// every rule exactly as NewPolicy does, so a compiled declaration and a policy
+// rebuilt from its compiled rules hash and generate identically. The caller
+// decides udpEnabled explicitly because a compiled declaration derives it from
+// its declared entries, not from the synthetic refusal rule it also emits.
+func buildPolicy(defaultAction Action, rules []Rule, udpEnabled bool) Policy {
+	return buildNormalizedPolicy(defaultAction, normalizePolicyRules(rules), udpEnabled)
+}
+
+func buildNormalizedPolicy(defaultAction Action, rules []Rule, udpEnabled bool) Policy {
+	policy := Policy{
+		defaultAction: normalizeAction(defaultAction),
+		rules:         rules,
+		udpEnabled:    udpEnabled,
+	}
+	policy.generation = policy.contentGeneration()
+	return policy
+}
+
+// normalizePolicyRules copies and canonicalizes rules for a Policy. Both
+// NewPolicy and buildPolicy go through it so the two paths cannot drift.
+func normalizePolicyRules(rules []Rule) []Rule {
 	copied := make([]Rule, len(rules))
 	for i, rule := range rules {
 		copied[i] = rule
 		copied[i].Action = normalizeAction(rule.Action)
 		copied[i].Match = normalizeMatch(rule.Match)
+		copied[i].Transport = normalizeRuleTransport(rule.Transport)
 		copied[i].Names = append([]string(nil), rule.Names...)
 		copied[i].AllowedIPs = append([]string(nil), rule.AllowedIPs...)
 		copied[i].Binaries = append([]string(nil), rule.Binaries...)
@@ -112,9 +156,7 @@ func NewPolicy(defaultAction Action, rules ...Rule) Policy {
 		copied[i].InjectHeaders = cloneInjectHeaders(rule.InjectHeaders)
 		copied[i].Enforcement = normalizeEnforcement(rule.Enforcement)
 	}
-	policy := Policy{defaultAction: normalizeAction(defaultAction), rules: copied}
-	policy.generation = policy.contentGeneration()
-	return policy
+	return copied
 }
 
 // WithGeneration returns a copy of the policy stamped with a revision the
@@ -128,6 +170,15 @@ func (p Policy) WithGeneration(generation Generation) Policy {
 // Default reports the action applied when no rule matches.
 func (p Policy) Default() Action {
 	return p.defaultAction
+}
+
+// UDPEnabled reports whether the policy explicitly enables UDP. For a policy
+// compiled from a declaration this is true only when the declaration declared
+// a udp or any transport entry; a default allow-all declaration without one
+// keeps UDP refused even though its default allows other traffic. A default
+// deny-all policy denies UDP regardless and permits only explicit UDP entries.
+func (p Policy) UDPEnabled() bool {
+	return p.udpEnabled
 }
 
 // Generation reports the snapshot identifier decisions against this policy
@@ -178,6 +229,9 @@ func canonicalL7Constraint(value L7Constraint) L7Constraint {
 
 func (r Rule) matches(request Request) bool {
 	if !r.matchesBinary(request.Binary) {
+		return false
+	}
+	if !r.matchesTransport(request) {
 		return false
 	}
 	if r.Match == MatchEndpoint {
@@ -327,6 +381,13 @@ func (p Policy) contentGeneration() Generation {
 				writeField(h, path)
 			}
 			writeField(h, "\x00")
+		}
+		// Transport is written only when it differs from the TCP default, so
+		// a policy that predates transport keeps its generation. Any other
+		// transport changes what the rule matches and must change it.
+		if transport := normalizeRuleTransport(rule.Transport); transport != TransportTCP {
+			writeField(h, "\x00transport")
+			writeField(h, string(transport))
 		}
 	}
 	return Generation(h.Sum64())
