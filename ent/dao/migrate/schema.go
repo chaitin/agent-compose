@@ -71,6 +71,9 @@ var (
 		{Name: "created_at", Type: field.TypeInt64},
 		{Name: "dispatched_at", Type: field.TypeInt64, Nullable: true},
 		{Name: "publisher_project_id", Type: field.TypeString, Nullable: true},
+		{Name: "hop_depth", Type: field.TypeInt, Nullable: true},
+		{Name: "runtime_parent_event_id", Type: field.TypeString, Nullable: true},
+		{Name: "dispatch_reason", Type: field.TypeString, Nullable: true},
 	}
 	// EventTable holds the schema information for the "event" table.
 	EventTable = &schema.Table{
@@ -315,6 +318,7 @@ var (
 		{Name: "summary_json", Type: field.TypeString, Nullable: true},
 		{Name: "log_incomplete", Type: field.TypeInt, Nullable: true},
 		{Name: "agent_provider", Type: field.TypeString, Nullable: true},
+		{Name: "correlation_id", Type: field.TypeString, Nullable: true},
 	}
 	// ProjectRunTable holds the schema information for the "project_run" table.
 	ProjectRunTable = &schema.Table{
@@ -494,6 +498,10 @@ var (
 		{Name: "source_script_sha256", Type: field.TypeString, Nullable: true},
 		{Name: "artifacts_dir", Type: field.TypeString, Nullable: true},
 		{Name: "change_seq", Type: field.TypeInt64, Nullable: true},
+		{Name: "correlation_id", Type: field.TypeString, Nullable: true},
+		{Name: "trigger_event_id", Type: field.TypeString, Nullable: true},
+		{Name: "trigger_publisher_run_id", Type: field.TypeString, Nullable: true},
+		{Name: "trigger_publisher_type", Type: field.TypeString, Nullable: true},
 	}
 	// SchedulerRunTable holds the schema information for the "scheduler_run" table.
 	SchedulerRunTable = &schema.Table{

@@ -247,6 +247,11 @@ func AgentProvider(v string) predicate.ProjectRun {
 	return predicate.ProjectRun(sql.FieldEQ(FieldAgentProvider, v))
 }
 
+// CorrelationID applies equality check predicate on the "correlation_id" field. It's identical to CorrelationIDEQ.
+func CorrelationID(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldEQ(FieldCorrelationID, v))
+}
+
 // ProjectIDEQ applies the EQ predicate on the "project_id" field.
 func ProjectIDEQ(v string) predicate.ProjectRun {
 	return predicate.ProjectRun(sql.FieldEQ(FieldProjectID, v))
@@ -2705,6 +2710,81 @@ func AgentProviderEqualFold(v string) predicate.ProjectRun {
 // AgentProviderContainsFold applies the ContainsFold predicate on the "agent_provider" field.
 func AgentProviderContainsFold(v string) predicate.ProjectRun {
 	return predicate.ProjectRun(sql.FieldContainsFold(FieldAgentProvider, v))
+}
+
+// CorrelationIDEQ applies the EQ predicate on the "correlation_id" field.
+func CorrelationIDEQ(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldEQ(FieldCorrelationID, v))
+}
+
+// CorrelationIDNEQ applies the NEQ predicate on the "correlation_id" field.
+func CorrelationIDNEQ(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldNEQ(FieldCorrelationID, v))
+}
+
+// CorrelationIDIn applies the In predicate on the "correlation_id" field.
+func CorrelationIDIn(vs ...string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldIn(FieldCorrelationID, vs...))
+}
+
+// CorrelationIDNotIn applies the NotIn predicate on the "correlation_id" field.
+func CorrelationIDNotIn(vs ...string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldNotIn(FieldCorrelationID, vs...))
+}
+
+// CorrelationIDGT applies the GT predicate on the "correlation_id" field.
+func CorrelationIDGT(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldGT(FieldCorrelationID, v))
+}
+
+// CorrelationIDGTE applies the GTE predicate on the "correlation_id" field.
+func CorrelationIDGTE(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldGTE(FieldCorrelationID, v))
+}
+
+// CorrelationIDLT applies the LT predicate on the "correlation_id" field.
+func CorrelationIDLT(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldLT(FieldCorrelationID, v))
+}
+
+// CorrelationIDLTE applies the LTE predicate on the "correlation_id" field.
+func CorrelationIDLTE(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldLTE(FieldCorrelationID, v))
+}
+
+// CorrelationIDContains applies the Contains predicate on the "correlation_id" field.
+func CorrelationIDContains(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldContains(FieldCorrelationID, v))
+}
+
+// CorrelationIDHasPrefix applies the HasPrefix predicate on the "correlation_id" field.
+func CorrelationIDHasPrefix(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldHasPrefix(FieldCorrelationID, v))
+}
+
+// CorrelationIDHasSuffix applies the HasSuffix predicate on the "correlation_id" field.
+func CorrelationIDHasSuffix(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldHasSuffix(FieldCorrelationID, v))
+}
+
+// CorrelationIDIsNil applies the IsNil predicate on the "correlation_id" field.
+func CorrelationIDIsNil() predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldIsNull(FieldCorrelationID))
+}
+
+// CorrelationIDNotNil applies the NotNil predicate on the "correlation_id" field.
+func CorrelationIDNotNil() predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldNotNull(FieldCorrelationID))
+}
+
+// CorrelationIDEqualFold applies the EqualFold predicate on the "correlation_id" field.
+func CorrelationIDEqualFold(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldEqualFold(FieldCorrelationID, v))
+}
+
+// CorrelationIDContainsFold applies the ContainsFold predicate on the "correlation_id" field.
+func CorrelationIDContainsFold(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldContainsFold(FieldCorrelationID, v))
 }
 
 // And groups predicates with the AND operator between them.

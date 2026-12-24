@@ -89,9 +89,13 @@ type SchedulerRunSummary struct {
 	ClientRequestID  string    `json:"client_request_id,omitempty"`
 	SchedulerID      string    `json:"scheduler_id"`
 	TriggerID        string    `json:"trigger_id,omitempty"`
-	TriggerKind      string    `json:"trigger_kind,omitempty"`
-	TriggerSource    string    `json:"trigger_source,omitempty"`
-	Status           string    `json:"status"`
+	TriggerKind           string    `json:"trigger_kind,omitempty"`
+	TriggerSource         string    `json:"trigger_source,omitempty"`
+	CorrelationID         string    `json:"correlation_id,omitempty"`
+	TriggerEventID        string    `json:"trigger_event_id,omitempty"`
+	TriggerPublisherRunID string    `json:"trigger_publisher_run_id,omitempty"`
+	TriggerPublisherType  string    `json:"trigger_publisher_type,omitempty"`
+	Status                string    `json:"status"`
 	StartedAt        time.Time `json:"started_at"`
 	CompletedAt      time.Time `json:"completed_at,omitempty"`
 	DurationMs       int64     `json:"duration_ms,omitempty"`
@@ -223,13 +227,18 @@ type SchedulerLLMResult struct {
 }
 
 type SchedulerTopicEvent struct {
-	EventID  string `json:"event_id,omitempty"`
-	Topic    string `json:"topic"`
-	Source   string `json:"source,omitempty"`
-	Provider string `json:"provider,omitempty"`
+	EventID       string `json:"event_id,omitempty"`
+	Sequence      int64  `json:"sequence,omitempty"`
+	Topic         string `json:"topic"`
+	Source        string `json:"source,omitempty"`
+	Provider      string `json:"provider,omitempty"`
+	CorrelationID string `json:"correlation_id,omitempty"`
 	// PublisherProjectID is the Engine Project that published the event, or
 	// empty for daemon-level publishers. Delivery scope is decided against it.
 	PublisherProjectID string                      `json:"publisher_project_id,omitempty"`
+	PublisherRunID     string                      `json:"publisher_run_id,omitempty"`
+	PublisherType      string                      `json:"publisher_type,omitempty"`
+	HopDepth           int                         `json:"hop_depth,omitempty"`
 	Payload            map[string]any              `json:"payload,omitempty"`
 	CreatedAt          time.Time                   `json:"created_at"`
 	Ack                func(context.Context) error `json:"-"`

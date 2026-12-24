@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -30,6 +31,10 @@ type eventStore struct {
 	// retry is the delivery attempt budget. It is set once during composition
 	// and read where claim and release transitions happen.
 	retry events.EventRetryPolicy
+
+	topicEventObserverMu     sync.RWMutex
+	topicEventObserver       func(TopicEventChange)
+	topicEventObserverActive func() bool
 }
 
 func (s *eventStore) GetEvent(ctx context.Context, eventID string) (domain.TopicEventRecord, error) {
@@ -111,6 +116,17 @@ func (s *eventStore) lostClaim(ctx context.Context, verb, eventID string) error 
 	return fmt.Errorf("%s: event %s claim lost: %w", verb, eventID, events.ErrEventClaimLost)
 }
 
+func (s *eventStore) eventSettledForClaim(ctx context.Context, eventID, claimID, status, dispatchReason string) (bool, error) {
+	return s.client.Event.Query().
+		Where(
+			event.EventIDEQ(eventID),
+			event.ClaimIDEQ(claimID),
+			event.DispatchStatusEQ(status),
+			event.DispatchReasonEQ(dispatchReason),
+		).
+		Exist(ctx)
+}
+
 func (s *eventStore) MarkEventPublished(ctx context.Context, eventID, claimID string, dispatchedAt time.Time) error {
 	eventID = strings.TrimSpace(eventID)
 	claimID = strings.TrimSpace(claimID)
@@ -121,8 +137,16 @@ func (s *eventStore) MarkEventPublished(ctx context.Context, eventID, claimID st
 		dispatchedAt = time.Now().UTC()
 	}
 	affected, err := s.client.Event.Update().
-		Where(event.EventIDEQ(eventID), event.ClaimIDEQ(claimID)).
+		Where(
+			event.EventIDEQ(eventID),
+			event.ClaimIDEQ(claimID),
+			event.Or(
+				event.DispatchStatusNEQ(domain.TopicEventDispatchPublishedToBus),
+				event.DispatchReasonNEQ(""),
+			),
+		).
 		SetDispatchStatus(domain.TopicEventDispatchPublishedToBus).
+		SetDispatchReason("").
 		SetDispatchedAt(dispatchedAt.UTC().UnixMilli()).
 		SetClaimUntil(0).
 		SetLastError("").
@@ -130,10 +154,18 @@ func (s *eventStore) MarkEventPublished(ctx context.Context, eventID, claimID st
 	if err != nil {
 		return fmt.Errorf("mark event published: %w", err)
 	}
-	if affected == 0 {
-		return s.lostClaim(ctx, "mark event published", eventID)
+	if affected > 0 {
+		s.notifyTopicEventChanged(ctx, eventID)
+		return nil
 	}
-	return nil
+	settled, err := s.eventSettledForClaim(ctx, eventID, claimID, domain.TopicEventDispatchPublishedToBus, "")
+	if err != nil {
+		return fmt.Errorf("mark event published: %w", err)
+	}
+	if settled {
+		return nil
+	}
+	return s.lostClaim(ctx, "mark event published", eventID)
 }
 
 func (s *eventStore) UpdateEventPayload(ctx context.Context, eventID, payloadJSON string) error {
@@ -194,14 +226,16 @@ func (s *eventStore) ClaimEvent(ctx context.Context, eventID, claimID string, no
 		return false, fmt.Errorf("event claim id is required")
 	}
 	nowMillis := now.UTC().UnixMilli()
+	untilMillis := until.UTC().UnixMilli()
 	policy := s.eventRetryPolicy()
+	// Hot path: transition pending/retrying -> publishing_to_bus. This is a real
+	// status change, so affected > 0 emits a post-commit observer notification.
 	affected, err := s.client.Event.Update().
 		Where(
 			event.EventIDEQ(eventID),
 			event.DispatchStatusIn(
 				domain.TopicEventDispatchPending,
 				domain.TopicEventDispatchRetrying,
-				domain.TopicEventDispatchPublishing,
 			),
 			event.Or(event.NextAttemptAtEQ(0), event.NextAttemptAtLTE(nowMillis)),
 			event.Or(event.ClaimUntilEQ(0), event.ClaimUntilLTE(nowMillis)),
@@ -210,13 +244,38 @@ func (s *eventStore) ClaimEvent(ctx context.Context, eventID, claimID string, no
 			event.AttemptCountLT(policy.MaxAttempts),
 		).
 		SetDispatchStatus(domain.TopicEventDispatchPublishing).
+		SetDispatchReason("").
 		SetClaimID(claimID).
-		SetClaimUntil(until.UTC().UnixMilli()).
+		SetClaimUntil(untilMillis).
 		AddAttemptCount(1).
 		SetLastError("").
 		Save(ctx)
 	if err != nil {
 		return false, fmt.Errorf("claim event: %w", err)
+	}
+	if affected > 0 {
+		s.notifyTopicEventChanged(ctx, eventID)
+		return true, nil
+	}
+	// Stale publishing_to_bus reclaim: the visible status and reason do not
+	// change, so this path deliberately does not emit a duplicate notification.
+	affected, err = s.client.Event.Update().
+		Where(
+			event.EventIDEQ(eventID),
+			event.DispatchStatusEQ(domain.TopicEventDispatchPublishing),
+			event.Or(event.NextAttemptAtEQ(0), event.NextAttemptAtLTE(nowMillis)),
+			event.Or(event.ClaimUntilEQ(0), event.ClaimUntilLTE(nowMillis)),
+			event.AttemptCountLT(policy.MaxAttempts),
+		).
+		SetDispatchStatus(domain.TopicEventDispatchPublishing).
+		SetDispatchReason("").
+		SetClaimID(claimID).
+		SetClaimUntil(untilMillis).
+		AddAttemptCount(1).
+		SetLastError("").
+		Save(ctx)
+	if err != nil {
+		return false, fmt.Errorf("reclaim stale event: %w", err)
 	}
 	if affected > 0 {
 		return true, nil
@@ -239,10 +298,11 @@ func (s *eventStore) ReleaseEventClaim(ctx context.Context, req events.ReleaseEv
 		return fmt.Errorf("event claim release requires event, claim, and status")
 	}
 	reason := strings.TrimSpace(req.LastError)
+	dispatchReason := events.NormalizeDispatchReason(req.DispatchReason)
 	if status == domain.TopicEventDispatchRetrying {
 		// Retry timing is derived from the stored attempt count, so the
 		// dispatcher cannot pick a fixed delay.
-		return s.releaseEventClaimForRetry(ctx, eventID, claimID, reason, req.Capacity)
+		return s.releaseEventClaimForRetry(ctx, eventID, claimID, dispatchReason, reason, req.Capacity)
 	}
 	// A terminal release keeps its claim id so a replay of the same release
 	// still matches the row. A pending release hands the claim back and clears
@@ -251,10 +311,30 @@ func (s *eventStore) ReleaseEventClaim(ctx context.Context, req events.ReleaseEv
 	if status != domain.TopicEventDispatchPending {
 		settledClaimID = claimID
 	}
+	switch status {
+	case domain.TopicEventDispatchPending, domain.TopicEventDispatchPublishedToBus:
+		dispatchReason = ""
+	case domain.TopicEventDispatchNoSubscriber:
+		if dispatchReason == "" {
+			dispatchReason = domain.EventDispatchReasonNoSubscriber
+		}
+	case domain.TopicEventDispatchCanceled:
+		if dispatchReason == "" {
+			dispatchReason = domain.EventDispatchReasonCanceledByCaller
+		}
+	}
 	nowMillis := time.Now().UTC().UnixMilli()
 	update := s.client.Event.Update().
-		Where(event.EventIDEQ(eventID), event.ClaimIDEQ(claimID)).
+		Where(
+			event.EventIDEQ(eventID),
+			event.ClaimIDEQ(claimID),
+			event.Or(
+				event.DispatchStatusNEQ(status),
+				event.DispatchReasonNEQ(dispatchReason),
+			),
+		).
 		SetDispatchStatus(status).
+		SetDispatchReason(dispatchReason).
 		SetClaimID(settledClaimID).
 		SetClaimUntil(0).
 		SetNextAttemptAt(0).
@@ -268,10 +348,20 @@ func (s *eventStore) ReleaseEventClaim(ctx context.Context, req events.ReleaseEv
 	if err != nil {
 		return fmt.Errorf("release event claim: %w", err)
 	}
-	if affected == 0 {
-		return s.lostClaim(ctx, "release event claim", eventID)
+	if affected > 0 {
+		s.notifyTopicEventChanged(ctx, eventID)
+		return nil
 	}
-	return nil
+	if settledClaimID != "" {
+		settled, err := s.eventSettledForClaim(ctx, eventID, claimID, status, dispatchReason)
+		if err != nil {
+			return fmt.Errorf("release event claim: %w", err)
+		}
+		if settled {
+			return nil
+		}
+	}
+	return s.lostClaim(ctx, "release event claim", eventID)
 }
 
 func (s *eventStore) MarkEventNoSubscriber(ctx context.Context, eventID, claimID string, dispatchedAt time.Time) error {
@@ -284,8 +374,16 @@ func (s *eventStore) MarkEventNoSubscriber(ctx context.Context, eventID, claimID
 		dispatchedAt = time.Now().UTC()
 	}
 	affected, err := s.client.Event.Update().
-		Where(event.EventIDEQ(eventID), event.ClaimIDEQ(claimID)).
+		Where(
+			event.EventIDEQ(eventID),
+			event.ClaimIDEQ(claimID),
+			event.Or(
+				event.DispatchStatusNEQ(domain.TopicEventDispatchNoSubscriber),
+				event.DispatchReasonNEQ(domain.EventDispatchReasonNoSubscriber),
+			),
+		).
 		SetDispatchStatus(domain.TopicEventDispatchNoSubscriber).
+		SetDispatchReason(domain.EventDispatchReasonNoSubscriber).
 		SetDispatchedAt(dispatchedAt.UTC().UnixMilli()).
 		SetClaimUntil(0).
 		SetLastError("").
@@ -293,10 +391,18 @@ func (s *eventStore) MarkEventNoSubscriber(ctx context.Context, eventID, claimID
 	if err != nil {
 		return fmt.Errorf("mark event no subscriber: %w", err)
 	}
-	if affected == 0 {
-		return s.lostClaim(ctx, "mark event no subscriber", eventID)
+	if affected > 0 {
+		s.notifyTopicEventChanged(ctx, eventID)
+		return nil
 	}
-	return nil
+	settled, err := s.eventSettledForClaim(ctx, eventID, claimID, domain.TopicEventDispatchNoSubscriber, domain.EventDispatchReasonNoSubscriber)
+	if err != nil {
+		return fmt.Errorf("mark event no subscriber: %w", err)
+	}
+	if settled {
+		return nil
+	}
+	return s.lostClaim(ctx, "mark event no subscriber", eventID)
 }
 
 func (s *eventStore) UpsertEventDelivery(ctx context.Context, delivery domain.EventDelivery) error {
@@ -425,47 +531,46 @@ func (s *eventStore) CancelEventDispatch(ctx context.Context, eventIDs []string,
 	nowMillis := time.Now().UTC().UnixMilli()
 	reason = strings.TrimSpace(reason)
 
-	waitingArgs := make([]any, 0, len(ids)+4)
-	waitingArgs = append(waitingArgs, domain.TopicEventDispatchCanceled, reason)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.EventDispatchCancellation{}, fmt.Errorf("begin cancel event dispatch tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	waitingArgs := make([]any, 0, len(ids)+5)
+	waitingArgs = append(waitingArgs, domain.TopicEventDispatchCanceled, domain.EventDispatchReasonCanceledByCaller, reason)
 	for _, id := range ids {
 		waitingArgs = append(waitingArgs, id)
 	}
 	waitingArgs = append(waitingArgs, domain.TopicEventDispatchPending, domain.TopicEventDispatchRetrying)
-	// Kept as SQL: the IN list is built dynamically and the reset must report
-	// the affected count; ent cannot carry the builder without losing either.
-	waitingResult, err := s.db.ExecContext(ctx, `UPDATE event
-		SET dispatch_status = ?, last_error = ?, claim_id = '', claim_until = 0, next_attempt_at = 0
-		WHERE id IN (`+idList+`) AND dispatch_status IN (?, ?)`, waitingArgs...)
+	// Kept as SQL: the IN list is built dynamically and RETURNING id collects
+	// the exact transitioned rows for post-commit observer emission.
+	waitingIDs, err := cancelEventRows(ctx, tx, `UPDATE event
+		SET dispatch_status = ?, dispatch_reason = ?, last_error = ?, claim_id = '', claim_until = 0, next_attempt_at = 0
+		WHERE id IN (`+idList+`) AND dispatch_status IN (?, ?)
+		RETURNING id`, waitingArgs...)
 	if err != nil {
 		return domain.EventDispatchCancellation{}, fmt.Errorf("cancel event dispatch: %w", err)
-	}
-	canceled, err := waitingResult.RowsAffected()
-	if err != nil {
-		return domain.EventDispatchCancellation{}, fmt.Errorf("read canceled waiting event count: %w", err)
 	}
 
 	// The stale claim is the same row shape, but the CAS must also fence off a
 	// dispatcher that reclaimed the event between ListDispatchableEvents and
 	// this update: ClaimEvent moves claim_until past now, so the row survives
 	// and the count below reports it in flight.
-	staleArgs := make([]any, 0, len(ids)+4)
-	staleArgs = append(staleArgs, domain.TopicEventDispatchCanceled, reason)
+	staleArgs := make([]any, 0, len(ids)+5)
+	staleArgs = append(staleArgs, domain.TopicEventDispatchCanceled, domain.EventDispatchReasonCanceledByCaller, reason)
 	for _, id := range ids {
 		staleArgs = append(staleArgs, id)
 	}
 	staleArgs = append(staleArgs, domain.TopicEventDispatchPublishing, nowMillis)
-	// Kept as SQL: same dynamic IN list and affected-count requirement as above.
-	staleResult, err := s.db.ExecContext(ctx, `UPDATE event
-		SET dispatch_status = ?, last_error = ?, claim_id = '', claim_until = 0, next_attempt_at = 0
-		WHERE id IN (`+idList+`) AND dispatch_status = ? AND claim_until <= ?`, staleArgs...)
+	// Kept as SQL: same dynamic IN list and RETURNING id requirement as above.
+	staleIDs, err := cancelEventRows(ctx, tx, `UPDATE event
+		SET dispatch_status = ?, dispatch_reason = ?, last_error = ?, claim_id = '', claim_until = 0, next_attempt_at = 0
+		WHERE id IN (`+idList+`) AND dispatch_status = ? AND claim_until <= ?
+		RETURNING id`, staleArgs...)
 	if err != nil {
 		return domain.EventDispatchCancellation{}, fmt.Errorf("cancel stale event dispatch: %w", err)
 	}
-	staleCanceled, err := staleResult.RowsAffected()
-	if err != nil {
-		return domain.EventDispatchCancellation{}, fmt.Errorf("read canceled stale event count: %w", err)
-	}
-	canceled += staleCanceled
 
 	// A claim_until of 0 counts as stale: ListDispatchableEvents admits it, so
 	// the event is queued for another loop rather than held by a live worker.
@@ -479,14 +584,53 @@ func (s *eventStore) CancelEventDispatch(ctx context.Context, eventIDs []string,
 	countArgs = append(countArgs, domain.TopicEventDispatchPublishing)
 	var inFlight, stale int
 	// Kept as SQL: the CASE aggregate splits publishing claims by claim_until.
-	if err := s.db.QueryRowContext(ctx, `SELECT
+	if err := tx.QueryRowContext(ctx, `SELECT
 			COALESCE(SUM(CASE WHEN claim_until >  ? THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN claim_until <= ? THEN 1 ELSE 0 END), 0)
 		FROM event WHERE id IN (`+idList+`) AND dispatch_status = ?`,
 		countArgs...).Scan(&inFlight, &stale); err != nil {
 		return domain.EventDispatchCancellation{}, fmt.Errorf("count in-flight events: %w", err)
 	}
-	return domain.EventDispatchCancellation{Canceled: int(canceled), InFlight: inFlight, Stale: stale}, nil
+
+	if err := tx.Commit(); err != nil {
+		return domain.EventDispatchCancellation{}, fmt.Errorf("commit cancel event dispatch: %w", err)
+	}
+
+	transitioned := make([]string, 0, len(waitingIDs)+len(staleIDs))
+	transitioned = append(transitioned, waitingIDs...)
+	transitioned = append(transitioned, staleIDs...)
+	if len(transitioned) > 0 {
+		s.notifyTopicEventsChanged(ctx, transitioned)
+	}
+	return domain.EventDispatchCancellation{Canceled: len(transitioned), InFlight: inFlight, Stale: stale}, nil
+}
+
+// cancelEventRows executes one RETURNING id update on tx and fully drains and
+// closes rows before returning, keeping the pinned transaction connection idle
+// for the next statement on PostgreSQL (pgx).
+func cancelEventRows(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if scanErr := rows.Scan(&id); scanErr != nil {
+			_ = rows.Close()
+			return nil, scanErr
+		}
+		ids = append(ids, id)
+	}
+	rowsErr := rows.Err()
+	closeErr := rows.Close()
+	if rowsErr != nil {
+		return nil, rowsErr
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	return ids, nil
 }
 
 // dedupedEventIDs trims, drops empties, and removes duplicates while keeping
@@ -849,9 +993,12 @@ func topicEventFromEntity(entity *dao.Event) domain.TopicEventRecord {
 		DeliveryID:         entity.DeliveryID,
 		PayloadHash:        entity.PayloadHash,
 		PayloadJSON:        entity.PayloadJSON,
-		DispatchStatus:     entity.DispatchStatus,
-		ParentEventID:      entity.ParentEventID,
-		PublisherType:      entity.PublisherType,
+		DispatchStatus:       entity.DispatchStatus,
+		DispatchReason:       entity.DispatchReason,
+		ParentEventID:        entity.ParentEventID,
+		RuntimeParentEventID: entity.RuntimeParentEventID,
+		HopDepth:             entity.HopDepth,
+		PublisherType:        entity.PublisherType,
 		PublisherID:        entity.PublisherID,
 		PublisherRunID:     entity.PublisherRunID,
 		PublisherProjectID: entity.PublisherProjectID,

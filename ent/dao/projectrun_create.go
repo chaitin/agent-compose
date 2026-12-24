@@ -508,6 +508,20 @@ func (_c *ProjectRunCreate) SetNillableAgentProvider(v *string) *ProjectRunCreat
 	return _c
 }
 
+// SetCorrelationID sets the "correlation_id" field.
+func (_c *ProjectRunCreate) SetCorrelationID(v string) *ProjectRunCreate {
+	_c.mutation.SetCorrelationID(v)
+	return _c
+}
+
+// SetNillableCorrelationID sets the "correlation_id" field if the given value is not nil.
+func (_c *ProjectRunCreate) SetNillableCorrelationID(v *string) *ProjectRunCreate {
+	if v != nil {
+		_c.SetCorrelationID(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *ProjectRunCreate) SetID(v string) *ProjectRunCreate {
 	_c.mutation.SetID(v)
@@ -743,6 +757,10 @@ func (_c *ProjectRunCreate) createSpec() (*ProjectRun, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.AgentProvider(); ok {
 		_spec.SetField(projectrun.FieldAgentProvider, field.TypeString, value)
 		_node.AgentProvider = value
+	}
+	if value, ok := _c.mutation.CorrelationID(); ok {
+		_spec.SetField(projectrun.FieldCorrelationID, field.TypeString, value)
+		_node.CorrelationID = value
 	}
 	return _node, _spec
 }
@@ -1501,6 +1519,24 @@ func (u *ProjectRunUpsert) UpdateAgentProvider() *ProjectRunUpsert {
 // ClearAgentProvider clears the value of the "agent_provider" field.
 func (u *ProjectRunUpsert) ClearAgentProvider() *ProjectRunUpsert {
 	u.SetNull(projectrun.FieldAgentProvider)
+	return u
+}
+
+// SetCorrelationID sets the "correlation_id" field.
+func (u *ProjectRunUpsert) SetCorrelationID(v string) *ProjectRunUpsert {
+	u.Set(projectrun.FieldCorrelationID, v)
+	return u
+}
+
+// UpdateCorrelationID sets the "correlation_id" field to the value that was provided on create.
+func (u *ProjectRunUpsert) UpdateCorrelationID() *ProjectRunUpsert {
+	u.SetExcluded(projectrun.FieldCorrelationID)
+	return u
+}
+
+// ClearCorrelationID clears the value of the "correlation_id" field.
+func (u *ProjectRunUpsert) ClearCorrelationID() *ProjectRunUpsert {
+	u.SetNull(projectrun.FieldCorrelationID)
 	return u
 }
 
@@ -2375,6 +2411,27 @@ func (u *ProjectRunUpsertOne) UpdateAgentProvider() *ProjectRunUpsertOne {
 func (u *ProjectRunUpsertOne) ClearAgentProvider() *ProjectRunUpsertOne {
 	return u.Update(func(s *ProjectRunUpsert) {
 		s.ClearAgentProvider()
+	})
+}
+
+// SetCorrelationID sets the "correlation_id" field.
+func (u *ProjectRunUpsertOne) SetCorrelationID(v string) *ProjectRunUpsertOne {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.SetCorrelationID(v)
+	})
+}
+
+// UpdateCorrelationID sets the "correlation_id" field to the value that was provided on create.
+func (u *ProjectRunUpsertOne) UpdateCorrelationID() *ProjectRunUpsertOne {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.UpdateCorrelationID()
+	})
+}
+
+// ClearCorrelationID clears the value of the "correlation_id" field.
+func (u *ProjectRunUpsertOne) ClearCorrelationID() *ProjectRunUpsertOne {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.ClearCorrelationID()
 	})
 }
 
@@ -3415,6 +3472,27 @@ func (u *ProjectRunUpsertBulk) UpdateAgentProvider() *ProjectRunUpsertBulk {
 func (u *ProjectRunUpsertBulk) ClearAgentProvider() *ProjectRunUpsertBulk {
 	return u.Update(func(s *ProjectRunUpsert) {
 		s.ClearAgentProvider()
+	})
+}
+
+// SetCorrelationID sets the "correlation_id" field.
+func (u *ProjectRunUpsertBulk) SetCorrelationID(v string) *ProjectRunUpsertBulk {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.SetCorrelationID(v)
+	})
+}
+
+// UpdateCorrelationID sets the "correlation_id" field to the value that was provided on create.
+func (u *ProjectRunUpsertBulk) UpdateCorrelationID() *ProjectRunUpsertBulk {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.UpdateCorrelationID()
+	})
+}
+
+// ClearCorrelationID clears the value of the "correlation_id" field.
+func (u *ProjectRunUpsertBulk) ClearCorrelationID() *ProjectRunUpsertBulk {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.ClearCorrelationID()
 	})
 }
 

@@ -17,10 +17,11 @@ import (
 // outcome leaves the next attempt to the store, which derives the delay from
 // the persisted attempt count.
 type ReleaseEventClaimRequest struct {
-	EventID   string
-	ClaimID   string
-	Status    string
-	LastError string
+	EventID        string
+	ClaimID        string
+	Status         string
+	DispatchReason string
+	LastError      string
 	// Capacity marks a release the dispatcher could not attempt because the bus
 	// or the scheduler had no capacity. Such a release schedules another
 	// delivery without spending the attempt budget.

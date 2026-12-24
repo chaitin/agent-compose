@@ -44,6 +44,9 @@ func (Event) Fields() []ent.Field {
 		field.Int64("created_at"),
 		field.Int64("dispatched_at").Optional(),
 		field.String("publisher_project_id").Optional(),
+		field.Int("hop_depth").Optional(),
+		field.String("runtime_parent_event_id").Optional(),
+		field.String("dispatch_reason").Optional(),
 	}
 }
 

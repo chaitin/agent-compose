@@ -66,7 +66,13 @@ type Event struct {
 	DispatchedAt int64 `json:"dispatched_at,omitempty"`
 	// PublisherProjectID holds the value of the "publisher_project_id" field.
 	PublisherProjectID string `json:"publisher_project_id,omitempty"`
-	selectValues       sql.SelectValues
+	// HopDepth holds the value of the "hop_depth" field.
+	HopDepth int `json:"hop_depth,omitempty"`
+	// RuntimeParentEventID holds the value of the "runtime_parent_event_id" field.
+	RuntimeParentEventID string `json:"runtime_parent_event_id,omitempty"`
+	// DispatchReason holds the value of the "dispatch_reason" field.
+	DispatchReason string `json:"dispatch_reason,omitempty"`
+	selectValues   sql.SelectValues
 }
 
 // scanValues returns the types for scanning values from sql.Rows.
@@ -74,9 +80,9 @@ func (*Event) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case event.FieldID, event.FieldClaimUntil, event.FieldAttemptCount, event.FieldNextAttemptAt, event.FieldDeadLetterAt, event.FieldCreatedAt, event.FieldDispatchedAt:
+		case event.FieldID, event.FieldClaimUntil, event.FieldAttemptCount, event.FieldNextAttemptAt, event.FieldDeadLetterAt, event.FieldCreatedAt, event.FieldDispatchedAt, event.FieldHopDepth:
 			values[i] = new(sql.NullInt64)
-		case event.FieldEventID, event.FieldTopic, event.FieldSource, event.FieldProvider, event.FieldIntent, event.FieldCorrelationID, event.FieldIdempotencyKey, event.FieldDeliveryID, event.FieldPayloadHash, event.FieldPayloadJSON, event.FieldDispatchStatus, event.FieldParentEventID, event.FieldPublisherType, event.FieldPublisherID, event.FieldPublisherRunID, event.FieldReplayOfEventID, event.FieldClaimID, event.FieldLastError, event.FieldPublisherProjectID:
+		case event.FieldEventID, event.FieldTopic, event.FieldSource, event.FieldProvider, event.FieldIntent, event.FieldCorrelationID, event.FieldIdempotencyKey, event.FieldDeliveryID, event.FieldPayloadHash, event.FieldPayloadJSON, event.FieldDispatchStatus, event.FieldParentEventID, event.FieldPublisherType, event.FieldPublisherID, event.FieldPublisherRunID, event.FieldReplayOfEventID, event.FieldClaimID, event.FieldLastError, event.FieldPublisherProjectID, event.FieldRuntimeParentEventID, event.FieldDispatchReason:
 			values[i] = new(sql.NullString)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -249,6 +255,24 @@ func (_m *Event) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.PublisherProjectID = value.String
 			}
+		case event.FieldHopDepth:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field hop_depth", values[i])
+			} else if value.Valid {
+				_m.HopDepth = int(value.Int64)
+			}
+		case event.FieldRuntimeParentEventID:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field runtime_parent_event_id", values[i])
+			} else if value.Valid {
+				_m.RuntimeParentEventID = value.String
+			}
+		case event.FieldDispatchReason:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field dispatch_reason", values[i])
+			} else if value.Valid {
+				_m.DispatchReason = value.String
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -359,6 +383,15 @@ func (_m *Event) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("publisher_project_id=")
 	builder.WriteString(_m.PublisherProjectID)
+	builder.WriteString(", ")
+	builder.WriteString("hop_depth=")
+	builder.WriteString(fmt.Sprintf("%v", _m.HopDepth))
+	builder.WriteString(", ")
+	builder.WriteString("runtime_parent_event_id=")
+	builder.WriteString(_m.RuntimeParentEventID)
+	builder.WriteString(", ")
+	builder.WriteString("dispatch_reason=")
+	builder.WriteString(_m.DispatchReason)
 	builder.WriteByte(')')
 	return builder.String()
 }

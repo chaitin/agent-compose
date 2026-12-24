@@ -307,6 +307,48 @@ func (_c *EventCreate) SetNillablePublisherProjectID(v *string) *EventCreate {
 	return _c
 }
 
+// SetHopDepth sets the "hop_depth" field.
+func (_c *EventCreate) SetHopDepth(v int) *EventCreate {
+	_c.mutation.SetHopDepth(v)
+	return _c
+}
+
+// SetNillableHopDepth sets the "hop_depth" field if the given value is not nil.
+func (_c *EventCreate) SetNillableHopDepth(v *int) *EventCreate {
+	if v != nil {
+		_c.SetHopDepth(*v)
+	}
+	return _c
+}
+
+// SetRuntimeParentEventID sets the "runtime_parent_event_id" field.
+func (_c *EventCreate) SetRuntimeParentEventID(v string) *EventCreate {
+	_c.mutation.SetRuntimeParentEventID(v)
+	return _c
+}
+
+// SetNillableRuntimeParentEventID sets the "runtime_parent_event_id" field if the given value is not nil.
+func (_c *EventCreate) SetNillableRuntimeParentEventID(v *string) *EventCreate {
+	if v != nil {
+		_c.SetRuntimeParentEventID(*v)
+	}
+	return _c
+}
+
+// SetDispatchReason sets the "dispatch_reason" field.
+func (_c *EventCreate) SetDispatchReason(v string) *EventCreate {
+	_c.mutation.SetDispatchReason(v)
+	return _c
+}
+
+// SetNillableDispatchReason sets the "dispatch_reason" field if the given value is not nil.
+func (_c *EventCreate) SetNillableDispatchReason(v *string) *EventCreate {
+	if v != nil {
+		_c.SetDispatchReason(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *EventCreate) SetID(v int64) *EventCreate {
 	_c.mutation.SetID(v)
@@ -503,6 +545,18 @@ func (_c *EventCreate) createSpec() (*Event, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.PublisherProjectID(); ok {
 		_spec.SetField(event.FieldPublisherProjectID, field.TypeString, value)
 		_node.PublisherProjectID = value
+	}
+	if value, ok := _c.mutation.HopDepth(); ok {
+		_spec.SetField(event.FieldHopDepth, field.TypeInt, value)
+		_node.HopDepth = value
+	}
+	if value, ok := _c.mutation.RuntimeParentEventID(); ok {
+		_spec.SetField(event.FieldRuntimeParentEventID, field.TypeString, value)
+		_node.RuntimeParentEventID = value
+	}
+	if value, ok := _c.mutation.DispatchReason(); ok {
+		_spec.SetField(event.FieldDispatchReason, field.TypeString, value)
+		_node.DispatchReason = value
 	}
 	return _node, _spec
 }
@@ -991,6 +1045,66 @@ func (u *EventUpsert) UpdatePublisherProjectID() *EventUpsert {
 // ClearPublisherProjectID clears the value of the "publisher_project_id" field.
 func (u *EventUpsert) ClearPublisherProjectID() *EventUpsert {
 	u.SetNull(event.FieldPublisherProjectID)
+	return u
+}
+
+// SetHopDepth sets the "hop_depth" field.
+func (u *EventUpsert) SetHopDepth(v int) *EventUpsert {
+	u.Set(event.FieldHopDepth, v)
+	return u
+}
+
+// UpdateHopDepth sets the "hop_depth" field to the value that was provided on create.
+func (u *EventUpsert) UpdateHopDepth() *EventUpsert {
+	u.SetExcluded(event.FieldHopDepth)
+	return u
+}
+
+// AddHopDepth adds v to the "hop_depth" field.
+func (u *EventUpsert) AddHopDepth(v int) *EventUpsert {
+	u.Add(event.FieldHopDepth, v)
+	return u
+}
+
+// ClearHopDepth clears the value of the "hop_depth" field.
+func (u *EventUpsert) ClearHopDepth() *EventUpsert {
+	u.SetNull(event.FieldHopDepth)
+	return u
+}
+
+// SetRuntimeParentEventID sets the "runtime_parent_event_id" field.
+func (u *EventUpsert) SetRuntimeParentEventID(v string) *EventUpsert {
+	u.Set(event.FieldRuntimeParentEventID, v)
+	return u
+}
+
+// UpdateRuntimeParentEventID sets the "runtime_parent_event_id" field to the value that was provided on create.
+func (u *EventUpsert) UpdateRuntimeParentEventID() *EventUpsert {
+	u.SetExcluded(event.FieldRuntimeParentEventID)
+	return u
+}
+
+// ClearRuntimeParentEventID clears the value of the "runtime_parent_event_id" field.
+func (u *EventUpsert) ClearRuntimeParentEventID() *EventUpsert {
+	u.SetNull(event.FieldRuntimeParentEventID)
+	return u
+}
+
+// SetDispatchReason sets the "dispatch_reason" field.
+func (u *EventUpsert) SetDispatchReason(v string) *EventUpsert {
+	u.Set(event.FieldDispatchReason, v)
+	return u
+}
+
+// UpdateDispatchReason sets the "dispatch_reason" field to the value that was provided on create.
+func (u *EventUpsert) UpdateDispatchReason() *EventUpsert {
+	u.SetExcluded(event.FieldDispatchReason)
+	return u
+}
+
+// ClearDispatchReason clears the value of the "dispatch_reason" field.
+func (u *EventUpsert) ClearDispatchReason() *EventUpsert {
+	u.SetNull(event.FieldDispatchReason)
 	return u
 }
 
@@ -1550,6 +1664,76 @@ func (u *EventUpsertOne) UpdatePublisherProjectID() *EventUpsertOne {
 func (u *EventUpsertOne) ClearPublisherProjectID() *EventUpsertOne {
 	return u.Update(func(s *EventUpsert) {
 		s.ClearPublisherProjectID()
+	})
+}
+
+// SetHopDepth sets the "hop_depth" field.
+func (u *EventUpsertOne) SetHopDepth(v int) *EventUpsertOne {
+	return u.Update(func(s *EventUpsert) {
+		s.SetHopDepth(v)
+	})
+}
+
+// AddHopDepth adds v to the "hop_depth" field.
+func (u *EventUpsertOne) AddHopDepth(v int) *EventUpsertOne {
+	return u.Update(func(s *EventUpsert) {
+		s.AddHopDepth(v)
+	})
+}
+
+// UpdateHopDepth sets the "hop_depth" field to the value that was provided on create.
+func (u *EventUpsertOne) UpdateHopDepth() *EventUpsertOne {
+	return u.Update(func(s *EventUpsert) {
+		s.UpdateHopDepth()
+	})
+}
+
+// ClearHopDepth clears the value of the "hop_depth" field.
+func (u *EventUpsertOne) ClearHopDepth() *EventUpsertOne {
+	return u.Update(func(s *EventUpsert) {
+		s.ClearHopDepth()
+	})
+}
+
+// SetRuntimeParentEventID sets the "runtime_parent_event_id" field.
+func (u *EventUpsertOne) SetRuntimeParentEventID(v string) *EventUpsertOne {
+	return u.Update(func(s *EventUpsert) {
+		s.SetRuntimeParentEventID(v)
+	})
+}
+
+// UpdateRuntimeParentEventID sets the "runtime_parent_event_id" field to the value that was provided on create.
+func (u *EventUpsertOne) UpdateRuntimeParentEventID() *EventUpsertOne {
+	return u.Update(func(s *EventUpsert) {
+		s.UpdateRuntimeParentEventID()
+	})
+}
+
+// ClearRuntimeParentEventID clears the value of the "runtime_parent_event_id" field.
+func (u *EventUpsertOne) ClearRuntimeParentEventID() *EventUpsertOne {
+	return u.Update(func(s *EventUpsert) {
+		s.ClearRuntimeParentEventID()
+	})
+}
+
+// SetDispatchReason sets the "dispatch_reason" field.
+func (u *EventUpsertOne) SetDispatchReason(v string) *EventUpsertOne {
+	return u.Update(func(s *EventUpsert) {
+		s.SetDispatchReason(v)
+	})
+}
+
+// UpdateDispatchReason sets the "dispatch_reason" field to the value that was provided on create.
+func (u *EventUpsertOne) UpdateDispatchReason() *EventUpsertOne {
+	return u.Update(func(s *EventUpsert) {
+		s.UpdateDispatchReason()
+	})
+}
+
+// ClearDispatchReason clears the value of the "dispatch_reason" field.
+func (u *EventUpsertOne) ClearDispatchReason() *EventUpsertOne {
+	return u.Update(func(s *EventUpsert) {
+		s.ClearDispatchReason()
 	})
 }
 
@@ -2274,6 +2458,76 @@ func (u *EventUpsertBulk) UpdatePublisherProjectID() *EventUpsertBulk {
 func (u *EventUpsertBulk) ClearPublisherProjectID() *EventUpsertBulk {
 	return u.Update(func(s *EventUpsert) {
 		s.ClearPublisherProjectID()
+	})
+}
+
+// SetHopDepth sets the "hop_depth" field.
+func (u *EventUpsertBulk) SetHopDepth(v int) *EventUpsertBulk {
+	return u.Update(func(s *EventUpsert) {
+		s.SetHopDepth(v)
+	})
+}
+
+// AddHopDepth adds v to the "hop_depth" field.
+func (u *EventUpsertBulk) AddHopDepth(v int) *EventUpsertBulk {
+	return u.Update(func(s *EventUpsert) {
+		s.AddHopDepth(v)
+	})
+}
+
+// UpdateHopDepth sets the "hop_depth" field to the value that was provided on create.
+func (u *EventUpsertBulk) UpdateHopDepth() *EventUpsertBulk {
+	return u.Update(func(s *EventUpsert) {
+		s.UpdateHopDepth()
+	})
+}
+
+// ClearHopDepth clears the value of the "hop_depth" field.
+func (u *EventUpsertBulk) ClearHopDepth() *EventUpsertBulk {
+	return u.Update(func(s *EventUpsert) {
+		s.ClearHopDepth()
+	})
+}
+
+// SetRuntimeParentEventID sets the "runtime_parent_event_id" field.
+func (u *EventUpsertBulk) SetRuntimeParentEventID(v string) *EventUpsertBulk {
+	return u.Update(func(s *EventUpsert) {
+		s.SetRuntimeParentEventID(v)
+	})
+}
+
+// UpdateRuntimeParentEventID sets the "runtime_parent_event_id" field to the value that was provided on create.
+func (u *EventUpsertBulk) UpdateRuntimeParentEventID() *EventUpsertBulk {
+	return u.Update(func(s *EventUpsert) {
+		s.UpdateRuntimeParentEventID()
+	})
+}
+
+// ClearRuntimeParentEventID clears the value of the "runtime_parent_event_id" field.
+func (u *EventUpsertBulk) ClearRuntimeParentEventID() *EventUpsertBulk {
+	return u.Update(func(s *EventUpsert) {
+		s.ClearRuntimeParentEventID()
+	})
+}
+
+// SetDispatchReason sets the "dispatch_reason" field.
+func (u *EventUpsertBulk) SetDispatchReason(v string) *EventUpsertBulk {
+	return u.Update(func(s *EventUpsert) {
+		s.SetDispatchReason(v)
+	})
+}
+
+// UpdateDispatchReason sets the "dispatch_reason" field to the value that was provided on create.
+func (u *EventUpsertBulk) UpdateDispatchReason() *EventUpsertBulk {
+	return u.Update(func(s *EventUpsert) {
+		s.UpdateDispatchReason()
+	})
+}
+
+// ClearDispatchReason clears the value of the "dispatch_reason" field.
+func (u *EventUpsertBulk) ClearDispatchReason() *EventUpsertBulk {
+	return u.Update(func(s *EventUpsert) {
+		s.ClearDispatchReason()
 	})
 }
 

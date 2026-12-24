@@ -56,6 +56,7 @@ func (ProjectRun) Fields() []ent.Field {
 		field.String("summary_json").Optional(),
 		field.Int("log_incomplete").Optional(),
 		field.String("agent_provider").Optional(),
+		field.String("correlation_id").Optional(),
 	}
 }
 

@@ -51,6 +51,11 @@ func normalizeTopicEventRecord(item domain.TopicEventRecord, assignID bool) (dom
 		item.PayloadHash = events.PayloadSHA256(item.PayloadJSON)
 	}
 	item.ParentEventID = strings.TrimSpace(item.ParentEventID)
+	item.RuntimeParentEventID = strings.TrimSpace(item.RuntimeParentEventID)
+	item.DispatchReason = events.NormalizeDispatchReason(item.DispatchReason)
+	if item.HopDepth < 0 {
+		item.HopDepth = 0
+	}
 	item.PublisherType = strings.TrimSpace(item.PublisherType)
 	item.PublisherID = strings.TrimSpace(item.PublisherID)
 	item.PublisherRunID = strings.TrimSpace(item.PublisherRunID)
