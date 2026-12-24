@@ -126,6 +126,23 @@ application. Any UI server or reverse proxy that calls the same control-plane
 APIs must also inject `Authorization: Bearer <token>` before daemon
 authentication is enabled.
 
+#### Webhook correlation IDs
+
+When ingesting a native webhook event, the daemon resolves `correlation_id` with
+`X-Correlation-ID` header priority:
+
+- `X-Correlation-ID` header (validated strictly): leading and trailing
+  whitespace is trimmed, and non-empty values must be `1..128` bytes matching
+  `^[A-Za-z0-9._:@/-]{1,128}$`. If the header value is invalid or multiple
+  non-empty `X-Correlation-ID` header values are sent, the daemon rejects the
+  request with `400 Bad Request`.
+- Top-level JSON body fallback: when `X-Correlation-ID` is absent or blank, the
+  daemon checks the top-level JSON body fields `correlation_id` and then
+  `correlationId`. If a valid string matching the same `1..128`-byte rule is
+  present, it is used; non-string or invalid body values are silently ignored
+  without rejecting the request, and the daemon falls back to the generated
+  `event_id`.
+
 #### Inspecting an Event Trace
 
 `GET /api/events/{event_id}/trace` returns the event, its related scheduler runs
@@ -177,6 +194,11 @@ a reusable control credential. Consequently, signed and unsigned GitHub
 sources without a static source token can receive events but cannot use this
 stop endpoint. Configure a separate source token when those events must be
 stoppable; do not reuse the GitHub signature secret as the token.
+
+Because native webhook sources and cross-source `/stop` cancellation operate at
+daemon scope, agent-compose native webhooks are a single-trust-domain Engine
+capability. Do not expose separate native `WebhookSource` configurations to
+mutually untrusted tenants on a shared multi-tenant Engine.
 
 For every descendant or correlated event in scope, the request covers both runs
 already started and deliveries not started yet. Events still waiting in the
@@ -247,6 +269,16 @@ the remaining runs and returns `500` with the successful `requested_runs` count
 plus `failed_runs` and `failed_run_ids`. Retrying the whole event is safe and
 retries only runs that remain active. Missing or invalid tokens return `401`; a
 non-webhook event returns `403`; and an unknown event returns `404`.
+
+#### Event dispatch hop depth
+
+`EVENT_DISPATCH_MAX_HOP_DEPTH` sets the daemon-wide maximum event-triggering hop
+depth (default `32`, minimum `1`). Each event published by an event-triggered
+scheduler run increments `hop_depth` by `1` relative to its trigger event, while
+parallel fan-out shares the same depth. When a dispatched event exceeds the
+limit, the daemon transitions it directly to `dead_letter` with
+`dispatch_reason` set to `max_hop_depth_exceeded`, without retrying or starting
+downstream runs.
 
 ### Project environment files
 
