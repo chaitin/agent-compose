@@ -38,6 +38,7 @@ func TestCapabilitySandboxTrustedHeadersAreTransient(t *testing.T) {
 	trusted := []domain.TrustedHeader{
 		{Name: "x-mpi-user-id", Value: "user-1"},
 		{Name: "x-mpi-role", Value: "admin"},
+		{Name: "X-Mpi-Role", Value: "auditor"},
 		{Name: "x-other", Value: "ignored"},
 	}
 	ctx := domain.WithRootExecution(domain.NewContextWithTrustedHeaders(context.Background(), trusted), domain.ExecutionAgent, "turn-1")
@@ -49,6 +50,7 @@ func TestCapabilitySandboxTrustedHeadersAreTransient(t *testing.T) {
 	want := []domain.TrustedHeader{
 		{Name: "x-octobus-ext-user-id", Value: "user-1"},
 		{Name: "x-octobus-ext-role", Value: "admin"},
+		{Name: "x-octobus-ext-role", Value: "auditor"},
 	}
 	if !reflect.DeepEqual(binding.TrustedHeaders, want) {
 		t.Fatalf("trusted headers = %#v, want %#v", binding.TrustedHeaders, want)

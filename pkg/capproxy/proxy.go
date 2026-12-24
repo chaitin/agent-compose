@@ -164,7 +164,7 @@ func buildOutgoingMetadata(ctx context.Context, capset string, binding SandboxBi
 	// Strip every guest-supplied extension value, including names that the
 	// trusted ingress did not provide for this sandbox.
 	for name := range outgoing {
-		if strings.HasPrefix(strings.ToLower(name), "x-octobus-ext-") {
+		if strings.HasPrefix(strings.ToLower(name), capability.ExtensionHeaderPrefix) {
 			outgoing.Delete(name)
 		}
 	}

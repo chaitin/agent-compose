@@ -17,7 +17,7 @@ func TestProjectAwareCapabilityProviderUsesBareCatalogPathAndQualifiedGuideDecla
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.EscapedPath()
 		gotAuthorization = r.Header.Get("Authorization")
-		if r.Header.Get(capability.ClientRequestIDHeader) != "" || r.Header.Get(capability.ExecutionTypeHeader) != "" {
+		if r.Header.Get(capability.ClientRequestIDHeader) != "" || r.Header.Get(capability.ExecutionTypeHeader) != "" || r.Header.Get("x-octobus-ext-role") != "" {
 			t.Error("forwarded private scope to project target")
 		}
 		_, _ = w.Write([]byte("# Upstream guide\n\nx-octobus-capset: dev"))
@@ -27,6 +27,7 @@ func TestProjectAwareCapabilityProviderUsesBareCatalogPathAndQualifiedGuideDecla
 	store := &mutableCapabilityAgentStore{definition: projectCapabilityDefinition(server.URL, "project-token")}
 	provider := NewCapabilityProvider(staticGatewaySource{}, NewProjectOctoBusTargetResolver(store), "proxy:1")
 	ctx := model.WithRootExecution(context.Background(), model.ExecutionAgent, "turn-1")
+	ctx = model.NewContextWithTrustedHeaders(ctx, []model.TrustedHeader{{Name: "x-mpi-role", Value: "admin"}})
 	guide, err := capabilities.CapabilityGuideForScope(ctx, provider, capabilities.GuideScope{
 		ProjectID: "project-1",
 		AgentID:   "agent-1",

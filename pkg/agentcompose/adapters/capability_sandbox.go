@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/chaitin/agent-compose/pkg/capabilities"
+	"github.com/chaitin/agent-compose/pkg/capability"
 	"github.com/chaitin/agent-compose/pkg/capproxy"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
@@ -154,7 +155,7 @@ func indexCapabilitySandbox(tokens map[string]capproxy.SandboxBinding, tokensByS
 		ProjectID:      scope.ProjectID,
 		AgentID:        scope.AgentID,
 		CapsetIDs:      capsetIDs,
-		TrustedHeaders: translateTrustedHeaders(metadata.TrustedHeaders),
+		TrustedHeaders: capability.ExtensionHeaders(metadata.TrustedHeaders),
 		Execution:      metadata.Execution,
 	}
 	tokens[token] = binding
@@ -164,22 +165,4 @@ func indexCapabilitySandbox(tokens map[string]capproxy.SandboxBinding, tokensByS
 		tokensBySandbox[sandbox.Summary.ID] = tokenSet
 	}
 	tokenSet[token] = struct{}{}
-}
-
-const (
-	xMPIPrefix        = "x-mpi-"
-	xOctobusExtPrefix = "x-octobus-ext-"
-)
-
-func translateTrustedHeaders(headers []domain.TrustedHeader) []domain.TrustedHeader {
-	var out []domain.TrustedHeader
-	for _, header := range headers {
-		name := strings.ToLower(header.Name)
-		if !strings.HasPrefix(name, xMPIPrefix) {
-			continue
-		}
-		key := xOctobusExtPrefix + strings.TrimPrefix(name, xMPIPrefix)
-		out = append(out, domain.TrustedHeader{Name: key, Value: header.Value})
-	}
-	return out
 }

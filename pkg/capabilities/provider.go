@@ -26,7 +26,7 @@ type Provider interface {
 // GuideScope identifies who a capability guide is rendered for: the project
 // agent whose project-scoped OctoBus declarations may be used, and optionally
 // the user the current run acts for. The gateway receives the root execution
-// separately from the transient run context.
+// and trusted ingress headers separately from the transient run context.
 type GuideScope struct {
 	ProjectID string
 	AgentID   string
@@ -130,8 +130,9 @@ func (p *DynamicProvider) clientWithScope(ctx context.Context, scope capability.
 	if err != nil || strings.TrimSpace(settings.Addr) == "" {
 		return nil, false
 	}
-	if scope.ProjectID != "" {
+	if strings.TrimSpace(scope.ProjectID) != "" {
 		scope.Execution = domain.RootExecutionFromContext(ctx)
+		scope.TrustedHeaders = domain.TrustedHeadersFromContext(ctx)
 	}
 	return capability.NewClient(capability.Config{Addr: settings.Addr, Token: settings.Token, Scope: scope}), true
 }

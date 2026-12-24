@@ -20,18 +20,20 @@ const (
 	ProjectScopeHeader    = "x-octobus-project-id"
 	ExecutionTypeHeader   = "x-octobus-execution-type"
 	ClientRequestIDHeader = "x-octobus-client-request-id"
+	ExtensionHeaderPrefix = "x-octobus-ext-"
 	// ExtUsernameHeader carries the user a directory read runs on behalf of.
 	// Its trusted-ingress form is x-mpi-username.
-	ExtUsernameHeader = "x-octobus-ext-username"
+	ExtUsernameHeader = ExtensionHeaderPrefix + "username"
 )
 
-// Scope is the optional project and user context a directory read attaches to
+// Scope is the optional project and execution context a directory read attaches to
 // its request. The zero value sends no context headers, which keeps legacy
 // gateways and direct OctoBus deployments on their existing behavior.
 type Scope struct {
-	Execution model.RootExecution
-	ProjectID string
-	Username  string
+	Execution      model.RootExecution
+	ProjectID      string
+	TrustedHeaders []model.TrustedHeader // Validated x-mpi-* headers from the initiating request.
+	Username       string                // Compatibility fallback when trusted headers omit the username.
 }
 
 type Config struct {
