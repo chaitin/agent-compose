@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/chaitin/agent-compose/pkg/events"
 	"github.com/chaitin/agent-compose/pkg/identity"
 	domain "github.com/chaitin/agent-compose/pkg/model"
@@ -39,9 +41,10 @@ const (
 )
 
 type RuntimeExecutionContext struct {
-	ID        string
-	TriggerID string
-	Kind      ExecutionKind
+	ID            string
+	TriggerID     string
+	Kind          ExecutionKind
+	CorrelationID string
 }
 
 type RunHostFactory func(scheduler domain.Scheduler, execution RuntimeExecutionContext, triggerEvent TriggerEventMetadata) RunHost
@@ -59,9 +62,13 @@ type RunTriggerRequest struct {
 	ClientRequestID string
 	Scheduler       domain.Scheduler
 	Trigger         *domain.SchedulerTrigger
-	// EventID is the topic event that triggered this run. It is set only for
-	// event-triggered runs; together with the scheduler and trigger it makes
-	// the run id stable across redeliveries.
+	// TriggerEvent carries runtime-verified provenance for a persisted topic
+	// event. It is set only by EventDispatcher for persisted topic events and
+	// never parsed from untrusted payload JSON.
+	TriggerEvent TriggerEventMetadata
+	// EventID is a shorthand for TriggerEvent.EventID kept for existing
+	// callers; when TriggerEvent.EventID is empty, Prepare uses it as
+	// TriggerEvent.EventID without reading PayloadJSON.
 	EventID     string
 	PayloadJSON string
 	Source      string
@@ -69,10 +76,11 @@ type RunTriggerRequest struct {
 }
 
 type PreparedRun struct {
-	Scheduler   domain.Scheduler
-	Trigger     *domain.SchedulerTrigger
-	Run         domain.SchedulerRunSummary
-	PayloadJSON string
+	Scheduler    domain.Scheduler
+	Trigger      *domain.SchedulerTrigger
+	Run          domain.SchedulerRunSummary
+	TriggerEvent TriggerEventMetadata
+	PayloadJSON  string
 	// Duplicate reports that a run for this (event, scheduler, trigger) is
 	// already stored. The event must be acked but the run must not execute a
 	// second time.
@@ -99,6 +107,7 @@ type RunExecutorDependencies struct {
 	Notify                     func(reason string)
 	Observer                   Observer
 	Refresh                    func(ctx context.Context) error
+	NewCorrelationID           func() string
 }
 
 type RunExecutor struct {
@@ -156,28 +165,46 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 		}
 		return PreparedRun{}, err
 	}
+	triggerEvent := normalizeTriggerEventMetadata(req.TriggerEvent)
+	if triggerEvent.EventID == "" {
+		triggerEvent.EventID = strings.TrimSpace(req.EventID)
+	}
 	runID := req.RunID
 	if runID == "" {
 		runID = identity.NewRandomID(identity.ResourceRun)
 	}
 	stableRunID := ""
-	if trigger != nil {
-		stableRunID = eventRunID(req.EventID, scheduler.Summary.ID, trigger.ID)
+	if trigger != nil && triggerEvent.EventID != "" {
+		stableRunID = eventRunID(triggerEvent.EventID, scheduler.Summary.ID, trigger.ID)
 		if stableRunID != "" {
 			runID = stableRunID
 		}
 	}
+	correlationID := e.newCorrelationID()
+	if triggerEvent.EventID != "" {
+		if triggerEvent.CorrelationID != "" {
+			correlationID = triggerEvent.CorrelationID
+		} else {
+			triggerEvent.CorrelationID = correlationID
+		}
+	} else {
+		triggerEvent = TriggerEventMetadata{}
+	}
 	now := time.Now().UTC()
 	run := domain.SchedulerRunSummary{
-		ID:               runID,
-		ClientRequestID:  req.ClientRequestID,
-		SchedulerID:      scheduler.Summary.ID,
-		TriggerSource:    strings.TrimSpace(source),
-		Status:           domain.SchedulerRunStatusRunning,
-		StartedAt:        now,
-		PayloadJSON:      payloadJSON,
-		SourceScriptHash: SourceSHA(scheduler.Script),
-		ArtifactsDir:     e.artifactsDir(scheduler.Summary.ID, ""),
+		ID:                    runID,
+		ClientRequestID:       req.ClientRequestID,
+		SchedulerID:           scheduler.Summary.ID,
+		TriggerSource:         strings.TrimSpace(source),
+		CorrelationID:         correlationID,
+		TriggerEventID:        triggerEvent.EventID,
+		TriggerPublisherRunID: triggerEvent.PublisherRunID,
+		TriggerPublisherType:  triggerEvent.PublisherType,
+		Status:                domain.SchedulerRunStatusRunning,
+		StartedAt:             now,
+		PayloadJSON:           payloadJSON,
+		SourceScriptHash:      SourceSHA(scheduler.Script),
+		ArtifactsDir:          e.artifactsDir(scheduler.Summary.ID, ""),
 	}
 	if trigger != nil {
 		run.TriggerID = trigger.ID
@@ -226,7 +253,7 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 			Message:     run.Error,
 		})
 		_ = e.writeArtifact(run.ArtifactsDir, "error.txt", run.Error)
-		return PreparedRun{Scheduler: scheduler, Trigger: trigger, Run: run, PayloadJSON: payloadJSON}, nil
+		return PreparedRun{Scheduler: scheduler, Trigger: trigger, Run: run, TriggerEvent: triggerEvent, PayloadJSON: payloadJSON}, nil
 	}
 
 	if err := os.MkdirAll(run.ArtifactsDir, 0o755); err != nil {
@@ -238,7 +265,7 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 		// An event redelivery or a caller-provided identity can name an
 		// existing run. Release the slot without changing its artifacts.
 		e.leaveRun(scheduler.Summary.ID)
-		return PreparedRun{Scheduler: scheduler, Trigger: trigger, Run: run, PayloadJSON: payloadJSON, Duplicate: true}, nil
+		return PreparedRun{Scheduler: scheduler, Trigger: trigger, Run: run, TriggerEvent: triggerEvent, PayloadJSON: payloadJSON, Duplicate: true}, nil
 	}
 	if err != nil {
 		e.leaveRun(scheduler.Summary.ID)
@@ -257,7 +284,7 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 		Message:     "scheduler run started",
 		Payload:     map[string]any{"source": run.TriggerSource},
 	})
-	return PreparedRun{Scheduler: scheduler, Trigger: trigger, Run: run, PayloadJSON: payloadJSON}, nil
+	return PreparedRun{Scheduler: scheduler, Trigger: trigger, Run: run, TriggerEvent: triggerEvent, PayloadJSON: payloadJSON}, nil
 }
 
 func (e *RunExecutor) Execute(ctx context.Context, prepared PreparedRun) (domain.SchedulerRunSummary, error) {
@@ -272,10 +299,11 @@ func (e *RunExecutor) Execute(ctx context.Context, prepared PreparedRun) (domain
 	run := prepared.Run
 	previousStatus := run.Status
 	host := e.deps.HostFactory(prepared.Scheduler, RuntimeExecutionContext{
-		ID:        run.ID,
-		TriggerID: run.TriggerID,
-		Kind:      ExecutionKindTrigger,
-	}, ParseTriggerEventMetadata(prepared.PayloadJSON))
+		ID:            run.ID,
+		TriggerID:     run.TriggerID,
+		Kind:          ExecutionKindTrigger,
+		CorrelationID: run.CorrelationID,
+	}, prepared.TriggerEvent)
 	maxAsyncLLM, maxAsyncAgent := AsyncConcurrencyFromSchedulerEnv(prepared.Scheduler.EnvItems)
 	execution, execErr := e.deps.Engine.Execute(ctx, SchedulerExecutionRequest{
 		Runtime:                  prepared.Scheduler.Summary.Runtime,
@@ -499,4 +527,13 @@ func (e *RunExecutor) notify(reason string) {
 	if e.deps.Notify != nil {
 		e.deps.Notify(reason)
 	}
+}
+
+func (e *RunExecutor) newCorrelationID() string {
+	if e.deps.NewCorrelationID != nil {
+		if id := strings.TrimSpace(e.deps.NewCorrelationID()); id != "" {
+			return id
+		}
+	}
+	return uuid.NewString()
 }

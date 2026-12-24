@@ -241,6 +241,7 @@ type RunAgentRequest struct {
 	SchedulerID              string
 	SchedulerRunID           string
 	TriggerID                string
+	CorrelationID            string
 	PayloadJSON              string
 	ClientRequestID          string
 	Env                      []*agentcomposev2.EnvVarSpec
@@ -312,6 +313,7 @@ func (c *Controller) StartProjectRun(ctx context.Context, req RunAgentRequest) (
 		SchedulerID:     req.SchedulerID,
 		SchedulerRunID:  req.SchedulerRunID,
 		TriggerID:       req.TriggerID,
+		CorrelationID:   req.CorrelationID,
 		Prompt:          req.Prompt,
 		Driver:          req.Driver,
 		CleanupPolicy:   CleanupPolicyFromProto(req.CleanupPolicy),

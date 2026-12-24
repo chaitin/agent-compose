@@ -243,17 +243,17 @@ type SchedulerTopicEvent struct {
 	CreatedAt          time.Time                   `json:"created_at"`
 	Ack                func(context.Context) error `json:"-"`
 	NoSubscriberAck    func(context.Context) error `json:"-"`
-	// Retry releases the claim as retryable. The store schedules the next
-	// attempt from the persisted attempt count, so the delay is not the
-	// dispatcher's to choose.
-	Retry func(context.Context, string) error `json:"-"`
+	// Retry releases the claim as retryable with a closed dispatch reason and
+	// diagnostic error. The store schedules the next attempt from the persisted
+	// attempt count, so the delay is not the dispatcher's to choose.
+	Retry func(ctx context.Context, dispatchReason, lastError string) error `json:"-"`
 	// RetryCapacity releases the claim as retryable without spending the
 	// delivery attempt budget: the event was never delivered because the bus
 	// or the scheduler had no capacity. A nil callback falls back to Retry.
-	RetryCapacity func(context.Context, string) error `json:"-"`
+	RetryCapacity func(ctx context.Context, dispatchReason, lastError string) error `json:"-"`
 	// DeadLetter releases the claim as permanently failed without retrying. It
 	// is used when another attempt cannot succeed.
-	DeadLetter func(context.Context, string) error `json:"-"`
+	DeadLetter func(ctx context.Context, dispatchReason, lastError string) error `json:"-"`
 	Release    func()                              `json:"-"`
 }
 

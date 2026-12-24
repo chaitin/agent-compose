@@ -22,6 +22,7 @@ type StartRequest struct {
 	SchedulerID     string
 	SchedulerRunID  string
 	TriggerID       string
+	CorrelationID   string
 	Prompt          string
 	Driver          string
 	CleanupPolicy   string
@@ -116,6 +117,7 @@ func normalizeStartRequest(req StartRequest) StartRequest {
 	req.SchedulerID = strings.TrimSpace(req.SchedulerID)
 	req.SchedulerRunID = strings.TrimSpace(req.SchedulerRunID)
 	req.TriggerID = strings.TrimSpace(req.TriggerID)
+	req.CorrelationID = strings.TrimSpace(req.CorrelationID)
 	req.Driver = strings.TrimSpace(req.Driver)
 	req.ClientRequestID = strings.TrimSpace(req.ClientRequestID)
 	return req
@@ -177,6 +179,10 @@ func (c *Coordinator) BeginRun(ctx context.Context, req StartRequest) (domain.Pr
 			return domain.ProjectRunRecord{}, err
 		}
 	}
+	correlationID := req.CorrelationID
+	if correlationID == "" {
+		correlationID = uuid.NewString()
+	}
 	run := domain.ProjectRunRecord{
 		RunID:           runID,
 		ProjectID:       project.ID,
@@ -188,6 +194,7 @@ func (c *Coordinator) BeginRun(ctx context.Context, req StartRequest) (domain.Pr
 		SchedulerID:     req.SchedulerID,
 		SchedulerRunID:  req.SchedulerRunID,
 		TriggerID:       req.TriggerID,
+		CorrelationID:   correlationID,
 		Status:          domain.ProjectRunStatusPending,
 		Prompt:          req.Prompt,
 		Driver:          driver,

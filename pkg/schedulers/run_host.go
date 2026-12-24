@@ -122,8 +122,13 @@ func (h *RuntimeHost) PublishEvent(ctx context.Context, topic string, payloadJSO
 		publisherRunID = h.execution.ID
 	}
 	published, err := NewPublishedTopicEvent(PublishTopicEventRequest{
-		Topic: topic, PayloadJSON: payloadJSON, Trigger: h.triggerEvent, SchedulerID: h.scheduler.Summary.ID, RunID: publisherRunID,
-		ProjectID: h.scheduler.Summary.ProjectID,
+		Topic:         topic,
+		PayloadJSON:   payloadJSON,
+		CorrelationID: h.execution.CorrelationID,
+		Trigger:       h.triggerEvent,
+		SchedulerID:   h.scheduler.Summary.ID,
+		RunID:         publisherRunID,
+		ProjectID:     h.scheduler.Summary.ProjectID,
 	})
 	if err != nil {
 		return domain.TopicEventRecord{}, err

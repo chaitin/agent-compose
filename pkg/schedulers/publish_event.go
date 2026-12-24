@@ -12,9 +12,12 @@ import (
 )
 
 type TriggerEventMetadata struct {
-	EventID       string
-	Sequence      int64
-	CorrelationID string
+	EventID        string
+	Sequence       int64
+	CorrelationID  string
+	PublisherRunID string
+	PublisherType  string
+	HopDepth       int
 }
 
 type PublishedTopicEvent struct {
@@ -24,11 +27,12 @@ type PublishedTopicEvent struct {
 
 // PublishTopicEventRequest describes a scheduler.event.publish call.
 type PublishTopicEventRequest struct {
-	Topic       string
-	PayloadJSON string
-	Trigger     TriggerEventMetadata
-	SchedulerID string
-	RunID       string
+	Topic         string
+	PayloadJSON   string
+	CorrelationID string
+	Trigger       TriggerEventMetadata
+	SchedulerID   string
+	RunID         string
 	// ProjectID is the publishing scheduler's Project; delivery scope is
 	// decided against it.
 	ProjectID string
@@ -52,19 +56,21 @@ func NewPublishedTopicEvent(req PublishTopicEventRequest) (PublishedTopicEvent, 
 		return PublishedTopicEvent{}, fmt.Errorf("scheduler.event.publish payload must be an object")
 	}
 	eventID := "evt_" + uuid.NewString()
-	correlationID := StringFromMap(payload, "correlationId")
+	correlationID := strings.TrimSpace(req.CorrelationID)
 	if correlationID == "" {
-		correlationID = StringFromMap(payload, "correlation_id")
-	}
-	if correlationID == "" {
-		correlationID = trigger.CorrelationID
+		correlationID = strings.TrimSpace(trigger.CorrelationID)
 	}
 	if correlationID == "" {
 		correlationID = eventID
 	}
-	parentEventID := trigger.EventID
-	if explicitParent := StringFromMap(payload, "parentEventId"); explicitParent != "" {
-		parentEventID = explicitParent
+	runtimeParentEventID := strings.TrimSpace(trigger.EventID)
+	parentEventID := runtimeParentEventID
+	if parentEventID == "" {
+		parentEventID = StringFromMap(payload, "parentEventId")
+	}
+	hopDepth := 0
+	if runtimeParentEventID != "" {
+		hopDepth = max(trigger.HopDepth, 0) + 1
 	}
 	provider := StringFromMap(payload, "provider")
 	envelope := map[string]any{
@@ -85,19 +91,21 @@ func NewPublishedTopicEvent(req PublishTopicEventRequest) (PublishedTopicEvent, 
 	}
 	return PublishedTopicEvent{
 		Record: domain.TopicEventRecord{
-			ID:                 eventID,
-			Topic:              topic,
-			Source:             domain.TopicEventSourceScheduler,
-			Provider:           provider,
-			CorrelationID:      correlationID,
-			PayloadHash:        events.PayloadSHA256(envelopeJSON),
-			PayloadJSON:        envelopeJSON,
-			DispatchStatus:     domain.TopicEventDispatchPending,
-			ParentEventID:      parentEventID,
-			PublisherType:      domain.TopicEventSourceScheduler,
-			PublisherID:        strings.TrimSpace(schedulerID),
-			PublisherRunID:     strings.TrimSpace(runID),
-			PublisherProjectID: strings.TrimSpace(req.ProjectID),
+			ID:                   eventID,
+			Topic:                topic,
+			Source:               domain.TopicEventSourceScheduler,
+			Provider:             provider,
+			CorrelationID:        correlationID,
+			PayloadHash:          events.PayloadSHA256(envelopeJSON),
+			PayloadJSON:          envelopeJSON,
+			DispatchStatus:       domain.TopicEventDispatchPending,
+			ParentEventID:        parentEventID,
+			RuntimeParentEventID: runtimeParentEventID,
+			HopDepth:             hopDepth,
+			PublisherType:        domain.TopicEventSourceScheduler,
+			PublisherID:          strings.TrimSpace(schedulerID),
+			PublisherRunID:       strings.TrimSpace(runID),
+			PublisherProjectID:   strings.TrimSpace(req.ProjectID),
 		},
 		Envelope: envelope,
 	}, nil
@@ -118,33 +126,15 @@ func UpdatePublishedTopicEventSequence(event PublishedTopicEvent, sequence int64
 	return event.Record, nil
 }
 
-// ParseTriggerEventMetadata reads the trigger metadata of a run payload.
-//
-// TopicEventCallbackPayloadJSON writes the topic event id next to the payload,
-// so that top-level id is authoritative. Runs stored before that key existed,
-// and payloads written by producers that embed the id in the body, still carry
-// it as payload.eventId; that stays the fallback.
-func ParseTriggerEventMetadata(payloadJSON string) TriggerEventMetadata {
-	payloadJSON = strings.TrimSpace(payloadJSON)
-	if payloadJSON == "" {
-		return TriggerEventMetadata{}
+func normalizeTriggerEventMetadata(meta TriggerEventMetadata) TriggerEventMetadata {
+	meta.EventID = strings.TrimSpace(meta.EventID)
+	meta.CorrelationID = strings.TrimSpace(meta.CorrelationID)
+	meta.PublisherRunID = strings.TrimSpace(meta.PublisherRunID)
+	meta.PublisherType = strings.TrimSpace(meta.PublisherType)
+	if meta.HopDepth < 0 {
+		meta.HopDepth = 0
 	}
-	var envelope struct {
-		EventID string         `json:"eventId"`
-		Payload map[string]any `json:"payload"`
-	}
-	if err := json.Unmarshal([]byte(payloadJSON), &envelope); err != nil {
-		return TriggerEventMetadata{}
-	}
-	eventID := strings.TrimSpace(envelope.EventID)
-	if eventID == "" {
-		eventID = StringFromMap(envelope.Payload, "eventId")
-	}
-	return TriggerEventMetadata{
-		EventID:       eventID,
-		CorrelationID: StringFromMap(envelope.Payload, "correlationId"),
-		Sequence:      Int64FromMap(envelope.Payload, "sequence"),
-	}
+	return meta
 }
 
 func ValidatePublishTopic(topic string) error {

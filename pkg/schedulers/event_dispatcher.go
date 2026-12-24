@@ -31,6 +31,7 @@ type EventDispatcherDependencies struct {
 	Abort        func(ctx context.Context, prepared PreparedRun, reason string)
 	Rollback     func(ctx context.Context, prepared PreparedRun)
 	RunTimeout   func(time.Duration) time.Duration
+	MaxHopDepth  int
 	EnterRun     func(scheduler domain.Scheduler) bool
 	LeaveRun     func(schedulerID string)
 }
@@ -42,6 +43,9 @@ type EventDispatcher struct {
 func NewEventDispatcher(deps EventDispatcherDependencies) *EventDispatcher {
 	if deps.RootCtx == nil {
 		deps.RootCtx = context.Background()
+	}
+	if deps.MaxHopDepth <= 0 {
+		deps.MaxHopDepth = events.DefaultEventMaxHopDepth
 	}
 	return &EventDispatcher{deps: deps}
 }
@@ -66,12 +70,17 @@ func TopicEventCallbackPayloadJSON(event domain.SchedulerTopicEvent) (string, er
 }
 
 func (d *EventDispatcher) Dispatch(event domain.SchedulerTopicEvent) {
+	if d.deps.MaxHopDepth > 0 && event.HopDepth > d.deps.MaxHopDepth {
+		slog.Warn("dead-lettering scheduler topic event exceeding max hop depth", "event_id", event.EventID, "topic", event.Topic, "hop_depth", event.HopDepth, "max_hop_depth", d.deps.MaxHopDepth)
+		d.deadLetter(event, domain.EventDispatchReasonMaxHopDepthExceeded, fmt.Sprintf("event hop depth %d exceeds maximum %d", event.HopDepth, d.deps.MaxHopDepth))
+		return
+	}
 	payloadJSON, err := TopicEventCallbackPayloadJSON(event)
 	if err != nil {
 		slog.Warn("failed to encode scheduler topic event payload", "topic", event.Topic, "error", err)
 		// No attempt can deliver a payload that does not encode, so spend no
 		// attempt budget on it.
-		d.deadLetter(event, fmt.Sprintf("encode topic event payload: %v", err))
+		d.deadLetter(event, domain.EventDispatchReasonInvalidPayload, fmt.Sprintf("encode topic event payload: %v", err))
 		return
 	}
 	targets := d.collectTargets(event)
@@ -89,12 +98,12 @@ func (d *EventDispatcher) Dispatch(event domain.SchedulerTopicEvent) {
 		return
 	}
 	if d.shouldRetryForBusy(targets) {
-		d.retryCapacity(event, "scheduler is already running")
+		d.retryCapacity(event, domain.EventDispatchReasonSchedulerBusy, "scheduler is already running")
 		return
 	}
 	reservations, ok := d.reserveQueueSlots(event, len(targets))
 	if !ok {
-		d.retryCapacity(event, "webhook queue is full")
+		d.retryCapacity(event, domain.EventDispatchReasonQueueFull, "webhook queue is full")
 		return
 	}
 	d.dispatchTargets(event, targets, payloadJSON, reservations)
@@ -105,7 +114,7 @@ func (d *EventDispatcher) AckNoSubscriber(event domain.SchedulerTopicEvent) {
 }
 
 func (d *EventDispatcher) Retry(event domain.SchedulerTopicEvent, reason string) {
-	d.retry(event, reason)
+	d.retry(event, domain.EventDispatchReasonDeliveryError, reason)
 }
 
 func (d *EventDispatcher) ackNoSubscriber(event domain.SchedulerTopicEvent) {
@@ -139,15 +148,26 @@ func (d *EventDispatcher) dispatchTargets(event domain.SchedulerTopicEvent, targ
 			for _, reservation := range reservations {
 				reservation.Release()
 			}
-			d.retryCapacity(event, "scheduler is already running")
+			d.retryCapacity(event, domain.EventDispatchReasonSchedulerBusy, "scheduler is already running")
 			return
 		}
 		acquiredSchedulerIDs = append(acquiredSchedulerIDs, target.Scheduler.Summary.ID)
 	}
+	var triggerEvent TriggerEventMetadata
+	if eventID := strings.TrimSpace(event.EventID); eventID != "" {
+		triggerEvent = TriggerEventMetadata{
+			EventID:        eventID,
+			Sequence:       event.Sequence,
+			CorrelationID:  strings.TrimSpace(event.CorrelationID),
+			PublisherRunID: strings.TrimSpace(event.PublisherRunID),
+			PublisherType:  strings.TrimSpace(event.PublisherType),
+			HopDepth:       event.HopDepth,
+		}
+	}
 	prepared := make([]PreparedRun, 0, len(targets))
 	for index, target := range targets {
 		preparedRun, err := d.deps.Prepare(d.rootCtx(), RunTriggerRequest{
-			Scheduler: target.Scheduler, Trigger: &target.Trigger, EventID: event.EventID, PayloadJSON: payloadJSON, Source: event.Topic, Options: RunOptions{AlreadyEntered: true},
+			Scheduler: target.Scheduler, Trigger: &target.Trigger, TriggerEvent: triggerEvent, PayloadJSON: payloadJSON, Source: event.Topic, Options: RunOptions{AlreadyEntered: true},
 		})
 		if err != nil {
 			d.rollbackPrepared(prepared)
@@ -159,14 +179,14 @@ func (d *EventDispatcher) dispatchTargets(event domain.SchedulerTopicEvent, targ
 			}
 			reason := err.Error()
 			if errors.Is(err, ErrRunBusyForRetry) {
-				d.retryCapacity(event, "scheduler is already running")
+				d.retryCapacity(event, domain.EventDispatchReasonSchedulerBusy, "scheduler is already running")
 				return
 			}
-			if permanentEventDeliveryFailure(err) {
-				d.deadLetter(event, reason)
+			if dispatchReason, permanent := permanentEventDeliveryFailure(err); permanent {
+				d.deadLetter(event, dispatchReason, reason)
 				return
 			}
-			d.retry(event, reason)
+			d.retry(event, domain.EventDispatchReasonDeliveryError, reason)
 			return
 		}
 		prepared = append(prepared, preparedRun)
@@ -286,14 +306,14 @@ func (d *EventDispatcher) ack(event domain.SchedulerTopicEvent) {
 	}
 }
 
-func (d *EventDispatcher) retry(event domain.SchedulerTopicEvent, reason string) {
+func (d *EventDispatcher) retry(event domain.SchedulerTopicEvent, dispatchReason, reason string) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		reason = "scheduler topic event retry requested"
 	}
 	if event.Retry != nil {
-		if err := event.Retry(d.rootCtx(), reason); err != nil {
-			slog.Warn("failed to retry scheduler topic event", "event_id", event.EventID, "topic", event.Topic, "reason", reason, "error", err)
+		if err := event.Retry(d.rootCtx(), dispatchReason, reason); err != nil {
+			slog.Warn("failed to retry scheduler topic event", "event_id", event.EventID, "topic", event.Topic, "dispatch_reason", dispatchReason, "reason", reason, "error", err)
 		}
 		return
 	}
@@ -306,30 +326,30 @@ func (d *EventDispatcher) retry(event domain.SchedulerTopicEvent, reason string)
 // scheduler had no capacity. It prefers the capacity callback so the release
 // does not spend the delivery attempt budget, and falls back to a normal retry
 // for in-process events that carry no persisted claim.
-func (d *EventDispatcher) retryCapacity(event domain.SchedulerTopicEvent, reason string) {
+func (d *EventDispatcher) retryCapacity(event domain.SchedulerTopicEvent, dispatchReason, reason string) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		reason = "scheduler topic event retry requested"
 	}
 	if event.RetryCapacity != nil {
-		if err := event.RetryCapacity(d.rootCtx(), reason); err != nil {
-			slog.Warn("failed to retry scheduler topic event without spending its attempt budget", "event_id", event.EventID, "topic", event.Topic, "reason", reason, "error", err)
+		if err := event.RetryCapacity(d.rootCtx(), dispatchReason, reason); err != nil {
+			slog.Warn("failed to retry scheduler topic event without spending its attempt budget", "event_id", event.EventID, "topic", event.Topic, "dispatch_reason", dispatchReason, "reason", reason, "error", err)
 		}
 		return
 	}
-	d.retry(event, reason)
+	d.retry(event, dispatchReason, reason)
 }
 
 // deadLetter ends delivery without another attempt. It is used for failures
 // that cannot be fixed by retrying, so they do not consume the attempt budget.
-func (d *EventDispatcher) deadLetter(event domain.SchedulerTopicEvent, reason string) {
+func (d *EventDispatcher) deadLetter(event domain.SchedulerTopicEvent, dispatchReason, reason string) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		reason = "scheduler topic event delivery failed permanently"
 	}
 	if event.DeadLetter != nil {
-		if err := event.DeadLetter(d.rootCtx(), reason); err != nil {
-			slog.Warn("failed to dead-letter scheduler topic event", "event_id", event.EventID, "topic", event.Topic, "reason", reason, "error", err)
+		if err := event.DeadLetter(d.rootCtx(), dispatchReason, reason); err != nil {
+			slog.Warn("failed to dead-letter scheduler topic event", "event_id", event.EventID, "topic", event.Topic, "dispatch_reason", dispatchReason, "reason", reason, "error", err)
 		}
 		return
 	}
@@ -341,20 +361,24 @@ func (d *EventDispatcher) deadLetter(event domain.SchedulerTopicEvent, reason st
 
 // permanentEventDeliveryFailure reports whether another delivery attempt
 // cannot succeed because the matched scheduler or trigger no longer exists, or
-// because the payload document is not valid JSON.
-func permanentEventDeliveryFailure(err error) bool {
+// because the payload document is not valid JSON, along with its closed
+// dispatch reason code.
+func permanentEventDeliveryFailure(err error) (string, bool) {
 	if err == nil {
-		return false
+		return "", false
 	}
 	var syntax *json.SyntaxError
 	if errors.As(err, &syntax) {
-		return true
+		return domain.EventDispatchReasonInvalidPayload, true
 	}
 	var classified domain.ClassifiedError
 	if !errors.As(err, &classified) || !errors.Is(err, domain.ErrNotFound) {
-		return false
+		return "", false
 	}
-	return classified.Resource == "scheduler" || classified.Resource == "scheduler trigger"
+	if classified.Resource == "scheduler" || classified.Resource == "scheduler trigger" {
+		return domain.EventDispatchReasonTargetUnavailable, true
+	}
+	return "", false
 }
 
 func (d *EventDispatcher) collectTargets(event domain.SchedulerTopicEvent) []EventTarget {

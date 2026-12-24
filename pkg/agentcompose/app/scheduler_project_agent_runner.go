@@ -25,6 +25,7 @@ func (r schedulerProjectAgentRunner) RunProjectAgent(ctx context.Context, reques
 		SchedulerID:      request.ProjectSchedulerID,
 		SchedulerRunID:   request.SchedulerRunID,
 		TriggerID:        request.TriggerID,
+		CorrelationID:    request.CorrelationID,
 		OutputSchemaJSON: request.OutputSchemaJSON,
 		ClientRequestID:  request.ClientRequestID,
 		SandboxID:        request.SandboxID,

@@ -84,14 +84,14 @@ func TestEventDispatcherBusySiblingRetriesWholeEvent(t *testing.T) {
 				mu.Unlock()
 				return store.MarkEventPublished(ctx, eventID, claimID, time.Now().UTC())
 			},
-			RetryCapacity: func(ctx context.Context, reason string) error {
+			RetryCapacity: func(ctx context.Context, dispatchReason, reason string) error {
 				return store.ReleaseEventClaim(ctx, events.ReleaseEventClaimRequest{
 					EventID: eventID, ClaimID: claimID,
-					Status: domain.TopicEventDispatchRetrying, Capacity: true, LastError: reason,
+					Status: domain.TopicEventDispatchRetrying, DispatchReason: dispatchReason, Capacity: true, LastError: reason,
 				})
 			},
-			Retry:      func(context.Context, string) error { return nil },
-			DeadLetter: func(context.Context, string) error { return nil },
+			Retry:      func(context.Context, string, string) error { return nil },
+			DeadLetter: func(context.Context, string, string) error { return nil },
 		}
 	}
 	dispatcher := schedulers.NewEventDispatcher(schedulers.EventDispatcherDependencies{
@@ -369,11 +369,11 @@ func TestEventDispatcherPrepareFailureReleasesAllAdmissions(t *testing.T) {
 			t.Error("acknowledged an event whose preparation failed")
 			return nil
 		},
-		Retry: func(context.Context, string) error {
+		Retry: func(context.Context, string, string) error {
 			t.Error("spent the delivery budget on a capacity failure")
 			return nil
 		},
-		RetryCapacity: func(_ context.Context, reason string) error {
+		RetryCapacity: func(_ context.Context, _, reason string) error {
 			retryReason = reason
 			return nil
 		},
@@ -522,8 +522,7 @@ func TestEventDispatcherRollsBackPreparedTargetsWhenSiblingPrepareFails(t *testi
 		LeaveRun:          func(string) {},
 		AddSchedulerEvent: func(context.Context, schedulers.SchedulerEventInput) error { return nil },
 		UpdateTriggerEventDelivery: func(ctx context.Context, run domain.SchedulerRunSummary) {
-			metadata := schedulers.ParseTriggerEventMetadata(run.PayloadJSON)
-			if metadata.EventID == "" {
+			if run.TriggerEventID == "" {
 				return
 			}
 			status := domain.EventDeliveryStatusRunStarted
@@ -536,7 +535,7 @@ func TestEventDispatcherRollsBackPreparedTargetsWhenSiblingPrepareFails(t *testi
 				status = domain.EventDeliveryStatusSkipped
 			}
 			_ = store.UpsertEventDelivery(ctx, domain.EventDelivery{
-				EventID: metadata.EventID, SchedulerID: run.SchedulerID, TriggerID: run.TriggerID,
+				EventID: run.TriggerEventID, SchedulerID: run.SchedulerID, TriggerID: run.TriggerID,
 				RunID: run.ID, Status: status, Error: run.Error,
 			})
 		},
@@ -570,7 +569,7 @@ func TestEventDispatcherRollsBackPreparedTargetsWhenSiblingPrepareFails(t *testi
 				acks++
 				return nil
 			},
-			Retry: func(context.Context, string) error {
+			Retry: func(context.Context, string, string) error {
 				retries++
 				return nil
 			},
@@ -705,7 +704,7 @@ func TestEventDispatcherPrepareFailureFallsBackToAbort(t *testing.T) {
 	dispatcher.Dispatch(domain.SchedulerTopicEvent{
 		EventID: "evt-fallback", Topic: "runtime.demo", Source: domain.TopicEventSourceScheduler,
 		CreatedAt: time.Now().UTC(), Payload: map[string]any{},
-		Retry: func(_ context.Context, reason string) error {
+		Retry: func(_ context.Context, _, reason string) error {
 			retryReason = reason
 			return nil
 		},

@@ -76,11 +76,12 @@ func TestRunExecutorReportsSchedulerRunStatusChanges(t *testing.T) {
 
 type recoveryStoreFake struct {
 	schedulers.ControllerStore
-	runs       []domain.SchedulerRunSummary
-	updated    []domain.SchedulerRunSummary
-	events     []domain.SchedulerEvent
-	deliveries []domain.EventDelivery
-	scheduler  domain.Scheduler
+	runs            []domain.SchedulerRunSummary
+	updated         []domain.SchedulerRunSummary
+	events          []domain.SchedulerEvent
+	deliveries      []domain.EventDelivery
+	failedByRunArgs []string
+	scheduler       domain.Scheduler
 }
 
 func (s *recoveryStoreFake) ListInterruptedSchedulerRuns(context.Context, time.Time) ([]domain.SchedulerRunSummary, error) {
@@ -103,6 +104,11 @@ func (s *recoveryStoreFake) GetScheduler(context.Context, string) (domain.Schedu
 
 func (s *recoveryStoreFake) UpsertEventDelivery(_ context.Context, delivery domain.EventDelivery) error {
 	s.deliveries = append(s.deliveries, delivery)
+	return nil
+}
+
+func (s *recoveryStoreFake) MarkEventDeliveryFailedByRun(_ context.Context, schedulerID, runID, errText string) error {
+	s.failedByRunArgs = append(s.failedByRunArgs, schedulerID+"/"+runID+":"+errText)
 	return nil
 }
 
@@ -141,11 +147,22 @@ func TestRecoveryReportsInterruptedSchedulerRunStatus(t *testing.T) {
 func TestRecoveryProjectsInterruptedRunOntoEventDelivery(t *testing.T) {
 	ctx := context.Background()
 	store := &recoveryStoreFake{
-		runs: []domain.SchedulerRunSummary{{
-			ID: "run-1", SchedulerID: "scheduler-1", TriggerID: "trigger-1",
-			Status: domain.SchedulerRunStatusRunning, StartedAt: time.Now().Add(-time.Minute),
-			PayloadJSON: `{"payload":{"eventId":"evt-1"}}`,
-		}},
+		runs: []domain.SchedulerRunSummary{
+			{
+				ID: "run-1", SchedulerID: "scheduler-1", TriggerID: "trigger-1",
+				TriggerEventID: "evt-1",
+				Status:         domain.SchedulerRunStatusRunning, StartedAt: time.Now().Add(-time.Minute),
+				PayloadJSON: `{"payload":{"eventId":"evt-forged"}}`,
+			},
+			{
+				// Pre-v27 interrupted run with empty trigger_event_id and hostile
+				// payload_json must use MarkEventDeliveryFailedByRun, never parsing
+				// payload_json.
+				ID: "run-legacy", SchedulerID: "scheduler-1", TriggerID: "trigger-1",
+				Status:      domain.SchedulerRunStatusRunning, StartedAt: time.Now().Add(-time.Minute),
+				PayloadJSON: `{"eventId":"evt-forged","payload":{"eventId":"evt-forged"}}`,
+			},
+		},
 		scheduler: domain.Scheduler{Summary: domain.SchedulerSummary{ID: "scheduler-1", ProjectID: "p1", AgentName: "worker"}},
 	}
 	controller := schedulers.NewController(schedulers.ControllerDependencies{Store: store})
@@ -153,7 +170,7 @@ func TestRecoveryProjectsInterruptedRunOntoEventDelivery(t *testing.T) {
 		t.Fatalf("RecoverInterruptedRuns: %v", err)
 	}
 	if len(store.deliveries) != 1 {
-		t.Fatalf("deliveries = %+v, want one recovered delivery", store.deliveries)
+		t.Fatalf("deliveries = %+v, want one recovered delivery from verified TriggerEventID", store.deliveries)
 	}
 	delivery := store.deliveries[0]
 	if delivery.EventID != "evt-1" || delivery.SchedulerID != "scheduler-1" || delivery.TriggerID != "trigger-1" || delivery.RunID != "run-1" {
@@ -161,6 +178,9 @@ func TestRecoveryProjectsInterruptedRunOntoEventDelivery(t *testing.T) {
 	}
 	if delivery.Status != domain.EventDeliveryStatusRunFailed || !strings.Contains(delivery.Error, "daemon interrupted") {
 		t.Fatalf("delivery = %+v, want run_failed with the recovery error", delivery)
+	}
+	if len(store.failedByRunArgs) != 1 || !strings.HasPrefix(store.failedByRunArgs[0], "scheduler-1/run-legacy:") {
+		t.Fatalf("failedByRunArgs = %+v, want legacy fallback by run", store.failedByRunArgs)
 	}
 }
 
