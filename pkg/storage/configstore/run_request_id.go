@@ -27,13 +27,18 @@ func checkProjectRunRequestID(ctx context.Context, client *dao.Client, d dialect
 	if err != nil || id != run.RunID {
 		return domain.ClassifyError(domain.ErrInvalidArgument, "run id does not match client_request_id", err)
 	}
-	return checkRunRequestID(ctx, client, d, key, id, "")
+	return checkRunRequestID(ctx, client, d, key, runRequestOwner{AgentRunID: id})
+}
+
+type runRequestOwner struct {
+	AgentRunID     string
+	SchedulerRunID string
 }
 
 // Both run tables share a single key space for as long as a run is retained.
 // This check and the insert must use the same transaction. SQLite uses BEGIN
 // IMMEDIATE; PostgreSQL needs a transaction lock even when no row exists yet.
-func checkRunRequestID(ctx context.Context, client *dao.Client, d dialect.Dialect, key, agentRunID, schedulerRunID string) error {
+func checkRunRequestID(ctx context.Context, client *dao.Client, d dialect.Dialect, key string, owner runRequestOwner) error {
 	if key == "" {
 		return nil
 	}
@@ -45,7 +50,7 @@ func checkRunRequestID(ctx context.Context, client *dao.Client, d dialect.Dialec
 	}
 	// Exclude only the caller's own run, not the same ID in the other table.
 	taken, err := client.SchedulerRun.Query().
-		Where(schedulerrun.ClientRequestIDEQ(key), schedulerrun.IDNEQ(schedulerRunID)).Exist(ctx)
+		Where(schedulerrun.ClientRequestIDEQ(key), schedulerrun.IDNEQ(owner.SchedulerRunID)).Exist(ctx)
 	if err != nil {
 		return fmt.Errorf("check scheduler run request key: %w", err)
 	}
@@ -53,7 +58,7 @@ func checkRunRequestID(ctx context.Context, client *dao.Client, d dialect.Dialec
 		return requestIDConflict()
 	}
 	taken, err = client.ProjectRun.Query().
-		Where(projectrun.ClientRequestIDEQ(key), projectrun.IDNEQ(agentRunID)).Exist(ctx)
+		Where(projectrun.ClientRequestIDEQ(key), projectrun.IDNEQ(owner.AgentRunID)).Exist(ctx)
 	if err != nil {
 		return fmt.Errorf("check agent run request key: %w", err)
 	}

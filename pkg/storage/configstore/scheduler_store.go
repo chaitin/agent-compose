@@ -419,7 +419,7 @@ func (s *schedulerStore) CreateSchedulerRun(ctx context.Context, run domain.Sche
 	}
 	return s.withSchedulerRunChange(ctx, func(tx *dao.Tx, changeSeq int64) error {
 		run.ClientRequestID = strings.TrimSpace(run.ClientRequestID)
-		if err := checkRunRequestID(ctx, tx.Client(), s.dialect, run.ClientRequestID, "", run.ID); err != nil {
+		if err := checkRunRequestID(ctx, tx.Client(), s.dialect, run.ClientRequestID, runRequestOwner{SchedulerRunID: run.ID}); err != nil {
 			return err
 		}
 		return createSchedulerRun(ctx, tx, run, changeSeq)
