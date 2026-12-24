@@ -339,6 +339,32 @@ func TestDockerSandboxHostConfigEnablesInit(t *testing.T) {
 	}
 }
 
+func TestApplyDockerSandboxInitHostConfigClearsDNSSearchInEnforceMode(t *testing.T) {
+	enforceHostConfig := dockerSandboxHostConfig(nil, nil, containerapi.NetworkMode("none"))
+	applyDockerSandboxInitHostConfig(enforceHostConfig, &appconfig.Config{SandboxInitEgress: "enforce"})
+	if enforceHostConfig.Init == nil || *enforceHostConfig.Init {
+		t.Fatalf("enforce HostConfig Init = %v, want false", enforceHostConfig.Init)
+	}
+	if len(enforceHostConfig.CapAdd) != 1 || enforceHostConfig.CapAdd[0] != "SYS_PTRACE" {
+		t.Fatalf("enforce HostConfig CapAdd = %v, want [SYS_PTRACE]", enforceHostConfig.CapAdd)
+	}
+	if len(enforceHostConfig.DNSSearch) != 1 || enforceHostConfig.DNSSearch[0] != "." {
+		t.Fatalf("enforce HostConfig DNSSearch = %v, want [\".\"]", enforceHostConfig.DNSSearch)
+	}
+
+	auditHostConfig := dockerSandboxHostConfig(nil, nil, containerapi.NetworkMode("bridge"))
+	applyDockerSandboxInitHostConfig(auditHostConfig, &appconfig.Config{SandboxInitEgress: "audit"})
+	if auditHostConfig.Init == nil || *auditHostConfig.Init {
+		t.Fatalf("audit HostConfig Init = %v, want false", auditHostConfig.Init)
+	}
+	if len(auditHostConfig.CapAdd) != 0 {
+		t.Fatalf("audit HostConfig CapAdd = %v, want empty", auditHostConfig.CapAdd)
+	}
+	if len(auditHostConfig.DNSSearch) != 0 {
+		t.Fatalf("audit HostConfig DNSSearch = %v, want empty", auditHostConfig.DNSSearch)
+	}
+}
+
 func TestSandboxStopContextTimeoutAddsDockerAPIMargin(t *testing.T) {
 	stopTimeout := 30 * time.Second
 	if got := SandboxStopContextTimeout(RuntimeDriverDocker, stopTimeout); got != 35*time.Second {

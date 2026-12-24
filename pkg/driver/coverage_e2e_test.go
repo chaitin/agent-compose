@@ -34,6 +34,7 @@ func TestDriverDockerUnitCoverageE2E(t *testing.T) {
 		{"boxlite-name", TestBoxliteSandboxName},
 		{"shim-reap", TestReapBoxliteShimProcessesRejectsMalformedInput},
 		{"sandbox-init-label", TestDockerSandboxUsesInitReadsTheContainerLabel},
+		{"sandbox-init-host-config", TestApplyDockerSandboxInitHostConfigClearsDNSSearchInEnforceMode},
 		{"sandbox-init-mount", TestPrepareSandboxInitMountCreatesHostDirectory},
 		{"sandbox-init-paths", TestSandboxInitPathsUseTheRuntimeDirectoryAndSandboxID},
 		{"sandbox-init-defaults", TestDockerSandboxInitBinaryDefaults},
