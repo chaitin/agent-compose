@@ -1,11 +1,27 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { formatMpiContext, readMpiContext } from "../src/mpi.js";
 import { runtimeRootForStateRoot } from "../src/paths.js";
 import { captureStdio, withTempSession } from "./helpers.js";
 
 describe("MPI context", () => {
+  it("reads only the execution guide, even if it is missing", async () => {
+    await withTempSession(async (root) => {
+      const state = path.join(root, "state");
+      const mpi = path.join(root, "runtime", "mpi");
+      const scope = "a".repeat(32);
+      await fs.mkdir(path.join(mpi, scope), { recursive: true });
+      await fs.writeFile(path.join(mpi, "catalog.md"), "previous");
+      vi.stubEnv("AGENT_COMPOSE_MPI_SCOPE", scope);
+      try {
+        expect((await readMpiContext(state)).context).toBe("");
+        await fs.writeFile(path.join(mpi, scope, "catalog.md"), "current");
+        expect((await readMpiContext(state)).context).toContain("current");
+      } finally { vi.unstubAllEnvs(); }
+    });
+  });
+
   it("derives the runtime root as a sibling of state", () => {
     expect(runtimeRootForStateRoot("/data/state")).toBe("/data/runtime");
     expect(runtimeRootForStateRoot("/tmp/session/state")).toBe("/tmp/session/runtime");

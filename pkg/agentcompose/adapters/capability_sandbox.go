@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/google/uuid"
+
 	"github.com/chaitin/agent-compose/pkg/capabilities"
 	"github.com/chaitin/agent-compose/pkg/capability"
 	"github.com/chaitin/agent-compose/pkg/capproxy"
@@ -17,19 +19,25 @@ type CapabilitySandboxStore interface {
 }
 
 type CapabilitySandboxResolver struct {
-	store CapabilitySandboxStore
+	store  CapabilitySandboxStore
+	initMu sync.Mutex
 
 	mu              sync.RWMutex
 	initialized     bool
 	tokens          map[string]capproxy.SandboxBinding
-	tokensBySandbox map[string]map[string]struct{}
+	tokensBySandbox map[string]*sandboxTokens
+}
+
+type sandboxTokens struct {
+	base   string
+	active map[string]struct{}
 }
 
 func NewCapabilitySandboxResolver(store CapabilitySandboxStore) *CapabilitySandboxResolver {
 	return &CapabilitySandboxResolver{
 		store:           store,
 		tokens:          map[string]capproxy.SandboxBinding{},
-		tokensBySandbox: map[string]map[string]struct{}{},
+		tokensBySandbox: map[string]*sandboxTokens{},
 	}
 }
 
@@ -38,7 +46,7 @@ func (r *CapabilitySandboxResolver) Rebuild(ctx context.Context) error {
 		return fmt.Errorf("capability sandbox store is required")
 	}
 	tokens := map[string]capproxy.SandboxBinding{}
-	tokensBySandbox := map[string]map[string]struct{}{}
+	tokensBySandbox := map[string]*sandboxTokens{}
 	offset := 0
 	const pageSize = 200
 	for {
@@ -47,7 +55,7 @@ func (r *CapabilitySandboxResolver) Rebuild(ctx context.Context) error {
 			return err
 		}
 		for _, sandbox := range result.Sandboxes {
-			indexCapabilitySandbox(tokens, tokensBySandbox, sandbox, domain.RequestMetadata{})
+			indexCapabilitySandbox(tokens, tokensBySandbox, sandbox)
 		}
 		if !result.HasMore {
 			break
@@ -62,18 +70,53 @@ func (r *CapabilitySandboxResolver) Rebuild(ctx context.Context) error {
 	return nil
 }
 
-// IndexSandbox replaces a sandbox binding with request-scoped trusted headers.
-// The headers live only in this resolver and are lost on rebuild or daemon
-// restart. A new execution replaces the entire previous identity.
-func (r *CapabilitySandboxResolver) IndexSandbox(ctx context.Context, sandbox *domain.Sandbox) {
+// IndexSandbox only refreshes the identity-free sandbox credential. Reusing
+// a running sandbox must not replace another process's execution binding.
+func (r *CapabilitySandboxResolver) IndexSandbox(_ context.Context, sandbox *domain.Sandbox) {
 	if r == nil || sandbox == nil {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.ensureMapsLocked()
-	r.revokeSandboxLocked(sandbox.Summary.ID)
-	indexCapabilitySandbox(r.tokens, r.tokensBySandbox, sandbox, domain.RequestMetadataFromContext(ctx))
+	if sandbox.Summary.VMStatus != domain.VMStatusRunning {
+		r.revokeSandboxLocked(sandbox.Summary.ID)
+		return
+	}
+	indexCapabilitySandbox(r.tokens, r.tokensBySandbox, sandbox)
+}
+
+// BindExecution issues an in-memory credential for exactly one guest exec.
+// Neither the token nor its authority is recovered from persisted state.
+func (r *CapabilitySandboxResolver) BindExecution(ctx context.Context, sandbox *domain.Sandbox) (string, func(), error) {
+	if r == nil || sandbox == nil {
+		return "", nil, fmt.Errorf("capability sandbox is required")
+	}
+	if err := r.ensureInitialized(ctx); err != nil {
+		return "", nil, err
+	}
+	id := sandbox.Summary.ID
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	set := r.tokensBySandbox[id]
+	if set == nil || set.base == "" || sandbox.Summary.VMStatus != domain.VMStatusRunning {
+		return "", nil, fmt.Errorf("capability sandbox is not active")
+	}
+	binding := sandboxBinding(sandbox)
+	if binding.ProjectID != r.tokens[set.base].ProjectID {
+		return "", nil, fmt.Errorf("capability sandbox project changed")
+	}
+	binding.TrustedHeaders = capability.ExtensionHeaders(domain.TrustedHeadersFromContext(ctx))
+	binding.Execution = domain.RootExecutionFromContext(ctx)
+	token := uuid.NewString()
+	set.active[token] = struct{}{}
+	r.tokens[token] = binding
+	return token, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		delete(r.tokens, token)
+		delete(set.active, token)
+	}, nil
 }
 
 func (r *CapabilitySandboxResolver) RevokeSandbox(sandboxID string) {
@@ -117,6 +160,15 @@ func (r *CapabilitySandboxResolver) ensureInitialized(ctx context.Context) error
 	if initialized {
 		return nil
 	}
+	// Concurrent first uses must not rebuild over an already-issued token.
+	r.initMu.Lock()
+	defer r.initMu.Unlock()
+	r.mu.RLock()
+	initialized = r.initialized
+	r.mu.RUnlock()
+	if initialized {
+		return nil
+	}
 	return r.Rebuild(ctx)
 }
 
@@ -125,44 +177,51 @@ func (r *CapabilitySandboxResolver) ensureMapsLocked() {
 		r.tokens = map[string]capproxy.SandboxBinding{}
 	}
 	if r.tokensBySandbox == nil {
-		r.tokensBySandbox = map[string]map[string]struct{}{}
+		r.tokensBySandbox = map[string]*sandboxTokens{}
 	}
 }
 
 func (r *CapabilitySandboxResolver) revokeSandboxLocked(sandboxID string) {
 	tokenSet := r.tokensBySandbox[sandboxID]
-	for token := range tokenSet {
+	if tokenSet == nil {
+		return
+	}
+	delete(r.tokens, tokenSet.base)
+	for token := range tokenSet.active {
 		delete(r.tokens, token)
 	}
 	delete(r.tokensBySandbox, sandboxID)
 }
 
-func indexCapabilitySandbox(tokens map[string]capproxy.SandboxBinding, tokensBySandbox map[string]map[string]struct{}, sandbox *domain.Sandbox, metadata domain.RequestMetadata) {
+func indexCapabilitySandbox(tokens map[string]capproxy.SandboxBinding, tokensBySandbox map[string]*sandboxTokens, sandbox *domain.Sandbox) {
 	if sandbox == nil || sandbox.Summary.VMStatus != domain.VMStatusRunning {
 		return
 	}
+	id := sandbox.Summary.ID
+	set := tokensBySandbox[id]
+	if set != nil {
+		delete(tokens, set.base)
+		set.base = ""
+	}
 	token := capabilities.SandboxToken(sandbox)
-	if token == "" {
+	binding := sandboxBinding(sandbox)
+	if token == "" || len(binding.CapsetIDs) == 0 {
 		return
 	}
-	capsetIDs := capabilities.SandboxCapsets(sandbox)
-	if len(capsetIDs) == 0 {
-		return
+	if set == nil {
+		set = &sandboxTokens{active: make(map[string]struct{})}
+		tokensBySandbox[id] = set
 	}
-	scope := capabilities.GuideScopeFromSandbox(sandbox)
-	binding := capproxy.SandboxBinding{
-		SandboxID:      sandbox.Summary.ID,
-		ProjectID:      scope.ProjectID,
-		AgentID:        scope.AgentID,
-		CapsetIDs:      capsetIDs,
-		TrustedHeaders: capability.ExtensionHeaders(metadata.TrustedHeaders),
-		Execution:      metadata.Execution,
-	}
+	set.base = token
 	tokens[token] = binding
-	tokenSet := tokensBySandbox[sandbox.Summary.ID]
-	if tokenSet == nil {
-		tokenSet = map[string]struct{}{}
-		tokensBySandbox[sandbox.Summary.ID] = tokenSet
+}
+
+func sandboxBinding(sandbox *domain.Sandbox) capproxy.SandboxBinding {
+	scope := capabilities.GuideScopeFromSandbox(sandbox)
+	return capproxy.SandboxBinding{
+		SandboxID: sandbox.Summary.ID,
+		ProjectID: scope.ProjectID,
+		AgentID:   scope.AgentID,
+		CapsetIDs: capabilities.SandboxCapsets(sandbox),
 	}
-	tokenSet[token] = struct{}{}
 }

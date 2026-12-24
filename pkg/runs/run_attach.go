@@ -10,10 +10,11 @@ import (
 	"strings"
 	"time"
 
-	appconfig "github.com/chaitin/agent-compose/pkg/config"
+	"github.com/chaitin/agent-compose/pkg/capabilities"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	"github.com/chaitin/agent-compose/pkg/execution"
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/chaitin/agent-compose/pkg/telemetry"
 )
 
@@ -29,6 +30,8 @@ type startedRunAttachContext struct {
 }
 
 func (c *Controller) executeStartedProjectRunAttach(ctx context.Context, attach startedRunAttachContext, receive RunAttachReceiver, send RunAttachSender) (record domain.ProjectRunRecord, execErr error, err error) {
+	ctx = sandboxes.WithExecutionUse(ctx)
+	defer sandboxes.ReleaseExecution(ctx)
 	// The attach path runs the same run lifecycle as a streamed run, so it joins
 	// the caller's trace and carries the same invoke_agent span.
 	runStartedAt := time.Now()
@@ -74,7 +77,13 @@ func (c *Controller) executeStartedProjectRunAttach(ctx context.Context, attach 
 	}
 	run = withRunWarnings(run, warnings)
 	var transition TransitionRequest
-	runCtx := interactionRunContext{Coordinator: coordinator, Run: run, Sandbox: sandboxResult.Sandbox, Request: req}
+	view, release, err := c.prepareRunCapabilities(ctx, sandboxResult.Sandbox, req)
+	if err != nil {
+		failed, markErr := c.completeProjectRunError(transitionCtx, ctx, TransitionRequest{RunID: run.RunID, SandboxID: run.SandboxID, Error: err.Error()}, err)
+		return failed, err, markErr
+	}
+	defer release()
+	runCtx := interactionRunContext{Coordinator: coordinator, Run: run, Sandbox: view, Request: req}
 	runCtx.Detach = c.interactiveRunDetach(runContext, runCtx, start, mode)
 	switch mode {
 	case RunAttachModePrompt:
@@ -82,6 +91,7 @@ func (c *Controller) executeStartedProjectRunAttach(ctx context.Context, attach 
 	default:
 		transition, execErr = c.runCommandInteraction(ctx, runCtx, start, receive, send)
 	}
+	release()
 	if errors.Is(execErr, ErrRunDisconnected) {
 		// The daemon is shutting down but the detached interactive task keeps
 		// running. Leave the run running for a later reconciliation.
@@ -142,7 +152,7 @@ func (c *Controller) openCommandInteraction(ctx context.Context, runCtx interact
 	if err := ValidateCommandEnv(req.Env); err != nil {
 		return commandInteractionSession{}, err
 	}
-	appconfig.ApplyDefaultGuestPaths(c.config)
+	c = c.withGuestPaths()
 	vmState, err := c.store.GetVMState(sandbox.Summary.ID)
 	if err != nil {
 		return commandInteractionSession{}, err
@@ -162,6 +172,20 @@ func (c *Controller) openCommandInteraction(ctx context.Context, runCtx interact
 	if err != nil {
 		return commandInteractionSession{}, err
 	}
+	// Raw attach bypasses the JS command runner. Apply the same daemon-owned
+	// capability environment last on both direct and detached interactions.
+	env := execEnvMap(req.Env)
+	if env == nil {
+		env = make(map[string]string)
+	}
+	managed := execution.BuildSandboxExecEnv(ctx, c.config, sandbox, c.config.GuestHomePath)
+	for _, name := range []string{capabilities.SandboxTokenEnvName, capabilities.ExecutionScopeEnvName, capabilities.ProxyTargetEnvName, "RUNTIME_ROOT", "SANDBOX_ID"} {
+		if value, ok := managed[name]; ok {
+			env[name] = value
+		} else {
+			delete(env, name)
+		}
+	}
 	spec := driverpkg.RuntimeStartSpec{
 		OperationID: run.RunID,
 		Kind:        driverpkg.RuntimeOperationCommand,
@@ -169,11 +193,11 @@ func (c *Controller) openCommandInteraction(ctx context.Context, runCtx interact
 		Command: &driverpkg.RuntimeCommandSpec{
 			Command: "bash",
 			Args:    []string{"-lc", commandText},
-			Env:     execEnvMap(req.Env),
+			Env:     env,
 			Cwd:     c.config.GuestWorkspacePath,
 		},
 		Cwd:         c.config.GuestWorkspacePath,
-		Env:         execEnvMap(req.Env),
+		Env:         env,
 		AttachStdin: start.AttachStdin,
 		TTY:         start.TTY,
 		Rows:        start.Rows,
@@ -186,7 +210,7 @@ func (c *Controller) openCommandInteraction(ctx context.Context, runCtx interact
 		}
 		interaction, err = c.startInteractiveDetached(runCtx, interactiveDetachStart{
 			Runtime: runtime, Interaction: interactionRuntime, VMState: vmState, ArtifactsDir: artifactsDir,
-			TaskArgs: []string{"bash", "-lc", commandText}, RawCommand: true, Env: execEnvMap(req.Env), Origin: "run_attach",
+			TaskArgs: []string{"bash", "-lc", commandText}, RawCommand: true, Env: env, Origin: "run_attach",
 		})
 	} else {
 		interaction, err = interactionRuntime.OpenInteraction(ctx, sandbox, vmState, spec)

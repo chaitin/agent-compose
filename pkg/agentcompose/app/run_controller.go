@@ -85,6 +85,7 @@ type runCompletionStopper struct {
 
 func (s runCompletionStopper) Stop(ctx context.Context, sandbox *domain.Sandbox) error {
 	return stopProjectSandbox(ctx, stopProjectSandboxDeps{
+		OnlyIfIdle:    true,
 		SandboxRoot:   s.config.SandboxRoot,
 		Locks:         s.locks,
 		Store:         s.store,

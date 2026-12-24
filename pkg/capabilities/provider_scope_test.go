@@ -23,10 +23,10 @@ func TestDynamicProviderCapabilityGuideForScopeCarriesScope(t *testing.T) {
 	defer server.Close()
 
 	provider := NewDynamicProvider(fakeGatewaySource{settings: domain.CapabilityGatewaySettings{Addr: server.URL, Token: "deploy-token"}}, "proxy:1")
-	if _, err := provider.CapabilityGuideForScope(context.Background(), GuideScope{
+	ctx := domain.NewContextWithTrustedHeaders(t.Context(), []domain.TrustedHeader{{Name: "x-mpi-username", Value: "alice"}})
+	if _, err := provider.CapabilityGuideForScope(ctx, GuideScope{
 		ProjectID: "project-1",
 		AgentID:   "agent-1",
-		Username:  "alice",
 	}, "dev"); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestIntegrationGatewayDirectoryTrustedHeaders(t *testing.T) {
 				{Name: "x-mpi-project-id", Value: "external-project"},
 				{Name: "x-octobus-ext-ignored", Value: "untrusted"},
 			})
-			scope := GuideScope{ProjectID: "project-1", Username: "alice"}
+			scope := GuideScope{ProjectID: "project-1"}
 			if _, err := provider.CatalogForScope(ctx, scope, "dev"); err != nil {
 				t.Fatal(err)
 			}
@@ -98,7 +98,7 @@ func TestGatewayDirectoryTrustedHeadersWithoutExecutionDoNotFollowRedirects(t *t
 		{Name: "x-mpi-username", Value: "alice"},
 		{Name: "x-mpi-username", Value: "bob"},
 	})
-	if _, err := provider.CapabilityGuideForScope(ctx, GuideScope{ProjectID: "project-1", Username: "alice"}, "dev"); err == nil {
+	if _, err := provider.CapabilityGuideForScope(ctx, GuideScope{ProjectID: "project-1"}, "dev"); err == nil {
 		t.Fatal("redirect reported success")
 	}
 }
@@ -117,7 +117,10 @@ func TestDynamicProviderCapabilityGuideForScopeOmitsEmptyScope(t *testing.T) {
 
 	provider := NewDynamicProvider(fakeGatewaySource{settings: domain.CapabilityGatewaySettings{Addr: server.URL}}, "proxy:1")
 	ctx := domain.WithRootExecution(t.Context(), domain.ExecutionAgent, "turn-1")
-	ctx = domain.NewContextWithTrustedHeaders(ctx, []domain.TrustedHeader{{Name: "x-mpi-role", Value: "admin"}})
+	ctx = domain.NewContextWithTrustedHeaders(ctx, []domain.TrustedHeader{
+		{Name: "x-mpi-username", Value: "alice"},
+		{Name: "x-mpi-role", Value: "admin"},
+	})
 	if _, err := provider.CapabilityGuideForScope(ctx, GuideScope{AgentID: "agent-1"}, "dev"); err != nil {
 		t.Fatal(err)
 	}

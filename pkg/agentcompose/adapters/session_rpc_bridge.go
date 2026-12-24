@@ -284,7 +284,9 @@ func (b *SandboxRPCBridge) createSandboxWithAgent(ctx context.Context, req sandb
 		_ = b.store.UpdateSandbox(ctx, session)
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	runs.WriteCapabilityGuide(ctx, runs.CapabilityGuideDeps{
+	// A lifecycle RPC is not a guest exec. Never publish a caller's private
+	// directory into the standalone sandbox's shared files.
+	runs.WriteCapabilityGuide(domain.NewContextWithRequestMetadata(ctx, domain.RequestMetadata{}), runs.CapabilityGuideDeps{
 		Provider:       b.cap,
 		Store:          b.store,
 		Streams:        b.streams,
@@ -355,7 +357,9 @@ func (b *SandboxRPCBridge) resumeSandbox(ctx context.Context, sandboxID, source 
 	if err != nil {
 		return nil, api.ConnectErrorForDomainWrite(apierror.NotApplied(connect.NewError(connect.CodeNotFound, err)), api.ResourceSandbox)
 	}
-	if domain.RootExecutionFromContext(ctx).Type == domain.ExecutionScheduler {
+	// The host supplies the RPC source even when the scheduler has no
+	// client_request_id. Only the manual entry point skips the project check.
+	if source != domain.SandboxTypeManual {
 		owner := schedulers.SandboxCreationContextFromContext(ctx).ProjectID
 		if owner == "" || owner != capabilities.GuideScopeFromSandbox(session).ProjectID {
 			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("sandbox project does not match scheduler"))
@@ -419,10 +423,6 @@ func (b *SandboxRPCBridge) stopSandboxWithOptions(ctx context.Context, sandboxID
 
 func (b *SandboxRPCBridge) indexCapabilitySandbox(ctx context.Context, session *domain.Sandbox) {
 	if b != nil && b.capTokens != nil {
-		// A standalone sandbox lifecycle RPC is not a scheduler execution.
-		if domain.RootExecutionFromContext(ctx).Type != domain.ExecutionScheduler {
-			ctx = domain.NewContextWithRequestMetadata(ctx, domain.RequestMetadata{})
-		}
 		b.capTokens.IndexSandbox(ctx, session)
 	}
 }
@@ -500,7 +500,7 @@ func (b *SandboxRPCBridge) sessionLifecycle() sandboxes.Lifecycle {
 			dashboard: b.dashboard,
 		},
 		GuideWriter: func(ctx context.Context, session *domain.Sandbox, capsetIDs []string) {
-			runs.WriteCapabilityGuide(ctx, runs.CapabilityGuideDeps{
+			runs.WriteCapabilityGuide(domain.NewContextWithRequestMetadata(ctx, domain.RequestMetadata{}), runs.CapabilityGuideDeps{
 				Provider:       b.cap,
 				Store:          b.store,
 				Streams:        b.streams,

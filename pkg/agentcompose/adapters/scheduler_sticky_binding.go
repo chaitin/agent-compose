@@ -86,6 +86,9 @@ func (r *SchedulerSandboxRunner) loadOrResumeSchedulerBinding(ctx context.Contex
 		return nil, "", false, nil
 	}
 	session, eventType, err := r.loadOrResumeLocked(ctx, binding.SandboxID)
+	if err == nil {
+		r.LifecycleLocks.TrackExecution(ctx, binding.SandboxID)
+	}
 	return session, eventType, true, err
 }
 

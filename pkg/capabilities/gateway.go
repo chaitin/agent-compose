@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	ProxyTargetEnvName  = "CAP_GRPC_TARGET"
-	SandboxTokenEnvName = "CAP_TOKEN"
-	CapsetTagName       = "capset"
+	ProxyTargetEnvName    = "CAP_GRPC_TARGET"
+	SandboxTokenEnvName   = "CAP_TOKEN"
+	ExecutionScopeEnvName = "AGENT_COMPOSE_MPI_SCOPE"
+	CapsetTagName         = "capset"
 )
 
 func NormalizeCapsetIDs(ids []string) []string {

@@ -1,10 +1,34 @@
 package sandboxes
 
 import (
+	"context"
 	"runtime"
 	"testing"
 	"time"
 )
+
+func TestLifecycleExecutionUseNestedAndRebound(t *testing.T) {
+	locks := NewLifecycleLocks()
+	parent := WithExecutionUse(t.Context())
+	child := WithExecutionUse(parent)
+	locks.TrackExecution(parent, "shared")
+	locks.TrackExecution(child, "unclaimed")
+	ReleaseExecution(child)
+	locks.TrackExecution(child, "shared")
+	locks.TrackExecution(child, "shared")
+	if locks.InUse("unclaimed") || !locks.InUse("shared") {
+		t.Fatal("incorrect references after concurrent binding resolution")
+	}
+	ReleaseExecution(context.WithoutCancel(child))
+	ReleaseExecution(child)
+	if !locks.InUse("shared") {
+		t.Fatal("child released parent reference")
+	}
+	ReleaseExecution(parent)
+	if locks.InUse("shared") || len(locks.active) != 0 {
+		t.Fatal("execution reference leaked")
+	}
+}
 
 func TestLifecycleLocksReclaimsUnusedEntries(t *testing.T) {
 	locks := NewLifecycleLocks()

@@ -34,8 +34,5 @@ func (s Scope) headers() http.Header {
 	for _, ext := range ExtensionHeaders(s.TrustedHeaders) {
 		add(ext.Name, ext.Value)
 	}
-	if h.Get(ExtUsernameHeader) == "" {
-		add(ExtUsernameHeader, strings.TrimSpace(s.Username))
-	}
 	return h
 }

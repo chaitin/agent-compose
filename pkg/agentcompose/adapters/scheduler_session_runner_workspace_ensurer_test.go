@@ -47,7 +47,7 @@ func (e *recordingSchedulerWorkspaceEnsurer) Ensure(ctx context.Context, sandbox
 	return e.err
 }
 
-func TestSchedulerSandboxRunnerEnsureUsesWorkspaceEnsurerBeforeGuideAndDriver(t *testing.T) {
+func TestSchedulerSandboxRunnerEnsureProvisionsBeforeDriverWithoutSharedGuide(t *testing.T) {
 	ctx := context.Background()
 	bridge, driver := newTestSandboxRPCBridge(t)
 	workspace, err := bridge.configDB.CreateWorkspaceConfig(ctx, domain.WorkspaceConfig{
@@ -128,8 +128,8 @@ func TestSchedulerSandboxRunnerEnsureUsesWorkspaceEnsurerBeforeGuideAndDriver(t 
 	if len(driver.startCalls) != 1 || len(driver.startSessions) != 1 || driver.startSessions[0] != ensurer.calls[0] {
 		t.Fatalf("driver starts = %#v sessions=%#v, want same ensured sandbox once", driver.startCalls, driver.startSessions)
 	}
-	if got := strings.Join(order, ","); got != "ensure,guide,driver.start" {
-		t.Fatalf("scheduler create order = %q, want ensure,guide,driver.start", got)
+	if got := strings.Join(order, ","); got != "ensure,driver.start" {
+		t.Fatalf("scheduler create order = %q, want ensure,driver.start", got)
 	}
 	if sandbox.Summary.VMStatus != domain.VMStatusRunning || sandbox.WorkspaceProvisioning == nil || sandbox.WorkspaceProvisioning.Status != domain.SandboxWorkspaceProvisioningStatusReady {
 		t.Fatalf("created sandbox state = vm:%q provisioning:%#v", sandbox.Summary.VMStatus, sandbox.WorkspaceProvisioning)
@@ -263,7 +263,7 @@ func TestSchedulerSandboxRunnerEnsureRuntimeFailurePreservesReadyProvisioning(t 
 }
 
 func TestSchedulerSandboxRunnerLoadOrResumeUsesWorkspaceEnsurer(t *testing.T) {
-	t.Run("resume orders workspace guide driver and publishes lifecycle", func(t *testing.T) {
+	t.Run("resume orders workspace driver and does not publish shared guide", func(t *testing.T) {
 		ctx := context.Background()
 		bridge, driver := newTestSandboxRPCBridge(t)
 		workspaceConfig, err := bridge.configDB.CreateWorkspaceConfig(ctx, domain.WorkspaceConfig{
@@ -344,8 +344,8 @@ func TestSchedulerSandboxRunnerLoadOrResumeUsesWorkspaceEnsurer(t *testing.T) {
 		if ensurer.initialStatuses[0] != domain.SandboxWorkspaceProvisioningStatusReady || ensurer.initialWorkspaces[0] == nil || ensurer.initialWorkspaces[0].ConfigJSON != workspace.ConfigJSON {
 			t.Fatalf("workspace Ensure initial status/snapshot = %q/%#v, want ready/%#v", ensurer.initialStatuses[0], ensurer.initialWorkspaces[0], workspace)
 		}
-		if got := strings.Join(order, ","); got != "ensure,guide,driver.start" {
-			t.Fatalf("scheduler resume order = %q, want ensure,guide,driver.start", got)
+		if got := strings.Join(order, ","); got != "ensure,driver.start" {
+			t.Fatalf("scheduler resume order = %q, want ensure,driver.start", got)
 		}
 		if resumed.Workspace == nil || resumed.Workspace.ConfigJSON != workspace.ConfigJSON || resumed.Workspace.ConfigJSON == workspaceConfig.ConfigJSON {
 			t.Fatalf("resumed workspace snapshot = %#v, want original %#v and not updated source %q", resumed.Workspace, workspace, workspaceConfig.ConfigJSON)

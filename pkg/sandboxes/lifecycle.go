@@ -343,6 +343,20 @@ func (o StopOutcome) Changed() bool {
 	return o.DriverStopped || o.RuntimeReleased
 }
 
+// StopIfIdle is for automatic cleanup only. Check before initiating force
+// stop, since that already cancels running guest processes.
+func (l Lifecycle) StopIfIdle(ctx context.Context, session *domain.Sandbox) (StopOutcome, error) {
+	if session == nil {
+		return StopOutcome{}, fmt.Errorf("sandbox is required")
+	}
+	unlock := l.Locks.Lock(session.Summary.ID)
+	defer unlock()
+	if l.Locks.InUse(session.Summary.ID) {
+		return StopOutcome{}, ErrSandboxInUse
+	}
+	return l.StopLoadedWhileLocked(ctx, session)
+}
+
 // StopLoaded serializes and performs the complete stop lifecycle for a loaded
 // sandbox, including policy application, persistence, events, and access
 // revocation.

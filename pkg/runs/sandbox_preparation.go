@@ -107,11 +107,6 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 	tags = append(tags, domain.SandboxTag{Name: domain.AgentSandboxTagProvider, Value: agentConfig.Provider})
 	capabilityVars, capabilityTags := capabilities.BuildGatewaySandboxVars(capabilities.ProxyTarget(c.cap), prepared.CapsetIDs)
 	tags = append(tags, capabilityTags...)
-	// Both attached and detached runs enter here. A scheduler child has its
-	// own idempotency key; only its parent's key belongs on gateway calls.
-	if req.SchedulerRunID == "" {
-		ctx = domain.WithRootExecution(ctx, domain.ExecutionAgent, req.ClientRequestID)
-	}
 	bindingStore, hasBindingStore := c.configDB.(stickyBindingStore)
 	var previousStickyBinding *domain.SchedulerBinding
 	boundSandbox := false
@@ -219,6 +214,7 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 			if err := c.startProjectRunSandbox(ctx, sandbox, sandboxStartEvent{Type: "sandbox.resumed", Message: "sandbox resumed for project run", ProjectID: run.ProjectID}); err != nil {
 				return SandboxResult{Sandbox: sandbox}, err
 			}
+			c.lifecycleLocks.TrackExecution(ctx, sandbox.Summary.ID)
 			return SandboxResult{Sandbox: sandbox, Warnings: warnings}, nil
 		}
 	}
@@ -298,11 +294,15 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 	if err := c.startProjectRunSandboxRuntime(ctx, sandbox, sandboxStartEvent{Type: "sandbox.created", Message: "sandbox started for project run", ProjectID: run.ProjectID}); err != nil {
 		return SandboxResult{Sandbox: sandbox, Created: true, Warnings: volumeWarnings}, err
 	}
+	c.lifecycleLocks.TrackExecution(ctx, sandbox.Summary.ID)
 	if stickySchedulerID != "" {
 		if !hasBindingStore {
 			return SandboxResult{Sandbox: sandbox, Created: true, Warnings: volumeWarnings}, fmt.Errorf("sticky sandbox binding store is required")
 		}
 		claimed, err := bindingStore.CompareAndSwapSchedulerBinding(ctx, previousStickyBinding, domain.SchedulerBinding{SchedulerID: stickySchedulerID, TriggerID: stickyTriggerID, SandboxID: sandbox.Summary.ID, SandboxConfigHash: stickyConfigHash, SchedulerConfigHash: req.StickyBindingConfigHash})
+		if err != nil || !claimed {
+			sandboxes.ReleaseExecution(ctx)
+		}
 		if err != nil {
 			if stopErr := c.stopProjectRunSandbox(ctx, sandbox); stopErr != nil {
 				return SandboxResult{Sandbox: sandbox, Created: true, Warnings: volumeWarnings}, errors.Join(fmt.Errorf("persist sticky sandbox binding: %w", err), fmt.Errorf("retire unbound sticky sandbox: %w", stopErr))
@@ -478,13 +478,6 @@ func (c *Controller) prepareFreshStartAgentEnvironment(ctx context.Context, sand
 }
 
 func (c *Controller) startProjectRunSandboxRuntime(ctx context.Context, sandbox *domain.Sandbox, event sandboxStartEvent) error {
-	WriteCapabilityGuide(ctx, CapabilityGuideDeps{
-		Provider:       c.cap,
-		Store:          c.store,
-		Streams:        c.streams,
-		Config:         c.config,
-		WriteGuestFile: c.sandboxGuestFileWriter(sandbox),
-	}, sandbox, capabilities.SandboxCapsets(sandbox))
 	if sandbox.Summary.VMStatus != domain.VMStatusRunning {
 		if err := c.driver.StartSandboxVM(ctx, sandbox); err != nil {
 			sandbox.Summary.VMStatus = domain.VMStatusFailed

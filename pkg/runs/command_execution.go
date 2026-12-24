@@ -16,6 +16,18 @@ import (
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 )
 
+// Guest path defaulting is also performed by the detached command builders.
+// Give the whole interaction its own config, never mutating the shared one.
+func (c *Controller) withGuestPaths() *Controller {
+	if c.config == nil {
+		return c
+	}
+	local, config := *c, *c.config
+	appconfig.ApplyDefaultGuestPaths(&config)
+	local.config = &config
+	return &local
+}
+
 // projectRunCommandExecution bundles the run, target sandbox, originating
 // request, and resolved command text executeProjectRunCommand needs. Kept as
 // a struct rather than trimming commandText (it is not always
@@ -53,7 +65,7 @@ func (c *Controller) executeProjectRunCommand(ctx context.Context, exec projectR
 			return transition, err
 		}
 	}
-	appconfig.ApplyDefaultGuestPaths(c.config)
+	c = c.withGuestPaths()
 	vmState, err := c.store.GetVMState(sandbox.Summary.ID)
 	if err != nil {
 		transition.ExitCode = 1

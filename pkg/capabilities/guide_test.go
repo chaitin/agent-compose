@@ -44,7 +44,7 @@ func (p *guideTestProvider) CapabilityGuideForScope(_ context.Context, scope Gui
 
 func TestCapabilityGuideForScopeRoutesEveryDeclarationThroughScopedProvider(t *testing.T) {
 	provider := &guideTestProvider{}
-	scope := GuideScope{ProjectID: "project-1", AgentID: "agent-1", Username: "alice"}
+	scope := GuideScope{ProjectID: "project-1", AgentID: "agent-1"}
 	if _, err := CapabilityGuideForScope(context.Background(), provider, scope, "legacy"); err != nil {
 		t.Fatal(err)
 	}

@@ -33,7 +33,6 @@ type Scope struct {
 	Execution      model.RootExecution
 	ProjectID      string
 	TrustedHeaders []model.TrustedHeader // Validated x-mpi-* headers from the initiating request.
-	Username       string                // Compatibility fallback when trusted headers omit the username.
 }
 
 type Config struct {

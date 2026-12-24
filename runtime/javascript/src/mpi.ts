@@ -25,8 +25,10 @@ export function formatMpiContext(catalogText: string, resourcesRoot: string): st
 }
 
 export async function readMpiContext(stateRoot: string): Promise<MpiContext> {
-  const runtimeRoot = runtimeRootForStateRoot(stateRoot);
-  const mpiRoot = path.join(runtimeRoot, "mpi");
+  const scope = process.env.AGENT_COMPOSE_MPI_SCOPE;
+  if (scope !== undefined && !/^[0-9a-f]{32}$/.test(scope)) throw new Error("invalid execution MPI scope");
+  const runtimeRoot = (scope && process.env.RUNTIME_ROOT) || runtimeRootForStateRoot(stateRoot);
+  const mpiRoot = path.join(runtimeRoot, "mpi", scope ?? "");
   const catalogPath = path.join(mpiRoot, "catalog.md");
   const resourcesRoot = path.join(mpiRoot, "resources");
 

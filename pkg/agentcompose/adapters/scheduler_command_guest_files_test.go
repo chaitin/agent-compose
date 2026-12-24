@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chaitin/agent-compose/pkg/capabilities"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	domain "github.com/chaitin/agent-compose/pkg/model"
@@ -21,9 +22,25 @@ type guestFileSchedulerCommandRuntime struct {
 	writtenData []byte
 	execStarted bool
 	pulledDir   string
+	guestFiles  map[string]bool
+	scope       string
 }
 
 func (r *guestFileSchedulerCommandRuntime) WriteGuestFile(_ context.Context, _ *domain.Sandbox, _ domain.VMState, guestPath string, content []byte) error {
+	if strings.HasPrefix(guestPath, "/data/runtime/mpi/") {
+		if r.guestFiles == nil {
+			r.guestFiles = map[string]bool{}
+		}
+		if content == nil && r.execStarted {
+			delete(r.guestFiles, guestPath)
+			return nil
+		}
+		if content == nil || r.execStarted {
+			return os.ErrInvalid
+		}
+		r.guestFiles[guestPath] = true
+		return nil
+	}
 	if r.execStarted {
 		return os.ErrInvalid
 	}
@@ -34,6 +51,11 @@ func (r *guestFileSchedulerCommandRuntime) WriteGuestFile(_ context.Context, _ *
 
 func (r *guestFileSchedulerCommandRuntime) ExecStream(ctx context.Context, sandbox *domain.Sandbox, state domain.VMState, spec domain.ExecSpec, stream domain.ExecStreamWriter) (domain.ExecResult, error) {
 	r.execStarted = true
+	r.scope = spec.Env[capabilities.ExecutionScopeEnvName]
+	dir := filepath.Join("/data/runtime/mpi", r.scope)
+	if r.scope == "" || !r.guestFiles[filepath.Join(dir, "catalog.md")] || !r.guestFiles[filepath.Join(dir, "capabilities.json")] {
+		return domain.ExecResult{}, os.ErrNotExist
+	}
 	return r.fakeSchedulerCommandRuntime.ExecStream(ctx, sandbox, state, spec, stream)
 }
 
@@ -62,7 +84,8 @@ func TestSchedulerCommandExecutorTransfersGuestRequestAndArtifacts(t *testing.T)
 	if err != nil {
 		t.Fatalf("NewWithConfig returned error: %v", err)
 	}
-	session, err := store.CreateSandbox(ctx, "k8s scheduler command", "", driverpkg.RuntimeDriverK8s, "guest:latest", "", domain.SandboxTypeScript, nil, nil, nil)
+	vars, tags := capabilities.BuildGatewaySandboxVars("gateway.test", []string{"tools"})
+	session, err := store.CreateSandbox(ctx, "k8s scheduler command", "", driverpkg.RuntimeDriverK8s, "guest:latest", "", domain.SandboxTypeScript, nil, vars, tags)
 	if err != nil {
 		t.Fatalf("CreateSandbox returned error: %v", err)
 	}
@@ -72,11 +95,16 @@ func TestSchedulerCommandExecutorTransfersGuestRequestAndArtifacts(t *testing.T)
 	}
 	runtime := &guestFileSchedulerCommandRuntime{}
 	executor := NewSchedulerCommandExecutor(SchedulerCommandExecutorDeps{
-		Config: config, Store: store, Runtimes: fakeRuntimeProvider{runtime: runtime}, Streams: sandboxes.NewStreamBrokerForTest(),
+		Cap:       testCapabilityProvider{guide: func(context.Context, string) ([]byte, error) { return []byte("tools"), nil }},
+		CapTokens: NewCapabilitySandboxResolver(store),
+		Config:    config, Store: store, Runtimes: fakeRuntimeProvider{runtime: runtime}, Streams: sandboxes.NewStreamBrokerForTest(),
 	})
 	result, err := executor.ExecuteSchedulerCommand(ctx, session, domain.SchedulerCommandRequest{Mode: "shell", Script: "echo scheduler"})
 	if err != nil {
 		t.Fatalf("ExecuteSchedulerCommand returned error: %v", err)
+	}
+	if len(runtime.guestFiles) != 0 {
+		t.Fatal("execution capability files remained in the guest")
 	}
 	if !strings.HasPrefix(runtime.writtenPath, "/state/cells/") || !strings.HasSuffix(runtime.writtenPath, "/command-request.json") {
 		t.Fatalf("guest request path = %q", runtime.writtenPath)

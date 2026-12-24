@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -112,7 +113,7 @@ func (p testCapabilityProvider) ProxyTarget() string {
 }
 
 func TestSandboxRPCBridgeCallJSONSupportsSandboxRPCs(t *testing.T) {
-	ctx := context.Background()
+	ctx := schedulers.WithSandboxCreationContext(t.Context(), schedulers.SandboxCreationContext{ProjectID: "project-1"})
 	bridge, driver := newTestSandboxRPCBridge(t)
 
 	createJSON, err := callSandboxRPC(ctx, bridge, "CreateSandbox", `{"title":"Scheduler Created","tags":[{"name":"origin","value":"test"}]}`)
@@ -200,6 +201,71 @@ func TestSandboxRPCBridgeCallJSONSupportsSandboxRPCs(t *testing.T) {
 	}
 	if _, err := callSandboxRPC(ctx, bridge, "GetSandbox", `{bad json`); err == nil || !strings.Contains(err.Error(), "decode sandbox rpc request") {
 		t.Fatalf("bad json error = %v", err)
+	}
+}
+
+func TestIntegrationSandboxRPCBridgeSchedulerResumeChecksProject(t *testing.T) {
+	for _, tc := range []struct {
+		name, schedulerProject, sandboxProject, requestID string
+		allow                                             bool
+	}{
+		{name: "cross project without request ID", schedulerProject: "a", sandboxProject: "b"},
+		{name: "cross project with discarded request ID", schedulerProject: "a", sandboxProject: "b", requestID: strings.Repeat("x", 257)},
+		{name: "cross project with request ID", schedulerProject: "a", sandboxProject: "b", requestID: "run-1"},
+		{name: "missing scheduler project", sandboxProject: "b"},
+		{name: "missing sandbox project", schedulerProject: "a"},
+		{name: "both projects missing"},
+		{name: "same project without request ID", schedulerProject: "a", sandboxProject: "a", allow: true},
+		{name: "same project with request ID", schedulerProject: "a", sandboxProject: "a", requestID: "run-1", allow: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			bridge, driver := newTestSandboxRPCBridge(t)
+			const token = "resume-test-token"
+			sandbox, err := bridge.store.CreateSandbox(ctx, "resume", "", bridge.config.RuntimeDriver, bridge.config.DefaultImage, "", domain.SandboxTypeManual, nil,
+				[]domain.SandboxEnvVar{{Name: capabilities.SandboxTokenEnvName, Value: token, Secret: true}},
+				[]domain.SandboxTag{{Name: capabilities.CapsetTagName, Value: "dev"}, {Name: "project", Value: tc.sandboxProject}},
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sandbox.Summary.VMStatus = domain.VMStatusStopped
+			if err := bridge.store.UpdateSandbox(ctx, sandbox); err != nil {
+				t.Fatal(err)
+			}
+			bridge.capTokens = NewCapabilitySandboxResolver(bridge.store)
+			if err := bridge.capTokens.Rebuild(ctx); err != nil {
+				t.Fatal(err)
+			}
+			var reads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				reads.Add(1)
+				_, _ = w.Write([]byte(`{"capset_id":"dev"}`))
+			}))
+			defer server.Close()
+			bridge.cap = capabilities.NewDynamicProvider(staticGatewaySource{addr: server.URL}, "agent-compose:9100")
+
+			ctx = domain.NewContextWithTrustedHeaders(ctx, []domain.TrustedHeader{{Name: "x-mpi-user-id", Value: "user-1"}})
+			ctx = domain.WithRootExecution(ctx, domain.ExecutionScheduler, tc.requestID)
+			ctx = schedulers.WithSandboxCreationContext(ctx, schedulers.SandboxCreationContext{ProjectID: tc.schedulerProject})
+			_, err = bridge.CallJSONWithSource(ctx, "ResumeSandbox", `{"sandboxId":"`+sandbox.Summary.ID+`"}`, domain.SandboxTypeScript+":scheduler-1")
+			binding, resolveErr := bridge.capTokens.ResolveCapabilitySandbox(ctx, token)
+			if tc.allow {
+				if err != nil || reads.Load() != 2 || len(driver.startCalls) != 1 {
+					t.Fatalf("same-project resume: err=%v, directory reads=%d, starts=%d", err, reads.Load(), len(driver.startCalls))
+				}
+				if resolveErr != nil || binding.ProjectID != tc.schedulerProject || binding.Execution != (domain.RootExecution{}) || len(binding.TrustedHeaders) != 0 {
+					t.Fatalf("incorrect project or execution binding after resume: %v", resolveErr)
+				}
+				return
+			}
+			if connect.CodeOf(err) != connect.CodePermissionDenied {
+				t.Errorf("resume error = %v, want permission denied", err)
+			}
+			if reads.Load() != 0 || len(driver.startCalls) != 0 || !errors.Is(resolveErr, domain.ErrNotFound) {
+				t.Errorf("denied resume: directory reads=%d, starts=%d, binding err=%v", reads.Load(), len(driver.startCalls), resolveErr)
+			}
+		})
 	}
 }
 

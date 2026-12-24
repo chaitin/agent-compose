@@ -18,7 +18,6 @@ import (
 	"github.com/chaitin/agent-compose/pkg/execution"
 	"github.com/chaitin/agent-compose/pkg/llms"
 	domain "github.com/chaitin/agent-compose/pkg/model"
-	"github.com/chaitin/agent-compose/pkg/runs"
 	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
 	"github.com/chaitin/agent-compose/pkg/storage/configstore"
@@ -68,6 +67,9 @@ func NewSchedulerSandboxRunner(deps SchedulerSandboxRunnerDeps, locks ...*sandbo
 	if len(locks) > 0 {
 		runner.LifecycleLocks = locks[0]
 	}
+	if runner.LifecycleLocks == nil {
+		runner.LifecycleLocks = sandboxes.NewLifecycleLocks()
+	}
 	return runner
 }
 
@@ -81,7 +83,7 @@ func (r *SchedulerSandboxRunner) Shutdown(ctx context.Context, sessionID string)
 	if err != nil {
 		return err
 	}
-	outcome, stopErr := r.stopLifecycle().StopLoaded(stopCtx, session)
+	outcome, stopErr := r.stopLifecycle().StopIfIdle(stopCtx, session)
 	if stopErr != nil {
 		if outcome.DriverStopped && outcome.Sandbox != nil {
 			r.publish(stopCtx, "agent-compose.session.stopped", schedulers.SessionTopicPayload(outcome.Sandbox, "scheduler"))
@@ -318,13 +320,8 @@ func (r *SchedulerSandboxRunner) Ensure(ctx context.Context, scheduler domain.Sc
 		_ = r.Store.UpdateSandbox(ctx, session)
 		return nil, "", ensureErr
 	}
-	runs.WriteCapabilityGuide(ctx, runs.CapabilityGuideDeps{
-		Provider:       r.Cap,
-		Store:          r.Store,
-		Streams:        r.Streams,
-		Config:         r.Config,
-		WriteGuestFile: r.AgentExecutor.GuestFileWriterFor(session),
-	}, session, scheduler.Summary.CapsetIDs)
+	// Commands and agent turns prepare their own capability files at exec
+	// time, including on the running-sticky fast path.
 	if r.AgentExecutor == nil {
 		session.Summary.VMStatus = domain.VMStatusFailed
 		_ = r.Store.UpdateSandbox(ctx, session)
@@ -352,6 +349,7 @@ func (r *SchedulerSandboxRunner) Ensure(ctx context.Context, scheduler domain.Sc
 	if r.Streams != nil {
 		r.Streams.PublishEventAdded(session.Summary.ID, event)
 	}
+	r.LifecycleLocks.TrackExecution(ctx, session.Summary.ID)
 	if effectivePolicy == domain.SchedulerSandboxPolicySticky && !forceNew {
 		claimed, err := r.bindSchedulerSandbox(ctx, domain.SchedulerBinding{
 			SchedulerID:         scheduler.Summary.ID,
@@ -360,6 +358,9 @@ func (r *SchedulerSandboxRunner) Ensure(ctx context.Context, scheduler domain.Sc
 			SandboxConfigHash:   configHash,
 			SchedulerConfigHash: cfg.BaseConfigHash,
 		}, previousBinding)
+		if err != nil || !claimed {
+			sandboxes.ReleaseExecution(ctx)
+		}
 		if err != nil {
 			_ = r.Shutdown(ctx, session.Summary.ID)
 			return nil, "", fmt.Errorf("persist scheduler sticky sandbox binding: %w", err)
@@ -396,7 +397,13 @@ func (r *SchedulerSandboxRunner) Ensure(ctx context.Context, scheduler domain.Sc
 }
 
 func (r *SchedulerSandboxRunner) Load(ctx context.Context, sessionID string) (*domain.Sandbox, error) {
-	return r.Store.GetSandbox(ctx, sessionID)
+	unlock := r.LifecycleLocks.Lock(sessionID)
+	defer unlock()
+	session, err := r.Store.GetSandbox(ctx, sessionID)
+	if err == nil && session.Summary.VMStatus == domain.VMStatusRunning {
+		r.LifecycleLocks.TrackExecution(ctx, sessionID)
+	}
+	return session, err
 }
 
 func (r *SchedulerSandboxRunner) LoadOrResume(ctx context.Context, sessionID string) (*domain.Sandbox, string, error) {
@@ -438,13 +445,6 @@ func (r *SchedulerSandboxRunner) loadOrResumeLocked(ctx context.Context, session
 	if err != nil {
 		return nil, "", err
 	}
-	runs.WriteCapabilityGuide(ctx, runs.CapabilityGuideDeps{
-		Provider:       r.Cap,
-		Store:          r.Store,
-		Streams:        r.Streams,
-		Config:         r.Config,
-		WriteGuestFile: r.AgentExecutor.GuestFileWriterFor(session),
-	}, session, capabilities.SandboxCapsets(session))
 	if vmState.StartedAt.IsZero() || sandboxes.RuntimeReleaseIntentional(session) {
 		if err := r.AgentExecutor.PrepareSandboxAgentEnvironmentFromTags(ctx, session); err != nil {
 			return nil, "", err

@@ -69,6 +69,7 @@ type RunObserver interface {
 }
 
 type CapabilitySandboxIndexer interface {
+	CapabilityExecutionBinder
 	IndexSandbox(context.Context, *domain.Sandbox)
 	RevokeSandbox(string)
 }
@@ -185,6 +186,9 @@ type SandboxRemoval interface {
 }
 
 func NewController(deps ControllerDependencies) *Controller {
+	if deps.LifecycleLocks == nil {
+		deps.LifecycleLocks = sandboxes.NewLifecycleLocks()
+	}
 	interactiveSessions := deps.InteractiveSessions
 	if interactiveSessions == nil {
 		interactiveSessions = NewInteractiveSessionManager()
@@ -348,6 +352,9 @@ func (c *Controller) StartProjectRun(ctx context.Context, req RunAgentRequest) (
 	warnings = append(warnings, inputWarnings...)
 	startRequest.Prompt = req.Prompt
 	run, err := coordinator.BeginRun(ctx, startRequest)
+	if errors.Is(err, domain.ErrAlreadyExists) {
+		return StartedProjectRun{}, err
+	}
 	if err != nil {
 		return StartedProjectRun{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
@@ -655,6 +662,8 @@ type startedProjectRunContext struct {
 }
 
 func (c *Controller) executeStartedProjectRun(ctx context.Context, started startedProjectRunContext, stream *StreamSink) (record domain.ProjectRunRecord, execErr error, err error) {
+	ctx = sandboxes.WithExecutionUse(ctx)
+	defer sandboxes.ReleaseExecution(ctx)
 	runStartedAt := time.Now()
 	ctx, span := c.startRunSpan(ctx, started.Run.RunID, started.Request.ProjectID, started.Request.AgentName)
 	defer func() { c.endRunSpan(ctx, span, runStartedAt, record, errors.Join(err, execErr)) }()
@@ -728,11 +737,18 @@ func (c *Controller) executeStartedProjectRun(ctx context.Context, started start
 		return domain.ProjectRunRecord{}, nil, err
 	}
 	run = withRunWarnings(run, warnings)
+	view, release, err := c.prepareRunCapabilities(prepCtx, sandboxResult.Sandbox, req)
+	if err != nil {
+		failed, markErr := c.completeProjectRunError(transitionCtx, prepCtx, TransitionRequest{RunID: run.RunID, SandboxID: run.SandboxID, Error: err.Error()}, err)
+		return failed, err, markErr
+	}
+	defer release()
 	sandboxed := sandboxedProjectRun{
 		TransitionCtx: transitionCtx,
 		Coordinator:   coordinator,
 		Run:           run,
-		Sandbox:       sandboxResult.Sandbox,
+		Sandbox:       view,
+		Release:       release,
 		Request:       req,
 		Warnings:      warnings,
 		Stream:        stream,
@@ -748,6 +764,7 @@ func (c *Controller) executeStartedProjectRun(ctx context.Context, started start
 // sandbox: the transition-safe context, coordinator, run, sandbox, original
 // request, accumulated warnings, and output stream.
 type sandboxedProjectRun struct {
+	Release       func()
 	TransitionCtx context.Context
 	Coordinator   *Coordinator
 	Run           domain.ProjectRunRecord
@@ -766,6 +783,7 @@ func (c *Controller) completeProjectRunCommand(ctx context.Context, sandboxed sa
 		CommandText: commandText,
 		Sink:        sandboxed.Stream,
 	})
+	sandboxed.Release()
 	if errors.Is(execErr, ErrRunDisconnected) {
 		// The daemon is shutting down but the detached task keeps running. Leave
 		// the run running for a later reconciliation to re-attach.
@@ -794,21 +812,11 @@ func (c *Controller) completeProjectRunAgent(runCtx, prepCtx context.Context, sa
 	ctx := prepCtx
 	run, warnings, req := sandboxed.Run, sandboxed.Warnings, sandboxed.Request
 	agentConfig, err := c.projectRunAgentConfig(ctx, run)
-	if err != nil {
-		run, markErr := c.completeProjectRun(sandboxed.TransitionCtx, TransitionRequest{
-			RunID:     run.RunID,
-			Status:    domain.ProjectRunStatusFailed,
-			SandboxID: sandboxed.Sandbox.Summary.ID,
-			ExitCode:  1,
-			Error:     fmt.Sprintf("agent execution failed: %v", err),
-		})
-		if markErr != nil {
-			return domain.ProjectRunRecord{}, nil, markErr
-		}
-		return withRunWarnings(run, warnings), err, nil
-	}
-	if c.executor == nil {
+	if err == nil && c.executor == nil {
 		err = fmt.Errorf("executor is required")
+	}
+	if err != nil {
+		sandboxed.Release()
 		run, markErr := c.completeProjectRun(sandboxed.TransitionCtx, TransitionRequest{
 			RunID:     run.RunID,
 			Status:    domain.ProjectRunStatusFailed,
@@ -850,6 +858,7 @@ func (c *Controller) completeProjectRunAgent(runCtx, prepCtx context.Context, sa
 		}),
 		Detach: detach,
 	})
+	sandboxed.Release()
 	if errors.Is(execErr, ErrRunDisconnected) {
 		// The daemon is shutting down but the detached agent keeps running.
 		// Leave the run running for a later reconciliation to re-attach.

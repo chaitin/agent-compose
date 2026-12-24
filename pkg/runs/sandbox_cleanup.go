@@ -22,7 +22,9 @@ func (c *Controller) cleanupProjectRunSandboxByPolicy(ctx context.Context, sandb
 			}
 			return err
 		}
-		if err := c.stopProjectRunSandbox(ctx, sandbox); err != nil {
+		unlock := c.lifecycleLocks.Lock(sandbox.Summary.ID)
+		defer unlock()
+		if err := c.stopProjectRunSandboxLocked(ctx, sandbox); err != nil {
 			return err
 		}
 		if c.store == nil {
@@ -50,7 +52,7 @@ func (c *Controller) stopProjectRunSandbox(ctx context.Context, sandbox *domain.
 	if err != nil {
 		return err
 	}
-	_, err = lifecycle.StopLoaded(ctx, sandbox)
+	_, err = lifecycle.StopIfIdle(ctx, sandbox)
 	return err
 }
 
@@ -61,6 +63,9 @@ func (c *Controller) stopProjectRunSandboxLocked(ctx context.Context, sandbox *d
 	lifecycle, err := c.stopLifecycle()
 	if err != nil {
 		return err
+	}
+	if c.lifecycleLocks.InUse(sandbox.Summary.ID) {
+		return sandboxes.ErrSandboxInUse
 	}
 	_, err = lifecycle.StopLoadedWhileLocked(ctx, sandbox)
 	return err

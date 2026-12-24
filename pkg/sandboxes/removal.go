@@ -199,6 +199,9 @@ func (c *RemovalCoordinator) remove(ctx context.Context, sandboxID string, force
 		// The run guard must run before the deletion intent is persisted: a
 		// rejected removal leaves the sandbox exactly as it was, including its
 		// lifecycle record.
+		if terminalRunID != "" && c.Locks.InUse(sandboxID) {
+			return RemovalResult{}, ErrSandboxInUse
+		}
 		if c.ActiveRuns != nil {
 			activeRuns, err := c.ActiveRuns.ActiveProjectRunsForSandbox(ctx, sandboxID)
 			if err != nil {

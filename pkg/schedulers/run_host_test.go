@@ -14,6 +14,32 @@ import (
 	"github.com/chaitin/agent-compose/pkg/schedulers"
 )
 
+func TestRuntimeHostRequestIDPreservesStickySteps(t *testing.T) {
+	ctx := domain.WithRootExecution(t.Context(), domain.ExecutionScheduler, "request-1")
+	scheduler := domain.Scheduler{Summary: domain.SchedulerSummary{
+		ID: "scheduler", ProjectID: "project", AgentName: "worker", SandboxPolicy: domain.SchedulerSandboxPolicySticky,
+	}}
+	sessions := &hostSessionsFake{session: &domain.Sandbox{Summary: domain.SandboxSummary{ID: "shared", VMStatus: domain.VMStatusRunning}}}
+	host := schedulers.NewRuntimeHost(schedulers.RunHostDependencies{
+		Sessions: sessions, CommandExecutor: &hostCommandExecutorFake{},
+		ProjectAgentRunner: &hostProjectAgentRunnerFake{run: domain.ProjectRunRecord{RunID: "child", Status: domain.ProjectRunStatusSucceeded}},
+	}, scheduler, schedulers.RuntimeExecutionContext{ID: "run", TriggerID: "trigger"}, schedulers.TriggerEventMetadata{})
+	if _, err := host.Command(ctx, domain.SchedulerCommandRequest{Mode: "shell", Command: "true"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.Agent(ctx, "review", domain.SchedulerAgentRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions.requests) != 2 {
+		t.Fatalf("expected command and agent, got %d calls", len(sessions.requests))
+	}
+	for _, req := range sessions.requests {
+		if req.SandboxPolicy != "" || req.BindingTriggerID != "trigger" || req.RunID != "run" {
+			t.Errorf("unexpected sandbox policy %q or binding for sticky step", req.SandboxPolicy)
+		}
+	}
+}
+
 func TestRuntimeHostAgentCommandLLMAndSessionRPC(t *testing.T) {
 	ctx := context.Background()
 	scheduler := domain.Scheduler{

@@ -2,6 +2,7 @@ package schedulers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/chaitin/agent-compose/pkg/events"
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/google/uuid"
 )
 
@@ -208,20 +210,14 @@ func (h *RuntimeHost) CallSandboxRPC(ctx context.Context, method, requestJSON st
 // Agent runs one agent turn as an Agent Run of the scheduler's project agent;
 // see ProjectAgent.
 func (h *RuntimeHost) Agent(ctx context.Context, prompt string, request domain.SchedulerAgentRequest) (domain.SchedulerAgentResult, error) {
-	if domain.RootExecutionFromContext(ctx).ClientRequestID != "" {
-		request.SandboxPolicy = domain.SchedulerSandboxPolicyNew
-	}
 	request.BindingTriggerID = h.execution.TriggerID
 	request.RunID = h.execution.ID
 	return h.ProjectAgent(ctx, prompt, request)
 }
 
 func (h *RuntimeHost) Command(ctx context.Context, request domain.SchedulerCommandRequest) (domain.SchedulerCommandResult, error) {
-	// Sticky bindings are shared by trigger, not by execution. Command steps
-	// may still share this host's private sandbox until the execution ends.
-	if domain.RootExecutionFromContext(ctx).ClientRequestID != "" {
-		request.SandboxPolicy = domain.SchedulerSandboxPolicyNew
-	}
+	ctx = sandboxes.WithExecutionUse(ctx)
+	defer sandboxes.ReleaseExecution(ctx)
 	cleanupSession := h.commandRequiresCleanup(request)
 	agentRequest := domain.SchedulerAgentRequest{
 		SandboxPolicy:    CommandSandboxPolicy(request),
@@ -379,6 +375,9 @@ func (h *RuntimeHost) CleanupCommandSessions(ctx context.Context) {
 // failure log line; stoppedMessage is the event message recorded on success.
 func (h *RuntimeHost) shutdownSessionAndRecordEvent(ctx context.Context, sessionID, warnContext, stoppedMessage string) {
 	if err := h.deps.Sessions.Shutdown(ctx, sessionID); err != nil {
+		if errors.Is(err, sandboxes.ErrSandboxInUse) {
+			return
+		}
 		slog.Warn("failed to stop "+warnContext, "scheduler_id", h.scheduler.Summary.ID, "sandbox_id", sessionID, "error", err)
 		_ = h.addLinkedSchedulerEvent(ctx, SchedulerEventInput{
 			EventType:       "scheduler.sandbox.stop_failed",

@@ -606,11 +606,13 @@ func NewAgentExecutor(di do.Injector) (*adapters.AgentExecutor, error) {
 
 func NewSchedulerCommandExecutor(di do.Injector) (*adapters.SchedulerCommandExecutor, error) {
 	return adapters.NewSchedulerCommandExecutor(adapters.SchedulerCommandExecutorDeps{
-		Config:   do.MustInvoke[*appconfig.Config](di),
-		Store:    do.MustInvoke[*sandboxstore.Store](di),
-		ConfigDB: do.MustInvoke[*configstore.ConfigStore](di),
-		Runtimes: do.MustInvoke[adapters.RuntimeProvider](di),
-		Streams:  do.MustInvoke[*sandboxes.StreamBroker](di),
+		Cap:       do.MustInvoke[capabilities.Provider](di),
+		CapTokens: do.MustInvoke[*adapters.CapabilitySandboxResolver](di),
+		Config:    do.MustInvoke[*appconfig.Config](di),
+		Store:     do.MustInvoke[*sandboxstore.Store](di),
+		ConfigDB:  do.MustInvoke[*configstore.ConfigStore](di),
+		Runtimes:  do.MustInvoke[adapters.RuntimeProvider](di),
+		Streams:   do.MustInvoke[*sandboxes.StreamBroker](di),
 	}), nil
 }
 

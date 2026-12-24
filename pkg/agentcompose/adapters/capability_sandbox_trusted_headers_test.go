@@ -43,7 +43,12 @@ func TestCapabilitySandboxTrustedHeadersAreTransient(t *testing.T) {
 	}
 	ctx := domain.WithRootExecution(domain.NewContextWithTrustedHeaders(context.Background(), trusted), domain.ExecutionAgent, "turn-1")
 	resolver.IndexSandbox(ctx, sandbox)
-	binding, err := resolver.ResolveCapabilitySandbox(context.Background(), "sandbox-token")
+	token, release, err := resolver.BindExecution(ctx, sandbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	binding, err := resolver.ResolveCapabilitySandbox(ctx, token)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,8 +74,14 @@ func TestCapabilitySandboxTrustedHeadersAreTransient(t *testing.T) {
 	}
 
 	resolver.IndexSandbox(ctx, sandbox)
+	if _, err := resolver.ResolveCapabilitySandbox(ctx, token); err != nil {
+		t.Fatal("re-index revoked a live execution")
+	}
 	if err := resolver.Rebuild(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := resolver.ResolveCapabilitySandbox(ctx, token); err == nil {
+		t.Fatal("execution token survived resolver rebuild")
 	}
 	binding, err = resolver.ResolveCapabilitySandbox(context.Background(), "sandbox-token")
 	if err != nil {
