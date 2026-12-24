@@ -601,6 +601,8 @@ agents:
 
 Provider 支持 `codex`、`claude`、`opencode`、`pi` 和 `dsh`。当前兼容归一化还接受 `claude-code` / `claude_code`、`open-code` / `open_code`、`pi-agent` / `pi_agent`、`deepseek` / `deepseek-harness` / `deepseek_harness`，新配置建议使用规范名称。
 
+Claude Code 会把 `minimal` 转为 `low`。OpenCode 使用 AC 管理的 Anthropic provider 时，也会对支持推理强度的模型做同样的转换。对旧版 Claude 模型，OpenCode 不会因设置非 `off` 档位而改变思考模式；模型不支持调整推理强度时，沿用运行器默认行为。
+
 Codex 在 `system_prompt` 或组合后的系统上下文变化时保留原有对话 thread。
 Runtime 会向 Codex 传入当前指令，但受[上游恢复问题](https://github.com/openai/codex/issues/19045)
 影响，恢复后的第一轮模型请求仍可能使用旧指令。若更新后的指令必须立即生效，请新建会话；

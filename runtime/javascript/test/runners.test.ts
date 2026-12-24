@@ -201,6 +201,13 @@ describe("CodexRunner", () => {
 });
 
 describe("ClaudeRunner", () => {
+  it("maps minimal to Claude Code's lowest effort", async () => {
+    await withTempSession(async (root) => {
+      const runner = new ClaudeRunner({ ...runnerOptions(root, "", "claude"), effort: "minimal" });
+      expect(runner.queryOptions(null).effort).toBe("low");
+    });
+  });
+
   it("disables thinking instead of sending off as effort", async () => {
     await withTempSession(async (root) => {
       const runner = new ClaudeRunner({ ...runnerOptions(root, "", "claude"), effort: "off" });
@@ -467,6 +474,37 @@ describe("OpenCodeRunner", () => {
         npm === "@ai-sdk/anthropic" ? { thinking: { type: "disabled" } } : { reasoningEffort: "none" });
       expect(await fs.readFile(file, "utf8")).toBe(original);
       await runner.cleanupSkillsConfig();
+    });
+  });
+
+  it.each([
+    ["@ai-sdk/anthropic", "claude-sonnet-4-6", "minimal", { thinking: { type: "adaptive" }, effort: "low" }],
+    ["@ai-sdk/anthropic", "claude-opus-4-6", "xhigh", { thinking: { type: "adaptive" }, effort: "high" }],
+    ["@ai-sdk/anthropic", "claude-4.7-opus", "xhigh", { thinking: { type: "adaptive" }, effort: "xhigh" }],
+    ["@ai-sdk/anthropic", "us.anthropic.claude-opus-4-5-20251101-v1:0", "max", { effort: "high" }],
+    ["@ai-sdk/anthropic", "org/claude-sonnet-4-5-20250929", "high", undefined],
+    ["@ai-sdk/openai-compatible", "gpt-5", "minimal", { reasoningEffort: "minimal" }],
+  ] as const)("maps %s %s effort %s to a supported variant", async (npm, model, effort, expected) => {
+    await withTempSession(async (root) => {
+      const file = path.join(root, "config.json");
+      vi.stubEnv("OPENCODE_CONFIG", file);
+      await fs.writeFile(file, JSON.stringify({ provider: { "agent-compose": { npm, models: { [model]: {} } } } }));
+      const runner = new OpenCodeRunner({ ...runnerOptions(root, "", "opencode"), model: `agent-compose/${model}`, effort });
+      try {
+        const env = await runner.environment();
+        const config = JSON.parse(await fs.readFile(String(env.OPENCODE_CONFIG), "utf8"));
+        const entry = config.provider["agent-compose"].models[model];
+        const args = runner.buildArgs("hello", null);
+        if (expected) {
+          expect(entry.variants).toEqual({ [effort]: expected });
+          expect(args.slice(-2)).toEqual(["--variant", effort]);
+        } else {
+          expect(entry).not.toHaveProperty("variants");
+          expect(args).not.toContain("--variant");
+        }
+      } finally {
+        await runner.cleanupSkillsConfig();
+      }
     });
   });
 

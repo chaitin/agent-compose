@@ -603,6 +603,8 @@ agents:
 
 Canonical providers are `codex`, `claude`, `opencode`, `pi`, and `dsh`. Compatibility normalization also accepts `claude-code` / `claude_code`, `open-code` / `open_code`, `pi-agent` / `pi_agent`, and `deepseek` / `deepseek-harness` / `deepseek_harness`; new files should use canonical names.
 
+Claude Code maps `minimal` to `low`. With the managed Anthropic provider, OpenCode does the same for models that support effort. On older Claude models, OpenCode leaves the thinking mode unchanged for positive effort levels and uses the runner default if the model does not support effort.
+
 Codex preserves an existing conversation thread when `system_prompt` or its
 composed system context changes. The runtime passes the current instructions
 to Codex, but an [upstream resume issue](https://github.com/openai/codex/issues/19045)

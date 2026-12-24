@@ -125,6 +125,7 @@ export class ClaudeRunner {
   queryOptions(stored: StoredThread | null): Record<string, unknown> {
     const executable = claudeExecutable();
     const mcpServers = toClaudeMCPConfig(this.options.mcpConfig as Record<string, unknown> | undefined);
+    const effort = this.options.effort === "minimal" ? "low" : this.options.effort;
     return {
       cwd: this.options.workspace,
       env: claudeEnvironment(this.options),
@@ -135,8 +136,7 @@ export class ClaudeRunner {
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
       ...(this.options.model ? { model: this.options.model } : {}),
-      ...(this.options.effort === "off" ? { thinking: { type: "disabled" } }
-        : this.options.effort ? { effort: this.options.effort } : {}),
+      ...(effort === "off" ? { thinking: { type: "disabled" } } : effort ? { effort } : {}),
       resume: stored?.threadId,
       ...(mcpServers ? {
         mcpServers,

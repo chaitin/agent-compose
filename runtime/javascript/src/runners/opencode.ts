@@ -418,8 +418,9 @@ function stringField(record: Record<string, unknown>, ...keys: string[]): string
 function configureVariant(config: Record<string, unknown>, model: string | undefined, effort?: Effort): Effort | undefined {
   if (!effort) return;
   const [name, ...parts] = (model ?? "").split("/");
+  const modelID = parts.join("/");
   const provider = isRecord(config.provider) ? config.provider[name] : undefined;
-  const entry = isRecord(provider) && isRecord(provider.models) ? provider.models[parts.join("/")] : undefined;
+  const entry = isRecord(provider) && isRecord(provider.models) ? provider.models[modelID] : undefined;
   if (!isRecord(entry) || !isRecord(provider)) return effort === "off" ? undefined : effort;
   if (entry.reasoning === false) return;
   if (isRecord(entry.variants)) {
@@ -431,15 +432,43 @@ function configureVariant(config: Record<string, unknown>, model: string | undef
     });
   }
   if (name !== "agent-compose") return effort === "off" ? undefined : effort;
-  let options: Record<string, unknown>;
+  let options: Record<string, unknown> | undefined;
   if (provider.npm === "@ai-sdk/anthropic") {
-    options = effort === "off" ? { thinking: { type: "disabled" } } : { thinking: { type: "adaptive" }, effort };
+    options = anthropicVariant(modelID, effort);
   } else if (provider.npm === "@ai-sdk/openai-compatible") {
     options = { reasoningEffort: effort === "off" ? "none" : effort };
-  } else return;
+  }
+  if (!options) return;
   entry.reasoning = true;
   entry.variants = { [effort]: options };
   return effort;
+}
+
+function anthropicVariant(modelID: string, effort: Effort): Record<string, unknown> | undefined {
+  if (effort === "off") return { thinking: { type: "disabled" } };
+
+  // The Anthropic SDK accepts low through max, but not minimal.
+  const level = effort === "minimal" ? "low" : effort;
+  // Match both Claude ID orders without treating a date suffix as a minor version.
+  const claude = /(?:^|[./])claude-(?:(opus|sonnet|haiku)-)?(\d+)(?:[.-](\d{1,2}))?(?:-(opus|sonnet|haiku))?(?=[.@:/-]|$)/
+    .exec(modelID.toLowerCase());
+  if (claude) {
+    const major = Number(claude[2]);
+    const minor = Number(claude[3] ?? 0);
+    const family = claude[1] ?? claude[4];
+    if (major < 4 || (major === 4 && minor < 6)) {
+      // Opus 4.5 supports effort independently of thinking. Leave its
+      // thinking mode alone rather than guessing a manual token budget.
+      if (major === 4 && minor === 5 && family === "opus") {
+        return { effort: level === "xhigh" || level === "max" ? "high" : level };
+      }
+      return;
+    }
+    if (major === 4 && minor === 6 && level === "xhigh") {
+      return { thinking: { type: "adaptive" }, effort: "high" };
+    }
+  }
+  return { thinking: { type: "adaptive" }, effort: level };
 }
 
 async function readOpenCodeConfig(configPath?: string): Promise<Record<string, unknown>> {
