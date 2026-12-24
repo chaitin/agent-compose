@@ -53,9 +53,11 @@ func (d CapabilityGuideDeps) removeExecutionFiles(ctx context.Context, sandbox *
 		return
 	}
 	if root, err := os.OpenRoot(filepath.Dir(dir)); err == nil {
-		defer root.Close()
 		if err := root.RemoveAll(filepath.Join(filepath.Base(dir), "mpi", d.executionDir)); err != nil {
 			slog.Warn("remove execution capability directory", "sandbox_id", sandbox.Summary.ID, "error", err)
+		}
+		if err := root.Close(); err != nil {
+			slog.Warn("close execution sandbox after cleanup", "sandbox_id", sandbox.Summary.ID, "error", err)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		slog.Warn("open execution sandbox for cleanup", "sandbox_id", sandbox.Summary.ID, "error", err)
