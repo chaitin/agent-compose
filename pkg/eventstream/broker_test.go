@@ -296,8 +296,11 @@ func TestEventCatalogAndSeverityParsing(t *testing.T) {
 	if EventTypes()[0] != TypeRunStatus {
 		t.Fatal("EventTypes returned its backing slice")
 	}
-	if !IsKnownType(TypeRunEvent) || IsKnownType("run.unknown") {
+	if !IsKnownType(TypeRunEvent) || !IsKnownType(TypeExecutionEventChanged) || IsKnownType("run.unknown") {
 		t.Fatal("IsKnownType mismatch")
+	}
+	if IsLogType(TypeExecutionEventChanged) {
+		t.Fatal("execution.event.changed must not be classified as a log type")
 	}
 	for level, want := range map[string]Severity{"": SeverityInfo, "info": SeverityInfo, "warn": SeverityWarning, "warning": SeverityWarning, "error": SeverityError, "fatal": SeverityError} {
 		if got := ParseSeverity(level); got != want {
@@ -307,5 +310,47 @@ func TestEventCatalogAndSeverityParsing(t *testing.T) {
 	filter := mustFilter(t, nil, []string{"run.*"}, SeverityInfo, true)
 	if !filter.IncludeLogs() {
 		t.Fatal("IncludeLogs false for includeLogs filter")
+	}
+}
+
+func TestBrokerExecutionEventChangedFilterAndReplay(t *testing.T) {
+	cfg := testConfig()
+	cfg.ReplayEvents = 4
+	broker := NewBroker(cfg)
+	defer broker.Close()
+
+	exactSub, _, err := broker.Subscribe(mustFilter(t, []string{"p1"}, []string{TypeExecutionEventChanged}, SeverityInfo, false), "")
+	if err != nil {
+		t.Fatalf("Subscribe exact: %v", err)
+	}
+	defer exactSub.Close()
+	wildcardSub, _, err := broker.Subscribe(mustFilter(t, nil, []string{"execution.*"}, SeverityInfo, false), "")
+	if err != nil {
+		t.Fatalf("Subscribe wildcard: %v", err)
+	}
+	defer wildcardSub.Close()
+
+	if !broker.Publish(&Event{
+		Type:                  TypeExecutionEventChanged,
+		ProjectID:             "p1",
+		Severity:              SeverityWarning,
+		ExecutionEventChanged: &ExecutionEventChangedEvent{EventID: "evt_1"},
+	}) {
+		t.Fatal("execution.event.changed was not delivered")
+	}
+	gotExact := receive(t, exactSub.Events())
+	gotWild := receive(t, wildcardSub.Events())
+	if gotExact.ID == "" || gotExact.ID != gotWild.ID || gotExact.ExecutionEventChanged.EventID != "evt_1" {
+		t.Fatalf("delivered = %+v / %+v", gotExact, gotWild)
+	}
+
+	// Non-log event enters replay ring and is replayed on reconnect.
+	replaySub, resume, err := broker.Subscribe(mustFilter(t, []string{"p1"}, []string{TypeExecutionEventChanged}, SeverityInfo, false), EncodeCursorMust(t, broker, 0))
+	if err != nil {
+		t.Fatalf("Subscribe replay: %v", err)
+	}
+	defer replaySub.Close()
+	if resume.SyncRequired || len(resume.Replay) != 1 || resume.Replay[0].ID != gotExact.ID {
+		t.Fatalf("replay = %+v, want event %q", resume, gotExact.ID)
 	}
 }

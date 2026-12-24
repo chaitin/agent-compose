@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/chaitin/agent-compose/pkg/runs"
 	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
+	"github.com/chaitin/agent-compose/pkg/storage/configstore"
 )
 
 // eventStreamBridge adapts daemon domain notifications to the eventstream
@@ -53,6 +55,71 @@ var (
 	_ runs.RunObserver    = (*eventStreamBridge)(nil)
 	_ schedulers.Observer = (*eventStreamBridge)(nil)
 )
+
+func (b *eventStreamBridge) Active() bool {
+	return b != nil && b.broker != nil && b.broker.Active()
+}
+
+// TopicEventChanged publishes a per-project execution.event.changed staleness
+// hint after a persistent topic event commits. Events with no confirmed project
+// attribution are suppressed (never broadcast with empty project_id), and
+// cross-project fan-out copies redact publisher_* fields whenever the routed
+// project differs from the publisher project.
+func (b *eventStreamBridge) TopicEventChanged(change configstore.TopicEventChange) {
+	if b == nil || b.broker == nil || !b.broker.Enabled() {
+		return
+	}
+	eventID := strings.TrimSpace(change.EventID)
+	if eventID == "" {
+		return
+	}
+	publisherProjectID := strings.TrimSpace(change.PublisherProjectID)
+	projectIDs := topicEventChangeProjectIDs(publisherProjectID, change.ProjectIDs)
+	if len(projectIDs) == 0 {
+		return
+	}
+	publisherType := strings.TrimSpace(change.PublisherType)
+	publisherRunID := strings.TrimSpace(change.PublisherRunID)
+	severity := topicEventSeverity(change.DispatchStatus)
+	occurredAt := time.Now().UTC()
+	for _, projectID := range projectIDs {
+		payload := &eventstream.ExecutionEventChangedEvent{EventID: eventID}
+		if publisherProjectID != "" && projectID == publisherProjectID {
+			payload.PublisherType = publisherType
+			payload.PublisherProjectID = publisherProjectID
+			payload.PublisherRunID = publisherRunID
+		}
+		b.broker.Publish(&eventstream.Event{
+			Type:                  eventstream.TypeExecutionEventChanged,
+			ProjectID:             projectID,
+			Severity:              severity,
+			OccurredAt:            occurredAt,
+			ExecutionEventChanged: payload,
+		})
+	}
+}
+
+func topicEventChangeProjectIDs(publisherProjectID string, targetProjectIDs []string) []string {
+	seen := make(map[string]struct{}, len(targetProjectIDs)+1)
+	projects := make([]string, 0, len(targetProjectIDs)+1)
+	if publisherProjectID != "" {
+		seen[publisherProjectID] = struct{}{}
+		projects = append(projects, publisherProjectID)
+	}
+	for _, raw := range targetProjectIDs {
+		projectID := strings.TrimSpace(raw)
+		if projectID == "" {
+			continue
+		}
+		if _, ok := seen[projectID]; ok {
+			continue
+		}
+		seen[projectID] = struct{}{}
+		projects = append(projects, projectID)
+	}
+	slices.Sort(projects)
+	return projects
+}
 
 func (b *eventStreamBridge) RunStatusChanged(_ context.Context, before, after domain.ProjectRunRecord) {
 	if b == nil || b.broker == nil || !b.broker.Enabled() {
@@ -346,6 +413,17 @@ func sandboxStatusSeverity(status string) eventstream.Severity {
 		return eventstream.SeverityError
 	}
 	return eventstream.SeverityInfo
+}
+
+func topicEventSeverity(status string) eventstream.Severity {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case domain.TopicEventDispatchDeadLetter:
+		return eventstream.SeverityError
+	case domain.TopicEventDispatchRetrying, domain.TopicEventDispatchCanceled, domain.TopicEventDispatchNoSubscriber:
+		return eventstream.SeverityWarning
+	default:
+		return eventstream.SeverityInfo
+	}
 }
 
 func firstTime(values ...time.Time) time.Time {
