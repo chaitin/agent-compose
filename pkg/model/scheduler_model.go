@@ -85,10 +85,10 @@ type SchedulerTrigger struct {
 }
 
 type SchedulerRunSummary struct {
-	ID               string    `json:"id"`
-	ClientRequestID  string    `json:"client_request_id,omitempty"`
-	SchedulerID      string    `json:"scheduler_id"`
-	TriggerID        string    `json:"trigger_id,omitempty"`
+	ID                    string    `json:"id"`
+	ClientRequestID       string    `json:"client_request_id,omitempty"`
+	SchedulerID           string    `json:"scheduler_id"`
+	TriggerID             string    `json:"trigger_id,omitempty"`
 	TriggerKind           string    `json:"trigger_kind,omitempty"`
 	TriggerSource         string    `json:"trigger_source,omitempty"`
 	CorrelationID         string    `json:"correlation_id,omitempty"`
@@ -96,14 +96,14 @@ type SchedulerRunSummary struct {
 	TriggerPublisherRunID string    `json:"trigger_publisher_run_id,omitempty"`
 	TriggerPublisherType  string    `json:"trigger_publisher_type,omitempty"`
 	Status                string    `json:"status"`
-	StartedAt        time.Time `json:"started_at"`
-	CompletedAt      time.Time `json:"completed_at,omitempty"`
-	DurationMs       int64     `json:"duration_ms,omitempty"`
-	Error            string    `json:"error,omitempty"`
-	ResultJSON       string    `json:"result_json,omitempty"`
-	PayloadJSON      string    `json:"payload_json,omitempty"`
-	SourceScriptHash string    `json:"source_script_sha256,omitempty"`
-	ArtifactsDir     string    `json:"artifacts_dir,omitempty"`
+	StartedAt             time.Time `json:"started_at"`
+	CompletedAt           time.Time `json:"completed_at,omitempty"`
+	DurationMs            int64     `json:"duration_ms,omitempty"`
+	Error                 string    `json:"error,omitempty"`
+	ResultJSON            string    `json:"result_json,omitempty"`
+	PayloadJSON           string    `json:"payload_json,omitempty"`
+	SourceScriptHash      string    `json:"source_script_sha256,omitempty"`
+	ArtifactsDir          string    `json:"artifacts_dir,omitempty"`
 	// ChangeSeq orders runs by their last change for incremental reads. It is
 	// assigned by the store and never serialized.
 	ChangeSeq int64 `json:"-"`
@@ -254,7 +254,7 @@ type SchedulerTopicEvent struct {
 	// DeadLetter releases the claim as permanently failed without retrying. It
 	// is used when another attempt cannot succeed.
 	DeadLetter func(ctx context.Context, dispatchReason, lastError string) error `json:"-"`
-	Release    func()                              `json:"-"`
+	Release    func()                                                            `json:"-"`
 }
 
 func TimeIsSet(value time.Time) bool {

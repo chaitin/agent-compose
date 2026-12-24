@@ -159,7 +159,7 @@ func TestRecoveryProjectsInterruptedRunOntoEventDelivery(t *testing.T) {
 				// payload_json must use MarkEventDeliveryFailedByRun, never parsing
 				// payload_json.
 				ID: "run-legacy", SchedulerID: "scheduler-1", TriggerID: "trigger-1",
-				Status:      domain.SchedulerRunStatusRunning, StartedAt: time.Now().Add(-time.Minute),
+				Status: domain.SchedulerRunStatusRunning, StartedAt: time.Now().Add(-time.Minute),
 				PayloadJSON: `{"eventId":"evt-forged","payload":{"eventId":"evt-forged"}}`,
 			},
 		},

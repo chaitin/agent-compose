@@ -826,8 +826,8 @@ func schedulerTriggerFromEntity(entity *dao.SchedulerTrigger) domain.SchedulerTr
 // schedulerRunFromEntity maps one scheduler_run row to the domain value.
 func schedulerRunFromEntity(entity *dao.SchedulerRun) domain.SchedulerRunSummary {
 	return domain.SchedulerRunSummary{
-		ID:               entity.ID,
-		SchedulerID:      entity.SchedulerID,
+		ID:                    entity.ID,
+		SchedulerID:           entity.SchedulerID,
 		TriggerID:             entity.TriggerID,
 		TriggerKind:           entity.TriggerKind,
 		TriggerSource:         entity.TriggerSource,
@@ -836,16 +836,16 @@ func schedulerRunFromEntity(entity *dao.SchedulerRun) domain.SchedulerRunSummary
 		TriggerPublisherRunID: entity.TriggerPublisherRunID,
 		TriggerPublisherType:  entity.TriggerPublisherType,
 		Status:                entity.Status,
-		StartedAt:        storedtime.ParseStoredTime(entity.StartedAt),
-		CompletedAt:      storedtime.ParseStoredTime(entity.CompletedAt),
-		DurationMs:       entity.DurationMs,
-		Error:            entity.Error,
-		ResultJSON:       entity.ResultJSON,
-		PayloadJSON:      entity.PayloadJSON,
-		SourceScriptHash: entity.SourceScriptSha256,
-		ClientRequestID:  entity.ClientRequestID,
-		ArtifactsDir:     entity.ArtifactsDir,
-		ChangeSeq:        entity.ChangeSeq,
+		StartedAt:             storedtime.ParseStoredTime(entity.StartedAt),
+		CompletedAt:           storedtime.ParseStoredTime(entity.CompletedAt),
+		DurationMs:            entity.DurationMs,
+		Error:                 entity.Error,
+		ResultJSON:            entity.ResultJSON,
+		PayloadJSON:           entity.PayloadJSON,
+		SourceScriptHash:      entity.SourceScriptSha256,
+		ClientRequestID:       entity.ClientRequestID,
+		ArtifactsDir:          entity.ArtifactsDir,
+		ChangeSeq:             entity.ChangeSeq,
 	}
 }
 

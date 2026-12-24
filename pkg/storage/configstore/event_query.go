@@ -191,7 +191,7 @@ func (s *eventStore) ListCorrelationEvents(ctx context.Context, correlationID st
 	entities, err := s.client.Event.Query().
 		Where(event.CorrelationIDEQ(correlationID)).
 		Order(event.ByID()).
-		Limit(limit + 1).
+		Limit(limit+1).
 		Select(
 			event.FieldID,
 			event.FieldEventID,

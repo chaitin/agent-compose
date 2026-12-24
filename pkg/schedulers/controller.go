@@ -115,9 +115,9 @@ type ControllerDependencies struct {
 	// further dispatch is dead-lettered as max_hop_depth_exceeded.
 	MaxEventHopDepth int
 	Schedulers       map[string]domain.Scheduler
-	Running            map[string]int
-	Now                func() time.Time
-	NewID              func() string
+	Running          map[string]int
+	Now              func() time.Time
+	NewID            func() string
 }
 
 type Controller struct {

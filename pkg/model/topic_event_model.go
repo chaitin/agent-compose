@@ -43,25 +43,25 @@ const (
 )
 
 type TopicEventRecord struct {
-	ID             string `json:"event_id"`
-	Sequence       int64  `json:"sequence"`
-	Topic          string `json:"topic"`
-	Source         string `json:"source"`
-	Provider       string `json:"provider,omitempty"`
-	Intent         string `json:"intent,omitempty"`
-	CorrelationID  string `json:"correlation_id"`
-	IdempotencyKey string `json:"idempotency_key,omitempty"`
-	DeliveryID     string `json:"delivery_id,omitempty"`
-	PayloadHash    string `json:"payload_hash"`
-	PayloadJSON    string `json:"payload_json"`
+	ID                   string `json:"event_id"`
+	Sequence             int64  `json:"sequence"`
+	Topic                string `json:"topic"`
+	Source               string `json:"source"`
+	Provider             string `json:"provider,omitempty"`
+	Intent               string `json:"intent,omitempty"`
+	CorrelationID        string `json:"correlation_id"`
+	IdempotencyKey       string `json:"idempotency_key,omitempty"`
+	DeliveryID           string `json:"delivery_id,omitempty"`
+	PayloadHash          string `json:"payload_hash"`
+	PayloadJSON          string `json:"payload_json"`
 	DispatchStatus       string `json:"dispatch_status"`
 	DispatchReason       string `json:"dispatch_reason,omitempty"`
 	ParentEventID        string `json:"parent_event_id,omitempty"`
 	RuntimeParentEventID string `json:"runtime_parent_event_id,omitempty"`
 	HopDepth             int    `json:"hop_depth,omitempty"`
 	PublisherType        string `json:"publisher_type,omitempty"`
-	PublisherID    string `json:"publisher_id,omitempty"`
-	PublisherRunID string `json:"publisher_run_id,omitempty"`
+	PublisherID          string `json:"publisher_id,omitempty"`
+	PublisherRunID       string `json:"publisher_run_id,omitempty"`
 	// PublisherProjectID is the Engine Project whose scheduler published the
 	// event. It is empty for daemon-level publishers such as webhook ingress.
 	PublisherProjectID string    `json:"publisher_project_id,omitempty"`

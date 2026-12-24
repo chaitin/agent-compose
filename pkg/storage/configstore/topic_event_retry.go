@@ -67,42 +67,42 @@ func (s *eventStore) claimedEventAttempts(ctx context.Context, eventID, claimID 
 // capacity marks a release the dispatcher could not attempt at all (a full
 // bus, a scheduler still running): that is not a delivery failure, so the
 // attempt the claim just spent is refunded instead of debited.
-func (s *eventStore) releaseEventClaimForRetry(ctx context.Context, eventID, claimID, dispatchReason, reason string, capacity bool) error {
-	attempts, ok, err := s.claimedEventAttempts(ctx, eventID, claimID)
+func (s *eventStore) releaseEventClaimForRetry(ctx context.Context, req events.ReleaseEventClaimRequest) error {
+	attempts, ok, err := s.claimedEventAttempts(ctx, req.EventID, req.ClaimID)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return s.lostClaim(ctx, "release event claim for retry", eventID)
+		return s.lostClaim(ctx, "release event claim for retry", req.EventID)
 	}
 	policy := s.eventRetryPolicy()
 	now := time.Now().UTC()
-	if capacity {
-		return s.releaseClaimForCapacity(ctx, eventID, claimID, attempts, dispatchReason, reason)
+	if req.Capacity {
+		return s.releaseClaimForCapacity(ctx, req, attempts)
 	}
 	if policy.AttemptsExhausted(attempts) {
-		return s.deadLetterClaimedEvent(ctx, eventID, claimID, attempts, reason)
+		return s.deadLetterClaimedEvent(ctx, req.EventID, req.ClaimID, attempts, req.LastError)
 	}
 	nextAttemptAt := policy.NextAttemptAt(attempts, now)
 	affected, err := s.client.Event.Update().
 		Where(
-			event.EventIDEQ(eventID),
-			event.ClaimIDEQ(claimID),
+			event.EventIDEQ(req.EventID),
+			event.ClaimIDEQ(req.ClaimID),
 			event.DispatchStatusEQ(domain.TopicEventDispatchPublishing),
 			event.AttemptCountEQ(attempts),
 		).
 		SetDispatchStatus(domain.TopicEventDispatchRetrying).
-		SetDispatchReason(dispatchReason).
+		SetDispatchReason(req.DispatchReason).
 		SetClaimID("").
 		SetClaimUntil(0).
 		SetNextAttemptAt(domain.NonZeroTimeUnixMilli(nextAttemptAt)).
-		SetLastError(strings.TrimSpace(reason)).
+		SetLastError(strings.TrimSpace(req.LastError)).
 		Save(ctx)
 	if err != nil {
 		return fmt.Errorf("release event claim for retry: %w", err)
 	}
 	if affected > 0 {
-		s.notifyTopicEventChanged(ctx, eventID)
+		s.notifyTopicEventChanged(ctx, req.EventID)
 	}
 	return nil
 }
@@ -111,21 +111,21 @@ func (s *eventStore) releaseEventClaimForRetry(ctx context.Context, eventID, cla
 // could not attempt. It rewrites the stored attempt count one lower, so a
 // saturated bus or a long-running scheduler cannot dead-letter an event that
 // was never delivered, while the policy backoff still spaces the attempts out.
-func (s *eventStore) releaseClaimForCapacity(ctx context.Context, eventID, claimID string, attempts int, dispatchReason, reason string) error {
+func (s *eventStore) releaseClaimForCapacity(ctx context.Context, req events.ReleaseEventClaimRequest, attempts int) error {
 	policy := s.eventRetryPolicy()
 	update := s.client.Event.Update().
 		Where(
-			event.EventIDEQ(eventID),
-			event.ClaimIDEQ(claimID),
+			event.EventIDEQ(req.EventID),
+			event.ClaimIDEQ(req.ClaimID),
 			event.DispatchStatusEQ(domain.TopicEventDispatchPublishing),
 			event.AttemptCountEQ(attempts),
 		).
 		SetDispatchStatus(domain.TopicEventDispatchRetrying).
-		SetDispatchReason(dispatchReason).
+		SetDispatchReason(req.DispatchReason).
 		SetClaimID("").
 		SetClaimUntil(0).
 		SetNextAttemptAt(domain.NonZeroTimeUnixMilli(policy.NextAttemptAt(attempts, time.Now().UTC()))).
-		SetLastError(strings.TrimSpace(reason))
+		SetLastError(strings.TrimSpace(req.LastError))
 	if attempts > 0 {
 		update = update.SetAttemptCount(attempts - 1)
 	}
@@ -134,7 +134,7 @@ func (s *eventStore) releaseClaimForCapacity(ctx context.Context, eventID, claim
 		return fmt.Errorf("release event claim for capacity: %w", err)
 	}
 	if affected > 0 {
-		s.notifyTopicEventChanged(ctx, eventID)
+		s.notifyTopicEventChanged(ctx, req.EventID)
 	}
 	return nil
 }

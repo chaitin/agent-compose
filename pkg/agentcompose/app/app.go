@@ -767,11 +767,15 @@ func NewCapabilitySandboxResolver(di do.Injector) (*adapters.CapabilitySandboxRe
 }
 
 func NewEventDispatcher(di do.Injector) (*events.Dispatcher, error) {
-	return events.NewDispatcher(
+	dispatcher := events.NewDispatcher(
 		do.MustInvoke[context.Context](di),
 		do.MustInvoke[*configstore.ConfigStore](di),
 		do.MustInvoke[*schedulers.Bus](di),
-	), nil
+	)
+	if cfg, err := do.Invoke[*appconfig.Config](di); err == nil && cfg != nil {
+		dispatcher.SetMaxHopDepth(cfg.EventMaxHopDepth)
+	}
+	return dispatcher, nil
 }
 
 type capabilityRuntimeConfig struct {

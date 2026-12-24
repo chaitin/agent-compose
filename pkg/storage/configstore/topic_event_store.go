@@ -302,7 +302,14 @@ func (s *eventStore) ReleaseEventClaim(ctx context.Context, req events.ReleaseEv
 	if status == domain.TopicEventDispatchRetrying {
 		// Retry timing is derived from the stored attempt count, so the
 		// dispatcher cannot pick a fixed delay.
-		return s.releaseEventClaimForRetry(ctx, eventID, claimID, dispatchReason, reason, req.Capacity)
+		return s.releaseEventClaimForRetry(ctx, events.ReleaseEventClaimRequest{
+			EventID:        eventID,
+			ClaimID:        claimID,
+			Status:         status,
+			DispatchReason: dispatchReason,
+			LastError:      reason,
+			Capacity:       req.Capacity,
+		})
 	}
 	// A terminal release keeps its claim id so a replay of the same release
 	// still matches the row. A pending release hands the claim back and clears
@@ -608,27 +615,25 @@ func (s *eventStore) CancelEventDispatch(ctx context.Context, eventIDs []string,
 // cancelEventRows executes one RETURNING id update on tx and fully drains and
 // closes rows before returning, keeping the pinned transaction connection idle
 // for the next statement on PostgreSQL (pgx).
-func cancelEventRows(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string, error) {
+func cancelEventRows(ctx context.Context, tx *sql.Tx, query string, args ...any) (ids []string, err error) {
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
-	var ids []string
+	defer func() {
+		if closeErr := rows.Close(); err == nil && closeErr != nil {
+			err = closeErr
+		}
+	}()
 	for rows.Next() {
 		var id string
 		if scanErr := rows.Scan(&id); scanErr != nil {
-			_ = rows.Close()
 			return nil, scanErr
 		}
 		ids = append(ids, id)
 	}
-	rowsErr := rows.Err()
-	closeErr := rows.Close()
-	if rowsErr != nil {
-		return nil, rowsErr
-	}
-	if closeErr != nil {
-		return nil, closeErr
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return ids, nil
 }
@@ -982,35 +987,35 @@ func topicEventsFromEntities(entities []*dao.Event) []domain.TopicEventRecord {
 // topicEventFromEntity maps one event row exactly like scanTopicEvent.
 func topicEventFromEntity(entity *dao.Event) domain.TopicEventRecord {
 	return domain.TopicEventRecord{
-		ID:                 entity.EventID,
-		Sequence:           entity.ID,
-		Topic:              entity.Topic,
-		Source:             entity.Source,
-		Provider:           entity.Provider,
-		Intent:             entity.Intent,
-		CorrelationID:      entity.CorrelationID,
-		IdempotencyKey:     entity.IdempotencyKey,
-		DeliveryID:         entity.DeliveryID,
-		PayloadHash:        entity.PayloadHash,
-		PayloadJSON:        entity.PayloadJSON,
+		ID:                   entity.EventID,
+		Sequence:             entity.ID,
+		Topic:                entity.Topic,
+		Source:               entity.Source,
+		Provider:             entity.Provider,
+		Intent:               entity.Intent,
+		CorrelationID:        entity.CorrelationID,
+		IdempotencyKey:       entity.IdempotencyKey,
+		DeliveryID:           entity.DeliveryID,
+		PayloadHash:          entity.PayloadHash,
+		PayloadJSON:          entity.PayloadJSON,
 		DispatchStatus:       entity.DispatchStatus,
 		DispatchReason:       entity.DispatchReason,
 		ParentEventID:        entity.ParentEventID,
 		RuntimeParentEventID: entity.RuntimeParentEventID,
 		HopDepth:             entity.HopDepth,
 		PublisherType:        entity.PublisherType,
-		PublisherID:        entity.PublisherID,
-		PublisherRunID:     entity.PublisherRunID,
-		PublisherProjectID: entity.PublisherProjectID,
-		ReplayOfEventID:    entity.ReplayOfEventID,
-		ClaimID:            entity.ClaimID,
-		ClaimUntil:         storedtime.ParseStoredUnixTimeAuto(entity.ClaimUntil),
-		AttemptCount:       entity.AttemptCount,
-		NextAttemptAt:      storedtime.ParseStoredUnixTimeAuto(entity.NextAttemptAt),
-		LastError:          entity.LastError,
-		DeadLetterAt:       storedtime.ParseStoredUnixTimeAuto(entity.DeadLetterAt),
-		CreatedAt:          storedtime.ParseStoredUnixTimeAuto(entity.CreatedAt),
-		DispatchedAt:       storedtime.ParseStoredUnixTimeAuto(entity.DispatchedAt),
+		PublisherID:          entity.PublisherID,
+		PublisherRunID:       entity.PublisherRunID,
+		PublisherProjectID:   entity.PublisherProjectID,
+		ReplayOfEventID:      entity.ReplayOfEventID,
+		ClaimID:              entity.ClaimID,
+		ClaimUntil:           storedtime.ParseStoredUnixTimeAuto(entity.ClaimUntil),
+		AttemptCount:         entity.AttemptCount,
+		NextAttemptAt:        storedtime.ParseStoredUnixTimeAuto(entity.NextAttemptAt),
+		LastError:            entity.LastError,
+		DeadLetterAt:         storedtime.ParseStoredUnixTimeAuto(entity.DeadLetterAt),
+		CreatedAt:            storedtime.ParseStoredUnixTimeAuto(entity.CreatedAt),
+		DispatchedAt:         storedtime.ParseStoredUnixTimeAuto(entity.DispatchedAt),
 	}
 }
 

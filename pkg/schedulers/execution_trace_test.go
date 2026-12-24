@@ -2,13 +2,13 @@ package schedulers_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/chaitin/agent-compose/pkg/compose"
 	"github.com/chaitin/agent-compose/pkg/events"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
@@ -88,42 +88,55 @@ func seedTraceProjectAndScheduler(
 	t.Helper()
 	if _, err := store.GetProject(ctx, projectID); err != nil {
 		if _, err := store.UpsertProject(ctx, domain.ProjectRecord{
-			ID:              projectID,
-			Name:            projectID,
-			CurrentRevision: 1,
+			ID:   projectID,
+			Name: projectID,
 		}); err != nil {
 			t.Fatalf("upsert project %s: %v", projectID, err)
 		}
-		if _, _, err := store.SaveProjectRevision(ctx, domain.ProjectRevisionRecord{
-			ProjectID: projectID,
-			Revision:  1,
-			SpecJSON:  `{"name":"` + projectID + `","agents":[]}`,
-		}); err != nil {
-			t.Fatalf("save project revision %s: %v", projectID, err)
-		}
+	}
+	specJSON, err := (&compose.NormalizedProjectSpec{
+		Name: projectID,
+		Agents: []compose.NormalizedAgentSpec{{
+			Name:    agentName,
+			Enabled: true,
+			Scheduler: &compose.NormalizedSchedulerSpec{
+				Enabled:           true,
+				SandboxPolicy:     domain.SchedulerSandboxPolicyNew,
+				ConcurrencyPolicy: domain.SchedulerConcurrencyPolicyParallel,
+				Script:            script,
+			},
+		}},
+	}).MarshalCanonicalJSON(false)
+	if err != nil {
+		t.Fatalf("marshal project spec %s: %v", projectID, err)
+	}
+	rev, _, err := store.SaveProjectRevision(ctx, domain.ProjectRevisionRecord{
+		ProjectID: projectID,
+		SpecHash:  "hash-" + schedulerID,
+		SpecJSON:  string(specJSON),
+	})
+	if err != nil {
+		t.Fatalf("save project revision %s: %v", projectID, err)
 	}
 	if _, err := store.UpsertProjectAgent(ctx, domain.ProjectAgentRecord{
-		ProjectID: projectID,
-		AgentName: agentName,
-		SpecJSON:  `{}`,
+		ID:               schedulerID + "-agent",
+		ProjectID:        projectID,
+		AgentName:        agentName,
+		Revision:         rev.Revision,
+		SchedulerEnabled: true,
+		SpecJSON:         `{}`,
 	}); err != nil {
 		t.Fatalf("upsert project agent %s/%s: %v", projectID, agentName, err)
 	}
-	specJSON, err := json.Marshal(map[string]any{
-		"runtime": "scheduler",
-		"script":  script,
-	})
-	if err != nil {
-		t.Fatalf("marshal scheduler spec: %v", err)
-	}
 	if _, err := store.UpsertProjectScheduler(ctx, domain.ProjectSchedulerRecord{
-		ID:          schedulerID,
-		ProjectID:   projectID,
-		SchedulerID: schedulerID,
-		AgentName:   agentName,
-		Revision:    1,
-		Enabled:     true,
-		SpecJSON:    string(specJSON),
+		ID:           schedulerID,
+		ProjectID:    projectID,
+		SchedulerID:  schedulerID,
+		AgentName:    agentName,
+		Revision:     rev.Revision,
+		Enabled:      true,
+		TriggerCount: len(triggers),
+		SpecJSON:     `{}`,
 	}); err != nil {
 		t.Fatalf("upsert project scheduler %s: %v", schedulerID, err)
 	}
@@ -499,7 +512,7 @@ func TestExecutionContextPropagationAcrossEntriesAndInvokeScheduler(t *testing.T
 			t.Fatalf("eventRun child agent call %d = %+v, want SchedulerRunID=%s CorrelationID=corr-chain-1", i, allReqs[i], eventRun.ID)
 		}
 	}
-	chainEvents, _, err := store.ListEvents(ctx, domain.TopicEventFilter{CorrelationID: "corr-chain-1", Limit: 10})
+	chainEvents, _, err := store.ListEvents(ctx, domain.TopicEventFilter{CorrelationID: "corr-chain-1", SequenceAsc: true, Limit: 10})
 	if err != nil {
 		t.Fatalf("ListEvents corr-chain-1: %v", err)
 	}
