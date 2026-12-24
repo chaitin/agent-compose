@@ -8,8 +8,7 @@ import (
 )
 
 // ProjectRun mirrors project_run. The physical primary key is run_id, mapped to
-// the ent ID. scheduler_run_id is the only nullable column in the schema: an
-// empty value is stored as NULL.
+// the ent ID. An absent scheduler_run_id is stored as NULL.
 type ProjectRun struct{ ent.Schema }
 
 func (ProjectRun) Annotations() []schema.Annotation {
@@ -56,6 +55,7 @@ func (ProjectRun) Fields() []ent.Field {
 		field.String("summary_json").Optional(),
 		field.Int("log_incomplete").Optional(),
 		field.String("agent_provider").Optional(),
+		field.String("client_request_id").Optional().Immutable(),
 	}
 }
 

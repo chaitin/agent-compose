@@ -85,6 +85,8 @@ const (
 	FieldLogIncomplete = "log_incomplete"
 	// FieldAgentProvider holds the string denoting the agent_provider field in the database.
 	FieldAgentProvider = "agent_provider"
+	// FieldClientRequestID holds the string denoting the client_request_id field in the database.
+	FieldClientRequestID = "client_request_id"
 	// Table holds the table name of the projectrun in the database.
 	Table = "project_run"
 )
@@ -129,6 +131,7 @@ var Columns = []string{
 	FieldSummaryJSON,
 	FieldLogIncomplete,
 	FieldAgentProvider,
+	FieldClientRequestID,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -332,4 +335,9 @@ func ByLogIncomplete(opts ...sql.OrderTermOption) OrderOption {
 // ByAgentProvider orders the results by the agent_provider field.
 func ByAgentProvider(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldAgentProvider, opts...).ToFunc()
+}
+
+// ByClientRequestID orders the results by the client_request_id field.
+func ByClientRequestID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldClientRequestID, opts...).ToFunc()
 }

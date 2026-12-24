@@ -13834,6 +13834,7 @@ type ProjectRunMutation struct {
 	log_incomplete      *int
 	addlog_incomplete   *int
 	agent_provider      *string
+	client_request_id   *string
 	clearedFields       map[string]struct{}
 	done                bool
 	oldValue            func(context.Context) (*ProjectRun, error)
@@ -15934,6 +15935,55 @@ func (m *ProjectRunMutation) ResetAgentProvider() {
 	delete(m.clearedFields, projectrun.FieldAgentProvider)
 }
 
+// SetClientRequestID sets the "client_request_id" field.
+func (m *ProjectRunMutation) SetClientRequestID(s string) {
+	m.client_request_id = &s
+}
+
+// ClientRequestID returns the value of the "client_request_id" field in the mutation.
+func (m *ProjectRunMutation) ClientRequestID() (r string, exists bool) {
+	v := m.client_request_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldClientRequestID returns the old "client_request_id" field's value of the ProjectRun entity.
+// If the ProjectRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProjectRunMutation) OldClientRequestID(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldClientRequestID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldClientRequestID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldClientRequestID: %w", err)
+	}
+	return oldValue.ClientRequestID, nil
+}
+
+// ClearClientRequestID clears the value of the "client_request_id" field.
+func (m *ProjectRunMutation) ClearClientRequestID() {
+	m.client_request_id = nil
+	m.clearedFields[projectrun.FieldClientRequestID] = struct{}{}
+}
+
+// ClientRequestIDCleared returns if the "client_request_id" field was cleared in this mutation.
+func (m *ProjectRunMutation) ClientRequestIDCleared() bool {
+	_, ok := m.clearedFields[projectrun.FieldClientRequestID]
+	return ok
+}
+
+// ResetClientRequestID resets all changes to the "client_request_id" field.
+func (m *ProjectRunMutation) ResetClientRequestID() {
+	m.client_request_id = nil
+	delete(m.clearedFields, projectrun.FieldClientRequestID)
+}
+
 // Where appends a list predicates to the ProjectRunMutation builder.
 func (m *ProjectRunMutation) Where(ps ...predicate.ProjectRun) {
 	m.predicates = append(m.predicates, ps...)
@@ -15968,7 +16018,7 @@ func (m *ProjectRunMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ProjectRunMutation) Fields() []string {
-	fields := make([]string, 0, 37)
+	fields := make([]string, 0, 38)
 	if m.project_id != nil {
 		fields = append(fields, projectrun.FieldProjectID)
 	}
@@ -16080,6 +16130,9 @@ func (m *ProjectRunMutation) Fields() []string {
 	if m.agent_provider != nil {
 		fields = append(fields, projectrun.FieldAgentProvider)
 	}
+	if m.client_request_id != nil {
+		fields = append(fields, projectrun.FieldClientRequestID)
+	}
 	return fields
 }
 
@@ -16162,6 +16215,8 @@ func (m *ProjectRunMutation) Field(name string) (ent.Value, bool) {
 		return m.LogIncomplete()
 	case projectrun.FieldAgentProvider:
 		return m.AgentProvider()
+	case projectrun.FieldClientRequestID:
+		return m.ClientRequestID()
 	}
 	return nil, false
 }
@@ -16245,6 +16300,8 @@ func (m *ProjectRunMutation) OldField(ctx context.Context, name string) (ent.Val
 		return m.OldLogIncomplete(ctx)
 	case projectrun.FieldAgentProvider:
 		return m.OldAgentProvider(ctx)
+	case projectrun.FieldClientRequestID:
+		return m.OldClientRequestID(ctx)
 	}
 	return nil, fmt.Errorf("unknown ProjectRun field %s", name)
 }
@@ -16513,6 +16570,13 @@ func (m *ProjectRunMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetAgentProvider(v)
 		return nil
+	case projectrun.FieldClientRequestID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetClientRequestID(v)
+		return nil
 	}
 	return fmt.Errorf("unknown ProjectRun field %s", name)
 }
@@ -16777,6 +16841,9 @@ func (m *ProjectRunMutation) ClearedFields() []string {
 	if m.FieldCleared(projectrun.FieldAgentProvider) {
 		fields = append(fields, projectrun.FieldAgentProvider)
 	}
+	if m.FieldCleared(projectrun.FieldClientRequestID) {
+		fields = append(fields, projectrun.FieldClientRequestID)
+	}
 	return fields
 }
 
@@ -16889,6 +16956,9 @@ func (m *ProjectRunMutation) ClearField(name string) error {
 		return nil
 	case projectrun.FieldAgentProvider:
 		m.ClearAgentProvider()
+		return nil
+	case projectrun.FieldClientRequestID:
+		m.ClearClientRequestID()
 		return nil
 	}
 	return fmt.Errorf("unknown ProjectRun nullable field %s", name)
@@ -17008,6 +17078,9 @@ func (m *ProjectRunMutation) ResetField(name string) error {
 		return nil
 	case projectrun.FieldAgentProvider:
 		m.ResetAgentProvider()
+		return nil
+	case projectrun.FieldClientRequestID:
+		m.ResetClientRequestID()
 		return nil
 	}
 	return fmt.Errorf("unknown ProjectRun field %s", name)

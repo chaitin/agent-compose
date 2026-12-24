@@ -1111,6 +1111,9 @@ func (_u *ProjectRunUpdate) sqlSave(ctx context.Context) (_node int, err error) 
 	if _u.mutation.AgentProviderCleared() {
 		_spec.ClearField(projectrun.FieldAgentProvider, field.TypeString)
 	}
+	if _u.mutation.ClientRequestIDCleared() {
+		_spec.ClearField(projectrun.FieldClientRequestID, field.TypeString)
+	}
 	_spec.AddModifiers(_u.modifiers...)
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
 		if _, ok := err.(*sqlgraph.NotFoundError); ok {
@@ -2245,6 +2248,9 @@ func (_u *ProjectRunUpdateOne) sqlSave(ctx context.Context) (_node *ProjectRun, 
 	}
 	if _u.mutation.AgentProviderCleared() {
 		_spec.ClearField(projectrun.FieldAgentProvider, field.TypeString)
+	}
+	if _u.mutation.ClientRequestIDCleared() {
+		_spec.ClearField(projectrun.FieldClientRequestID, field.TypeString)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	_node = &ProjectRun{config: _u.config}

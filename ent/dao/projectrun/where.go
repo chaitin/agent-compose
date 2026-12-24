@@ -247,6 +247,11 @@ func AgentProvider(v string) predicate.ProjectRun {
 	return predicate.ProjectRun(sql.FieldEQ(FieldAgentProvider, v))
 }
 
+// ClientRequestID applies equality check predicate on the "client_request_id" field. It's identical to ClientRequestIDEQ.
+func ClientRequestID(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldEQ(FieldClientRequestID, v))
+}
+
 // ProjectIDEQ applies the EQ predicate on the "project_id" field.
 func ProjectIDEQ(v string) predicate.ProjectRun {
 	return predicate.ProjectRun(sql.FieldEQ(FieldProjectID, v))
@@ -2705,6 +2710,81 @@ func AgentProviderEqualFold(v string) predicate.ProjectRun {
 // AgentProviderContainsFold applies the ContainsFold predicate on the "agent_provider" field.
 func AgentProviderContainsFold(v string) predicate.ProjectRun {
 	return predicate.ProjectRun(sql.FieldContainsFold(FieldAgentProvider, v))
+}
+
+// ClientRequestIDEQ applies the EQ predicate on the "client_request_id" field.
+func ClientRequestIDEQ(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldEQ(FieldClientRequestID, v))
+}
+
+// ClientRequestIDNEQ applies the NEQ predicate on the "client_request_id" field.
+func ClientRequestIDNEQ(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldNEQ(FieldClientRequestID, v))
+}
+
+// ClientRequestIDIn applies the In predicate on the "client_request_id" field.
+func ClientRequestIDIn(vs ...string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldIn(FieldClientRequestID, vs...))
+}
+
+// ClientRequestIDNotIn applies the NotIn predicate on the "client_request_id" field.
+func ClientRequestIDNotIn(vs ...string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldNotIn(FieldClientRequestID, vs...))
+}
+
+// ClientRequestIDGT applies the GT predicate on the "client_request_id" field.
+func ClientRequestIDGT(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldGT(FieldClientRequestID, v))
+}
+
+// ClientRequestIDGTE applies the GTE predicate on the "client_request_id" field.
+func ClientRequestIDGTE(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldGTE(FieldClientRequestID, v))
+}
+
+// ClientRequestIDLT applies the LT predicate on the "client_request_id" field.
+func ClientRequestIDLT(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldLT(FieldClientRequestID, v))
+}
+
+// ClientRequestIDLTE applies the LTE predicate on the "client_request_id" field.
+func ClientRequestIDLTE(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldLTE(FieldClientRequestID, v))
+}
+
+// ClientRequestIDContains applies the Contains predicate on the "client_request_id" field.
+func ClientRequestIDContains(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldContains(FieldClientRequestID, v))
+}
+
+// ClientRequestIDHasPrefix applies the HasPrefix predicate on the "client_request_id" field.
+func ClientRequestIDHasPrefix(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldHasPrefix(FieldClientRequestID, v))
+}
+
+// ClientRequestIDHasSuffix applies the HasSuffix predicate on the "client_request_id" field.
+func ClientRequestIDHasSuffix(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldHasSuffix(FieldClientRequestID, v))
+}
+
+// ClientRequestIDIsNil applies the IsNil predicate on the "client_request_id" field.
+func ClientRequestIDIsNil() predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldIsNull(FieldClientRequestID))
+}
+
+// ClientRequestIDNotNil applies the NotNil predicate on the "client_request_id" field.
+func ClientRequestIDNotNil() predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldNotNull(FieldClientRequestID))
+}
+
+// ClientRequestIDEqualFold applies the EqualFold predicate on the "client_request_id" field.
+func ClientRequestIDEqualFold(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldEqualFold(FieldClientRequestID, v))
+}
+
+// ClientRequestIDContainsFold applies the ContainsFold predicate on the "client_request_id" field.
+func ClientRequestIDContainsFold(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldContainsFold(FieldClientRequestID, v))
 }
 
 // And groups predicates with the AND operator between them.

@@ -13,6 +13,7 @@ import (
 func applyProjectRunCreateFields(create *dao.ProjectRunCreate, run ProjectRunRecord, includeLifecycle bool) *dao.ProjectRunCreate {
 	create = create.
 		SetID(run.RunID).
+		SetClientRequestID(run.ClientRequestID).
 		SetProjectID(run.ProjectID).
 		SetProjectName(run.ProjectName).
 		SetProjectRevision(run.ProjectRevision).

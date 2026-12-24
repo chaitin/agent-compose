@@ -20,13 +20,15 @@ import (
 	"github.com/chaitin/agent-compose/ent/dao/schedulertrigger"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
+	"github.com/chaitin/agent-compose/pkg/storage/dialect"
 	"github.com/chaitin/agent-compose/pkg/storedtime"
 )
 
 // schedulerStore owns scheduler execution state, triggers, runs, and events.
 type schedulerStore struct {
-	db     *sql.DB
-	client *dao.Client
+	dialect dialect.Dialect
+	db      *sql.DB
+	client  *dao.Client
 }
 
 func (s *schedulerStore) ListSchedulerSummaries(ctx context.Context) ([]domain.SchedulerSummary, error) {
@@ -416,6 +418,10 @@ func (s *schedulerStore) CreateSchedulerRun(ctx context.Context, run domain.Sche
 		return err
 	}
 	return s.withSchedulerRunChange(ctx, func(tx *dao.Tx, changeSeq int64) error {
+		run.ClientRequestID = strings.TrimSpace(run.ClientRequestID)
+		if err := checkRunRequestID(ctx, tx.Client(), s.dialect, run.ClientRequestID, "", run.ID); err != nil {
+			return err
+		}
 		return createSchedulerRun(ctx, tx, run, changeSeq)
 	})
 }
@@ -490,6 +496,24 @@ func updateSchedulerRun(ctx context.Context, tx *dao.Tx, run domain.SchedulerRun
 		return domain.ResourceError(domain.ErrNotFound, "scheduler run", id, fmt.Sprintf("scheduler run %s not found", id), nil)
 	}
 	return nil
+}
+
+func (s *schedulerStore) GetSchedulerRunByClientRequestID(ctx context.Context, key string) (domain.SchedulerRunSummary, error) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return domain.SchedulerRunSummary{}, domain.ErrNotFound
+	}
+	row, err := s.client.SchedulerRun.Query().Where(schedulerrun.ClientRequestIDEQ(key)).Only(ctx)
+	if dao.IsNotFound(err) {
+		return domain.SchedulerRunSummary{}, domain.ErrNotFound
+	}
+	if dao.IsNotSingular(err) {
+		return domain.SchedulerRunSummary{}, requestIDConflict()
+	}
+	if err != nil {
+		return domain.SchedulerRunSummary{}, err
+	}
+	return schedulerRunFromEntity(row), nil
 }
 
 func (s *schedulerStore) GetSchedulerRun(ctx context.Context, schedulerID, runID string) (domain.SchedulerRunSummary, error) {

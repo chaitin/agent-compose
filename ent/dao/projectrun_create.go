@@ -508,6 +508,20 @@ func (_c *ProjectRunCreate) SetNillableAgentProvider(v *string) *ProjectRunCreat
 	return _c
 }
 
+// SetClientRequestID sets the "client_request_id" field.
+func (_c *ProjectRunCreate) SetClientRequestID(v string) *ProjectRunCreate {
+	_c.mutation.SetClientRequestID(v)
+	return _c
+}
+
+// SetNillableClientRequestID sets the "client_request_id" field if the given value is not nil.
+func (_c *ProjectRunCreate) SetNillableClientRequestID(v *string) *ProjectRunCreate {
+	if v != nil {
+		_c.SetClientRequestID(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *ProjectRunCreate) SetID(v string) *ProjectRunCreate {
 	_c.mutation.SetID(v)
@@ -743,6 +757,10 @@ func (_c *ProjectRunCreate) createSpec() (*ProjectRun, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.AgentProvider(); ok {
 		_spec.SetField(projectrun.FieldAgentProvider, field.TypeString, value)
 		_node.AgentProvider = value
+	}
+	if value, ok := _c.mutation.ClientRequestID(); ok {
+		_spec.SetField(projectrun.FieldClientRequestID, field.TypeString, value)
+		_node.ClientRequestID = value
 	}
 	return _node, _spec
 }
@@ -1520,6 +1538,9 @@ func (u *ProjectRunUpsertOne) UpdateNewValues() *ProjectRunUpsertOne {
 	u.create.conflict = append(u.create.conflict, sql.ResolveWith(func(s *sql.UpdateSet) {
 		if _, exists := u.create.mutation.ID(); exists {
 			s.SetIgnore(projectrun.FieldID)
+		}
+		if _, exists := u.create.mutation.ClientRequestID(); exists {
+			s.SetIgnore(projectrun.FieldClientRequestID)
 		}
 	}))
 	return u
@@ -2559,6 +2580,9 @@ func (u *ProjectRunUpsertBulk) UpdateNewValues() *ProjectRunUpsertBulk {
 		for _, b := range u.create.builders {
 			if _, exists := b.mutation.ID(); exists {
 				s.SetIgnore(projectrun.FieldID)
+			}
+			if _, exists := b.mutation.ClientRequestID(); exists {
+				s.SetIgnore(projectrun.FieldClientRequestID)
 			}
 		}
 	}))

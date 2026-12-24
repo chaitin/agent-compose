@@ -487,6 +487,17 @@ func (s *supervisorRunStore) RollbackSchedulerRun(_ context.Context, run domain.
 	return true, nil
 }
 
+func (s *supervisorRunStore) GetSchedulerRunByClientRequestID(_ context.Context, key string) (domain.SchedulerRunSummary, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, run := range s.runs {
+		if run.ClientRequestID == key {
+			return run, nil
+		}
+	}
+	return domain.SchedulerRunSummary{}, domain.ErrNotFound
+}
+
 func (s *supervisorRunStore) GetSchedulerRun(_ context.Context, schedulerID, runID string) (domain.SchedulerRunSummary, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -549,8 +560,13 @@ func TestStartSchedulerRunReplaysClientRequestID(t *testing.T) {
 	}
 	req.TriggerID = "other-trigger"
 	got, err = retry.StartSchedulerRun(ctx, req)
-	if err != nil || got.ID == original.ID || prepares != 2 {
+	if !errors.Is(err, domain.ErrAlreadyExists) || got.ID != "" || prepares != 1 {
 		t.Fatalf("other trigger = %+v, %v; prepares = %d", got, err, prepares)
+	}
+	req.SchedulerID, req.TriggerID = "other-scheduler", "trigger"
+	got, err = retry.StartSchedulerRun(ctx, req)
+	if !errors.Is(err, domain.ErrAlreadyExists) || got.ID != "" || prepares != 1 {
+		t.Fatalf("other scheduler returned a run or prepared a duplicate: %v", err)
 	}
 }
 
