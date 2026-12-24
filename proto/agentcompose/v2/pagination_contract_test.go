@@ -32,6 +32,18 @@ func TestListRPCsUseUniformPaginationFields(t *testing.T) {
 				assertFieldNameAbsent(t, method, method.Output(), "total")
 				continue
 			}
+			if method.FullName() == "agentcompose.v2.EventService.ListCorrelationEvents" {
+				// Correlation event reads return a single bounded snapshot (up to 1000
+				// events ordered by sequence ASC) rather than an offset-paginated
+				// collection, so they expose limit + truncated and omit offset/total.
+				assertUint32Field(t, method, method.Input(), "limit")
+				if got := method.Output().Fields().ByName("truncated"); got == nil || got.Kind() != protoreflect.BoolKind {
+					t.Errorf("%s must expose bool truncated", method.Output().FullName())
+				}
+				assertFieldNameAbsent(t, method, method.Input(), "offset")
+				assertFieldNameAbsent(t, method, method.Output(), "total")
+				continue
+			}
 			assertUint32Field(t, method, method.Input(), "offset")
 			assertUint32Field(t, method, method.Input(), "limit")
 			assertUint32Field(t, method, method.Output(), "total")
