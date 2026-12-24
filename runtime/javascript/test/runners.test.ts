@@ -461,13 +461,36 @@ describe("OpenCodeRunner", () => {
     });
   });
 
+  it.each([undefined, "", "  "])("uses the resolved model for the off variant when model is %j", async (model) => {
+    await withTempSession(async (root) => {
+      const file = path.join(root, "config.json");
+      const resolved = "agent-compose/org/m";
+      vi.stubEnv("OPENCODE_CONFIG", file);
+      vi.stubEnv("AGENT_COMPOSE_RESOLVED_MODEL", resolved);
+      await fs.writeFile(file, JSON.stringify({
+        provider: { "agent-compose": { npm: "@ai-sdk/openai-compatible", models: { "org/m": {} } } },
+      }));
+      const runner = new OpenCodeRunner({ ...runnerOptions(root, "", "opencode"), model, effort: "off" });
+      try {
+        const env = await runner.environment();
+        const config = JSON.parse(await fs.readFile(String(env.OPENCODE_CONFIG), "utf8"));
+        expect(config.provider["agent-compose"].models["org/m"].variants.off).toEqual({ reasoningEffort: "none" });
+        expect(runner.buildArgs("review", { provider: "opencode", threadId: "ses_1" }).slice(-6))
+          .toEqual(["--model", resolved, "--variant", "off", "--session", "ses_1"]);
+      } finally {
+        await runner.cleanupSkillsConfig();
+      }
+    });
+  });
+
   it.each(["@ai-sdk/anthropic", "@ai-sdk/openai-compatible"])("creates a private off variant for %s", async (npm) => {
     await withTempSession(async (root) => {
       const file = path.join(root, "config.json");
       vi.stubEnv("OPENCODE_CONFIG", file);
       const original = JSON.stringify({ provider: { "agent-compose": { npm, models: { "org/m": {} } } } });
+      vi.stubEnv("AGENT_COMPOSE_RESOLVED_MODEL", "agent-compose/other");
       await fs.writeFile(file, original);
-      const runner = new OpenCodeRunner({ ...runnerOptions(root, "", "opencode"), model: "agent-compose/org/m", effort: "off" });
+      const runner = new OpenCodeRunner({ ...runnerOptions(root, "", "opencode"), model: " agent-compose/org/m ", effort: "off" });
       const env = await runner.environment();
       const cfg = JSON.parse(await fs.readFile(String(env.OPENCODE_CONFIG), "utf8"));
       expect(cfg.provider["agent-compose"].models["org/m"].variants.off).toEqual(

@@ -118,6 +118,20 @@ describe("workflow runtime", () => {
     });
   });
 
+  it.each(["none", "ultra"])("rejects invalid effort %s instead of reusing a cached agent", async (effort) => {
+    await withTempSession(async (root) => {
+      const source = `export const meta = { name: "effort", description: "test" }
+        return await agent("review", { key: "stable", effort: args.effort })`;
+      const runPrompt = vi.fn(async () => agentResult("done"));
+      const first = await createRuntime(root, "run_default", source, runPrompt as never, [], { args: {} });
+      await expect(first.execute()).resolves.toBe("done");
+      const resumed = await createRuntime(root, "run_invalid", source, runPrompt as never, first.agents, { args: { effort } });
+      await expect(resumed.execute()).rejects.toThrow(`unsupported workflow agent effort: ${effort}`);
+      expect(resumed.agents).toHaveLength(0);
+      expect(runPrompt).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("invalidates cached agents when their workflow system context changes", async () => {
     await withTempSession(async (root) => {
       const source = `export const meta = { name: "resume-context", description: "test" }

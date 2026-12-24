@@ -75,7 +75,8 @@ export class OpenCodeRunner {
       "--dir", this.options.workspace,
       "--dangerously-skip-permissions",
     ];
-    const model = String(this.options.model || "").trim();
+    // Run the same model whose variant was selected, including on resume.
+    const model = this.variant ? this.modelForVariant() : this.options.model?.trim();
     if (model) {
       args.push("--model", model);
     }
@@ -129,9 +130,13 @@ export class OpenCodeRunner {
         : [];
       config.skills = { ...existingSkills, paths: uniqueStrings([...existingPaths, skillsRoot]) };
     }
-    this.variant = configureVariant(config, this.options.model ?? process.env.AGENT_COMPOSE_RESOLVED_MODEL, this.options.effort);
+    this.variant = configureVariant(config, this.modelForVariant(), this.options.effort);
     await fs.writeFile(configPath, JSON.stringify(config, null, 2) + "\n", "utf8");
     return configPath;
+  }
+
+  private modelForVariant(): string | undefined {
+    return this.options.model?.trim() || process.env.AGENT_COMPOSE_RESOLVED_MODEL?.trim();
   }
 
   async cleanupSkillsConfig(): Promise<void> {

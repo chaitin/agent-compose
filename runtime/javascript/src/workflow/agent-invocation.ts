@@ -29,7 +29,11 @@ export function normalizeAgentOptions(
   if (raw.timeoutMs !== undefined && (!Number.isFinite(raw.timeoutMs) || raw.timeoutMs <= 0)) {
     throw new Error("workflow agent timeoutMs must be a positive number");
   }
-  return { ...raw, provider, model: raw.model ?? defaultModel, effort: parseEffort(raw.effort) };
+  const effort = parseEffort(raw.effort);
+  if (raw.effort !== undefined && effort === undefined) {
+    throw new Error(`unsupported workflow agent effort: ${String(raw.effort)}`);
+  }
+  return { ...raw, provider, model: raw.model ?? defaultModel, effort };
 }
 
 export function createAgentRecord(
