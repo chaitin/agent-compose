@@ -428,10 +428,11 @@ func loadV2MigrationDesignChain(t *testing.T) []migration {
 	if err != nil {
 		t.Fatalf("load migrations: %v", err)
 	}
-	// The count is asserted so a migration that is added or removed without
-	// extending the historical-prefix coverage below fails loudly.
-	if len(chain) != 27 {
-		t.Fatalf("migration count = %d, want 27", len(chain))
+	// Keep the expected chain length in sync with the migration tests so
+	// new or missing migrations prompt a check of the upgrade coverage.
+	const want = 28
+	if len(chain) != want {
+		t.Fatalf("migration count = %d, want %d", len(chain), want)
 	}
 	return chain
 }
