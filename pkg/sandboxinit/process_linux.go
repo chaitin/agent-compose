@@ -98,6 +98,9 @@ func (p *process) stopOutput() {
 func (p *process) finish(code int, err error) {
 	p.exitCode.Store(int32(code))
 	p.waitErr = err
+	if p.master == nil && p.stdin != nil {
+		_ = p.stdin.Close()
+	}
 	go func() {
 		drained := make(chan struct{})
 		go func() {
@@ -111,6 +114,11 @@ func (p *process) finish(code int, err error) {
 		case <-timer.C:
 		}
 		p.stopOutput()
+		// The PTY master serves both output and stdin. Closing it as soon as
+		// the leader is reaped can discard its last output before copyPTY reads it.
+		if p.master != nil {
+			_ = p.master.Close()
+		}
 		select {
 		case <-p.discard:
 		case p.frames <- Frame{Type: FrameExit, SessionID: p.id, Code: code, Message: errString(err)}:
@@ -616,9 +624,6 @@ func (m *processManager) runReaper() {
 		case ws.Signaled():
 			code = 128 + int(ws.Signal())
 			waitErr = fmt.Errorf("process terminated by %s", ws.Signal())
-		}
-		if closer, ok := p.stdin.(io.Closer); ok {
-			_ = closer.Close()
 		}
 		p.finish(code, waitErr)
 	}
