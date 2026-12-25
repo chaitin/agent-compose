@@ -13,8 +13,8 @@ const result = await runtime.capabilities.call(selectedToolID, params, {
 });
 ```
 
-先按本文配置 `capset_ids` 与 capproxy。AC 在原有 Markdown 目录旁生成
-`RUNTIME_ROOT/mpi/capabilities.json`，程序无需解析 Markdown，也无需取得 OB
+先按本文配置 `capset_ids` 与 capproxy。SDK 从本次执行的 Markdown 指南所在目录读取
+`capabilities.json`，程序无需解析 Markdown，也无需取得 OB
 地址或上游 Token。每个工具 ID 绑定完整方法、实例与能力集声明；同名方法不会
 因来自不同实例而互相覆盖。`describe()` 提供反射得到的 Protobuf 文本定义及
 `descriptorSetBase64`（含依赖类型的标准 FileDescriptorSet，Base64 编码），
@@ -45,7 +45,8 @@ const result = await runtime.capabilities.call(selectedToolID, params, {
 | **capability proxy（capproxy）** | daemon 内部的 gRPC 代理。沙箱从不直接连接 OctoBus，由 capproxy 做鉴权检查并转发调用。 | agent-compose daemon |
 | **`CAP_GRPC_LISTEN`** | daemon 启动变量：capproxy 监听 guest gRPC 调用的地址。 | daemon 部署配置 |
 | **`CAP_GRPC_TARGET`** | daemon 启动变量：从沙箱内部视角看到的 capproxy 地址，以环境变量形式注入沙箱。 | daemon 部署配置 |
-| **`CAP_TOKEN`** | 沙箱创建时生成的凭据，capproxy 用它解析调用方沙箱被授权的能力集。 | 自动注入 |
+| **`CAP_TOKEN`** | daemon 签发的 capproxy 凭据。执行需要使用能力时，临时凭据取代沙箱基础凭据。 | 自动注入 |
+| **`AGENT_COMPOSE_MPI_SCOPE`** | 存放本次执行的能力指南和 SDK 快照的目录名。 | 自动注入 |
 
 运行时数据流：
 
@@ -53,7 +54,7 @@ const result = await runtime.capabilities.call(selectedToolID, params, {
 guest agent ──gRPC──▶ capproxy (CAP_GRPC_TARGET) ──gRPC──▶ OctoBus daemon
 ```
 
-guest 只能看到 `CAP_GRPC_TARGET` 和 `CAP_TOKEN`。OctoBus 的地址和 token 始终留在 daemon 内，不会进入沙箱。
+guest 连接的是 capproxy。上游 OctoBus 的地址和 token 始终留在 daemon 内。
 
 ## 前置条件
 
@@ -191,23 +192,37 @@ agents:
 
 限定写法 `internal/dev` 会走名为 `internal` 的项目服务器，而 OctoBus 收到的能力集 id 仍然是 `dev`。限定与未限定条目可以混用，声明 `octobus_servers` 不会改变未限定条目的路由。完整路由矩阵见 [agent-compose.yml 配置手册](https://github.com/chaitin/agent-compose/blob/main/docs/pages/zh-CN/agent-compose-yaml-manual.md)。
 
+### 网关收到的请求上下文
+
+项目使用 daemon 全局网关时，读取 Markdown 指南和 JSON 目录的 HTTP 请求与经代理发出的 gRPC 调用携带相同的上下文：
+
+| 请求头 | 来源 |
+| --- | --- |
+| `x-octobus-project-id` | 沙箱所属的项目。 |
+| `x-octobus-execution-type` | 直接启动 Agent Run 时为 `agent`；Scheduler Run 及其命令、子 Agent 均为 `scheduler`。 |
+| `x-octobus-client-request-id` | 根执行启动请求中的 `client_request_id`，不是 daemon 分配的 Run ID，也不是子 Agent 的请求键。 |
+| `x-octobus-ext-*` | 可信入口注入的请求头，后缀转为小写。例如 `x-mpi-role` 转为 `x-octobus-ext-role`，同名多值保留原顺序。 |
+
+根执行类型和请求键这两个头总是成对发送。请求键去掉首尾空白后为空、超过 256 字节或含有可打印 ASCII 以外的字符时，daemon 不发送这两个头，也不会截断请求键。该限制只适用于请求头转发，不限制幂等查重。
+
+调用 `StartSchedulerRun` 等接口时，`client_request_id` 放在请求体中。`x-mpi-*` 是 HTTP 请求头，**只能由可信入口注入**。部署时要禁止客户端直连 daemon，先剥离客户端自带的 `x-mpi-*`，再注入已核验的值。后缀不能为空，只允许 ASCII 字母、数字、`-`、`_` 和 `.`。每个值去掉首尾空白后必须是 1–256 字节的可打印 ASCII，否则返回 HTTP 400。`x-mpi-username` 遵循同一规则，缺失时不会用项目所有者补齐。
+
+capproxy 先移除 guest 自行设置的上述请求头，再按可信上下文填充。对于 `internal/dev` 这类项目级服务器，HTTP 目录请求不携带表中的任何头；gRPC 调用只转发可信扩展头，不转发项目 ID 和根执行信息。
+
 ## 第 5 步 — 验证沙箱注入
 
-创建一个沙箱（或等调度器运行创建），检查 agent 实际看到的内容：
+先检查沙箱配置。对于 `capset_ids: [dev]`，确认沙箱带有 `capset=dev` 标签：
 
 ```bash
 agent-compose sandbox ls
 agent-compose inspect <sandbox-id> --json
 ```
 
-一个带 `capset_ids: [dev]` 创建的沙箱会有：
+再到**运行中的 Agent** 里检查环境变量。基础 `CAP_TOKEN` 只标识沙箱及其能力集，不绑定用户。即使多个任务并发复用同一 `sticky` 沙箱，每次执行也有独立的临时凭据和随机的 `AGENT_COMPOSE_MPI_SCOPE`。daemon 只在内存中保存绑定关系，执行结束时撤销该凭据，并清理本次执行的文件。
 
-- 环境变量 **`CAP_GRPC_TARGET`** —— 第 3b 步配置的 capproxy 地址。
-- 环境变量 **`CAP_TOKEN`** —— 每个沙箱独立的凭据（标记为 secret；它是 agent-compose 签发的 token，*不是* OctoBus token）。
-- 一个 **`capset=dev`** 标签，记录授权关系。
-- 一份渲染好的能力指南，写入 MPI catalog 的 `runtime/mpi/catalog.md`（guest 内路径 `/data/runtime/mpi/catalog.md`），列出每个 gRPC 方法以及调用时要带的 `x-octobus-capset` / `x-octobus-instance` 元数据。Agent 运行时会自动把这份 catalog 读进系统上下文，所以 agent 一启动就知道自己有哪些能力，不需要自己去读文件。
+Agent 运行时会把 `catalog.md` 读入系统上下文，其中包含每个方法调用所需的 `x-octobus-capset` 和 `x-octobus-instance` 元数据。SDK 读取同一目录下的 `capabilities.json`。两者都从 `$RUNTIME_ROOT/mpi/$AGENT_COMPOSE_MPI_SCOPE/` 读取文件，只有在**未设置**目录变量时才使用 `$RUNTIME_ROOT/mpi/`。执行目录缺少文件时，不回退到共享目录。
 
-Agent 的 shell 命令会继承 `CAP_GRPC_TARGET` 和 `CAP_TOKEN`。托管的 Codex
+Agent 的 shell 命令会继承本次执行的环境。托管的 Codex
 配置设置 `shell_environment_policy.inherit = "all"` 和
 `shell_environment_policy.ignore_default_excludes = true`，让名称包含 `TOKEN`、
 `KEY` 或 `SECRET` 的变量也能传给 shell 工具。Claude、OpenCode、Pi 和 DSH
@@ -215,14 +230,18 @@ Agent 的 shell 命令会继承 `CAP_GRPC_TARGET` 和 `CAP_TOKEN`。托管的 Co
 可以验证注入而不输出 token：
 
 ```bash
-test -n "$CAP_GRPC_TARGET" && test -n "$CAP_TOKEN" && echo 'capability environment ready'
+test -n "$CAP_GRPC_TARGET" && test -n "$CAP_TOKEN" &&
+  test -n "$RUNTIME_ROOT" && test -n "$AGENT_COMPOSE_MPI_SCOPE" &&
+  test -r "$RUNTIME_ROOT/mpi/$AGENT_COMPOSE_MPI_SCOPE/catalog.md" &&
+  test -r "$RUNTIME_ROOT/mpi/$AGENT_COMPOSE_MPI_SCOPE/capabilities.json" &&
+  echo 'capability environment ready'
 ```
 
 对于已经启动的 Codex 进程，修改其 `$HOME/.codex/config.toml` 中的
 `[shell_environment_policy]` 段后，需重新启动 agent 进程。同时更新 daemon，
 因为它会在准备运行时重新生成托管的 Codex 配置。
 
-注入在设计上**尽力而为（best-effort）**：如果创建沙箱时 OctoBus 暂时不可达，沙箱仍会正常启动；失败会记录为沙箱事件，能力调用在 OctoBus 恢复前会在运行时报错。
+能力指南按**尽力而为**的方式生成。OctoBus 暂时不可达时，沙箱仍可启动，但 SDK 会拒绝不完整的快照。网关恢复后，请发起新执行以获取最新快照。
 
 ## 第 6 步 — 调用一个能力
 
@@ -255,6 +274,6 @@ capproxy 把 token 解析为沙箱，检查 `dev` 在它的授权能力集范围
 ## 安全说明
 
 - OctoBus token 不会离开 daemon：不会以明文返回给前端、不会注入 guest 环境变量、不会写入沙箱元数据、不会进入日志。
-- `CAP_TOKEN` 只能向 capproxy 证明"调用方是这个沙箱"，它本身不能调用 OctoBus。
+- `CAP_TOKEN` 仅用于访问 capproxy，不要记录或复用。分开的凭据和目录不能为共享 guest 中的进程提供操作系统级隔离。
 - 沙箱创建时绑定的能力集就是 capproxy 强制执行的隔离边界；guest 只能在已授权的能力集内部选择实例。
 - 能力只通过 gRPC 暴露给 guest。OctoBus 的 MCP / Connect RPC / REST 端点不会代理进沙箱。

@@ -207,6 +207,9 @@ daemon 会显式传递 workspace、state 和 home 路径，并注入：
 | `STATE_ROOT` | `/data/state` |
 | `RUNTIME_ROOT` | `/data/runtime` |
 | `SANDBOX_ID` | 当前 sandbox ID |
+| `CAP_GRPC_TARGET` | 启用 capproxy 时，guest 可访问的代理地址 |
+| `CAP_TOKEN` | daemon 签发的 capproxy 凭据，不是上游 OctoBus token |
+| `AGENT_COMPOSE_MPI_SCOPE` | 本次执行的随机目录名，由 32 个小写十六进制字符组成 |
 | `VERSION` | 当前 daemon version |
 | `AGENT_COMPOSE_RUNTIME_BASE_URL` | 配置 runtime facade 时设置 |
 | `AGENT_COMPOSE_RESOLVED_MODEL` | 为本次托管 agent 调用解析的完整模型引用 |
@@ -271,6 +274,20 @@ daemon 托管 agent 的 LLM 连接时，会把这些 facade 变量发布到 sand
 这些变量里的模型名就是下发该 token 时使用的模型，但 token 授权的是它命名的**连接**，而不是那一个模型：请求里出现 token 未记录的模型名时会被**原样转发给那条连接**，**由该连接决定自己服务哪些模型**。因此镜像**建议**使用被下发的模型或已解析的引用，而不是镜像内置的模型名 —— 上游不服务的名字会在上游失败，返回一个需要镜像自己去解释的错误，而不是在 facade 处被挡住。
 
 这两对变量对 guest 而言并不等价。被选中 agent 所在家族还会被该 agent 自己的配置写入，从而覆盖启动兼容 facade 为该家族写的名字，并把它们指向本次运行解析出的模型。另一个家族没有这样的归属者：它存在的意义是让只读该家族的镜像也能启动，其 token 不记录模型，因为 daemon 并不配置那个镜像，无从预知它的 entrypoint 会要哪个模型。无论哪个家族，只要请求里的模型名不是 token 记录的那一个，都会被原样转发给 token 命名的连接。
+
+### 4.3 按执行划分的能力目录
+
+自定义 guest runtime 和 SDK 应先于 daemon 升级，或与它同步升级。启动子进程时，保留 daemon 注入的 `RUNTIME_ROOT`、`SANDBOX_ID`、`CAP_GRPC_TARGET`、`CAP_TOKEN` 和 `AGENT_COMPOSE_MPI_SCOPE`。设置了执行目录时，不允许命令请求中的环境变量覆盖这些值。
+
+| `AGENT_COMPOSE_MPI_SCOPE` | `catalog.md` 和 `capabilities.json` 的读取位置 |
+| --- | --- |
+| 已设置且格式合法 | 只读 `$RUNTIME_ROOT/mpi/$AGENT_COMPOSE_MPI_SCOPE/` |
+| 未设置，例如使用旧版 daemon | `$RUNTIME_ROOT/mpi/` |
+| 已设置但为空或格式不合法 | 拒绝该值，不读取任何目录 |
+
+guest runtime 把 `catalog.md` 加载到 Agent 上下文中。文件缺失时，不注入 MPI 上下文。Runtime SDK 要求 `capabilities.json` 中的沙箱 ID 与 `SANDBOX_ID` 一致。执行目录中的文件缺失时，两者都不能回退到共享目录。
+
+沙箱基础凭据不携带用户或根执行身份。执行需要使用能力时，daemon 注入临时 `CAP_TOKEN`，执行结束后撤销。不要记录、持久化或复用它。同一沙箱内的并发执行使用不同的凭据和目录。目录名只用于定位文件，不是凭据，也不提供操作系统级隔离。
 
 ## 5. 可选能力要求
 

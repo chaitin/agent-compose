@@ -74,8 +74,8 @@ func (d CapabilityGuideDeps) removeExecutionFiles(ctx context.Context, sandbox *
 }
 
 func (c *Controller) prepareRunCapabilities(ctx context.Context, sandbox *domain.Sandbox, req RunAgentRequest) (*domain.Sandbox, func(), error) {
-	// A scheduler child has a separate credential, but its parent's root
-	// execution, not the child's idempotency key, authorizes callbacks.
+	// A scheduler child gets its own credential but keeps the scheduler's root
+	// execution for callback correlation. The request key is not a credential.
 	if req.SchedulerRunID == "" {
 		ctx = domain.WithRootExecution(ctx, domain.ExecutionAgent, req.ClientRequestID)
 	}

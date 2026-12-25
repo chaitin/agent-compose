@@ -14,8 +14,8 @@ const result = await runtime.capabilities.call(selectedToolID, params, {
 });
 ```
 
-Configure `capset_ids` and capproxy as described below. AC writes
-`RUNTIME_ROOT/mpi/capabilities.json` next to the Markdown guide. Programs do not
+Configure `capset_ids` and capproxy as described below. The SDK reads
+`capabilities.json` next to the current execution's Markdown guide. Programs do not
 parse Markdown or receive upstream OB credentials. Each tool ID binds a full
 method, instance and capset declaration, so identical methods on different
 instances remain distinct. `describe()` returns reflected Protobuf text and
@@ -53,7 +53,8 @@ For configuration field reference, see the [agent-compose.yml Manual](https://gi
 | **capability proxy (capproxy)** | A gRPC proxy inside the daemon. Sandboxes never talk to OctoBus directly; capproxy checks authorization and forwards calls. | agent-compose daemon |
 | **`CAP_GRPC_LISTEN`** | Daemon startup variable: where capproxy listens for guest gRPC calls. | Daemon deployment |
 | **`CAP_GRPC_TARGET`** | Daemon startup variable: the capproxy address as reachable *from inside sandboxes*; injected into sandboxes as an env var. | Daemon deployment |
-| **`CAP_TOKEN`** | A per-sandbox credential generated at sandbox creation; capproxy uses it to resolve which capsets a calling sandbox is allowed to use. | Injected automatically |
+| **`CAP_TOKEN`** | A daemon-issued credential for capproxy. An execution with capabilities gets a temporary token in place of the sandbox's base token. | Injected automatically |
+| **`AGENT_COMPOSE_MPI_SCOPE`** | The directory name for the current execution's guide and SDK snapshot. | Injected automatically |
 
 The data flow at runtime:
 
@@ -61,7 +62,7 @@ The data flow at runtime:
 guest agent ──gRPC──▶ capproxy (CAP_GRPC_TARGET) ──gRPC──▶ OctoBus daemon
 ```
 
-The guest only ever sees `CAP_GRPC_TARGET` and `CAP_TOKEN`. The OctoBus address and token stay inside the daemon and never enter the sandbox.
+The guest connects to capproxy. The upstream OctoBus address and token stay in the daemon.
 
 ## Prerequisites
 
@@ -199,23 +200,37 @@ agents:
 
 A qualified entry `internal/dev` routes through the project server named `internal`, while OctoBus still receives `dev` as the capset id. Mixing qualified and unqualified entries is fine, and declaring `octobus_servers` never changes how unqualified entries resolve. See the [agent-compose.yml Manual](https://github.com/chaitin/agent-compose/blob/main/docs/pages/agent-compose-yaml-manual.md) for the full routing matrix.
 
+### Request context at the gateway
+
+For project executions using the daemon-wide gateway, HTTP requests for the Markdown guide and JSON catalog carry the same context as proxied gRPC calls:
+
+| Header | Source |
+| --- | --- |
+| `x-octobus-project-id` | The project that owns the sandbox. |
+| `x-octobus-execution-type` | `agent` for a direct Agent Run or `scheduler` for a Scheduler Run, including its commands and child Agents. |
+| `x-octobus-client-request-id` | The root start request's `client_request_id`, not the daemon's Run ID or a child Agent's key. |
+| `x-octobus-ext-*` | Trusted ingress headers with a lowercased suffix, e.g. `x-mpi-role` becomes `x-octobus-ext-role`. Repeated values keep their order. |
+
+The two root execution headers travel together. If the trimmed key is empty, exceeds 256 bytes or contains non-printable or non-ASCII characters, the daemon omits both rather than truncating the key. This limit is for forwarding, not idempotency.
+
+On calls such as `StartSchedulerRun`, put `client_request_id` in the request body. Only a **trusted ingress** should supply `x-mpi-*` HTTP headers. Block direct access to the daemon and strip client-supplied values before injecting verified ones. Suffixes must be non-empty and contain only ASCII letters, digits, `-`, `_` or `.`. Each trimmed value must be 1–256 bytes of printable ASCII. Invalid headers result in HTTP 400. `x-mpi-username` follows the same rules; there is no project-owner fallback.
+
+capproxy strips guest-supplied values for the headers in the table before applying trusted context. For project servers such as `internal/dev`, HTTP directory reads carry none of these headers; gRPC calls carry only the trusted extensions from this table.
+
 ## Step 5 — Verify the sandbox injection
 
-Create a sandbox (or let a scheduler run create one) and inspect what the agent sees:
+First check the sandbox configuration. For `capset_ids: [dev]`, look for the `capset=dev` tag:
 
 ```bash
 agent-compose sandbox ls
 agent-compose inspect <sandbox-id> --json
 ```
 
-A sandbox created with `capset_ids: [dev]` has:
+Next check the **running agent's environment**, not just the sandbox configuration. The base `CAP_TOKEN` identifies the sandbox and its capsets, not a user. Each execution gets its own temporary token and a random `AGENT_COMPOSE_MPI_SCOPE`, even when several executions share a `sticky` sandbox. The daemon keeps the binding in memory, revokes the token and cleans up that execution's files when it finishes.
 
-- Env var **`CAP_GRPC_TARGET`** — the capproxy address from Step 3b.
-- Env var **`CAP_TOKEN`** — a per-sandbox credential (marked secret; it is an agent-compose-issued token, *not* the OctoBus token).
-- A **`capset=dev`** tag recording the authorization.
-- A capability guide rendered into the MPI catalog at `runtime/mpi/catalog.md` (guest path `/data/runtime/mpi/catalog.md`), listing each gRPC method with the `x-octobus-capset` / `x-octobus-instance` metadata to send. The agent runtime reads this catalog into the agent's system context automatically, so the agent knows its capabilities at startup without reading any file itself.
+The agent runtime reads `catalog.md` into system context, including the `x-octobus-capset` and `x-octobus-instance` metadata for each method. The SDK reads `capabilities.json` alongside it. Both use `$RUNTIME_ROOT/mpi/$AGENT_COMPOSE_MPI_SCOPE/`. Only when the scope variable is **unset** do they use `$RUNTIME_ROOT/mpi/`. A missing scoped file never triggers a fallback.
 
-Agent shell commands inherit `CAP_GRPC_TARGET` and `CAP_TOKEN`. The managed Codex
+Agent shell commands inherit the execution environment. The managed Codex
 configuration sets `shell_environment_policy.inherit = "all"` and
 `shell_environment_policy.ignore_default_excludes = true` so names containing
 `TOKEN`, `KEY`, or `SECRET` remain available to shell tools. Claude, OpenCode, Pi,
@@ -223,14 +238,18 @@ and DSH receive the sandbox environment through their SDK or subprocess launch.
 Inside the agent's Bash tool, verify injection without printing the token:
 
 ```bash
-test -n "$CAP_GRPC_TARGET" && test -n "$CAP_TOKEN" && echo 'capability environment ready'
+test -n "$CAP_GRPC_TARGET" && test -n "$CAP_TOKEN" &&
+  test -n "$RUNTIME_ROOT" && test -n "$AGENT_COMPOSE_MPI_SCOPE" &&
+  test -r "$RUNTIME_ROOT/mpi/$AGENT_COMPOSE_MPI_SCOPE/catalog.md" &&
+  test -r "$RUNTIME_ROOT/mpi/$AGENT_COMPOSE_MPI_SCOPE/capabilities.json" &&
+  echo 'capability environment ready'
 ```
 
 For an existing Codex process, update the `[shell_environment_policy]` section in
 its `$HOME/.codex/config.toml` and start a new agent process. Update the daemon as
 well, because it regenerates managed Codex configuration when preparing a run.
 
-Injection is **best-effort by design**: if OctoBus is temporarily unreachable when the sandbox is created, the sandbox still starts; the failure is recorded as a sandbox event, and capability calls simply error at runtime until OctoBus is back.
+Preparing the guide is **best effort**. If OctoBus is unreachable, the sandbox can still start, but the SDK rejects an incomplete snapshot. Start a new execution after the gateway recovers to get a fresh snapshot.
 
 ## Step 6 — Call a capability
 
@@ -263,6 +282,6 @@ capproxy resolves the token to the sandbox, checks that `dev` is in its authoriz
 ## Security notes
 
 - The OctoBus token never leaves the daemon: it is not returned to the frontend in plaintext, not injected into guest env, not written into sandbox metadata, and not logged.
-- `CAP_TOKEN` only proves "this caller is this sandbox" to capproxy. It cannot call OctoBus by itself.
+- Use `CAP_TOKEN` only with capproxy. Do not log or reuse it. Separate tokens and directories do not provide OS-level isolation between processes in a shared guest.
 - The capset set bound at sandbox creation is the isolation boundary enforced by capproxy; a guest can only choose instances *within* an authorized capset.
 - Capabilities are exposed to guests over gRPC only. MCP / Connect RPC / REST endpoints of OctoBus are not proxied into sandboxes.

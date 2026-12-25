@@ -313,6 +313,9 @@ The daemon passes explicit workspace, state, and home paths. It also injects:
 | `STATE_ROOT` | `/data/state` |
 | `RUNTIME_ROOT` | `/data/runtime` |
 | `SANDBOX_ID` | Current sandbox ID |
+| `CAP_GRPC_TARGET` | Address of capproxy as seen from the guest, when configured |
+| `CAP_TOKEN` | Credential issued by the daemon for capproxy, not the upstream OctoBus token |
+| `AGENT_COMPOSE_MPI_SCOPE` | Random directory name for this execution: 32 lowercase hexadecimal characters |
 | `VERSION` | Current daemon version |
 | `AGENT_COMPOSE_RUNTIME_BASE_URL` | Set when the runtime facade is configured |
 | `AGENT_COMPOSE_RESOLVED_MODEL` | Model reference resolved for the current managed agent invocation |
@@ -421,6 +424,20 @@ entrypoint reads only that family still starts, and its token records no model,
 because the daemon does not configure that image and cannot predict which model
 its entrypoint will ask for. Either way, a request that names a model the token
 does not record is forwarded to the connection the token names.
+
+### 4.3 Execution-scoped capability files
+
+Upgrade custom guest runtimes and SDKs before or together with the daemon. Pass the daemon's `RUNTIME_ROOT`, `SANDBOX_ID`, `CAP_GRPC_TARGET`, `CAP_TOKEN` and `AGENT_COMPOSE_MPI_SCOPE` through to child processes. In a scoped execution, command environment overrides must not replace them.
+
+| `AGENT_COMPOSE_MPI_SCOPE` | Directory for `catalog.md` and `capabilities.json` |
+| --- | --- |
+| Set to a valid scope | `$RUNTIME_ROOT/mpi/$AGENT_COMPOSE_MPI_SCOPE/` only |
+| Unset, e.g. with an older daemon | `$RUNTIME_ROOT/mpi/` |
+| Set but empty or invalid | Reject the scope; do not read either directory |
+
+The guest runtime loads `catalog.md` into the agent's context. If it is missing, the runtime supplies no MPI context. The runtime SDK requires `capabilities.json` to match `SANDBOX_ID`. Missing scoped files must never cause a fallback to the shared directory.
+
+The sandbox's base token carries no user or root execution identity. For an execution with capabilities, the daemon injects a temporary `CAP_TOKEN` and revokes it on completion. Do not log, persist or reuse it. Concurrent executions in the same sandbox have different tokens and directories. The scope selects files; it is not a credential or an OS isolation boundary.
 
 ## 5. Optional Capability Requirements
 
