@@ -382,6 +382,19 @@ func (b *SandboxRPCBridge) RecoverStoppedRuntimeReleases(ctx context.Context) []
 	return b.sessionLifecycle().RecoverStoppedRuntimeReleases(ctx)
 }
 
+func (b *SandboxRPCBridge) StickyRetirementCleaner() sandboxes.StickyRetirementCleaner {
+	lifecycle := b.sessionLifecycle()
+	if b.configDB != nil {
+		lifecycle.DetachedRuns = b.configDB
+	}
+	return sandboxes.StickyRetirementCleaner{
+		Lifecycle: lifecycle,
+		OnStopped: func(ctx context.Context, sandbox *domain.Sandbox) {
+			b.publishSandboxLifecycle(ctx, "agent-compose.session.stopped", sandbox, "scheduler")
+		},
+	}
+}
+
 func (b *SandboxRPCBridge) StopSandbox(ctx context.Context, sandboxID string) (*domain.Sandbox, error) {
 	outcome, err := b.stopSandboxWithOptions(ctx, sandboxID, domain.SandboxTypeManual, sandboxes.StopOptions{Mode: sandboxes.StopModeForce})
 	return outcome.Sandbox, err

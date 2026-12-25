@@ -57,8 +57,7 @@ func (c *Controller) stopProjectRunSandbox(ctx context.Context, sandbox *domain.
 }
 
 // stopProjectRunSandboxLocked stops a project-run sandbox while the caller
-// owns its lifecycle lock. Keeping the locked form explicit avoids re-entering
-// LifecycleLocks from sticky-binding retirement.
+// owns its lifecycle lock for runtime removal.
 func (c *Controller) stopProjectRunSandboxLocked(ctx context.Context, sandbox *domain.Sandbox) error {
 	lifecycle, err := c.stopLifecycle()
 	if err != nil {

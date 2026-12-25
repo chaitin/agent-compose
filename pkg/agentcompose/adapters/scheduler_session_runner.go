@@ -74,16 +74,27 @@ func NewSchedulerSandboxRunner(deps SchedulerSandboxRunnerDeps, locks ...*sandbo
 }
 
 func (r *SchedulerSandboxRunner) Shutdown(ctx context.Context, sessionID string) error {
+	return r.stopSession(ctx, sessionID, false)
+}
+
+func (r *SchedulerSandboxRunner) stopSession(ctx context.Context, sessionID string, retire bool) error {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
 		return nil
 	}
 	stopCtx := context.WithoutCancel(ctx)
-	session, err := r.Store.GetSandbox(stopCtx, sessionID)
-	if err != nil {
-		return err
+	lifecycle := r.stopLifecycle()
+	var outcome sandboxes.StopOutcome
+	var stopErr error
+	if retire {
+		outcome, stopErr = lifecycle.RetireStickySandbox(stopCtx, sessionID)
+	} else {
+		session, err := r.Store.GetSandbox(stopCtx, sessionID)
+		if err != nil {
+			return err
+		}
+		outcome, stopErr = lifecycle.StopIfIdle(stopCtx, session)
 	}
-	outcome, stopErr := r.stopLifecycle().StopIfIdle(stopCtx, session)
 	if stopErr != nil {
 		if outcome.DriverStopped && outcome.Sandbox != nil {
 			r.publish(stopCtx, "agent-compose.session.stopped", schedulers.SessionTopicPayload(outcome.Sandbox, "scheduler"))

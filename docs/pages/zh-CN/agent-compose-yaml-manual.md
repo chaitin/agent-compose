@@ -1323,7 +1323,7 @@ Scheduler 可以使用声明式 `triggers`，也可以使用 JavaScript `script`
 
 `scheduler.llm()` 在 daemon 内运行，不启动 sandbox。它从 Scheduler 所属项目版本的 `variables` 和 `agents.<name>.env` 读取上游地址、协议和凭据；同名时用 Agent 的值。调用参数里的 `model` 优先于合并后的 `LLM_MODEL`。覆盖模型不会切换已声明的连接；如果上游拒绝这个模型，调用直接报错。如果没有声明连接，或 daemon 无法使用声明的凭据，则按 Agent 的协议偏好从 daemon 模型目录选连接。同优先级的目录连接不会跨调用固定。
 
-`new` 为每次调用创建新 sandbox；`sticky` 允许 Scheduler 绑定并复用 sandbox。单个 Trigger 的 `sandbox_policy` 可覆盖执行 Agent 时的策略。
+`new` 为每次调用创建新 sandbox；`sticky` 允许 Scheduler 绑定并复用 sandbox。单个 Trigger 的 `sandbox_policy` 可覆盖执行 Agent 时的策略。如果有效配置变更时旧 sticky sandbox 仍在使用，新运行可以使用替代 sandbox，不会打断旧执行。daemon 会记录待停止事项，在旧 sandbox 空闲后的自动清理中按它原有的停止策略处理。
 
 同一次 run 内，需要独立 sandbox 的 `scheduler.shell()` / `scheduler.exec()` 步骤在生效的 sandbox 配置不变时复用最近创建的 sandbox，该 sandbox 在 run 结束时停止。声明不同 driver、guest image、workspace、sandbox 环境变量、volumes、镜像拉取策略或 Jupyter 配置的步骤会创建并使用新的 sandbox；显式声明的 workspace 不会与继承的 workspace 视为相同。
 

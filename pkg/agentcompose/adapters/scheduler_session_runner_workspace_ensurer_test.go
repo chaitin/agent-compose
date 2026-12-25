@@ -6,11 +6,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chaitin/agent-compose/pkg/capabilities"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	"github.com/chaitin/agent-compose/pkg/execution"
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/chaitin/agent-compose/pkg/workspaces"
 )
 
@@ -875,6 +877,56 @@ func TestSchedulerSandboxRunnerStickyRunningConfigChangeCreatesReplacement(t *te
 	}
 	if len(resolved.CapsetIDs) != 1 || resolved.CapsetIDs[0] != "B" {
 		t.Fatalf("new CAP_TOKEN capsets = %#v, want [B]", resolved.CapsetIDs)
+	}
+}
+
+func TestIntegrationSchedulerStickyReplacementWhileOldSandboxInUse(t *testing.T) {
+	ctx := t.Context()
+	bridge, driver := newTestSandboxRPCBridge(t)
+	locks := sandboxes.NewLifecycleLocks()
+	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
+		Config: bridge.config, Store: bridge.store, ConfigDB: bridge.configDB,
+		WorkspaceEnsurer: &recordingSchedulerWorkspaceEnsurer{}, Driver: driver, AgentExecutor: bridge.agentExecutor,
+	}, locks)
+	scheduler := createNativeTestScheduler(t, ctx, bridge.configDB, domain.Scheduler{
+		Summary:  domain.SchedulerSummary{ID: "scheduler-sticky-active", Name: "Active", Driver: driverpkg.RuntimeDriverDocker, SandboxPolicy: domain.SchedulerSandboxPolicySticky},
+		EnvItems: []domain.SandboxEnvVar{{Name: "REVISION", Value: "old"}}, Script: "function main() {}",
+	})
+	request := domain.SchedulerAgentRequest{BindingTriggerID: "sticky-trigger"}
+	oldExec := sandboxes.WithExecutionUse(ctx)
+	defer sandboxes.ReleaseExecution(oldExec)
+	old, _, err := runner.Ensure(oldExec, scheduler, request, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scheduler.EnvItems[0].Value = "new"
+	replacement, _, err := runner.Ensure(ctx, scheduler, request, false)
+	if err != nil {
+		t.Fatalf("create replacement while old execution is active: %v", err)
+	}
+	if replacement.Summary.ID == old.Summary.ID || domain.SandboxEnvMap(replacement.EnvItems)["REVISION"] != "new" {
+		t.Fatal("replacement did not use new configuration")
+	}
+	binding, found, err := bridge.configDB.GetSchedulerBinding(ctx, scheduler.Summary.ID, request.BindingTriggerID)
+	if err != nil || !found || binding.SandboxID != replacement.Summary.ID {
+		t.Fatalf("sticky binding = %+v, found=%v, err=%v", binding, found, err)
+	}
+	cleaner := sandboxes.StickyRetirementCleaner{Lifecycle: runner.stopLifecycle()}
+	if result, err := cleaner.Clean(ctx, time.Time{}); err != nil || result.Skipped != 1 || len(driver.stopCalls) != 0 {
+		t.Fatalf("cleanup interrupted active sandbox: result=%+v, stops=%v, err=%v", result, driver.stopCalls, err)
+	}
+	sandboxes.ReleaseExecution(oldExec)
+	// Recovery from disk does not depend on the runner that did the swap.
+	cleaner.Lifecycle.Locks = sandboxes.NewLifecycleLocks()
+	if result, err := cleaner.Clean(ctx, time.Time{}); err != nil || result.Removed != 1 || !slices.Equal(driver.stopCalls, []string{old.Summary.ID}) {
+		t.Fatalf("idle cleanup: result=%+v, stops=%v, err=%v", result, driver.stopCalls, err)
+	}
+	if result, err := cleaner.Clean(ctx, time.Time{}); err != nil || result.Matched != 0 {
+		t.Fatalf("retirement was not cleared: result=%+v, err=%v", result, err)
+	}
+	reused, _, err := runner.Ensure(ctx, scheduler, request, false)
+	if err != nil || reused.Summary.ID != replacement.Summary.ID {
+		t.Fatalf("replacement was not reused: %v", err)
 	}
 }
 

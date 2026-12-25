@@ -5,10 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"sort"
 	"strings"
 
@@ -49,7 +47,7 @@ func (r *SchedulerSandboxRunner) reuseCompatibleSchedulerBinding(ctx context.Con
 			if !claimed {
 				continue
 			}
-			if shutdownErr := r.Shutdown(ctx, binding.SandboxID); shutdownErr != nil && !errors.Is(shutdownErr, os.ErrNotExist) {
+			if shutdownErr := r.stopSession(ctx, binding.SandboxID, true); shutdownErr != nil {
 				return nil, "", false, &replacement, shutdownErr
 			}
 			return nil, "", false, &replacement, nil
@@ -66,10 +64,10 @@ func (r *SchedulerSandboxRunner) reuseCompatibleSchedulerBinding(ctx context.Con
 			}
 			binding = replacement
 		}
-		if err := r.Shutdown(ctx, binding.SandboxID); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := r.stopSession(ctx, binding.SandboxID, true); err != nil {
 			return nil, "", false, &binding, err
 		}
-		slog.Info("retired scheduler sticky sandbox with stale configuration", "scheduler_id", scheduler.Summary.ID, "trigger_id", triggerID, "sandbox_id", binding.SandboxID)
+		slog.Info("replacing scheduler sticky sandbox with stale configuration", "scheduler_id", scheduler.Summary.ID, "trigger_id", triggerID, "sandbox_id", binding.SandboxID)
 		return nil, "", false, &binding, nil
 	}
 	return nil, "", false, nil, fmt.Errorf("scheduler sticky sandbox binding changed concurrently")

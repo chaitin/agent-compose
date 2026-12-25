@@ -326,6 +326,9 @@ func NewCleanupRunner(di do.Injector) (*cleanup.Runner, error) {
 		}},
 		{TTL: config.ImageCacheCleanupTTL, Cleaner: &adapters.ImageCacheCleaner{Cache: imageCache, Sandboxes: store, SandboxRoot: config.SandboxRoot}},
 	}
+	// Sticky retirement has no age threshold; it can finish as soon as the
+	// superseded sandbox is idle.
+	policies = append(policies, cleanup.Policy{TTL: time.Nanosecond, Cleaner: do.MustInvoke[*adapters.SandboxRPCBridge](di).StickyRetirementCleaner()})
 	if uploads := do.MustInvoke[runInputStore](di).Store; uploads != nil {
 		// The store applies its own TTL; the policy TTL only enables it.
 		policies = append(policies, cleanup.Policy{TTL: time.Nanosecond, Cleaner: runinputs.Cleaner{Store: uploads}})
