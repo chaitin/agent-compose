@@ -264,6 +264,50 @@ func TestListCorrelationEventsAndSummaryProjection(t *testing.T) {
 	}
 }
 
+func TestEventClaimRejectsConflictingSettlement(t *testing.T) {
+	ctx := t.Context()
+	store := FromDB(newMemoryDB(t))
+	if err := store.initSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for _, status := range []string{domain.TopicEventDispatchNoSubscriber, domain.TopicEventDispatchPublishedToBus, domain.TopicEventDispatchDeadLetter} {
+		t.Run(status, func(t *testing.T) {
+			item, err := store.CreateEvent(ctx, domain.TopicEventRecord{Topic: "runtime.job", Source: domain.TopicEventSourceScheduler})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := store.ClaimEvent(ctx, item.ID, "c", now, now.Add(time.Minute)); err != nil || !ok {
+				t.Fatalf("claim: %v, %v", ok, err)
+			}
+			settle := map[string]func() error{
+				domain.TopicEventDispatchPublishedToBus: func() error { return store.MarkEventPublished(ctx, item.ID, "c", now) },
+				domain.TopicEventDispatchNoSubscriber:   func() error { return store.MarkEventNoSubscriber(ctx, item.ID, "c", now) },
+				domain.TopicEventDispatchDeadLetter: func() error {
+					return store.ReleaseEventClaim(ctx, events.ReleaseEventClaimRequest{EventID: item.ID, ClaimID: "c", Status: domain.TopicEventDispatchDeadLetter, DispatchReason: domain.EventDispatchReasonInvalidPayload})
+				},
+			}
+			if err := settle[status](); err != nil {
+				t.Fatal(err)
+			}
+			if err := settle[status](); err != nil {
+				t.Fatalf("identical replay: %v", err)
+			}
+			for target, apply := range settle {
+				if target != status {
+					if err := apply(); !errors.Is(err, events.ErrEventClaimLost) {
+						t.Errorf("%s -> %s: %v", status, target, err)
+					}
+				}
+			}
+			got, err := store.GetEvent(ctx, item.ID)
+			if err != nil || got.DispatchStatus != status {
+				t.Fatalf("stored status=%s, err=%v", got.DispatchStatus, err)
+			}
+		})
+	}
+}
+
 func TestTopicEventObserverTransitionsAndRouting(t *testing.T) {
 	ctx := context.Background()
 	store := FromDB(newMemoryDB(t))
@@ -329,7 +373,7 @@ func TestTopicEventObserverTransitionsAndRouting(t *testing.T) {
 		t.Fatalf("ClaimEvent 1 = %v, %v", claimed, err)
 	}
 	got = takeObserved()
-	if len(got) != 1 || got[0].DispatchStatus != domain.TopicEventDispatchPublishing || got[0].DispatchReason != "" {
+	if len(got) != 1 || got[0].DispatchStatus != domain.TopicEventDispatchPublishing {
 		t.Fatalf("after claim 1 = %+v", got)
 	}
 
@@ -350,8 +394,12 @@ func TestTopicEventObserverTransitionsAndRouting(t *testing.T) {
 		t.Fatalf("ReleaseEventClaim capacity: %v", err)
 	}
 	got = takeObserved()
-	if len(got) != 1 || got[0].DispatchStatus != domain.TopicEventDispatchRetrying || got[0].DispatchReason != domain.EventDispatchReasonSchedulerBusy {
+	if len(got) != 1 || got[0].DispatchStatus != domain.TopicEventDispatchRetrying {
 		t.Fatalf("after capacity retry = %+v", got)
+	}
+	storedAfterCap, err := store.GetEvent(ctx, "evt-sched")
+	if err != nil || storedAfterCap.DispatchReason != domain.EventDispatchReasonSchedulerBusy {
+		t.Fatalf("persisted after capacity retry = %+v, err=%v", storedAfterCap, err)
 	}
 
 	// 4. Reclaim retrying -> publishing_to_bus notifies, then exhausting retry dead-letters with attempts_exhausted.
@@ -367,8 +415,12 @@ func TestTopicEventObserverTransitionsAndRouting(t *testing.T) {
 		t.Fatalf("ReleaseEventClaim exhaust: %v", err)
 	}
 	got = takeObserved()
-	if len(got) != 1 || got[0].DispatchStatus != domain.TopicEventDispatchDeadLetter || got[0].DispatchReason != domain.EventDispatchReasonAttemptsExhausted {
+	if len(got) != 1 || got[0].DispatchStatus != domain.TopicEventDispatchDeadLetter {
 		t.Fatalf("after exhaust dead-letter = %+v", got)
+	}
+	storedAfterDL, err := store.GetEvent(ctx, "evt-sched")
+	if err != nil || storedAfterDL.DispatchReason != domain.EventDispatchReasonAttemptsExhausted {
+		t.Fatalf("persisted after exhaust dead-letter = %+v, err=%v", storedAfterDL, err)
 	}
 
 	// 5. MarkEventPublished / MarkEventNoSubscriber idempotent replay emits once, lost claim errors.
@@ -461,7 +513,7 @@ func TestTopicEventObserverTransitionsAndRouting(t *testing.T) {
 	}
 	got = takeObserved()
 	if len(got) != 2 || got[0].EventID != "evt-c-wait" || got[1].EventID != "evt-c-stale" ||
-		got[0].DispatchReason != domain.EventDispatchReasonCanceledByCaller || got[1].DispatchReason != domain.EventDispatchReasonCanceledByCaller {
+		got[0].DispatchStatus != domain.TopicEventDispatchCanceled || got[1].DispatchStatus != domain.TopicEventDispatchCanceled {
 		t.Fatalf("after CancelEventDispatch observed = %+v", got)
 	}
 	storedWait, err := store.GetEvent(ctx, "evt-c-wait")
@@ -514,5 +566,115 @@ func TestMarkEventDeliveryFailedByRunPreservesSucceeded(t *testing.T) {
 	d2, ok, err := store.GetEventDelivery(ctx, "evt-2", "sched-1", "t2")
 	if err != nil || !ok || d2.Status != domain.EventDeliveryStatusRunSucceeded {
 		t.Fatalf("d2 = %+v, want absorbing run_succeeded", d2)
+	}
+}
+
+func TestTopicEventRetryCapacityAndDeadLetterSurfaceLostClaim(t *testing.T) {
+	ctx := context.Background()
+	store := FromDB(newMemoryDB(t))
+	if err := store.initSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	store.SetEventRetryPolicy(events.EventRetryPolicy{MaxAttempts: 2, Jitter: func() float64 { return 0 }})
+
+	var observed []TopicEventChange
+	store.SetTopicEventObserver(func(change TopicEventChange) {
+		observed = append(observed, change)
+	}, nil)
+
+	now := time.Now().UTC()
+	if _, err := store.CreateEvent(ctx, domain.TopicEventRecord{
+		ID:                 "evt-lost-claim",
+		Topic:              "workflow.retry",
+		Source:             domain.TopicEventSourceScheduler,
+		CorrelationID:      "corr-lost",
+		PayloadJSON:        `{}`,
+		DispatchStatus:     domain.TopicEventDispatchPending,
+		PublisherType:      domain.TopicEventSourceScheduler,
+		PublisherProjectID: "proj-1",
+	}); err != nil {
+		t.Fatalf("CreateEvent: %v", err)
+	}
+	claimed, err := store.ClaimEvent(ctx, "evt-lost-claim", "claim-live", now, now.Add(time.Minute))
+	if err != nil || !claimed {
+		t.Fatalf("ClaimEvent = %v, %v", claimed, err)
+	}
+	observed = nil
+
+	// Public ReleaseEventClaim with a stale claim ID returns ErrEventClaimLost for
+	// retry and capacity transitions.
+	for _, tc := range []struct {
+		name string
+		req  events.ReleaseEventClaimRequest
+	}{
+		{
+			name: "retry lost claim",
+			req: events.ReleaseEventClaimRequest{
+				EventID:        "evt-lost-claim",
+				ClaimID:        "claim-stale",
+				Status:         domain.TopicEventDispatchRetrying,
+				DispatchReason: domain.EventDispatchReasonDeliveryError,
+				LastError:      "boom",
+			},
+		},
+		{
+			name: "capacity lost claim",
+			req: events.ReleaseEventClaimRequest{
+				EventID:        "evt-lost-claim",
+				ClaimID:        "claim-stale",
+				Status:         domain.TopicEventDispatchRetrying,
+				DispatchReason: domain.EventDispatchReasonSchedulerBusy,
+				LastError:      "busy",
+				Capacity:       true,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := store.ReleaseEventClaim(ctx, tc.req)
+			if !errors.Is(err, events.ErrEventClaimLost) {
+				t.Fatalf("ReleaseEventClaim err = %v, want ErrEventClaimLost", err)
+			}
+		})
+	}
+
+	// Directly exercise the affected == 0 update path in releaseClaimForCapacity
+	// and deadLetterClaimedEvent (e.g. concurrent reclaim or attempt_count shift
+	// between claimedEventAttempts and the UPDATE).
+	if err := store.releaseClaimForCapacity(ctx, events.ReleaseEventClaimRequest{
+		EventID:        "evt-lost-claim",
+		ClaimID:        "claim-stale",
+		Status:         domain.TopicEventDispatchRetrying,
+		DispatchReason: domain.EventDispatchReasonSchedulerBusy,
+		LastError:      "busy",
+		Capacity:       true,
+	}, 1); !errors.Is(err, events.ErrEventClaimLost) {
+		t.Fatalf("releaseClaimForCapacity affected=0 err = %v, want ErrEventClaimLost", err)
+	}
+	if err := store.releaseClaimForCapacity(ctx, events.ReleaseEventClaimRequest{
+		EventID:        "evt-lost-claim",
+		ClaimID:        "claim-live",
+		Status:         domain.TopicEventDispatchRetrying,
+		DispatchReason: domain.EventDispatchReasonSchedulerBusy,
+		LastError:      "busy",
+		Capacity:       true,
+	}, 99); !errors.Is(err, events.ErrEventClaimLost) {
+		t.Fatalf("releaseClaimForCapacity attempt mismatch err = %v, want ErrEventClaimLost", err)
+	}
+	if err := store.deadLetterClaimedEvent(ctx, "evt-lost-claim", "claim-stale", 1, "exhausted"); !errors.Is(err, events.ErrEventClaimLost) {
+		t.Fatalf("deadLetterClaimedEvent affected=0 err = %v, want ErrEventClaimLost", err)
+	}
+	if err := store.deadLetterClaimedEvent(ctx, "evt-lost-claim", "claim-live", 99, "exhausted"); !errors.Is(err, events.ErrEventClaimLost) {
+		t.Fatalf("deadLetterClaimedEvent attempt mismatch err = %v, want ErrEventClaimLost", err)
+	}
+
+	if len(observed) != 0 {
+		t.Fatalf("lost claims unexpectedly emitted observer events: %+v", observed)
+	}
+	stored, err := store.GetEvent(ctx, "evt-lost-claim")
+	if err != nil {
+		t.Fatalf("GetEvent: %v", err)
+	}
+	if stored.DispatchStatus != domain.TopicEventDispatchPublishing || stored.ClaimID != "claim-live" || stored.AttemptCount != 1 {
+		t.Fatalf("live claim row mutated by lost claim attempts: %+v", stored)
 	}
 }

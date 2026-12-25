@@ -3,6 +3,7 @@ package runs
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -87,6 +88,28 @@ func newCorrelationTestStore() *concurrentRunStoreFake {
 			ProjectID: "project-1", AgentName: "worker", ID: "agent-1", Driver: "docker", Image: "guest:latest",
 		},
 		runs: map[string]domain.ProjectRunRecord{},
+	}
+}
+
+func TestStartProjectRunCorrelationID(t *testing.T) {
+	f := newControllerRunFixture(t)
+	req := commandRunRequest()
+	req.CorrelationID = "invalid group"
+	if _, err := f.controller.StartProjectRun(f.ctx, req); !errors.Is(err, ErrInvalidRequest) || len(f.configDB.runs) != 0 {
+		t.Fatalf("invalid id: err=%v runs=%d", err, len(f.configDB.runs))
+	}
+	req.CorrelationID = " task-123 "
+	req.ClientRequestID = "request-1"
+	first, err := f.controller.StartProjectRun(f.ctx, req)
+	if err != nil || first.Run.CorrelationID != "task-123" {
+		t.Fatalf("first group=%q err=%v", first.Run.CorrelationID, err)
+	}
+	for _, group := range []string{"other", "invalid replay group"} {
+		req.CorrelationID = group
+		replay, err := f.controller.StartProjectRun(f.ctx, req)
+		if err != nil || replay.Run.RunID != first.Run.RunID || replay.Run.CorrelationID != "task-123" || replay.AdmittedRequest.CorrelationID != "task-123" {
+			t.Fatalf("replay run=%q group=%q admitted=%q err=%v", replay.Run.RunID, replay.Run.CorrelationID, replay.AdmittedRequest.CorrelationID, err)
+		}
 	}
 }
 

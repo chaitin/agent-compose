@@ -103,8 +103,8 @@ func (s *eventStore) ListEvents(ctx context.Context, filter domain.TopicEventFil
 
 // lostClaim is the error a settlement reports when its update matched no row.
 // A terminal settlement keeps the claim id that recorded it, so every
-// acknowledgement of that same dispatch still matches the row and rewrites the
-// same outcome: one dispatch can be acknowledged by several runs (every
+// acknowledgement of that same dispatch can be recognized as idempotent without
+// rewriting the outcome: one dispatch can be acknowledged by several runs (every
 // subscriber of the event). Reaching this function therefore means the row
 // belongs to another claim generation, or a stop request cleared the claim. The
 // caller must not act on its own copy in that case, even when the stored
@@ -140,10 +140,7 @@ func (s *eventStore) MarkEventPublished(ctx context.Context, eventID, claimID st
 		Where(
 			event.EventIDEQ(eventID),
 			event.ClaimIDEQ(claimID),
-			event.Or(
-				event.DispatchStatusNEQ(domain.TopicEventDispatchPublishedToBus),
-				event.DispatchReasonNEQ(""),
-			),
+			event.DispatchStatusEQ(domain.TopicEventDispatchPublishing),
 		).
 		SetDispatchStatus(domain.TopicEventDispatchPublishedToBus).
 		SetDispatchReason("").
@@ -155,7 +152,7 @@ func (s *eventStore) MarkEventPublished(ctx context.Context, eventID, claimID st
 		return fmt.Errorf("mark event published: %w", err)
 	}
 	if affected > 0 {
-		s.notifyTopicEventChanged(ctx, eventID)
+		s.notifyTopicEventsChanged(ctx, domain.TopicEventDispatchPublishedToBus, eventID)
 		return nil
 	}
 	settled, err := s.eventSettledForClaim(ctx, eventID, claimID, domain.TopicEventDispatchPublishedToBus, "")
@@ -254,7 +251,7 @@ func (s *eventStore) ClaimEvent(ctx context.Context, eventID, claimID string, no
 		return false, fmt.Errorf("claim event: %w", err)
 	}
 	if affected > 0 {
-		s.notifyTopicEventChanged(ctx, eventID)
+		s.notifyTopicEventsChanged(ctx, domain.TopicEventDispatchPublishing, eventID)
 		return true, nil
 	}
 	// Stale publishing_to_bus reclaim: the visible status and reason do not
@@ -294,7 +291,7 @@ func (s *eventStore) ReleaseEventClaim(ctx context.Context, req events.ReleaseEv
 	eventID := strings.TrimSpace(req.EventID)
 	claimID := strings.TrimSpace(req.ClaimID)
 	status := events.NormalizeDispatchStatus(req.Status)
-	if eventID == "" || claimID == "" || status == "" {
+	if eventID == "" || claimID == "" || status == "" || status == domain.TopicEventDispatchPublishing {
 		return fmt.Errorf("event claim release requires event, claim, and status")
 	}
 	reason := strings.TrimSpace(req.LastError)
@@ -335,10 +332,7 @@ func (s *eventStore) ReleaseEventClaim(ctx context.Context, req events.ReleaseEv
 		Where(
 			event.EventIDEQ(eventID),
 			event.ClaimIDEQ(claimID),
-			event.Or(
-				event.DispatchStatusNEQ(status),
-				event.DispatchReasonNEQ(dispatchReason),
-			),
+			event.DispatchStatusEQ(domain.TopicEventDispatchPublishing),
 		).
 		SetDispatchStatus(status).
 		SetDispatchReason(dispatchReason).
@@ -356,7 +350,7 @@ func (s *eventStore) ReleaseEventClaim(ctx context.Context, req events.ReleaseEv
 		return fmt.Errorf("release event claim: %w", err)
 	}
 	if affected > 0 {
-		s.notifyTopicEventChanged(ctx, eventID)
+		s.notifyTopicEventsChanged(ctx, status, eventID)
 		return nil
 	}
 	if settledClaimID != "" {
@@ -384,10 +378,7 @@ func (s *eventStore) MarkEventNoSubscriber(ctx context.Context, eventID, claimID
 		Where(
 			event.EventIDEQ(eventID),
 			event.ClaimIDEQ(claimID),
-			event.Or(
-				event.DispatchStatusNEQ(domain.TopicEventDispatchNoSubscriber),
-				event.DispatchReasonNEQ(domain.EventDispatchReasonNoSubscriber),
-			),
+			event.DispatchStatusEQ(domain.TopicEventDispatchPublishing),
 		).
 		SetDispatchStatus(domain.TopicEventDispatchNoSubscriber).
 		SetDispatchReason(domain.EventDispatchReasonNoSubscriber).
@@ -399,7 +390,7 @@ func (s *eventStore) MarkEventNoSubscriber(ctx context.Context, eventID, claimID
 		return fmt.Errorf("mark event no subscriber: %w", err)
 	}
 	if affected > 0 {
-		s.notifyTopicEventChanged(ctx, eventID)
+		s.notifyTopicEventsChanged(ctx, domain.TopicEventDispatchNoSubscriber, eventID)
 		return nil
 	}
 	settled, err := s.eventSettledForClaim(ctx, eventID, claimID, domain.TopicEventDispatchNoSubscriber, domain.EventDispatchReasonNoSubscriber)
@@ -607,7 +598,7 @@ func (s *eventStore) CancelEventDispatch(ctx context.Context, eventIDs []string,
 	transitioned = append(transitioned, waitingIDs...)
 	transitioned = append(transitioned, staleIDs...)
 	if len(transitioned) > 0 {
-		s.notifyTopicEventsChanged(ctx, transitioned)
+		s.notifyTopicEventsChanged(ctx, domain.TopicEventDispatchCanceled, transitioned...)
 	}
 	return domain.EventDispatchCancellation{Canceled: len(transitioned), InFlight: inFlight, Stale: stale}, nil
 }

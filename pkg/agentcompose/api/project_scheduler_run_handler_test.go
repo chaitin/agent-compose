@@ -109,6 +109,17 @@ func TestProjectHandlerInvokeSchedulerReturnsValueWithoutRunResource(t *testing.
 	}
 }
 
+func TestStartSchedulerRunCorrelationID(t *testing.T) {
+	store, runtime, handler := newSchedulerRunHandlerFixture()
+	msg := &agentcomposev2.StartSchedulerRunRequest{
+		Project:   &agentcomposev2.ProjectRef{Selector: &agentcomposev2.ProjectRef_ProjectId{ProjectId: store.project.ID}},
+		AgentName: store.scheduler.AgentName, TriggerId: "trigger-1", CorrelationId: "task:123",
+	}
+	if _, err := handler.StartSchedulerRun(t.Context(), connect.NewRequest(msg)); err != nil || runtime.lastRequest.CorrelationID != "task:123" {
+		t.Fatalf("request = %+v, err = %v", runtime.lastRequest, err)
+	}
+}
+
 func TestProjectHandlerSchedulerRunLifecycle(t *testing.T) {
 	store, runtime, handler := newSchedulerRunHandlerFixture()
 	startedAt := time.Unix(200, 0).UTC()

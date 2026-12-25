@@ -77,7 +77,7 @@ func executionEventToProto(item domain.ExecutionEvent) *agentcomposev2.Execution
 }
 
 func executionEventDispatchStatusToProto(status string) agentcomposev2.ExecutionEventDispatchStatus {
-	switch events.NormalizeDispatchStatus(status) {
+	switch strings.ToLower(strings.TrimSpace(status)) {
 	case domain.TopicEventDispatchPending:
 		return agentcomposev2.ExecutionEventDispatchStatus_EXECUTION_EVENT_DISPATCH_STATUS_PENDING
 	case domain.TopicEventDispatchPublishing:

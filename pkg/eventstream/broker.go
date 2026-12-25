@@ -86,16 +86,17 @@ func (c Config) normalized() Config {
 type Broker struct {
 	cfg Config
 
-	epoch     string
-	active    atomic.Bool
-	seq       uint64
-	subs      map[*Subscription]struct{}
-	ring      *ringBuffer
-	idleTimer *time.Timer
-	lastUnsub time.Time
-	closed    bool
-	now       func() time.Time
-	newEpoch  func() string
+	epoch       string
+	active      atomic.Bool
+	seq         uint64
+	subs        map[*Subscription]struct{}
+	ring        *ringBuffer
+	replayTypes map[string]uint64
+	idleTimer   *time.Timer
+	lastUnsub   time.Time
+	closed      bool
+	now         func() time.Time
+	newEpoch    func() string
 
 	mu sync.Mutex
 }
@@ -127,6 +128,30 @@ func (b *Broker) Config() Config {
 // the idle reclaim has not run yet.
 func (b *Broker) Active() bool {
 	return b != nil && b.active.Load()
+}
+
+// NeedsEventsFor lets expensive producers skip work until a matching
+// subscription exists. Replayable types remain needed for the entire epoch,
+// including disconnects and periods with only unrelated subscribers.
+func (b *Broker) NeedsEventsFor(eventType string) bool {
+	if b == nil || !b.cfg.Enabled || eventType == "" || !b.active.Load() {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || !b.active.Load() {
+		return false
+	}
+	if b.cfg.ReplayEvents > 0 && !IsLogType(eventType) {
+		_, ok := b.replayTypes[eventType]
+		return ok
+	}
+	for sub := range b.subs {
+		if sub.filter.MatchesType(eventType) {
+			return true
+		}
+	}
+	return false
 }
 
 // SubscriberCount returns the current number of live subscriptions.
@@ -174,6 +199,15 @@ func (b *Broker) Subscribe(filter Filter, cursorToken string) (*Subscription, Su
 	}
 	result := b.subscribeResultLocked(cursor, hasCursor, filter)
 	b.subs[sub] = struct{}{}
+	if b.cfg.ReplayEvents > 0 {
+		for _, typ := range eventTypes {
+			if !IsLogType(typ) && filter.MatchesType(typ) {
+				if _, exists := b.replayTypes[typ]; !exists {
+					b.replayTypes[typ] = b.seq
+				}
+			}
+		}
+	}
 	if b.idleTimer != nil {
 		b.idleTimer.Stop()
 		b.idleTimer = nil
@@ -214,10 +248,28 @@ func (b *Broker) subscribeResultLocked(cursor Cursor, hasCursor bool, filter Fil
 		result.Reason = "cursor_ahead"
 		return result
 	}
+	// With replay disabled producers can skip work while disconnected. A
+	// cursor at the head therefore cannot prove the snapshot is current.
+	if b.cfg.ReplayEvents == 0 {
+		result.SyncRequired = true
+		result.Reason = "replay_disabled"
+		return result
+	}
 	if !b.ring.canReplay(cursor.Sequence, head) {
 		result.SyncRequired = true
 		result.Reason = "cursor_expired"
 		return result
+	}
+	for _, typ := range eventTypes {
+		if IsLogType(typ) || !filter.MatchesType(typ) {
+			continue
+		}
+		trackedAt, ok := b.replayTypes[typ]
+		if !ok || cursor.Sequence < trackedAt {
+			result.SyncRequired = true
+			result.Reason = "replay_incomplete"
+			return result
+		}
 	}
 	result.Replay = b.ring.since(cursor.Sequence, filter)
 	return result
@@ -229,6 +281,7 @@ func (b *Broker) activateLocked() {
 	}
 	b.seq = 0
 	b.ring = newRingBuffer(b.cfg.ReplayEvents)
+	b.replayTypes = make(map[string]uint64)
 	b.lastUnsub = time.Time{}
 	b.active.Store(true)
 }
@@ -238,6 +291,7 @@ func (b *Broker) deactivateLocked() {
 	b.epoch = ""
 	b.seq = 0
 	b.ring = nil
+	b.replayTypes = nil
 	b.lastUnsub = time.Time{}
 	if b.idleTimer != nil {
 		b.idleTimer.Stop()
@@ -373,6 +427,7 @@ func (b *Broker) Close() {
 	}
 	b.subs = make(map[*Subscription]struct{})
 	b.ring = nil
+	b.replayTypes = nil
 	b.mu.Unlock()
 	for _, sub := range subs {
 		sub.closeChannel()

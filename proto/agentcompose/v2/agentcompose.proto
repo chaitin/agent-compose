@@ -932,6 +932,10 @@ message StartSchedulerRunRequest {
   // Retrying a key returns the original Run (and keeps its original payload)
   // while that Run is retained. An empty key starts a new Run each time.
   string client_request_id = 5;
+  // Optional execution group, independent of client_request_id. After trimming,
+  // use 1..128 characters from [A-Za-z0-9._:@/-]. Empty creates a new group.
+  // An idempotent replay retains the original run's group.
+  string correlation_id = 6;
 }
 
 message StartSchedulerRunResponse {
@@ -1431,6 +1435,10 @@ message RunAgentRequest {
   // StartAgentRun with interactive=true) accepts the same parts and applies the
   // same prompt merge; later human turns use AttachHumanMessage.input.
   repeated AgentInputPart input = 18;
+  // Optional execution group, independent of client_request_id. After trimming,
+  // use 1..128 characters from [A-Za-z0-9._:@/-]. Empty creates a new group.
+  // An idempotent replay retains the original run's group.
+  string correlation_id = 19;
 }
 
 message RunAgentResponse {

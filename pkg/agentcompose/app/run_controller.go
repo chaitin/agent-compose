@@ -306,6 +306,7 @@ func runAgentRequestFromProto(msg *agentcomposev2.RunAgentRequest) runs.RunAgent
 		TriggerID:        msg.GetTriggerId(),
 		PayloadJSON:      msg.GetPayloadJson(),
 		ClientRequestID:  msg.GetClientRequestId(),
+		CorrelationID:    msg.GetCorrelationId(),
 		Env:              msg.GetEnv(),
 		SandboxID:        msg.GetSandboxId(),
 		Driver:           msg.GetDriver(),

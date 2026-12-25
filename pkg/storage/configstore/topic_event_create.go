@@ -14,7 +14,7 @@ import (
 )
 
 func (s *eventStore) CreateEvent(ctx context.Context, item domain.TopicEventRecord) (domain.TopicEventRecord, error) {
-	normalized, err := normalizeTopicEventRecord(item, true)
+	normalized, err := events.NormalizeTopicEventRecord(item, true)
 	if err != nil {
 		return domain.TopicEventRecord{}, err
 	}

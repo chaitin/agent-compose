@@ -690,7 +690,7 @@ func NewConfigStore(di do.Injector) (*configstore.ConfigStore, error) {
 		if cfg.EventStream.Enabled {
 			if bridge, bridgeErr := do.Invoke[*eventStreamBridge](di); bridgeErr == nil && bridge != nil {
 				store.SetRunEventObserver(bridge.RunEventsAppended)
-				store.SetTopicEventObserver(bridge.TopicEventChanged, bridge.Active)
+				store.SetTopicEventObserver(bridge.TopicEventChanged, bridge.ActiveForTopicEvents)
 			}
 		}
 	}

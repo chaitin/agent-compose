@@ -508,9 +508,11 @@ func TestEventDispatcherRollsBackPreparedTargetsWhenSiblingPrepareFails(t *testi
 	}
 	eventID := "evt-partial-prepare"
 	engine := &rollbackEngine{}
+	observer := &schedulerObserverFake{}
 	executor := schedulers.NewRunExecutor(schedulers.RunExecutorDependencies{
-		Store:  flaky,
-		Engine: engine,
+		Store:    flaky,
+		Observer: observer,
+		Engine:   engine,
 		HostFactory: func(domain.Scheduler, schedulers.RuntimeExecutionContext, schedulers.TriggerEventMetadata) schedulers.RunHost {
 			return nil
 		},
@@ -578,6 +580,9 @@ func TestEventDispatcherRollsBackPreparedTargetsWhenSiblingPrepareFails(t *testi
 
 	dispatcher.Dispatch(event())
 
+	if len(observer.statuses) != 0 {
+		t.Fatalf("rolled-back batch emitted run statuses: %v", observer.statuses)
+	}
 	if acks != 0 {
 		t.Fatalf("acks = %d, want no settlement for a failed batch", acks)
 	}
@@ -613,6 +618,17 @@ func TestEventDispatcherRollsBackPreparedTargetsWhenSiblingPrepareFails(t *testi
 			t.Fatalf("engine calls = %d, scheduler-1 runs = %+v, scheduler-2 runs = %+v", engine.callCount(), mustListRuns(ctx, t, store, "scheduler-1"), mustListRuns(ctx, t, store, "scheduler-2"))
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+	observer.mu.Lock()
+	starts := 0
+	for _, status := range observer.statuses {
+		if status == domain.SchedulerRunStatusRunning {
+			starts++
+		}
+	}
+	observer.mu.Unlock()
+	if starts != 2 {
+		t.Fatalf("start notifications = %d, want one per settled target", starts)
 	}
 	if acks != 1 {
 		t.Fatalf("acks = %d, want one settlement after the retry", acks)

@@ -23,13 +23,14 @@ func TestV2FieldNumbersHaveNoUnexplainedGaps(t *testing.T) {
 
 func TestV2FreezeFieldLayout(t *testing.T) {
 	want := map[protoreflect.FullName]map[protoreflect.Name]protoreflect.FieldNumber{
-		"agentcompose.v2.ProjectScheduler":     {"enabled": 4, "description": 7},
-		"agentcompose.v2.GetSchedulerRequest":  {"project": 1, "agent_name": 2, "scheduler_id": 3},
-		"agentcompose.v2.ProjectSpec":          {"agents": 3, "octobus_servers": 7},
-		"agentcompose.v2.RunAgentRequest":      {"env": 5, "payload_json": 16},
-		"agentcompose.v2.StartAgentRunRequest": {"run": 1, "interactive": 2},
-		"agentcompose.v2.ListRunsRequest":      {"scheduler_id": 3, "sandbox_id": 10, "scheduler_run_id": 11},
-		"agentcompose.v2.RunSummary":           {"exit_code": 11, "sandbox_short_id": 21, "scheduler_run_id": 22, "correlation_id": 25},
+		"agentcompose.v2.ProjectScheduler":         {"enabled": 4, "description": 7},
+		"agentcompose.v2.GetSchedulerRequest":      {"project": 1, "agent_name": 2, "scheduler_id": 3},
+		"agentcompose.v2.ProjectSpec":              {"agents": 3, "octobus_servers": 7},
+		"agentcompose.v2.RunAgentRequest":          {"env": 5, "payload_json": 16, "correlation_id": 19},
+		"agentcompose.v2.StartSchedulerRunRequest": {"client_request_id": 5, "correlation_id": 6},
+		"agentcompose.v2.StartAgentRunRequest":     {"run": 1, "interactive": 2},
+		"agentcompose.v2.ListRunsRequest":          {"scheduler_id": 3, "sandbox_id": 10, "scheduler_run_id": 11},
+		"agentcompose.v2.RunSummary":               {"exit_code": 11, "sandbox_short_id": 21, "scheduler_run_id": 22, "correlation_id": 25},
 		"agentcompose.v2.SchedulerRun": {
 			"client_request_id": 19, "correlation_id": 20, "trigger_event_id": 21,
 			"trigger_topic": 22, "trigger_publisher_run_id": 23, "trigger_publisher_type": 24,

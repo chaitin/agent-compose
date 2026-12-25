@@ -13,6 +13,7 @@ import (
 	"github.com/chaitin/agent-compose/pkg/capabilities"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
+	"github.com/chaitin/agent-compose/pkg/events"
 	"github.com/chaitin/agent-compose/pkg/execution"
 	"github.com/chaitin/agent-compose/pkg/images"
 	"github.com/chaitin/agent-compose/pkg/llms"
@@ -313,7 +314,6 @@ func (c *Controller) StartProjectRun(ctx context.Context, req RunAgentRequest) (
 		SchedulerID:     req.SchedulerID,
 		SchedulerRunID:  req.SchedulerRunID,
 		TriggerID:       req.TriggerID,
-		CorrelationID:   req.CorrelationID,
 		Prompt:          req.Prompt,
 		Driver:          req.Driver,
 		CleanupPolicy:   CleanupPolicyFromProto(req.CleanupPolicy),
@@ -332,6 +332,17 @@ func (c *Controller) StartProjectRun(ctx context.Context, req RunAgentRequest) (
 		// run, so returning a retryable failure would hide it.
 		return StartedProjectRun{}, err
 	}
+	// Replays (including pending runs) keep the accepted group. Scheduler
+	// children may inherit legacy IDs that predate input validation.
+	if existingFound {
+		req.CorrelationID = existingRun.CorrelationID
+	} else if req.SchedulerRunID == "" {
+		req.CorrelationID, err = events.ValidateCorrelationID(req.CorrelationID)
+		if err != nil {
+			return StartedProjectRun{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+		}
+	}
+	startRequest.CorrelationID = req.CorrelationID
 	if existingFound && existingRun.Status != domain.ProjectRunStatusPending {
 		run := withRunWarnings(existingRun, warnings)
 		return c.startedProjectRun(coordinator, run, req, warnings, requestMetadata), nil
@@ -353,6 +364,7 @@ func (c *Controller) StartProjectRun(ctx context.Context, req RunAgentRequest) (
 	if err != nil {
 		return StartedProjectRun{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
+	req.CorrelationID = run.CorrelationID
 	run = withRunWarnings(run, warnings)
 	return c.startedProjectRun(coordinator, run, req, warnings, requestMetadata), nil
 }

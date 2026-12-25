@@ -7,27 +7,24 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/chaitin/agent-compose/ent/dao/event"
-	"github.com/chaitin/agent-compose/pkg/events"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
 // TopicEventChange describes a committed persistent topic event creation or
 // dispatch state/reason transition. ProjectIDs is the sorted, deduplicated set
-// of confirmed project IDs eligible to receive the notification.
+// of nonempty confirmed recipients, including the publisher when known.
 type TopicEventChange struct {
 	EventID            string
 	PublisherType      string
 	PublisherProjectID string
 	PublisherRunID     string
 	DispatchStatus     string
-	DispatchReason     string
 	ProjectIDs         []string
 }
 
 // SetTopicEventObserver installs the daemon's post-commit topic event change
 // observer and an optional activity probe. When active returns false (for
-// example while no WatchEvents clients are subscribed), post-commit routing
+// example before the first matching subscription in an epoch), post-commit routing
 // lookups are skipped completely.
 func (s *ConfigStore) SetTopicEventObserver(observer func(TopicEventChange), active func() bool) {
 	if s == nil || s.eventStore == nil {
@@ -74,180 +71,72 @@ func (s *eventStore) notifyTopicEventCreated(item domain.TopicEventRecord) {
 		PublisherProjectID: publisherProjectID,
 		PublisherRunID:     item.PublisherRunID,
 		DispatchStatus:     item.DispatchStatus,
-		DispatchReason:     events.EffectiveDispatchReason(item.DispatchStatus, item.DispatchReason),
 		ProjectIDs:         []string{publisherProjectID},
 	})
 }
 
-func (s *eventStore) notifyTopicEventChanged(ctx context.Context, eventID string) {
+// Read the publisher and confirmed recipients together after commit. The
+// status belongs to this transition, not to a potentially newer database row.
+func (s *eventStore) notifyTopicEventsChanged(ctx context.Context, status string, eventIDs ...string) {
 	observer := s.activeTopicEventObserver()
-	if observer == nil {
+	if observer == nil || len(eventIDs) == 0 {
 		return
 	}
-	eventID = strings.TrimSpace(eventID)
-	if eventID == "" {
-		return
-	}
-	entity, err := s.client.Event.Query().
-		Select(
-			event.FieldEventID,
-			event.FieldPublisherType,
-			event.FieldPublisherProjectID,
-			event.FieldPublisherRunID,
-			event.FieldDispatchStatus,
-			event.FieldDispatchReason,
-		).
-		Where(event.EventIDEQ(eventID)).
-		Only(ctx)
+	changes, err := s.topicEventRoutes(ctx, eventIDs)
 	if err != nil {
-		slog.WarnContext(ctx, "load topic event metadata for observer", "event_id", eventID, "error", err)
+		slog.WarnContext(ctx, "load topic event notification routes", "count", len(eventIDs), "error", err)
 		return
 	}
-	deliveryProjects, err := s.listEventDeliveryProjectIDs(ctx, eventID)
-	if err != nil {
-		slog.WarnContext(ctx, "load topic event delivery projects for observer", "event_id", eventID, "error", err)
-		return
-	}
-	projectIDs := mergeConfirmedProjectIDs(entity.PublisherProjectID, deliveryProjects)
-	if len(projectIDs) == 0 {
-		return
-	}
-	observer(TopicEventChange{
-		EventID:            entity.EventID,
-		PublisherType:      entity.PublisherType,
-		PublisherProjectID: strings.TrimSpace(entity.PublisherProjectID),
-		PublisherRunID:     entity.PublisherRunID,
-		DispatchStatus:     entity.DispatchStatus,
-		DispatchReason:     events.EffectiveDispatchReason(entity.DispatchStatus, entity.DispatchReason),
-		ProjectIDs:         projectIDs,
-	})
-}
-
-func (s *eventStore) notifyTopicEventsChanged(ctx context.Context, eventIDs []string) {
-	observer := s.activeTopicEventObserver()
-	if observer == nil {
-		return
-	}
-	ids := dedupedEventIDs(eventIDs)
-	if len(ids) == 0 {
-		return
-	}
-	entities, err := s.client.Event.Query().
-		Select(
-			event.FieldEventID,
-			event.FieldPublisherType,
-			event.FieldPublisherProjectID,
-			event.FieldPublisherRunID,
-			event.FieldDispatchStatus,
-			event.FieldDispatchReason,
-		).
-		Where(event.EventIDIn(ids...)).
-		Order(event.ByID()).
-		All(ctx)
-	if err != nil {
-		slog.WarnContext(ctx, "load canceled topic events for observer", "count", len(ids), "error", err)
-		return
-	}
-	if len(entities) == 0 {
-		return
-	}
-	deliveryProjectsByEvent, err := s.listEventDeliveryProjectIDsBatch(ctx, ids)
-	if err != nil {
-		slog.WarnContext(ctx, "load canceled topic event delivery projects for observer", "count", len(ids), "error", err)
-		return
-	}
-	for _, entity := range entities {
-		projectIDs := mergeConfirmedProjectIDs(entity.PublisherProjectID, deliveryProjectsByEvent[entity.EventID])
-		if len(projectIDs) == 0 {
+	for _, change := range changes {
+		if len(change.ProjectIDs) == 0 {
 			continue
 		}
-		observer(TopicEventChange{
-			EventID:            entity.EventID,
-			PublisherType:      entity.PublisherType,
-			PublisherProjectID: strings.TrimSpace(entity.PublisherProjectID),
-			PublisherRunID:     entity.PublisherRunID,
-			DispatchStatus:     entity.DispatchStatus,
-			DispatchReason:     events.EffectiveDispatchReason(entity.DispatchStatus, entity.DispatchReason),
-			ProjectIDs:         projectIDs,
-		})
+		change.DispatchStatus = status
+		slices.Sort(change.ProjectIDs)
+		change.ProjectIDs = slices.Compact(change.ProjectIDs)
+		observer(change)
 	}
 }
 
-func (s *eventStore) listEventDeliveryProjectIDs(ctx context.Context, eventID string) ([]string, error) {
-	// Kept as SQL: DISTINCT join between event_delivery and project_scheduler.
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT s.project_id
-		FROM event_delivery d
-		JOIN project_scheduler s ON s.id = d.scheduler_id
-		WHERE d.event_id = ? AND d.scheduler_run_id <> '' AND s.project_id <> ''
-		ORDER BY s.project_id ASC`, eventID)
-	if err != nil {
-		return nil, fmt.Errorf("query event delivery projects: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var projects []string
-	for rows.Next() {
-		var projectID string
-		if err := rows.Scan(&projectID); err != nil {
-			return nil, fmt.Errorf("scan event delivery project: %w", err)
-		}
-		projects = append(projects, projectID)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate event delivery projects: %w", err)
-	}
-	return projects, nil
-}
-
-func (s *eventStore) listEventDeliveryProjectIDsBatch(ctx context.Context, eventIDs []string) (map[string][]string, error) {
-	result := make(map[string][]string)
-	if len(eventIDs) == 0 {
-		return result, nil
-	}
-	args := make([]any, len(eventIDs))
-	for i, id := range eventIDs {
+func (s *eventStore) topicEventRoutes(ctx context.Context, ids []string) ([]TopicEventChange, error) {
+	args := make([]any, len(ids))
+	for i, id := range ids {
 		args[i] = id
 	}
-	// Kept as SQL: DISTINCT join between event_delivery and project_scheduler for batched event ids.
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT d.event_id, s.project_id
-		FROM event_delivery d
-		JOIN project_scheduler s ON s.id = d.scheduler_id
-		WHERE d.event_id IN (`+placeholders(len(eventIDs))+`) AND d.scheduler_run_id <> '' AND s.project_id <> ''
-		ORDER BY d.event_id ASC, s.project_id ASC`, args...)
+	// Kept as SQL: one consistent read of publisher and distinct delivery projects,
+	// including events that have not yet been delivered to any scheduler.
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT e.sequence, e.id, e.publisher_type,
+  e.publisher_project_id, e.publisher_run_id, COALESCE(s.project_id, '')
+  FROM event e
+  LEFT JOIN event_delivery d ON d.event_id = e.id AND d.scheduler_run_id <> ''
+  LEFT JOIN project_scheduler s ON s.id = d.scheduler_id
+  WHERE e.id IN (`+placeholders(len(ids))+`) ORDER BY e.sequence`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("query batched event delivery projects: %w", err)
+		return nil, fmt.Errorf("query event routing: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
+	changes := make([]TopicEventChange, 0, len(ids))
 	for rows.Next() {
-		var eventID, projectID string
-		if err := rows.Scan(&eventID, &projectID); err != nil {
-			return nil, fmt.Errorf("scan batched event delivery project: %w", err)
+		var sequence int64
+		var change TopicEventChange
+		var recipient string
+		if err := rows.Scan(&sequence, &change.EventID, &change.PublisherType, &change.PublisherProjectID, &change.PublisherRunID, &recipient); err != nil {
+			return nil, fmt.Errorf("scan event routing: %w", err)
 		}
-		result[eventID] = append(result[eventID], projectID)
+		if len(changes) == 0 || changes[len(changes)-1].EventID != change.EventID {
+			change.PublisherProjectID = strings.TrimSpace(change.PublisherProjectID)
+			if change.PublisherProjectID != "" {
+				change.ProjectIDs = []string{change.PublisherProjectID}
+			}
+			changes = append(changes, change)
+		}
+		if projectID := strings.TrimSpace(recipient); projectID != "" {
+			current := &changes[len(changes)-1]
+			current.ProjectIDs = append(current.ProjectIDs, projectID)
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate batched event delivery projects: %w", err)
+		return nil, fmt.Errorf("iterate event routing: %w", err)
 	}
-	return result, nil
-}
-
-func mergeConfirmedProjectIDs(publisherProjectID string, deliveryProjects []string) []string {
-	seen := make(map[string]struct{}, len(deliveryProjects)+1)
-	projects := make([]string, 0, len(deliveryProjects)+1)
-	if trimmed := strings.TrimSpace(publisherProjectID); trimmed != "" {
-		seen[trimmed] = struct{}{}
-		projects = append(projects, trimmed)
-	}
-	for _, projectID := range deliveryProjects {
-		trimmed := strings.TrimSpace(projectID)
-		if trimmed == "" {
-			continue
-		}
-		if _, ok := seen[trimmed]; ok {
-			continue
-		}
-		seen[trimmed] = struct{}{}
-		projects = append(projects, trimmed)
-	}
-	slices.Sort(projects)
-	return projects
+	return changes, nil
 }

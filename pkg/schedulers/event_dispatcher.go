@@ -167,7 +167,8 @@ func (d *EventDispatcher) dispatchTargets(event domain.SchedulerTopicEvent, targ
 	prepared := make([]PreparedRun, 0, len(targets))
 	for index, target := range targets {
 		preparedRun, err := d.deps.Prepare(d.rootCtx(), RunTriggerRequest{
-			Scheduler: target.Scheduler, Trigger: &target.Trigger, TriggerEvent: triggerEvent, PayloadJSON: payloadJSON, Source: event.Topic, Options: RunOptions{AlreadyEntered: true},
+			Scheduler: target.Scheduler, Trigger: &target.Trigger, TriggerEvent: triggerEvent, PayloadJSON: payloadJSON, Source: event.Topic,
+			Options: RunOptions{AlreadyEntered: true, deferStartNotification: true},
 		})
 		if err != nil {
 			d.rollbackPrepared(prepared)

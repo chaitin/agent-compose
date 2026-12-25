@@ -114,6 +114,17 @@ topic，以及 Bearer、`X-WEBHOOK-TOKEN` 或自定义 header token。
 的 UI server 或反向代理，也必须先配置注入 `Authorization: Bearer <token>`，再
 开启 daemon 认证。
 
+#### 通过 API 关联运行
+
+在 `StartSchedulerRunRequest` 或 `RunAgentRequest` 中设置 `correlation_id`，
+可以将新运行加入当前 Engine 的关联组。去除首尾空白后，非空值必须匹配
+`^[A-Za-z0-9._:@/-]{1,128}$`。省略或留空时由守护进程生成。调度器启动的子 Agent
+和发布的持久化主题事件继承该关联 ID，`payload_json` 中的同名字段不能覆盖它。
+
+重试时另用 `client_request_id` 作为幂等键。不同请求可以共享关联 ID；重放同一幂等键或
+重新连接已有运行时，保留原运行的关联 ID。请为不同业务组选择不同的 ID，原生 Webhook
+停止操作可能覆盖其他来源中共享该 ID 的事件。
+
 #### Webhook 关联 ID
 
 接收原生 webhook 事件时，daemon 按 `X-Correlation-ID` 请求头优先的顺序解析
@@ -238,6 +249,8 @@ run。Token 缺失或无效时返回 `401`，非 webhook 事件返回 `403`，�
 触发事件的基础上加 `1`；并行扇出给多个订阅者时共享同一跳数。当待派发事件的
 `hop_depth` 超过上限时，daemon 会直接将其置为 `dead_letter` 并将
 `dispatch_reason` 记为 `max_hop_depth_exceeded`，不再重试也不会启动下游 run。
+该上限仅约束持久化的 `scheduler.event.publish` 事件链，不计入内存中的
+`agent-compose.*` 生命周期通知。
 
 ### Project 环境文件
 

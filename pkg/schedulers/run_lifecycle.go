@@ -17,6 +17,7 @@ import (
 )
 
 type RunStore interface {
+	GetSchedulerRun(ctx context.Context, schedulerID, runID string) (domain.SchedulerRunSummary, error)
 	CreateSchedulerRun(ctx context.Context, run domain.SchedulerRunSummary) error
 	UpdateSchedulerRun(ctx context.Context, run domain.SchedulerRunSummary) error
 	UpdateSchedulerLastError(ctx context.Context, schedulerID, lastError string) error
@@ -52,6 +53,8 @@ type RunHostFactory func(scheduler domain.Scheduler, execution RuntimeExecutionC
 type RunOptions struct {
 	RetryWhenBusy  bool
 	AlreadyEntered bool
+	// Event batches can still be rolled back until their shared claim settles.
+	deferStartNotification bool
 }
 
 // RunTriggerRequest bundles the scheduler, trigger, payload, source, and
@@ -60,6 +63,7 @@ type RunOptions struct {
 type RunTriggerRequest struct {
 	RunID           string // daemon-derived identity for a keyed manual start
 	ClientRequestID string
+	CorrelationID   string
 	Scheduler       domain.Scheduler
 	Trigger         *domain.SchedulerTrigger
 	// TriggerEvent carries runtime-verified provenance for a persisted topic
@@ -76,11 +80,12 @@ type RunTriggerRequest struct {
 }
 
 type PreparedRun struct {
-	Scheduler    domain.Scheduler
-	Trigger      *domain.SchedulerTrigger
-	Run          domain.SchedulerRunSummary
-	TriggerEvent TriggerEventMetadata
-	PayloadJSON  string
+	deferredStart bool
+	Scheduler     domain.Scheduler
+	Trigger       *domain.SchedulerTrigger
+	Run           domain.SchedulerRunSummary
+	TriggerEvent  TriggerEventMetadata
+	PayloadJSON   string
 	// Duplicate reports that a run for this (event, scheduler, trigger) is
 	// already stored. The event must be acked but the run must not execute a
 	// second time.
@@ -180,15 +185,17 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 			runID = stableRunID
 		}
 	}
-	correlationID := e.newCorrelationID()
-	if triggerEvent.EventID != "" {
-		if triggerEvent.CorrelationID != "" {
-			correlationID = triggerEvent.CorrelationID
-		} else {
-			triggerEvent.CorrelationID = correlationID
-		}
-	} else {
+	correlationID := strings.TrimSpace(req.CorrelationID)
+	if triggerEvent.EventID == "" {
 		triggerEvent = TriggerEventMetadata{}
+	} else if triggerEvent.CorrelationID != "" {
+		correlationID = triggerEvent.CorrelationID
+	}
+	if correlationID == "" {
+		correlationID = e.newCorrelationID()
+	}
+	if triggerEvent.EventID != "" {
+		triggerEvent.CorrelationID = correlationID
 	}
 	now := time.Now().UTC()
 	run := domain.SchedulerRunSummary{
@@ -235,7 +242,7 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 		run.Error = "scheduler is already running"
 		if err := e.deps.Store.CreateSchedulerRun(ctx, run); err != nil {
 			if req.RunID != "" && errors.Is(err, ErrSchedulerRunExists) {
-				return PreparedRun{Duplicate: true}, nil
+				return e.existingRun(ctx, scheduler, run.ID)
 			}
 			return PreparedRun{}, err
 		}
@@ -265,7 +272,7 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 		// An event redelivery or a caller-provided identity can name an
 		// existing run. Release the slot without changing its artifacts.
 		e.leaveRun(scheduler.Summary.ID)
-		return PreparedRun{Scheduler: scheduler, Trigger: trigger, Run: run, TriggerEvent: triggerEvent, PayloadJSON: payloadJSON, Duplicate: true}, nil
+		return e.existingRun(ctx, scheduler, run.ID)
 	}
 	if err != nil {
 		e.leaveRun(scheduler.Summary.ID)
@@ -273,6 +280,24 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 	}
 	_ = e.writeArtifact(run.ArtifactsDir, "payload.json", payloadJSON)
 	e.updateTriggerEventDelivery(ctx, run)
+	// Batch admission is provisional until the dispatcher settles the event.
+	// A failed sibling can still cause this run and its delivery to be removed.
+	if !options.deferStartNotification {
+		e.reportRunStarted(ctx, scheduler, run)
+	}
+	return PreparedRun{Scheduler: scheduler, Trigger: trigger, Run: run, deferredStart: options.deferStartNotification, TriggerEvent: triggerEvent, PayloadJSON: payloadJSON}, nil
+}
+
+// Only the winning insert owns the run's group, payload and lifecycle state.
+func (e *RunExecutor) existingRun(ctx context.Context, scheduler domain.Scheduler, runID string) (PreparedRun, error) {
+	run, err := e.deps.Store.GetSchedulerRun(ctx, scheduler.Summary.ID, runID)
+	if err != nil {
+		return PreparedRun{}, fmt.Errorf("load existing scheduler run %s: %w", runID, err)
+	}
+	return PreparedRun{Scheduler: scheduler, Run: run, PayloadJSON: run.PayloadJSON, Duplicate: true}, nil
+}
+
+func (e *RunExecutor) reportRunStarted(ctx context.Context, scheduler domain.Scheduler, run domain.SchedulerRunSummary) {
 	e.notify("scheduler_run_updated")
 	e.observeRunStatus(ctx, "", run, scheduler)
 	_ = e.addSchedulerEvent(ctx, schedulerRunEventInput{
@@ -284,7 +309,6 @@ func (e *RunExecutor) Prepare(ctx context.Context, req RunTriggerRequest) (Prepa
 		Message:     "scheduler run started",
 		Payload:     map[string]any{"source": run.TriggerSource},
 	})
-	return PreparedRun{Scheduler: scheduler, Trigger: trigger, Run: run, TriggerEvent: triggerEvent, PayloadJSON: payloadJSON}, nil
 }
 
 func (e *RunExecutor) Execute(ctx context.Context, prepared PreparedRun) (domain.SchedulerRunSummary, error) {
@@ -297,6 +321,9 @@ func (e *RunExecutor) Execute(ctx context.Context, prepared PreparedRun) (domain
 	defer e.leaveRun(prepared.Scheduler.Summary.ID)
 	ctx = events.WithPublisherProject(ctx, prepared.Scheduler.Summary.ProjectID)
 	run := prepared.Run
+	if prepared.deferredStart {
+		e.reportRunStarted(ctx, prepared.Scheduler, run)
+	}
 	previousStatus := run.Status
 	host := e.deps.HostFactory(prepared.Scheduler, RuntimeExecutionContext{
 		ID:            run.ID,
@@ -405,6 +432,9 @@ func (e *RunExecutor) Abort(ctx context.Context, prepared PreparedRun, reason st
 	}
 	run := prepared.Run
 	previousStatus := run.Status
+	if prepared.deferredStart {
+		previousStatus = ""
+	}
 	completedAt := time.Now().UTC()
 	run.Status = domain.SchedulerRunStatusFailed
 	run.CompletedAt = completedAt

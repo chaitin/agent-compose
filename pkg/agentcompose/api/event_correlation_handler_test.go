@@ -293,6 +293,8 @@ func TestExecutionEventDispatchEnumsCoverAllKnownValues(t *testing.T) {
 		domain.TopicEventDispatchNoSubscriber:   agentcomposev2.ExecutionEventDispatchStatus_EXECUTION_EVENT_DISPATCH_STATUS_NO_SUBSCRIBER,
 		domain.TopicEventDispatchDeadLetter:     agentcomposev2.ExecutionEventDispatchStatus_EXECUTION_EVENT_DISPATCH_STATUS_DEAD_LETTER,
 		domain.TopicEventDispatchCanceled:       agentcomposev2.ExecutionEventDispatchStatus_EXECUTION_EVENT_DISPATCH_STATUS_CANCELED,
+		"":                                      agentcomposev2.ExecutionEventDispatchStatus_EXECUTION_EVENT_DISPATCH_STATUS_UNSPECIFIED,
+		"   ":                                   agentcomposev2.ExecutionEventDispatchStatus_EXECUTION_EVENT_DISPATCH_STATUS_UNSPECIFIED,
 		"unknown":                               agentcomposev2.ExecutionEventDispatchStatus_EXECUTION_EVENT_DISPATCH_STATUS_UNSPECIFIED,
 	}
 	for raw, want := range statuses {

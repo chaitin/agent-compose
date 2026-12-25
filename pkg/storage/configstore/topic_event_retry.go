@@ -101,9 +101,10 @@ func (s *eventStore) releaseEventClaimForRetry(ctx context.Context, req events.R
 	if err != nil {
 		return fmt.Errorf("release event claim for retry: %w", err)
 	}
-	if affected > 0 {
-		s.notifyTopicEventChanged(ctx, req.EventID)
+	if affected == 0 {
+		return s.lostClaim(ctx, "release event claim for retry", req.EventID)
 	}
+	s.notifyTopicEventsChanged(ctx, domain.TopicEventDispatchRetrying, req.EventID)
 	return nil
 }
 
@@ -133,9 +134,10 @@ func (s *eventStore) releaseClaimForCapacity(ctx context.Context, req events.Rel
 	if err != nil {
 		return fmt.Errorf("release event claim for capacity: %w", err)
 	}
-	if affected > 0 {
-		s.notifyTopicEventChanged(ctx, req.EventID)
+	if affected == 0 {
+		return s.lostClaim(ctx, "release event claim for capacity", req.EventID)
 	}
+	s.notifyTopicEventsChanged(ctx, domain.TopicEventDispatchRetrying, req.EventID)
 	return nil
 }
 
@@ -165,9 +167,10 @@ func (s *eventStore) deadLetterClaimedEvent(ctx context.Context, eventID, claimI
 	if err != nil {
 		return fmt.Errorf("dead-letter event claim: %w", err)
 	}
-	if affected > 0 {
-		s.notifyTopicEventChanged(ctx, eventID)
+	if affected == 0 {
+		return s.lostClaim(ctx, "dead-letter event claim", eventID)
 	}
+	s.notifyTopicEventsChanged(ctx, domain.TopicEventDispatchDeadLetter, eventID)
 	return nil
 }
 
@@ -210,7 +213,7 @@ func (s *eventStore) deadLetterExhaustedEvent(ctx context.Context, eventID strin
 		return fmt.Errorf("dead-letter exhausted event: %w", err)
 	}
 	if affected > 0 {
-		s.notifyTopicEventChanged(ctx, eventID)
+		s.notifyTopicEventsChanged(ctx, domain.TopicEventDispatchDeadLetter, eventID)
 	}
 	return nil
 }

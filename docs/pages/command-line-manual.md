@@ -126,6 +126,19 @@ application. Any UI server or reverse proxy that calls the same control-plane
 APIs must also inject `Authorization: Bearer <token>` before daemon
 authentication is enabled.
 
+#### Grouping runs through the API
+
+Set `correlation_id` on `StartSchedulerRunRequest` or `RunAgentRequest` to
+associate a new run with an existing execution group on this Engine. The ID is
+trimmed and must match `^[A-Za-z0-9._:@/-]{1,128}$` when nonempty. An omitted or
+blank ID lets the daemon generate one. Scheduler child agents and persistent
+topic events inherit the group. Fields inside `payload_json` cannot override it.
+
+Use `client_request_id` separately for retries. Different requests can share a
+group; retrying the same key preserves the original run's group. Attaching to an
+existing run also keeps its group. Choose IDs unique to each intended group:
+native webhook cancellation can include events sharing that ID across sources.
+
 #### Webhook correlation IDs
 
 When ingesting a native webhook event, the daemon resolves `correlation_id` with
@@ -278,7 +291,9 @@ scheduler run increments `hop_depth` by `1` relative to its trigger event, while
 parallel fan-out shares the same depth. When a dispatched event exceeds the
 limit, the daemon transitions it directly to `dead_letter` with
 `dispatch_reason` set to `max_hop_depth_exceeded`, without retrying or starting
-downstream runs.
+downstream runs. This limit bounds persisted `scheduler.event.publish` event
+chains; in-memory `agent-compose.*` lifecycle notifications are not counted
+toward `hop_depth`.
 
 ### Project environment files
 

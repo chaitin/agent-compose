@@ -272,6 +272,16 @@ func (s *controllerTestStore) AddSchedulerEvent(_ context.Context, event domain.
 	return nil
 }
 
+func (s *controllerTestStore) GetSchedulerRun(_ context.Context, schedulerID, runID string) (domain.SchedulerRunSummary, error) {
+	for i := len(s.runs) - 1; i >= 0; i-- {
+		run := s.runs[i]
+		if run.SchedulerID == schedulerID && run.ID == runID {
+			return run, nil
+		}
+	}
+	return domain.SchedulerRunSummary{}, domain.ErrNotFound
+}
+
 func (s *controllerTestStore) CreateSchedulerRun(_ context.Context, run domain.SchedulerRunSummary) error {
 	s.runs = append(s.runs, run)
 	return nil

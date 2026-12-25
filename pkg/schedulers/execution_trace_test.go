@@ -2,6 +2,7 @@ package schedulers_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -270,7 +271,7 @@ func TestManualAndTimerRunsCannotForgeTriggerProvenanceOrEventDelivery(t *testin
 			t.Fatalf("%s correlation_id = %q, want fresh non-victim correlation_id", name, stored.CorrelationID)
 		}
 		// Verify published child event inherited the run's correlation_id, not victim's,
-		// and has empty runtime_parent_event_id and hop_depth 0.
+		// and has empty parent_event_id, runtime_parent_event_id, and hop_depth 0.
 		evts, _, err := store.ListEvents(ctx, domain.TopicEventFilter{CorrelationID: stored.CorrelationID, Limit: 10})
 		if err != nil {
 			t.Fatalf("%s ListEvents: %v", name, err)
@@ -278,8 +279,8 @@ func TestManualAndTimerRunsCannotForgeTriggerProvenanceOrEventDelivery(t *testin
 		if len(evts) != 1 {
 			t.Fatalf("%s published events under correlation %q = %d, want 1", name, stored.CorrelationID, len(evts))
 		}
-		if evts[0].RuntimeParentEventID != "" || evts[0].HopDepth != 0 || evts[0].PublisherRunID != stored.ID {
-			t.Fatalf("%s published event = %+v, want empty RuntimeParentEventID, hop_depth=0, PublisherRunID=%s", name, evts[0], stored.ID)
+		if evts[0].ParentEventID != "" || evts[0].RuntimeParentEventID != "" || evts[0].HopDepth != 0 || evts[0].PublisherRunID != stored.ID {
+			t.Fatalf("%s published event = %+v, want empty ParentEventID and RuntimeParentEventID, hop_depth=0, PublisherRunID=%s", name, evts[0], stored.ID)
 		}
 	}
 
@@ -339,7 +340,7 @@ func TestPublishEventPrioritizesRuntimeContextOverPayloadFields(t *testing.T) {
 		}
 	})
 
-	t.Run("non-event publish keeps runtime correlation and empty runtime parent", func(t *testing.T) {
+	t.Run("non-event publish keeps runtime correlation and ignores untrusted payload parent", func(t *testing.T) {
 		published, err := schedulers.NewPublishedTopicEvent(schedulers.PublishTopicEventRequest{
 			Topic:         "workflow.root",
 			PayloadJSON:   `{"correlationId":"corr-fake","parentEventId":"evt-legacy-hint"}`,
@@ -358,8 +359,11 @@ func TestPublishEventPrioritizesRuntimeContextOverPayloadFields(t *testing.T) {
 		if rec.RuntimeParentEventID != "" {
 			t.Fatalf("RuntimeParentEventID = %q, want empty for non-event publish", rec.RuntimeParentEventID)
 		}
-		if rec.ParentEventID != "evt-legacy-hint" {
-			t.Fatalf("legacy ParentEventID = %q, want evt-legacy-hint", rec.ParentEventID)
+		if rec.ParentEventID != "" {
+			t.Fatalf("ParentEventID = %q, want empty for non-event publish", rec.ParentEventID)
+		}
+		if _, hasParent := published.Envelope["parentEventId"]; hasParent {
+			t.Fatalf("envelope parentEventId = %v, want omitted for non-event publish", published.Envelope["parentEventId"])
 		}
 		if rec.HopDepth != 0 {
 			t.Fatalf("HopDepth = %d, want 0", rec.HopDepth)
@@ -566,7 +570,11 @@ func TestExecutionContextPropagationAcrossEntriesAndInvokeScheduler(t *testing.T
 func TestHopDepthLoopProtectionAndFanOutSemantics(t *testing.T) {
 	t.Run("mutual ping-pong loop stops at max hop depth", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		var loopWG sync.WaitGroup
+		defer func() {
+			cancel()
+			loopWG.Wait()
+		}()
 		store := newBusySiblingStore(t)
 
 		engine := &traceScriptEngine{
@@ -588,7 +596,11 @@ func TestHopDepthLoopProtectionAndFanOutSemantics(t *testing.T) {
 			{ID: "on-pong", Kind: domain.SchedulerTriggerKindEvent, Topic: "runtime.pong", Enabled: true},
 		})
 		controller, bus := newRealTraceController(t, ctx, store, engine, &traceProjectAgentRecorder{}, 3)
-		go controller.EventLoop()
+		loopWG.Add(1)
+		go func() {
+			defer loopWG.Done()
+			controller.EventLoop()
+		}()
 
 		dispatcher := events.NewDispatcher(ctx, store, bus)
 		dispatcher.SetMaxHopDepth(3)
@@ -652,11 +664,17 @@ func TestHopDepthLoopProtectionAndFanOutSemantics(t *testing.T) {
 		if len(deliveries) != 0 {
 			t.Fatalf("dead-lettered over-depth event must have zero deliveries, got %+v", deliveries)
 		}
+		waitForSchedulerRunsCountTerminal(t, ctx, store, "sched-ping", 2)
+		waitForSchedulerRunsCountTerminal(t, ctx, store, "sched-pong", 2)
 	})
 
 	t.Run("parallel fan-out width does not accumulate hop_depth", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		var loopWG sync.WaitGroup
+		defer func() {
+			cancel()
+			loopWG.Wait()
+		}()
 		store := newBusySiblingStore(t)
 
 		engine := &traceScriptEngine{
@@ -673,7 +691,11 @@ func TestHopDepthLoopProtectionAndFanOutSemantics(t *testing.T) {
 			})
 		}
 		controller, bus := newRealTraceController(t, ctx, store, engine, &traceProjectAgentRecorder{}, 3)
-		go controller.EventLoop()
+		loopWG.Add(1)
+		go func() {
+			defer loopWG.Done()
+			controller.EventLoop()
+		}()
 		dispatcher := events.NewDispatcher(ctx, store, bus)
 		dispatcher.SetMaxHopDepth(3)
 
@@ -715,6 +737,9 @@ func TestHopDepthLoopProtectionAndFanOutSemantics(t *testing.T) {
 				t.Fatalf("fanout child[%d] = %+v, want hop_depth=1 parent=evt-fan-root", i, fanEvents[i])
 			}
 		}
+		for i := 1; i <= 3; i++ {
+			waitForSchedulerRunsCountTerminal(t, ctx, store, fmt.Sprintf("sched-fan-%d", i), 1)
+		}
 	})
 
 	t.Run("EventDispatcher defense-in-depth rejects over-depth event before Prepare or recordMatched", func(t *testing.T) {
@@ -754,7 +779,8 @@ func TestHopDepthLoopProtectionAndFanOutSemantics(t *testing.T) {
 // Suite 5: Idempotent replay (sequential & concurrent -race), event redelivery,
 // and startup recovery preserve CorrelationID without overwriting or cross-deduping.
 func TestCorrelationIDPreservedAcrossKeyedReplayAndRecovery(t *testing.T) {
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	store := newBusySiblingStore(t)
 
 	engine := &traceScriptEngine{
@@ -813,6 +839,27 @@ func TestCorrelationIDPreservedAcrossKeyedReplayAndRecovery(t *testing.T) {
 	}
 	if other.ID == first.ID || other.CorrelationID == first.CorrelationID {
 		t.Fatalf("distinct key collided: first=%+v other=%+v", first, other)
+	}
+	waitForSchedulerRunTerminal(t, ctx, store, scheduler.Summary.ID, first.ID)
+	waitForSchedulerRunTerminal(t, ctx, store, scheduler.Summary.ID, other.ID)
+
+	// Grouping is independent of the idempotency key. Replaying with a different
+	// group must not move the original run.
+	request := schedulers.SchedulerRunRequest{SchedulerID: scheduler.Summary.ID, TriggerID: "trig-1", ClientRequestID: "idem-key-3", CorrelationID: first.CorrelationID, PayloadJSON: `{}`}
+	grouped, err := controller.SchedulerRuns().StartSchedulerRun(ctx, request)
+	if err != nil || grouped.ID == first.ID || grouped.CorrelationID != first.CorrelationID {
+		t.Fatalf("shared group run = %+v, err = %v", grouped, err)
+	}
+	waitForSchedulerRunTerminal(t, ctx, store, scheduler.Summary.ID, grouped.ID)
+	request.CorrelationID = "invalid replay group"
+	replay, err := controller.SchedulerRuns().StartSchedulerRun(ctx, request)
+	if err != nil || replay.ID != grouped.ID || replay.CorrelationID != first.CorrelationID {
+		t.Fatalf("replayed run = %+v, err = %v", replay, err)
+	}
+
+	request.ClientRequestID = "new-key"
+	if _, err := controller.SchedulerRuns().StartSchedulerRun(ctx, request); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("new request with invalid group: %v", err)
 	}
 
 	// Pre-v27 interrupted run recovery: preserves existing correlation_id, updates
@@ -888,4 +935,42 @@ func (e *traceScriptEngine) Validate(context.Context, string, string) (scheduler
 
 func (e *traceScriptEngine) Execute(ctx context.Context, req schedulers.SchedulerExecutionRequest, host schedulers.SchedulerHost) (schedulers.SchedulerExecutionResult, error) {
 	return e.onExecute(ctx, req, host)
+}
+
+func waitForSchedulerRunTerminal(t *testing.T, ctx context.Context, store *configstore.ConfigStore, schedulerID, runID string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		run, err := store.GetSchedulerRun(ctx, schedulerID, runID)
+		if err != nil {
+			t.Fatalf("GetSchedulerRun(%s, %s): %v", schedulerID, runID, err)
+		}
+		if run.Status != domain.SchedulerRunStatusRunning {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for scheduler run %s/%s to reach terminal state", schedulerID, runID)
+}
+
+func waitForSchedulerRunsCountTerminal(t *testing.T, ctx context.Context, store *configstore.ConfigStore, schedulerID string, wantCount int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		runs, err := store.ListSchedulerRuns(ctx, schedulerID, wantCount+5)
+		if err != nil {
+			t.Fatalf("ListSchedulerRuns(%s): %v", schedulerID, err)
+		}
+		terminal := 0
+		for _, r := range runs {
+			if r.Status != domain.SchedulerRunStatusRunning {
+				terminal++
+			}
+		}
+		if terminal >= wantCount {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %d terminal runs on scheduler %s", wantCount, schedulerID)
 }

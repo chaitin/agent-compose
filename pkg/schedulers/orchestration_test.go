@@ -580,6 +580,17 @@ type runStoreFake struct {
 	lastError map[string]string
 }
 
+func (s *runStoreFake) GetSchedulerRun(_ context.Context, schedulerID, runID string) (domain.SchedulerRunSummary, error) {
+	for _, runs := range [][]domain.SchedulerRunSummary{s.updated, s.created} {
+		for i := len(runs) - 1; i >= 0; i-- {
+			if runs[i].SchedulerID == schedulerID && runs[i].ID == runID {
+				return runs[i], nil
+			}
+		}
+	}
+	return domain.SchedulerRunSummary{}, domain.ErrNotFound
+}
+
 func (s *runStoreFake) CreateSchedulerRun(_ context.Context, run domain.SchedulerRunSummary) error {
 	s.created = append(s.created, run)
 	return nil

@@ -5521,8 +5521,12 @@ type StartSchedulerRunRequest struct {
 	// Retrying a key returns the original Run (and keeps its original payload)
 	// while that Run is retained. An empty key starts a new Run each time.
 	ClientRequestId string `protobuf:"bytes,5,opt,name=client_request_id,json=clientRequestId,proto3" json:"client_request_id,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Optional execution group, independent of client_request_id. After trimming,
+	// use 1..128 characters from [A-Za-z0-9._:@/-]. Empty creates a new group.
+	// An idempotent replay retains the original run's group.
+	CorrelationId string `protobuf:"bytes,6,opt,name=correlation_id,json=correlationId,proto3" json:"correlation_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StartSchedulerRunRequest) Reset() {
@@ -5586,6 +5590,13 @@ func (x *StartSchedulerRunRequest) GetPayloadJson() string {
 func (x *StartSchedulerRunRequest) GetClientRequestId() string {
 	if x != nil {
 		return x.ClientRequestId
+	}
+	return ""
+}
+
+func (x *StartSchedulerRunRequest) GetCorrelationId() string {
+	if x != nil {
+		return x.CorrelationId
 	}
 	return ""
 }
@@ -8988,7 +8999,11 @@ type RunAgentRequest struct {
 	// The start frame of interactive prompt attach (AttachAgentRun, or
 	// StartAgentRun with interactive=true) accepts the same parts and applies the
 	// same prompt merge; later human turns use AttachHumanMessage.input.
-	Input         []*AgentInputPart `protobuf:"bytes,18,rep,name=input,proto3" json:"input,omitempty"`
+	Input []*AgentInputPart `protobuf:"bytes,18,rep,name=input,proto3" json:"input,omitempty"`
+	// Optional execution group, independent of client_request_id. After trimming,
+	// use 1..128 characters from [A-Za-z0-9._:@/-]. Empty creates a new group.
+	// An idempotent replay retains the original run's group.
+	CorrelationId string `protobuf:"bytes,19,opt,name=correlation_id,json=correlationId,proto3" json:"correlation_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9147,6 +9162,13 @@ func (x *RunAgentRequest) GetInput() []*AgentInputPart {
 		return x.Input
 	}
 	return nil
+}
+
+func (x *RunAgentRequest) GetCorrelationId() string {
+	if x != nil {
+		return x.CorrelationId
+	}
+	return ""
 }
 
 type RunAgentResponse struct {
@@ -27396,7 +27418,7 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"trigger_id\x18\x03 \x01(\tR\ttriggerId\x12!\n" +
 	"\fpayload_json\x18\x04 \x01(\tR\vpayloadJson\"G\n" +
 	"\x14RunSchedulerResponse\x12/\n" +
-	"\x03run\x18\x01 \x01(\v2\x1d.agentcompose.v2.SchedulerRunR\x03run\"\xde\x01\n" +
+	"\x03run\x18\x01 \x01(\v2\x1d.agentcompose.v2.SchedulerRunR\x03run\"\x85\x02\n" +
 	"\x18StartSchedulerRunRequest\x125\n" +
 	"\aproject\x18\x01 \x01(\v2\x1b.agentcompose.v2.ProjectRefR\aproject\x12\x1d\n" +
 	"\n" +
@@ -27404,7 +27426,8 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\n" +
 	"trigger_id\x18\x03 \x01(\tR\ttriggerId\x12!\n" +
 	"\fpayload_json\x18\x04 \x01(\tR\vpayloadJson\x12*\n" +
-	"\x11client_request_id\x18\x05 \x01(\tR\x0fclientRequestId\"L\n" +
+	"\x11client_request_id\x18\x05 \x01(\tR\x0fclientRequestId\x12%\n" +
+	"\x0ecorrelation_id\x18\x06 \x01(\tR\rcorrelationId\"L\n" +
 	"\x19StartSchedulerRunResponse\x12/\n" +
 	"\x03run\x18\x01 \x01(\v2\x1d.agentcompose.v2.SchedulerRunR\x03run\"f\n" +
 	"\x16GetSchedulerRunRequest\x125\n" +
@@ -27708,7 +27731,7 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"G\n" +
 	"\rK8sDriverSpec\x12\x18\n" +
 	"\acontext\x18\x01 \x01(\tR\acontext\x12\x1c\n" +
-	"\tnamespace\x18\x02 \x01(\tR\tnamespace\"\xda\x06\n" +
+	"\tnamespace\x18\x02 \x01(\tR\tnamespace\"\x81\a\n" +
 	"\x0fRunAgentRequest\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x1d\n" +
@@ -27732,7 +27755,8 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\avolumes\x18\x0f \x03(\v2 .agentcompose.v2.VolumeMountSpecR\avolumes\x12!\n" +
 	"\fpayload_json\x18\x10 \x01(\tR\vpayloadJson\x12D\n" +
 	"\x06labels\x18\x11 \x03(\v2,.agentcompose.v2.RunAgentRequest.LabelsEntryR\x06labels\x125\n" +
-	"\x05input\x18\x12 \x03(\v2\x1f.agentcompose.v2.AgentInputPartR\x05input\x1a9\n" +
+	"\x05input\x18\x12 \x03(\v2\x1f.agentcompose.v2.AgentInputPartR\x05input\x12%\n" +
+	"\x0ecorrelation_id\x18\x13 \x01(\tR\rcorrelationId\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\\\n" +

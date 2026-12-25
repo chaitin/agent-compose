@@ -2,8 +2,10 @@ package schedulers_test
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 )
 
 type schedulerObserverFake struct {
+	mu         sync.Mutex
 	statuses   []string
 	previous   []string
 	projectIDs []string
@@ -27,6 +30,8 @@ func (o *schedulerObserverFake) SchedulerUpdated(_ context.Context, _ domain.Sch
 }
 
 func (o *schedulerObserverFake) SchedulerRunStatusChanged(_ context.Context, previousStatus string, run domain.SchedulerRunSummary, projectID, agentName string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	o.statuses = append(o.statuses, run.Status)
 	o.previous = append(o.previous, previousStatus)
 	o.projectIDs = append(o.projectIDs, projectID)
@@ -71,6 +76,59 @@ func TestRunExecutorReportsSchedulerRunStatusChanges(t *testing.T) {
 	}
 	if observer.projectIDs[0] != "project-1" || observer.agentNames[0] != "worker" {
 		t.Fatalf("observed ownership = %#v / %#v", observer.projectIDs, observer.agentNames)
+	}
+}
+
+func TestAdmittedRunOutsideBatchNotifiesOnPrepare(t *testing.T) {
+	observer := &schedulerObserverFake{}
+	dir := t.TempDir()
+	executor := schedulers.NewRunExecutor(schedulers.RunExecutorDependencies{
+		Store: &runStoreFake{}, Observer: observer,
+		ArtifactsDir: func(string, string) string { return dir },
+	})
+	_, err := executor.Prepare(t.Context(), schedulers.RunTriggerRequest{
+		Scheduler: domain.Scheduler{Summary: domain.SchedulerSummary{ID: "s"}},
+		Options:   schedulers.RunOptions{AlreadyEntered: true}, PayloadJSON: `{}`,
+	})
+	if err != nil || len(observer.statuses) != 1 || observer.statuses[0] != domain.SchedulerRunStatusRunning {
+		t.Fatalf("prepare outside event batch: statuses=%v err=%v", observer.statuses, err)
+	}
+}
+
+func TestAbortDeferredStartReportsEmptyPreviousStatus(t *testing.T) {
+	ctx := context.Background()
+	scheduler := domain.Scheduler{Summary: domain.SchedulerSummary{
+		ID: "scheduler-1", Runtime: domain.SchedulerRuntimeScheduler, ProjectID: "project-1", AgentName: "worker",
+	}}
+	trigger := domain.SchedulerTrigger{ID: "trigger-1", Kind: domain.SchedulerTriggerKindEvent, Topic: "runtime.demo", Enabled: true}
+	observer := &schedulerObserverFake{}
+	dir := t.TempDir()
+	executor := schedulers.NewRunExecutor(schedulers.RunExecutorDependencies{
+		Store:        &runStoreFake{},
+		Observer:     observer,
+		ArtifactsDir: func(schedulerID, runID string) string { return filepath.Join(dir, schedulerID, runID) },
+	})
+	dispatcher := schedulers.NewEventDispatcher(schedulers.EventDispatcherDependencies{
+		RootCtx: ctx,
+		Targets: func(domain.SchedulerTopicEvent) []schedulers.EventTarget {
+			return []schedulers.EventTarget{{Scheduler: scheduler, Trigger: trigger}}
+		},
+		EnterRun: func(domain.Scheduler) bool { return true },
+		LeaveRun: func(string) {},
+		Prepare:  executor.Prepare,
+		Execute:  executor.Execute,
+		Abort:    executor.Abort,
+	})
+	dispatcher.Dispatch(domain.SchedulerTopicEvent{
+		EventID: "evt-abort-deferred", Topic: "runtime.demo", Source: domain.TopicEventSourceScheduler,
+		CreatedAt: time.Now().UTC(), Payload: map[string]any{},
+		Ack: func(context.Context) error { return errors.New("ack failed") },
+	})
+	if len(observer.statuses) != 1 || observer.statuses[0] != domain.SchedulerRunStatusFailed {
+		t.Fatalf("observed statuses = %#v, want [%q]", observer.statuses, domain.SchedulerRunStatusFailed)
+	}
+	if len(observer.previous) != 1 || observer.previous[0] != "" {
+		t.Fatalf("observed previous = %#v, want [\"\"]", observer.previous)
 	}
 }
 

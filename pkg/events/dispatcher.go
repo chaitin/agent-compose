@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -128,26 +129,24 @@ func (d *Dispatcher) DispatchOnce(ctx context.Context, limit int) {
 func (d *Dispatcher) publishOne(ctx context.Context, item domain.TopicEventRecord, claimID string) bool {
 	if d.maxHopDepth > 0 && item.HopDepth > d.maxHopDepth {
 		slog.Warn("dead-lettering topic event exceeding max hop depth", "event_id", item.ID, "topic", item.Topic, "hop_depth", item.HopDepth, "max_hop_depth", d.maxHopDepth)
-		_ = d.configDB.ReleaseEventClaim(ctx, ReleaseEventClaimRequest{
+		return d.releaseBeforePublish(ctx, ReleaseEventClaimRequest{
 			EventID:        item.ID,
 			ClaimID:        claimID,
 			Status:         domain.TopicEventDispatchDeadLetter,
 			DispatchReason: domain.EventDispatchReasonMaxHopDepthExceeded,
 			LastError:      fmt.Sprintf("event hop depth %d exceeds maximum %d", item.HopDepth, d.maxHopDepth),
 		})
-		return true
 	}
 	payload := map[string]any{}
 	if err := json.Unmarshal([]byte(item.PayloadJSON), &payload); err != nil {
 		slog.Warn("failed to decode topic event payload", "event_id", item.ID, "topic", item.Topic, "error", err)
-		_ = d.configDB.ReleaseEventClaim(ctx, ReleaseEventClaimRequest{
+		return d.releaseBeforePublish(ctx, ReleaseEventClaimRequest{
 			EventID:        item.ID,
 			ClaimID:        claimID,
 			Status:         domain.TopicEventDispatchDeadLetter,
 			DispatchReason: domain.EventDispatchReasonInvalidPayload,
 			LastError:      err.Error(),
 		})
-		return true
 	}
 	d.setInFlight(item.ID)
 	if ok := d.bus.Publish(domain.SchedulerTopicEvent{
@@ -209,7 +208,7 @@ func (d *Dispatcher) publishOne(ctx context.Context, item domain.TopicEventRecor
 		},
 	}); !ok {
 		d.clearInFlight(item.ID)
-		_ = d.configDB.ReleaseEventClaim(ctx, ReleaseEventClaimRequest{
+		return d.releaseBeforePublish(ctx, ReleaseEventClaimRequest{
 			EventID:        item.ID,
 			ClaimID:        claimID,
 			Status:         domain.TopicEventDispatchRetrying,
@@ -217,9 +216,22 @@ func (d *Dispatcher) publishOne(ctx context.Context, item domain.TopicEventRecor
 			LastError:      "scheduler bus is full",
 			Capacity:       true,
 		})
-		return false
 	}
 	return true
+}
+
+// releaseBeforePublish reports whether this pass should claim another event.
+// A failed write leaves the outcome unknown. Leave the claim for expiry and
+// stop the batch rather than accumulating additional unsettled claims.
+func (d *Dispatcher) releaseBeforePublish(ctx context.Context, req ReleaseEventClaimRequest) bool {
+	err := d.configDB.ReleaseEventClaim(ctx, req)
+	if err != nil && !errors.Is(err, ErrEventClaimLost) {
+		if ctx.Err() == nil {
+			slog.WarnContext(ctx, "failed to release unpublished event claim", "event_id", req.EventID, "dispatch_reason", req.DispatchReason, "error", err)
+		}
+		return false
+	}
+	return !req.Capacity && ctx.Err() == nil
 }
 
 func (d *Dispatcher) isInFlight(eventID string) bool {

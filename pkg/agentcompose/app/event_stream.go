@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -60,6 +59,10 @@ func (b *eventStreamBridge) Active() bool {
 	return b != nil && b.broker != nil && b.broker.Active()
 }
 
+func (b *eventStreamBridge) ActiveForTopicEvents() bool {
+	return b != nil && b.broker != nil && b.broker.NeedsEventsFor(eventstream.TypeExecutionEventChanged)
+}
+
 // TopicEventChanged publishes a per-project execution.event.changed staleness
 // hint after a persistent topic event commits. Events with no confirmed project
 // attribution are suppressed (never broadcast with empty project_id), and
@@ -74,15 +77,14 @@ func (b *eventStreamBridge) TopicEventChanged(change configstore.TopicEventChang
 		return
 	}
 	publisherProjectID := strings.TrimSpace(change.PublisherProjectID)
-	projectIDs := topicEventChangeProjectIDs(publisherProjectID, change.ProjectIDs)
-	if len(projectIDs) == 0 {
-		return
-	}
 	publisherType := strings.TrimSpace(change.PublisherType)
 	publisherRunID := strings.TrimSpace(change.PublisherRunID)
 	severity := topicEventSeverity(change.DispatchStatus)
 	occurredAt := time.Now().UTC()
-	for _, projectID := range projectIDs {
+	for _, projectID := range change.ProjectIDs {
+		if strings.TrimSpace(projectID) == "" {
+			continue
+		}
 		payload := &eventstream.ExecutionEventChangedEvent{EventID: eventID}
 		if publisherProjectID != "" && projectID == publisherProjectID {
 			payload.PublisherType = publisherType
@@ -97,28 +99,6 @@ func (b *eventStreamBridge) TopicEventChanged(change configstore.TopicEventChang
 			ExecutionEventChanged: payload,
 		})
 	}
-}
-
-func topicEventChangeProjectIDs(publisherProjectID string, targetProjectIDs []string) []string {
-	seen := make(map[string]struct{}, len(targetProjectIDs)+1)
-	projects := make([]string, 0, len(targetProjectIDs)+1)
-	if publisherProjectID != "" {
-		seen[publisherProjectID] = struct{}{}
-		projects = append(projects, publisherProjectID)
-	}
-	for _, raw := range targetProjectIDs {
-		projectID := strings.TrimSpace(raw)
-		if projectID == "" {
-			continue
-		}
-		if _, ok := seen[projectID]; ok {
-			continue
-		}
-		seen[projectID] = struct{}{}
-		projects = append(projects, projectID)
-	}
-	slices.Sort(projects)
-	return projects
 }
 
 func (b *eventStreamBridge) RunStatusChanged(_ context.Context, before, after domain.ProjectRunRecord) {

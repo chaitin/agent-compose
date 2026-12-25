@@ -65,9 +65,6 @@ func NewPublishedTopicEvent(req PublishTopicEventRequest) (PublishedTopicEvent, 
 	}
 	runtimeParentEventID := strings.TrimSpace(trigger.EventID)
 	parentEventID := runtimeParentEventID
-	if parentEventID == "" {
-		parentEventID = StringFromMap(payload, "parentEventId")
-	}
 	hopDepth := 0
 	if runtimeParentEventID != "" {
 		hopDepth = max(trigger.HopDepth, 0) + 1

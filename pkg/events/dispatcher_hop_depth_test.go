@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -88,5 +89,25 @@ func TestDispatcherBusFullUsesQueueFullDispatchReason(t *testing.T) {
 	NewDispatcher(ctx, store, bus).DispatchOnce(ctx, 10)
 	if !store.lastRelease.Capacity || store.lastRelease.DispatchReason != domain.EventDispatchReasonQueueFull {
 		t.Fatalf("bus-full release = %#v, want capacity=true and dispatch_reason=queue_full", store.lastRelease)
+	}
+}
+
+type failedReleaseStore struct{ deadLetterStoreFake }
+
+func (s *failedReleaseStore) ReleaseEventClaim(_ context.Context, req ReleaseEventClaimRequest) error {
+	s.releases = append(s.releases, req)
+	return errors.New("store unavailable")
+}
+
+func TestDispatcherStopsClaimingWhenDeadLetterWriteFails(t *testing.T) {
+	store := &failedReleaseStore{}
+	store.events = []domain.TopicEventRecord{
+		{ID: "deep", HopDepth: DefaultEventMaxHopDepth + 1, PayloadJSON: `{}`},
+		{ID: "next", PayloadJSON: `{}`},
+	}
+	bus := &deadLetterBusFake{}
+	NewDispatcher(t.Context(), store, bus).DispatchOnce(t.Context(), 10)
+	if len(bus.events) != 0 || len(store.releases) != 1 || store.releases[0].DispatchReason != domain.EventDispatchReasonMaxHopDepthExceeded {
+		t.Fatalf("unexpected dispatch after failed release: bus=%v releases=%v", bus.events, store.releases)
 	}
 }

@@ -312,7 +312,7 @@ func TestEventStreamBridgeTopicEventChangedRoutingAndRedaction(t *testing.T) {
 		PublisherProjectID: "p1",
 		PublisherRunID:     "srun-p1",
 		DispatchStatus:     domain.TopicEventDispatchDeadLetter,
-		ProjectIDs:         []string{"p2", "p1", "p2"},
+		ProjectIDs:         []string{"p1", "p2"},
 	})
 
 	first := receiveBridgeEvent(t, sub)
@@ -380,7 +380,7 @@ func TestEventStreamBridgeTopicEventObserverPostCommitIntegration(t *testing.T) 
 		sandboxProjects: make(map[string]string),
 		sandboxVMStatus: make(map[string]string),
 	}
-	store.SetTopicEventObserver(bridge.TopicEventChanged, bridge.Active)
+	store.SetTopicEventObserver(bridge.TopicEventChanged, bridge.ActiveForTopicEvents)
 
 	allFilter, err := eventstream.NewFilter(nil, []string{eventstream.TypeExecutionEventChanged}, eventstream.SeverityInfo, false)
 	if err != nil {
@@ -583,5 +583,111 @@ func TestEventStreamBridgeTopicEventObserverPostCommitIntegration(t *testing.T) 
 		got.GetDispatchStatus() != agentcomposev2.ExecutionEventDispatchStatus_EXECUTION_EVENT_DISPATCH_STATUS_DEAD_LETTER ||
 		got.GetDispatchReason() != agentcomposev2.ExecutionEventDispatchReason_EXECUTION_EVENT_DISPATCH_REASON_MAX_HOP_DEPTH_EXCEEDED {
 		t.Fatalf("ListCorrelationEvents[1] = %+v", got)
+	}
+}
+
+func TestTopicEventReplayDuringDisconnect(t *testing.T) {
+	ctx := t.Context()
+	database, err := sqlite.Open(filepath.Join(t.TempDir(), "state.db"), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	store := configstore.FromDB(database.DB())
+	bridge, sub := testEventStreamBridge(t)
+	store.SetTopicEventObserver(bridge.TopicEventChanged, bridge.ActiveForTopicEvents)
+	item, err := store.CreateEvent(ctx, domain.TopicEventRecord{Topic: "runtime.job", Source: domain.TopicEventSourceScheduler, PublisherProjectID: "project"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor := receiveBridgeEvent(t, sub).Cursor
+	sub.Close()
+	now := time.Now().UTC()
+	if ok, err := store.ClaimEvent(ctx, item.ID, "claim", now, now.Add(time.Minute)); err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	if err := store.MarkEventNoSubscriber(ctx, item.ID, "claim", now); err != nil {
+		t.Fatal(err)
+	}
+	filter, err := eventstream.NewFilter(nil, []string{eventstream.TypeExecutionEventChanged}, eventstream.SeverityInfo, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumed, result, err := bridge.broker.Subscribe(filter, cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resumed.Close()
+	if result.SyncRequired || len(result.Replay) != 2 || result.Replay[1].ExecutionEventChanged.EventID != item.ID || result.Replay[1].Severity != eventstream.SeverityWarning {
+		t.Fatalf("missing claim or settlement replay: %+v", result)
+	}
+}
+
+func TestEventStreamBridgeActiveForTopicEvents(t *testing.T) {
+	cfg := eventstream.DefaultConfig()
+	cfg.Enabled = true
+	cfg.Heartbeat = time.Hour
+	broker := eventstream.NewBroker(cfg)
+	t.Cleanup(broker.Close)
+	bridge := &eventStreamBridge{
+		broker:          broker,
+		sandboxProjects: make(map[string]string),
+		sandboxVMStatus: make(map[string]string),
+	}
+
+	if bridge.ActiveForTopicEvents() {
+		t.Fatal("inactive broker reported ActiveForTopicEvents=true")
+	}
+
+	// A run.log-only subscriber activates the broker overall, but must NOT
+	// activate topic-event observer queries.
+	logFilter, err := eventstream.NewFilter(nil, []string{eventstream.TypeRunLog}, eventstream.SeverityInfo, false)
+	if err != nil {
+		t.Fatalf("NewFilter log: %v", err)
+	}
+	logSub, _, err := broker.Subscribe(logFilter, "")
+	if err != nil {
+		t.Fatalf("Subscribe log: %v", err)
+	}
+	defer logSub.Close()
+	if !bridge.Active() {
+		t.Fatal("expected bridge.Active()=true with run.log subscriber")
+	}
+	if bridge.ActiveForTopicEvents() {
+		t.Fatal("run.log-only subscriber must not activate topic-event observer")
+	}
+
+	// Explicit execution.event.changed subscriber activates topic-event observer.
+	execFilter, err := eventstream.NewFilter(nil, []string{eventstream.TypeExecutionEventChanged}, eventstream.SeverityInfo, false)
+	if err != nil {
+		t.Fatalf("NewFilter execution: %v", err)
+	}
+	execSub, _, err := broker.Subscribe(execFilter, "")
+	if err != nil {
+		t.Fatalf("Subscribe execution: %v", err)
+	}
+	if !bridge.ActiveForTopicEvents() {
+		t.Fatal("execution.event.changed subscriber must activate topic-event observer")
+	}
+	execSub.Close()
+	if !bridge.ActiveForTopicEvents() {
+		t.Fatal("closing execution.event.changed subscriber must retain replay while a log subscriber remains")
+	}
+
+	// Unfiltered (empty type list) subscriber also activates topic-event observer.
+	allFilter, err := eventstream.NewFilter(nil, nil, eventstream.SeverityInfo, false)
+	if err != nil {
+		t.Fatalf("NewFilter all: %v", err)
+	}
+	allSub, _, err := broker.Subscribe(allFilter, "")
+	if err != nil {
+		t.Fatalf("Subscribe all: %v", err)
+	}
+	if !bridge.ActiveForTopicEvents() {
+		t.Fatal("unfiltered subscriber must activate topic-event observer")
+	}
+	allSub.Close()
+	if !bridge.ActiveForTopicEvents() {
+		t.Fatal("closing unfiltered subscriber must retain replay")
 	}
 }
