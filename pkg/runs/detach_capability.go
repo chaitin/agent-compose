@@ -2,6 +2,7 @@ package runs
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -76,23 +77,47 @@ func (c *Controller) detachSupported(ctx context.Context, runtime Runtime, sandb
 	return supported
 }
 
-// persistDetachedRunFields records the detach decision on the run before the
-// detached task starts, so a restarted daemon can re-attach it and re-arm its
-// deadline.
-func (c *Controller) persistDetachedRunFields(ctx context.Context, run domain.ProjectRunRecord, executionID, kind string, deadline time.Time) error {
+type detachedRunStore interface {
+	RecordDetachedProjectRun(context.Context, domain.ProjectRunRecord, domain.DetachedRunCapability) error
+	DetachedRunCapabilityScope(context.Context, string, string) (string, error)
+}
+
+type detachedRunFields struct {
+	executionID string
+	kind        string
+	deadline    time.Time
+	capability  domain.DetachedRunCapability
+}
+
+// persistDetachedRunFields records the journal identity and credential before
+// the detached task starts, so both can be recovered after a restart.
+func (c *Controller) persistDetachedRunFields(ctx context.Context, run domain.ProjectRunRecord, fields detachedRunFields) error {
+	binding := fields.capability
+	store, durable := c.configDB.(detachedRunStore)
+	if binding.TokenHash != "" {
+		if !durable {
+			return fmt.Errorf("detached capability storage is required")
+		}
+		if binding.SandboxID != run.SandboxID || binding.ProjectID != run.ProjectID {
+			return fmt.Errorf("detached capability binding does not match the project run")
+		}
+	}
 	if c.configDB == nil {
 		return nil
 	}
-	// Write onto the stored record, not the caller's snapshot: the run may
-	// have moved on since (an agent run records its cell log path when the
-	// cell starts), and re-attach needs those fields too.
-	if current, err := c.configDB.GetProjectRun(ctx, run.RunID); err == nil {
-		run = current
+	if !durable {
+		// Non-daemon controllers may not provide durable capability storage.
+		if current, err := c.configDB.GetProjectRun(ctx, run.RunID); err == nil {
+			run = current
+		}
 	}
-	run.ExecutionID = executionID
+	run.ExecutionID = fields.executionID
 	run.Detach = true
-	run.DetachKind = kind
-	run.Deadline = deadline
+	run.DetachKind = fields.kind
+	run.Deadline = fields.deadline
+	if durable {
+		return store.RecordDetachedProjectRun(ctx, run, binding)
+	}
 	_, err := c.configDB.UpdateProjectRun(ctx, run)
 	return err
 }

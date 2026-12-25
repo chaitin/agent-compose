@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/chaitin/agent-compose/ent/dao/projectrun"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
@@ -41,4 +42,14 @@ func (s *projectStore) ActiveProjectRunsForSandbox(ctx context.Context, sandboxI
 		return nil, fmt.Errorf("list active project runs for sandbox %s: %w", sandboxID, err)
 	}
 	return runIDs, nil
+}
+
+// HasLiveDetachedProjectRun protects a surviving guest process before its
+// follower has reacquired the in-memory execution reference. A staged terminal
+// completion already owns cleanup and no longer protects its own sandbox.
+func (s *projectStore) HasLiveDetachedProjectRun(ctx context.Context, sandboxID string) (bool, error) {
+	return s.client.ProjectRun.Query().Where(
+		projectrun.SandboxIDEQ(sandboxID), projectrun.StatusEQ(domain.ProjectRunStatusRunning),
+		projectrun.DetachEQ(1), projectrun.ExecutionIDNEQ(""), withoutStagedCompletion,
+	).Exist(ctx)
 }

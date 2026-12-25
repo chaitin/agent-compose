@@ -112,6 +112,9 @@ func applyProjectRunUpdateFields(update *dao.ProjectRunUpdate, run ProjectRunRec
 	} else {
 		update = update.ClearSchedulerRunID()
 	}
+	if projectRunStatusTerminal(run.Status) {
+		update.ClearDetachedCapabilityTokenHash().SetDetachedCapabilityJSON("")
+	}
 	if includeLifecycle {
 		update = update.
 			SetExecutionID(run.ExecutionID).

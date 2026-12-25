@@ -63,6 +63,7 @@ type projectSandboxStreams interface {
 // needs, as opposed to session, the sandbox actually being stopped.
 type stopProjectSandboxDeps struct {
 	OnlyIfIdle    bool
+	DetachedRuns  sessionstream.DetachedRunReader
 	SandboxRoot   string
 	Locks         *sessionstream.LifecycleLocks
 	Store         sessionstream.LifecycleStore
@@ -86,7 +87,7 @@ func stopProjectSandbox(ctx context.Context, deps stopProjectSandboxDeps, sessio
 		Notifier: projectSandboxLifecycleNotifier{
 			streams: deps.Streams,
 		},
-		Locks: deps.Locks,
+		Locks: deps.Locks, DetachedRuns: deps.DetachedRuns,
 	}
 	if deps.OnlyIfIdle {
 		_, err := lifecycle.StopIfIdle(ctx, session)

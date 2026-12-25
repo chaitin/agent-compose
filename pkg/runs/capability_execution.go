@@ -2,6 +2,7 @@ package runs
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/chaitin/agent-compose/pkg/capabilities"
+	"github.com/chaitin/agent-compose/pkg/capability"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
@@ -49,7 +51,7 @@ func PrepareCapabilityExecution(ctx context.Context, deps CapabilityGuideDeps, b
 
 func (d CapabilityGuideDeps) removeExecutionFiles(ctx context.Context, sandbox *domain.Sandbox) {
 	dir := capabilities.SandboxRuntimeDir(sandbox)
-	if dir == "" || d.executionDir == "" {
+	if _, err := hex.DecodeString(d.executionDir); dir == "" || len(d.executionDir) != 32 || err != nil {
 		return
 	}
 	if root, err := os.OpenRoot(filepath.Dir(dir)); err == nil {
@@ -76,11 +78,65 @@ func (d CapabilityGuideDeps) removeExecutionFiles(ctx context.Context, sandbox *
 func (c *Controller) prepareRunCapabilities(ctx context.Context, sandbox *domain.Sandbox, req RunAgentRequest) (*domain.Sandbox, func(), error) {
 	// A scheduler child gets its own credential but keeps the scheduler's root
 	// execution for callback correlation. The request key is not a credential.
-	if req.SchedulerRunID == "" {
-		ctx = domain.WithRootExecution(ctx, domain.ExecutionAgent, req.ClientRequestID)
-	}
-	return PrepareCapabilityExecution(ctx, CapabilityGuideDeps{
+	return PrepareCapabilityExecution(runCapabilityContext(ctx, req.SchedulerRunID, req.ClientRequestID), CapabilityGuideDeps{
 		Provider: c.cap, Store: c.store, Streams: c.streams, Config: c.config,
 		WriteGuestFile: c.sandboxGuestFileWriter(sandbox),
 	}, c.capTokens, sandbox)
+}
+
+func runCapabilityContext(ctx context.Context, schedulerRunID, clientRequestID string) context.Context {
+	if schedulerRunID != "" {
+		return ctx
+	}
+	return domain.WithRootExecution(ctx, domain.ExecutionAgent, clientRequestID)
+}
+
+func detachedRunCapability(ctx context.Context, run domain.ProjectRunRecord, sandbox *domain.Sandbox, vmState domain.VMState) domain.DetachedRunCapability {
+	var binding domain.DetachedRunCapability
+	var token string
+	for _, env := range sandbox.RuntimeEnvItems {
+		switch env.Name {
+		case capabilities.ExecutionScopeEnvName:
+			binding.Scope = env.Value
+		case capabilities.SandboxTokenEnvName:
+			token = env.Value
+		}
+	}
+	if token == "" || binding.Scope == "" {
+		return binding
+	}
+	ctx = runCapabilityContext(ctx, run.SchedulerRunID, run.ClientRequestID)
+	binding.TokenHash = capabilities.TokenDigest(token)
+	scope := capabilities.GuideScopeFromSandbox(sandbox)
+	binding.SandboxID, binding.ProjectID, binding.AgentID = sandbox.Summary.ID, scope.ProjectID, scope.AgentID
+	binding.CapsetIDs = capabilities.SandboxCapsets(sandbox)
+	binding.TrustedHeaders = capability.ExtensionHeaders(domain.TrustedHeadersFromContext(ctx))
+	binding.Execution = domain.RootExecutionFromContext(ctx)
+	binding.RuntimeID = vmState.BoxID
+	binding.RuntimeStartedAt = vmState.StartedAt
+	return binding
+}
+
+// reattachedCapabilityCleanup uses the original scope. The caller releases it
+// before staging a terminal outcome (which discards the durable binding), but
+// not when this daemon disconnects from the still-running guest.
+func (c *Controller) reattachedCapabilityCleanup(ctx context.Context, run domain.ProjectRunRecord, sandbox *domain.Sandbox) func() {
+	store, ok := c.configDB.(detachedRunStore)
+	if !ok {
+		return func() {}
+	}
+	scope, err := store.DetachedRunCapabilityScope(ctx, run.RunID, run.ExecutionID)
+	if err != nil {
+		slog.Warn("load detached run capability scope for cleanup", "run_id", run.RunID, "error", err)
+	}
+	if scope == "" {
+		return func() {}
+	}
+	return sync.OnceFunc(func() {
+		deps := CapabilityGuideDeps{Config: c.config, executionDir: scope}
+		if sandbox.Summary.VMStatus == domain.VMStatusRunning {
+			deps.WriteGuestFile = c.sandboxGuestFileWriter(sandbox)
+		}
+		deps.removeExecutionFiles(ctx, sandbox)
+	})
 }

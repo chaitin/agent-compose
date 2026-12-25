@@ -218,7 +218,7 @@ agent-compose sandbox ls
 agent-compose inspect <sandbox-id> --json
 ```
 
-再到**运行中的 Agent** 里检查环境变量。基础 `CAP_TOKEN` 只标识沙箱及其能力集，不绑定用户。即使多个任务并发复用同一 `sticky` 沙箱，每次执行也有独立的临时凭据和随机的 `AGENT_COMPOSE_MPI_SCOPE`。daemon 只在内存中保存绑定关系，执行结束时撤销该凭据，并清理本次执行的文件。
+再到**运行中的 Agent** 里检查环境变量。基础 `CAP_TOKEN` 只标识沙箱及其能力集，不绑定用户。即使多个任务并发复用同一 `sticky` 沙箱，每次执行也有独立的临时凭据和随机的 `AGENT_COMPOSE_MPI_SCOPE`。daemon 在执行结束时撤销该凭据，并清理本次执行的文件。跨 daemon 重启继续运行的 detached Agent Run 保留原有的凭据、回调身份和目录。对于这类运行，daemon 只持久化凭据摘要和授权绑定，不保存明文凭据。绑定仅对原沙箱运行环境有效，设置了运行截止时间时到期失效。
 
 Agent 运行时会把 `catalog.md` 读入系统上下文，其中包含每个方法调用所需的 `x-octobus-capset` 和 `x-octobus-instance` 元数据。SDK 读取同一目录下的 `capabilities.json`。两者都从 `$RUNTIME_ROOT/mpi/$AGENT_COMPOSE_MPI_SCOPE/` 读取文件，只有在**未设置**目录变量时才使用 `$RUNTIME_ROOT/mpi/`。执行目录缺少文件时，不回退到共享目录。
 

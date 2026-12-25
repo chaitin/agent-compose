@@ -2,7 +2,9 @@ package adapters
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -18,9 +20,14 @@ type CapabilitySandboxStore interface {
 	ListSandboxes(context.Context, domain.SandboxListOptions) (domain.SandboxListResult, error)
 }
 
+type DetachedCapabilityStore interface {
+	ResolveDetachedRunCapability(context.Context, string) (domain.DetachedRunCapability, error)
+}
+
 type CapabilitySandboxResolver struct {
-	store  CapabilitySandboxStore
-	initMu sync.Mutex
+	store    CapabilitySandboxStore
+	detached DetachedCapabilityStore
+	initMu   sync.Mutex
 
 	mu              sync.RWMutex
 	initialized     bool
@@ -33,12 +40,16 @@ type sandboxTokens struct {
 	active map[string]struct{}
 }
 
-func NewCapabilitySandboxResolver(store CapabilitySandboxStore) *CapabilitySandboxResolver {
-	return &CapabilitySandboxResolver{
+func NewCapabilitySandboxResolver(store CapabilitySandboxStore, detached ...DetachedCapabilityStore) *CapabilitySandboxResolver {
+	r := &CapabilitySandboxResolver{
 		store:           store,
 		tokens:          map[string]capproxy.SandboxBinding{},
 		tokensBySandbox: map[string]*sandboxTokens{},
 	}
+	if len(detached) != 0 {
+		r.detached = detached[0]
+	}
+	return r
 }
 
 func (r *CapabilitySandboxResolver) Rebuild(ctx context.Context) error {
@@ -87,7 +98,7 @@ func (r *CapabilitySandboxResolver) IndexSandbox(_ context.Context, sandbox *dom
 }
 
 // BindExecution issues an in-memory credential for exactly one guest exec.
-// Neither the token nor its authority is recovered from persisted state.
+// Project runs separately persist the binding only when launching a detached task.
 func (r *CapabilitySandboxResolver) BindExecution(ctx context.Context, sandbox *domain.Sandbox) (string, func(), error) {
 	if r == nil || sandbox == nil {
 		return "", nil, fmt.Errorf("capability sandbox is required")
@@ -147,10 +158,64 @@ func (r *CapabilitySandboxResolver) ResolveCapabilitySandbox(ctx context.Context
 	r.mu.RLock()
 	binding, ok := r.tokens[token]
 	r.mu.RUnlock()
-	if !ok {
-		return capproxy.SandboxBinding{}, domain.ClassifyError(domain.ErrNotFound, "capability sandbox token not found", nil)
+	if ok {
+		return binding, nil
 	}
-	return binding, nil
+	return r.resolveDetachedExecution(ctx, token)
+}
+
+func (r *CapabilitySandboxResolver) resolveDetachedExecution(ctx context.Context, token string) (capproxy.SandboxBinding, error) {
+	notFound := domain.ClassifyError(domain.ErrNotFound, "capability sandbox token not found", nil)
+	vmStore, ok := r.store.(interface {
+		GetVMState(string) (domain.VMState, error)
+	})
+	if r.detached == nil || !ok {
+		return capproxy.SandboxBinding{}, notFound
+	}
+	// Execution and sandbox credentials are issued as UUIDs. Do not turn
+	// arbitrary malformed guest input into persistent lookups.
+	if _, err := uuid.Parse(token); len(token) != 36 || err != nil {
+		return capproxy.SandboxBinding{}, notFound
+	}
+	persisted, err := r.detached.ResolveDetachedRunCapability(ctx, capabilities.TokenDigest(token))
+	if errors.Is(err, domain.ErrNotFound) {
+		return capproxy.SandboxBinding{}, notFound
+	}
+	if err != nil {
+		return capproxy.SandboxBinding{}, fmt.Errorf("detached capability token lookup failed")
+	}
+	if persisted.RuntimeID == "" && persisted.RuntimeStartedAt.IsZero() {
+		return capproxy.SandboxBinding{}, notFound
+	}
+	vm, err := vmStore.GetVMState(persisted.SandboxID)
+	if err != nil || vm.BoxID != persisted.RuntimeID || !vm.StartedAt.Equal(persisted.RuntimeStartedAt) || !vm.StoppedAt.IsZero() {
+		return capproxy.SandboxBinding{}, notFound
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	set := r.tokensBySandbox[persisted.SandboxID]
+	if set == nil || set.base == "" {
+		return capproxy.SandboxBinding{}, notFound
+	}
+	current := r.tokens[set.base]
+	if current.ProjectID != persisted.ProjectID {
+		return capproxy.SandboxBinding{}, notFound
+	}
+	// A surviving process keeps its original grants, never gains another
+	// execution's grants, and cannot use a capset removed from the sandbox.
+	var capsets []string
+	for _, id := range persisted.CapsetIDs {
+		if slices.Contains(current.CapsetIDs, id) {
+			capsets = append(capsets, id)
+		}
+	}
+	if len(capsets) == 0 {
+		return capproxy.SandboxBinding{}, notFound
+	}
+	return capproxy.SandboxBinding{
+		SandboxID: persisted.SandboxID, ProjectID: persisted.ProjectID, AgentID: persisted.AgentID,
+		CapsetIDs: capsets, TrustedHeaders: persisted.TrustedHeaders, Execution: persisted.Execution,
+	}, nil
 }
 
 func (r *CapabilitySandboxResolver) ensureInitialized(ctx context.Context) error {

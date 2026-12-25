@@ -87,6 +87,10 @@ const (
 	FieldAgentProvider = "agent_provider"
 	// FieldClientRequestID holds the string denoting the client_request_id field in the database.
 	FieldClientRequestID = "client_request_id"
+	// FieldDetachedCapabilityTokenHash holds the string denoting the detached_capability_token_hash field in the database.
+	FieldDetachedCapabilityTokenHash = "detached_capability_token_hash"
+	// FieldDetachedCapabilityJSON holds the string denoting the detached_capability_json field in the database.
+	FieldDetachedCapabilityJSON = "detached_capability_json"
 	// Table holds the table name of the projectrun in the database.
 	Table = "project_run"
 )
@@ -132,6 +136,8 @@ var Columns = []string{
 	FieldLogIncomplete,
 	FieldAgentProvider,
 	FieldClientRequestID,
+	FieldDetachedCapabilityTokenHash,
+	FieldDetachedCapabilityJSON,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -340,4 +346,14 @@ func ByAgentProvider(opts ...sql.OrderTermOption) OrderOption {
 // ByClientRequestID orders the results by the client_request_id field.
 func ByClientRequestID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldClientRequestID, opts...).ToFunc()
+}
+
+// ByDetachedCapabilityTokenHash orders the results by the detached_capability_token_hash field.
+func ByDetachedCapabilityTokenHash(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldDetachedCapabilityTokenHash, opts...).ToFunc()
+}
+
+// ByDetachedCapabilityJSON orders the results by the detached_capability_json field.
+func ByDetachedCapabilityJSON(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldDetachedCapabilityJSON, opts...).ToFunc()
 }

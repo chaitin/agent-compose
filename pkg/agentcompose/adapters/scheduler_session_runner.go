@@ -98,6 +98,10 @@ func (r *SchedulerSandboxRunner) Shutdown(ctx context.Context, sessionID string)
 }
 
 func (r *SchedulerSandboxRunner) stopLifecycle() sandboxes.Lifecycle {
+	var detached sandboxes.DetachedRunReader
+	if r.ConfigDB != nil {
+		detached = r.ConfigDB
+	}
 	return sandboxes.Lifecycle{
 		Config:        r.Config,
 		Store:         r.Store,
@@ -106,7 +110,7 @@ func (r *SchedulerSandboxRunner) stopLifecycle() sandboxes.Lifecycle {
 		Notifier: sandboxLifecycleNotifier{
 			streams: r.Streams,
 		},
-		Locks: r.LifecycleLocks,
+		Locks: r.LifecycleLocks, DetachedRuns: detached,
 	}
 }
 

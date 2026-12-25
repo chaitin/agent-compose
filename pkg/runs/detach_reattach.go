@@ -9,6 +9,7 @@ import (
 
 	"github.com/chaitin/agent-compose/pkg/execution"
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/pkg/sandboxes"
 )
 
 // ReattachDetachedRun resumes following a detached run left running by a
@@ -20,19 +21,33 @@ import (
 // cancelled by daemon shutdown, only by a user stop, and it must carry the
 // shutdown signal via WithDaemonShutdown so the follower disconnects instead
 // of stopping the task. The persisted deadline is re-applied here.
-func (c *Controller) ReattachDetachedRun(ctx context.Context, run domain.ProjectRunRecord) (domain.ProjectRunRecord, error) {
+func (c *Controller) ReattachDetachedRun(ctx context.Context, run domain.ProjectRunRecord) (_ domain.ProjectRunRecord, retErr error) {
 	if !run.Detach || run.ExecutionID == "" {
 		return run, nil
 	}
+	ctx = sandboxes.WithExecutionUse(ctx)
+	defer sandboxes.ReleaseExecution(ctx)
 	transitionCtx := context.WithoutCancel(ctx)
+	unlock := c.lifecycleLocks.Lock(run.SandboxID)
 	sandbox, err := c.store.GetSandbox(transitionCtx, run.SandboxID)
+	if err == nil && sandbox.Summary.VMStatus == domain.VMStatusRunning {
+		c.lifecycleLocks.TrackExecution(ctx, run.SandboxID)
+	}
+	unlock()
 	if err != nil {
 		return run, err
 	}
-	if finished, handled, err := c.completeCommittedAgentRun(transitionCtx, ctx, run, sandbox); handled {
+	release := c.reattachedCapabilityCleanup(transitionCtx, run, sandbox)
+	defer func() {
+		if retErr != nil {
+			release()
+		}
+	}()
+	if finished, handled, err := c.completeCommittedAgentRun(transitionCtx, ctx, run, sandbox, release); handled {
 		return finished, err
 	}
 	if sandbox.Summary.VMStatus != domain.VMStatusRunning {
+		release()
 		c.deleteRetainedFacadeTokens(transitionCtx, run)
 		transition := TransitionRequest{
 			RunID:        run.RunID,
@@ -62,9 +77,9 @@ func (c *Controller) ReattachDetachedRun(ctx context.Context, run domain.Project
 	}
 	switch run.DetachKind {
 	case domain.DetachKindAgent:
-		return c.reattachDetachedAgentRun(transitionCtx, runCtx, run, sandbox)
+		return c.reattachDetachedAgentRun(transitionCtx, runCtx, run, sandbox, release)
 	case domain.DetachKindInteractivePrompt, domain.DetachKindInteractiveCommand:
-		return c.reattachInteractiveRun(transitionCtx, runCtx, run, sandbox)
+		return c.reattachInteractiveRun(transitionCtx, runCtx, run, sandbox, release)
 	}
 
 	artifactsDir := projectRunCommandArtifactsDir(run, sandbox)
@@ -105,6 +120,7 @@ func (c *Controller) ReattachDetachedRun(ctx context.Context, run domain.Project
 		// reconciliation.
 		return run, nil
 	}
+	release()
 	execErr := result.Err
 	if pullErr := execution.SyncGuestDirToHost(transitionCtx, filepath.Join(c.config.GuestStateRoot, "runs", run.RunID), artifactsDir, guestDirReaderFor(runtime, sandbox, vmState)); pullErr != nil {
 		execErr = errors.Join(execErr, fmt.Errorf("pull command artifacts: %w", pullErr))
@@ -138,8 +154,9 @@ type agentResumer interface {
 // re-attaches to the journal, appends the missed output to the run's cell
 // log, and finishes the cell; the run is then finished from the cell as a
 // fresh run would be.
-func (c *Controller) reattachDetachedAgentRun(transitionCtx, runCtx context.Context, run domain.ProjectRunRecord, sandbox *domain.Sandbox) (domain.ProjectRunRecord, error) {
+func (c *Controller) reattachDetachedAgentRun(transitionCtx, runCtx context.Context, run domain.ProjectRunRecord, sandbox *domain.Sandbox, release func()) (domain.ProjectRunRecord, error) {
 	fail := func(reason string) (domain.ProjectRunRecord, error) {
+		release()
 		c.deleteRetainedFacadeTokens(transitionCtx, run)
 		transition := TransitionRequest{RunID: run.RunID, SandboxID: run.SandboxID, ExitCode: 1, Output: run.Output, LogsPath: run.LogsPath, Error: reason}
 		return c.completeProjectRunError(transitionCtx, runCtx, transition, errors.New(reason))
@@ -188,6 +205,7 @@ func (c *Controller) reattachDetachedAgentRun(transitionCtx, runCtx context.Cont
 		// Shut down again while following; leave the run running.
 		return run, nil
 	}
+	release()
 	if execErr != nil && !errors.Is(execErr, domain.ErrExecTerminationUnconfirmed) {
 		// The re-attach failed before ResumeAgentRun could retire the tokens,
 		// and the run is finalized as failed below. An unconfirmed termination

@@ -75,6 +75,7 @@ func runUploadResolver(store *runinputs.Store) runs.UploadResolver {
 }
 
 type runCompletionStopper struct {
+	detached  sandboxes.DetachedRunReader
 	config    *appconfig.Config
 	store     *sandboxstore.Store
 	driver    *adapters.SandboxDriver
@@ -86,6 +87,7 @@ type runCompletionStopper struct {
 func (s runCompletionStopper) Stop(ctx context.Context, sandbox *domain.Sandbox) error {
 	return stopProjectSandbox(ctx, stopProjectSandboxDeps{
 		OnlyIfIdle:    true,
+		DetachedRuns:  s.detached,
 		SandboxRoot:   s.config.SandboxRoot,
 		Locks:         s.locks,
 		Store:         s.store,
@@ -97,7 +99,8 @@ func (s runCompletionStopper) Stop(ctx context.Context, sandbox *domain.Sandbox)
 
 func NewRunCompletionManager(di do.Injector) (*runs.CompletionManager, error) {
 	stopper := runCompletionStopper{
-		config: do.MustInvoke[*appconfig.Config](di), store: do.MustInvoke[*sandboxstore.Store](di),
+		detached: do.MustInvoke[*configstore.ConfigStore](di),
+		config:   do.MustInvoke[*appconfig.Config](di), store: do.MustInvoke[*sandboxstore.Store](di),
 		driver: do.MustInvoke[*adapters.SandboxDriver](di), streams: do.MustInvoke[*sandboxes.StreamBroker](di),
 		locks: do.MustInvoke[*sandboxes.LifecycleLocks](di), capTokens: do.MustInvoke[*adapters.CapabilitySandboxResolver](di),
 	}

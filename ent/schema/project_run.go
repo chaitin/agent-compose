@@ -5,6 +5,7 @@ import (
 	"entgo.io/ent/dialect/entsql"
 	"entgo.io/ent/schema"
 	"entgo.io/ent/schema/field"
+	"entgo.io/ent/schema/index"
 )
 
 // ProjectRun mirrors project_run. The physical primary key is run_id, mapped to
@@ -56,6 +57,14 @@ func (ProjectRun) Fields() []ent.Field {
 		field.Int("log_incomplete").Optional(),
 		field.String("agent_provider").Optional(),
 		field.String("client_request_id").Optional().Immutable(),
+		field.String("detached_capability_token_hash").Optional().Nillable(),
+		field.String("detached_capability_json").Optional(),
+	}
+}
+
+func (ProjectRun) Indexes() []ent.Index {
+	return []ent.Index{
+		index.Fields("detached_capability_token_hash").Unique().StorageKey("idx_project_run_detached_capability_token"),
 	}
 }
 

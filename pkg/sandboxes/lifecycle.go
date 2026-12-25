@@ -67,6 +67,10 @@ type LifecycleNotifier interface {
 
 type CapabilityGuideWriter func(context.Context, *domain.Sandbox, []string)
 
+type DetachedRunReader interface {
+	HasLiveDetachedProjectRun(context.Context, string) (bool, error)
+}
+
 type Lifecycle struct {
 	Config                  *appconfig.Config
 	Store                   LifecycleStore
@@ -80,6 +84,7 @@ type Lifecycle struct {
 	GuideWriter             CapabilityGuideWriter
 	PrepareAgentEnvironment func(context.Context, *domain.Sandbox) error
 	Locks                   *LifecycleLocks
+	DetachedRuns            DetachedRunReader
 }
 
 func (l Lifecycle) validateSandboxRuntime(session *domain.Sandbox) error {
@@ -351,8 +356,23 @@ func (l Lifecycle) StopIfIdle(ctx context.Context, session *domain.Sandbox) (Sto
 	}
 	unlock := l.Locks.Lock(session.Summary.ID)
 	defer unlock()
-	if l.Locks.InUse(session.Summary.ID) {
+	return l.StopIfIdleWhileLocked(ctx, session)
+}
+
+// StopIfIdleWhileLocked requires the caller to hold the sandbox lifecycle lock.
+func (l Lifecycle) StopIfIdleWhileLocked(ctx context.Context, session *domain.Sandbox) (StopOutcome, error) {
+	id := session.Summary.ID
+	if l.Locks.InUse(id) {
 		return StopOutcome{}, ErrSandboxInUse
+	}
+	if l.DetachedRuns != nil {
+		active, err := l.DetachedRuns.HasLiveDetachedProjectRun(ctx, id)
+		if err != nil {
+			return StopOutcome{}, err
+		}
+		if active {
+			return StopOutcome{}, ErrSandboxInUse
+		}
 	}
 	return l.StopLoadedWhileLocked(ctx, session)
 }

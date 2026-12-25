@@ -226,7 +226,7 @@ agent-compose sandbox ls
 agent-compose inspect <sandbox-id> --json
 ```
 
-Next check the **running agent's environment**, not just the sandbox configuration. The base `CAP_TOKEN` identifies the sandbox and its capsets, not a user. Each execution gets its own temporary token and a random `AGENT_COMPOSE_MPI_SCOPE`, even when several executions share a `sticky` sandbox. The daemon keeps the binding in memory, revokes the token and cleans up that execution's files when it finishes.
+Next check the **running agent's environment**, not just the sandbox configuration. The base `CAP_TOKEN` identifies the sandbox and its capsets, not a user. Each execution gets its own temporary token and a random `AGENT_COMPOSE_MPI_SCOPE`, even when several executions share a `sticky` sandbox. The daemon revokes the token and cleans up that execution's files when it finishes. A detached Agent Run that survives a daemon restart keeps the same token, callback identity, and directory. For that run, the daemon stores the token digest and its authorization binding, never the raw token. The binding is valid only for the original sandbox runtime and expires at the run deadline if one is set.
 
 The agent runtime reads `catalog.md` into system context, including the `x-octobus-capset` and `x-octobus-instance` metadata for each method. The SDK reads `capabilities.json` alongside it. Both use `$RUNTIME_ROOT/mpi/$AGENT_COMPOSE_MPI_SCOPE/`. Only when the scope variable is **unset** do they use `$RUNTIME_ROOT/mpi/`. A missing scoped file never triggers a fallback.
 

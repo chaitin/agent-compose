@@ -75,7 +75,9 @@ type interactiveDetachStart struct {
 func (c *Controller) startInteractiveDetached(runCtx interactionRunContext, in interactiveDetachStart) (driverpkg.RuntimeInteraction, error) {
 	detach := runCtx.Detach
 	deadline, _ := detach.RunCtx.Deadline()
-	if err := c.persistDetachedRunFields(context.WithoutCancel(detach.RunCtx), runCtx.Run, detach.ExecutionID, detach.Kind, deadline); err != nil {
+	ctx := context.WithoutCancel(detach.RunCtx)
+	binding := detachedRunCapability(ctx, runCtx.Run, runCtx.Sandbox, in.VMState)
+	if err := c.persistDetachedRunFields(ctx, runCtx.Run, detachedRunFields{executionID: detach.ExecutionID, kind: detach.Kind, deadline: deadline, capability: binding}); err != nil {
 		return nil, fmt.Errorf("persist detached run fields: %w", err)
 	}
 	task := c.interactiveDetachedTask(runCtx.Run, runCtx.Sandbox, in, detach.ExecutionID)
@@ -142,8 +144,9 @@ func readInteractiveCommandText(artifactsDir string) string {
 // again by run id, feeds the session's input to the task, publishes the
 // task's output to the session's subscribers, and finishes the run when the
 // task exits.
-func (c *Controller) reattachInteractiveRun(transitionCtx, runCtx context.Context, run domain.ProjectRunRecord, sandbox *domain.Sandbox) (domain.ProjectRunRecord, error) {
+func (c *Controller) reattachInteractiveRun(transitionCtx, runCtx context.Context, run domain.ProjectRunRecord, sandbox *domain.Sandbox, release func()) (domain.ProjectRunRecord, error) {
 	fail := func(err error) (domain.ProjectRunRecord, error) {
+		release()
 		c.deleteRetainedFacadeTokens(transitionCtx, run)
 		transition := TransitionRequest{RunID: run.RunID, SandboxID: run.SandboxID, ExitCode: 1, LogsPath: run.LogsPath, Error: fmt.Sprintf("re-attach interactive run: %v", err)}
 		return c.completeProjectRunError(transitionCtx, runCtx, transition, err)
@@ -215,6 +218,7 @@ func (c *Controller) reattachInteractiveRun(transitionCtx, runCtx context.Contex
 	if errors.Is(execErr, ErrRunDisconnected) {
 		return run, nil
 	}
+	release()
 	if run.DetachKind == domain.DetachKindInteractivePrompt {
 		c.deleteRunFacadeTokens(transitionCtx, run.RunID)
 	}

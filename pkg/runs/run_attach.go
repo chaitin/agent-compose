@@ -82,7 +82,6 @@ func (c *Controller) executeStartedProjectRunAttach(ctx context.Context, attach 
 		failed, markErr := c.completeProjectRunError(transitionCtx, ctx, TransitionRequest{RunID: run.RunID, SandboxID: run.SandboxID, Error: err.Error()}, err)
 		return failed, err, markErr
 	}
-	defer release()
 	runCtx := interactionRunContext{Coordinator: coordinator, Run: run, Sandbox: view, Request: req}
 	runCtx.Detach = c.interactiveRunDetach(runContext, runCtx, start, mode)
 	switch mode {
@@ -91,12 +90,12 @@ func (c *Controller) executeStartedProjectRunAttach(ctx context.Context, attach 
 	default:
 		transition, execErr = c.runCommandInteraction(ctx, runCtx, start, receive, send)
 	}
-	release()
 	if errors.Is(execErr, ErrRunDisconnected) {
 		// The daemon is shutting down but the detached interactive task keeps
 		// running. Leave the run running for a later reconciliation.
 		return withRunWarnings(run, warnings), nil, nil
 	}
+	release()
 	if execErr != nil || transition.ExitCode != 0 {
 		run, err = c.completeProjectRunError(transitionCtx, ctx, transition, execErr)
 		if err != nil {

@@ -742,7 +742,6 @@ func (c *Controller) executeStartedProjectRun(ctx context.Context, started start
 		failed, markErr := c.completeProjectRunError(transitionCtx, prepCtx, TransitionRequest{RunID: run.RunID, SandboxID: run.SandboxID, Error: err.Error()}, err)
 		return failed, err, markErr
 	}
-	defer release()
 	sandboxed := sandboxedProjectRun{
 		TransitionCtx: transitionCtx,
 		Coordinator:   coordinator,
@@ -783,12 +782,12 @@ func (c *Controller) completeProjectRunCommand(ctx context.Context, sandboxed sa
 		CommandText: commandText,
 		Sink:        sandboxed.Stream,
 	})
-	sandboxed.Release()
 	if errors.Is(execErr, ErrRunDisconnected) {
 		// The daemon is shutting down but the detached task keeps running. Leave
 		// the run running for a later reconciliation to re-attach.
 		return withRunWarnings(run, warnings), nil, nil
 	}
+	sandboxed.Release()
 	if execErr != nil || transition.ExitCode != 0 {
 		run, err := c.completeProjectRunError(sandboxed.TransitionCtx, ctx, transition, execErr)
 		if err != nil {
@@ -858,12 +857,12 @@ func (c *Controller) completeProjectRunAgent(runCtx, prepCtx context.Context, sa
 		}),
 		Detach: detach,
 	})
-	sandboxed.Release()
 	if errors.Is(execErr, ErrRunDisconnected) {
 		// The daemon is shutting down but the detached agent keeps running.
 		// Leave the run running for a later reconciliation to re-attach.
 		return withRunWarnings(run, warnings), nil, nil
 	}
+	sandboxed.Release()
 	run, err = c.finishProjectRunAgent(sandboxed.TransitionCtx, execCtx, agentRunOutcome{
 		Run: run, Sandbox: sandboxed.Sandbox, Cell: cell, Assistant: assistantEvent, ExecErr: execErr, Projector: projector,
 	})
@@ -897,7 +896,8 @@ func (c *Controller) agentRunDetach(ctx context.Context, sandboxed sandboxedProj
 	return &execution.AgentDetach{
 		ExecutionID: executionID,
 		OnStart: func(deadline time.Time) error {
-			return c.persistDetachedRunFields(sandboxed.TransitionCtx, run, executionID, domain.DetachKindAgent, deadline)
+			binding := detachedRunCapability(sandboxed.TransitionCtx, run, sandbox, vmState)
+			return c.persistDetachedRunFields(sandboxed.TransitionCtx, run, detachedRunFields{executionID: executionID, kind: domain.DetachKindAgent, deadline: deadline, capability: binding})
 		},
 	}
 }

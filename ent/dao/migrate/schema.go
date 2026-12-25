@@ -316,12 +316,21 @@ var (
 		{Name: "log_incomplete", Type: field.TypeInt, Nullable: true},
 		{Name: "agent_provider", Type: field.TypeString, Nullable: true},
 		{Name: "client_request_id", Type: field.TypeString, Nullable: true},
+		{Name: "detached_capability_token_hash", Type: field.TypeString, Nullable: true},
+		{Name: "detached_capability_json", Type: field.TypeString, Nullable: true},
 	}
 	// ProjectRunTable holds the schema information for the "project_run" table.
 	ProjectRunTable = &schema.Table{
 		Name:       "project_run",
 		Columns:    ProjectRunColumns,
 		PrimaryKey: []*schema.Column{ProjectRunColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "idx_project_run_detached_capability_token",
+				Unique:  true,
+				Columns: []*schema.Column{ProjectRunColumns[39]},
+			},
+		},
 	}
 	// ProjectRunCompletionColumns holds the columns for the "project_run_completion" table.
 	ProjectRunCompletionColumns = []*schema.Column{

@@ -6,7 +6,7 @@ import (
 )
 
 // RootExecution is the caller's idempotency key, not an engine run ID.
-// It is transient: it must never be reconstructed from sandbox tags or guest input.
+// It must come from trusted daemon context, never from sandbox tags or guest input.
 type RootExecution struct {
 	Type            string
 	ClientRequestID string

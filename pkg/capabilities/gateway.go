@@ -1,6 +1,8 @@
 package capabilities
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -111,6 +113,12 @@ func SandboxGuidePath(sandbox *domain.Sandbox) string {
 
 func SandboxToken(sandbox *domain.Sandbox) string {
 	return sandboxEnvValue(sandbox, SandboxTokenEnvName)
+}
+
+// TokenDigest is the lookup key for a persisted execution credential.
+func TokenDigest(token string) string {
+	digest := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(digest[:])
 }
 
 func SandboxCapsets(sandbox *domain.Sandbox) []string {

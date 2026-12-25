@@ -522,6 +522,34 @@ func (_c *ProjectRunCreate) SetNillableClientRequestID(v *string) *ProjectRunCre
 	return _c
 }
 
+// SetDetachedCapabilityTokenHash sets the "detached_capability_token_hash" field.
+func (_c *ProjectRunCreate) SetDetachedCapabilityTokenHash(v string) *ProjectRunCreate {
+	_c.mutation.SetDetachedCapabilityTokenHash(v)
+	return _c
+}
+
+// SetNillableDetachedCapabilityTokenHash sets the "detached_capability_token_hash" field if the given value is not nil.
+func (_c *ProjectRunCreate) SetNillableDetachedCapabilityTokenHash(v *string) *ProjectRunCreate {
+	if v != nil {
+		_c.SetDetachedCapabilityTokenHash(*v)
+	}
+	return _c
+}
+
+// SetDetachedCapabilityJSON sets the "detached_capability_json" field.
+func (_c *ProjectRunCreate) SetDetachedCapabilityJSON(v string) *ProjectRunCreate {
+	_c.mutation.SetDetachedCapabilityJSON(v)
+	return _c
+}
+
+// SetNillableDetachedCapabilityJSON sets the "detached_capability_json" field if the given value is not nil.
+func (_c *ProjectRunCreate) SetNillableDetachedCapabilityJSON(v *string) *ProjectRunCreate {
+	if v != nil {
+		_c.SetDetachedCapabilityJSON(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *ProjectRunCreate) SetID(v string) *ProjectRunCreate {
 	_c.mutation.SetID(v)
@@ -761,6 +789,14 @@ func (_c *ProjectRunCreate) createSpec() (*ProjectRun, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.ClientRequestID(); ok {
 		_spec.SetField(projectrun.FieldClientRequestID, field.TypeString, value)
 		_node.ClientRequestID = value
+	}
+	if value, ok := _c.mutation.DetachedCapabilityTokenHash(); ok {
+		_spec.SetField(projectrun.FieldDetachedCapabilityTokenHash, field.TypeString, value)
+		_node.DetachedCapabilityTokenHash = &value
+	}
+	if value, ok := _c.mutation.DetachedCapabilityJSON(); ok {
+		_spec.SetField(projectrun.FieldDetachedCapabilityJSON, field.TypeString, value)
+		_node.DetachedCapabilityJSON = value
 	}
 	return _node, _spec
 }
@@ -1519,6 +1555,42 @@ func (u *ProjectRunUpsert) UpdateAgentProvider() *ProjectRunUpsert {
 // ClearAgentProvider clears the value of the "agent_provider" field.
 func (u *ProjectRunUpsert) ClearAgentProvider() *ProjectRunUpsert {
 	u.SetNull(projectrun.FieldAgentProvider)
+	return u
+}
+
+// SetDetachedCapabilityTokenHash sets the "detached_capability_token_hash" field.
+func (u *ProjectRunUpsert) SetDetachedCapabilityTokenHash(v string) *ProjectRunUpsert {
+	u.Set(projectrun.FieldDetachedCapabilityTokenHash, v)
+	return u
+}
+
+// UpdateDetachedCapabilityTokenHash sets the "detached_capability_token_hash" field to the value that was provided on create.
+func (u *ProjectRunUpsert) UpdateDetachedCapabilityTokenHash() *ProjectRunUpsert {
+	u.SetExcluded(projectrun.FieldDetachedCapabilityTokenHash)
+	return u
+}
+
+// ClearDetachedCapabilityTokenHash clears the value of the "detached_capability_token_hash" field.
+func (u *ProjectRunUpsert) ClearDetachedCapabilityTokenHash() *ProjectRunUpsert {
+	u.SetNull(projectrun.FieldDetachedCapabilityTokenHash)
+	return u
+}
+
+// SetDetachedCapabilityJSON sets the "detached_capability_json" field.
+func (u *ProjectRunUpsert) SetDetachedCapabilityJSON(v string) *ProjectRunUpsert {
+	u.Set(projectrun.FieldDetachedCapabilityJSON, v)
+	return u
+}
+
+// UpdateDetachedCapabilityJSON sets the "detached_capability_json" field to the value that was provided on create.
+func (u *ProjectRunUpsert) UpdateDetachedCapabilityJSON() *ProjectRunUpsert {
+	u.SetExcluded(projectrun.FieldDetachedCapabilityJSON)
+	return u
+}
+
+// ClearDetachedCapabilityJSON clears the value of the "detached_capability_json" field.
+func (u *ProjectRunUpsert) ClearDetachedCapabilityJSON() *ProjectRunUpsert {
+	u.SetNull(projectrun.FieldDetachedCapabilityJSON)
 	return u
 }
 
@@ -2396,6 +2468,48 @@ func (u *ProjectRunUpsertOne) UpdateAgentProvider() *ProjectRunUpsertOne {
 func (u *ProjectRunUpsertOne) ClearAgentProvider() *ProjectRunUpsertOne {
 	return u.Update(func(s *ProjectRunUpsert) {
 		s.ClearAgentProvider()
+	})
+}
+
+// SetDetachedCapabilityTokenHash sets the "detached_capability_token_hash" field.
+func (u *ProjectRunUpsertOne) SetDetachedCapabilityTokenHash(v string) *ProjectRunUpsertOne {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.SetDetachedCapabilityTokenHash(v)
+	})
+}
+
+// UpdateDetachedCapabilityTokenHash sets the "detached_capability_token_hash" field to the value that was provided on create.
+func (u *ProjectRunUpsertOne) UpdateDetachedCapabilityTokenHash() *ProjectRunUpsertOne {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.UpdateDetachedCapabilityTokenHash()
+	})
+}
+
+// ClearDetachedCapabilityTokenHash clears the value of the "detached_capability_token_hash" field.
+func (u *ProjectRunUpsertOne) ClearDetachedCapabilityTokenHash() *ProjectRunUpsertOne {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.ClearDetachedCapabilityTokenHash()
+	})
+}
+
+// SetDetachedCapabilityJSON sets the "detached_capability_json" field.
+func (u *ProjectRunUpsertOne) SetDetachedCapabilityJSON(v string) *ProjectRunUpsertOne {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.SetDetachedCapabilityJSON(v)
+	})
+}
+
+// UpdateDetachedCapabilityJSON sets the "detached_capability_json" field to the value that was provided on create.
+func (u *ProjectRunUpsertOne) UpdateDetachedCapabilityJSON() *ProjectRunUpsertOne {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.UpdateDetachedCapabilityJSON()
+	})
+}
+
+// ClearDetachedCapabilityJSON clears the value of the "detached_capability_json" field.
+func (u *ProjectRunUpsertOne) ClearDetachedCapabilityJSON() *ProjectRunUpsertOne {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.ClearDetachedCapabilityJSON()
 	})
 }
 
@@ -3439,6 +3553,48 @@ func (u *ProjectRunUpsertBulk) UpdateAgentProvider() *ProjectRunUpsertBulk {
 func (u *ProjectRunUpsertBulk) ClearAgentProvider() *ProjectRunUpsertBulk {
 	return u.Update(func(s *ProjectRunUpsert) {
 		s.ClearAgentProvider()
+	})
+}
+
+// SetDetachedCapabilityTokenHash sets the "detached_capability_token_hash" field.
+func (u *ProjectRunUpsertBulk) SetDetachedCapabilityTokenHash(v string) *ProjectRunUpsertBulk {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.SetDetachedCapabilityTokenHash(v)
+	})
+}
+
+// UpdateDetachedCapabilityTokenHash sets the "detached_capability_token_hash" field to the value that was provided on create.
+func (u *ProjectRunUpsertBulk) UpdateDetachedCapabilityTokenHash() *ProjectRunUpsertBulk {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.UpdateDetachedCapabilityTokenHash()
+	})
+}
+
+// ClearDetachedCapabilityTokenHash clears the value of the "detached_capability_token_hash" field.
+func (u *ProjectRunUpsertBulk) ClearDetachedCapabilityTokenHash() *ProjectRunUpsertBulk {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.ClearDetachedCapabilityTokenHash()
+	})
+}
+
+// SetDetachedCapabilityJSON sets the "detached_capability_json" field.
+func (u *ProjectRunUpsertBulk) SetDetachedCapabilityJSON(v string) *ProjectRunUpsertBulk {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.SetDetachedCapabilityJSON(v)
+	})
+}
+
+// UpdateDetachedCapabilityJSON sets the "detached_capability_json" field to the value that was provided on create.
+func (u *ProjectRunUpsertBulk) UpdateDetachedCapabilityJSON() *ProjectRunUpsertBulk {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.UpdateDetachedCapabilityJSON()
+	})
+}
+
+// ClearDetachedCapabilityJSON clears the value of the "detached_capability_json" field.
+func (u *ProjectRunUpsertBulk) ClearDetachedCapabilityJSON() *ProjectRunUpsertBulk {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.ClearDetachedCapabilityJSON()
 	})
 }
 

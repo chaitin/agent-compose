@@ -23,6 +23,7 @@ func (f *fakeSchedulerSandboxLister) ListSandboxes(_ context.Context, options do
 }
 
 type fakeSchedulerRunReader struct {
+	detached   map[string]bool
 	runs       map[string]domain.SchedulerRunSummary
 	batch      map[string]domain.SchedulerRunSummary
 	bindings   map[string]domain.SchedulerBinding
@@ -31,6 +32,10 @@ type fakeSchedulerRunReader struct {
 	batchErr   error
 	bindErr    error
 	schedErr   error
+}
+
+func (f *fakeSchedulerRunReader) HasLiveDetachedProjectRun(_ context.Context, sandboxID string) (bool, error) {
+	return f.detached[sandboxID], nil
 }
 
 func (f *fakeSchedulerRunReader) GetSchedulerRun(_ context.Context, schedulerID, runID string) (domain.SchedulerRunSummary, error) {
@@ -120,6 +125,7 @@ func TestReconcileOrphanedSchedulerSandboxes(t *testing.T) {
 	tests := []struct {
 		name        string
 		sandboxes   []*domain.Sandbox
+		detached    map[string]bool
 		runs        map[string]domain.SchedulerRunSummary
 		batch       map[string]domain.SchedulerRunSummary
 		bindings    map[string]domain.SchedulerBinding
@@ -144,6 +150,12 @@ func TestReconcileOrphanedSchedulerSandboxes(t *testing.T) {
 			sandboxes:   []*domain.Sandbox{schedulerSandboxFixture("sb-failed", "scheduler", "sched", "run-failed", "remove", before)},
 			runs:        map[string]domain.SchedulerRunSummary{"sched/run-failed": failedRun},
 			wantStopped: []string{"sb-failed"},
+		},
+		{
+			name:      "detached project run keeps orphaned scheduler sandbox",
+			sandboxes: []*domain.Sandbox{schedulerSandboxFixture("sb-detached", "scheduler", "sched", "run-failed", "remove", before)},
+			runs:      map[string]domain.SchedulerRunSummary{"sched/run-failed": failedRun},
+			detached:  map[string]bool{"sb-detached": true},
 		},
 		{
 			name:        "missing owner is stopped",
@@ -255,7 +267,7 @@ func TestReconcileOrphanedSchedulerSandboxes(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			lister := &fakeSchedulerSandboxLister{listed: domain.SandboxListResult{Sandboxes: tc.sandboxes}}
-			reader := &fakeSchedulerRunReader{runs: tc.runs, batch: tc.batch, bindings: tc.bindings, schedulers: tc.schedulers}
+			reader := &fakeSchedulerRunReader{detached: tc.detached, runs: tc.runs, batch: tc.batch, bindings: tc.bindings, schedulers: tc.schedulers}
 			stopper := &fakeSchedulerSandboxStopper{failOn: tc.failOn}
 
 			warnings := reconcileOrphanedSchedulerSandboxes(context.Background(), lister, reader, stopper, startedAt)

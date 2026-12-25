@@ -755,7 +755,7 @@ func NewProjectOctoBusTargetResolver(di do.Injector) (*adapters.ProjectOctoBusTa
 }
 
 func NewCapabilitySandboxResolver(di do.Injector) (*adapters.CapabilitySandboxResolver, error) {
-	return adapters.NewCapabilitySandboxResolver(do.MustInvoke[*sandboxstore.Store](di)), nil
+	return adapters.NewCapabilitySandboxResolver(do.MustInvoke[*sandboxstore.Store](di), do.MustInvoke[*configstore.ConfigStore](di)), nil
 }
 
 func NewEventDispatcher(di do.Injector) (*events.Dispatcher, error) {

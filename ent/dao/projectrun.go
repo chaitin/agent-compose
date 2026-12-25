@@ -92,7 +92,11 @@ type ProjectRun struct {
 	AgentProvider string `json:"agent_provider,omitempty"`
 	// ClientRequestID holds the value of the "client_request_id" field.
 	ClientRequestID string `json:"client_request_id,omitempty"`
-	selectValues    sql.SelectValues
+	// DetachedCapabilityTokenHash holds the value of the "detached_capability_token_hash" field.
+	DetachedCapabilityTokenHash *string `json:"detached_capability_token_hash,omitempty"`
+	// DetachedCapabilityJSON holds the value of the "detached_capability_json" field.
+	DetachedCapabilityJSON string `json:"detached_capability_json,omitempty"`
+	selectValues           sql.SelectValues
 }
 
 // scanValues returns the types for scanning values from sql.Rows.
@@ -102,7 +106,7 @@ func (*ProjectRun) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case projectrun.FieldProjectRevision, projectrun.FieldExitCode, projectrun.FieldSandboxCreated, projectrun.FieldStartedAt, projectrun.FieldCompletedAt, projectrun.FieldDurationMs, projectrun.FieldCreatedAt, projectrun.FieldUpdatedAt, projectrun.FieldDetach, projectrun.FieldDeadline, projectrun.FieldLogIncomplete:
 			values[i] = new(sql.NullInt64)
-		case projectrun.FieldID, projectrun.FieldProjectID, projectrun.FieldProjectName, projectrun.FieldAgentName, projectrun.FieldAgentID, projectrun.FieldSource, projectrun.FieldSchedulerID, projectrun.FieldSchedulerRunID, projectrun.FieldTriggerID, projectrun.FieldStatus, projectrun.FieldSandboxID, projectrun.FieldError, projectrun.FieldErrorStack, projectrun.FieldPrompt, projectrun.FieldOutput, projectrun.FieldResultJSON, projectrun.FieldLogsPath, projectrun.FieldArtifactsDir, projectrun.FieldCleanupError, projectrun.FieldCleanupPolicy, projectrun.FieldDriver, projectrun.FieldImageRef, projectrun.FieldExecutionID, projectrun.FieldDetachKind, projectrun.FieldLogFormat, projectrun.FieldSummaryJSON, projectrun.FieldAgentProvider, projectrun.FieldClientRequestID:
+		case projectrun.FieldID, projectrun.FieldProjectID, projectrun.FieldProjectName, projectrun.FieldAgentName, projectrun.FieldAgentID, projectrun.FieldSource, projectrun.FieldSchedulerID, projectrun.FieldSchedulerRunID, projectrun.FieldTriggerID, projectrun.FieldStatus, projectrun.FieldSandboxID, projectrun.FieldError, projectrun.FieldErrorStack, projectrun.FieldPrompt, projectrun.FieldOutput, projectrun.FieldResultJSON, projectrun.FieldLogsPath, projectrun.FieldArtifactsDir, projectrun.FieldCleanupError, projectrun.FieldCleanupPolicy, projectrun.FieldDriver, projectrun.FieldImageRef, projectrun.FieldExecutionID, projectrun.FieldDetachKind, projectrun.FieldLogFormat, projectrun.FieldSummaryJSON, projectrun.FieldAgentProvider, projectrun.FieldClientRequestID, projectrun.FieldDetachedCapabilityTokenHash, projectrun.FieldDetachedCapabilityJSON:
 			values[i] = new(sql.NullString)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -354,6 +358,19 @@ func (_m *ProjectRun) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.ClientRequestID = value.String
 			}
+		case projectrun.FieldDetachedCapabilityTokenHash:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field detached_capability_token_hash", values[i])
+			} else if value.Valid {
+				_m.DetachedCapabilityTokenHash = new(string)
+				*_m.DetachedCapabilityTokenHash = value.String
+			}
+		case projectrun.FieldDetachedCapabilityJSON:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field detached_capability_json", values[i])
+			} else if value.Valid {
+				_m.DetachedCapabilityJSON = value.String
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -505,6 +522,14 @@ func (_m *ProjectRun) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("client_request_id=")
 	builder.WriteString(_m.ClientRequestID)
+	builder.WriteString(", ")
+	if v := _m.DetachedCapabilityTokenHash; v != nil {
+		builder.WriteString("detached_capability_token_hash=")
+		builder.WriteString(*v)
+	}
+	builder.WriteString(", ")
+	builder.WriteString("detached_capability_json=")
+	builder.WriteString(_m.DetachedCapabilityJSON)
 	builder.WriteByte(')')
 	return builder.String()
 }

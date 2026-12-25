@@ -64,10 +64,7 @@ func (c *Controller) stopProjectRunSandboxLocked(ctx context.Context, sandbox *d
 	if err != nil {
 		return err
 	}
-	if c.lifecycleLocks.InUse(sandbox.Summary.ID) {
-		return sandboxes.ErrSandboxInUse
-	}
-	_, err = lifecycle.StopLoadedWhileLocked(ctx, sandbox)
+	_, err = lifecycle.StopIfIdleWhileLocked(ctx, sandbox)
 	return err
 }
 
@@ -82,6 +79,7 @@ func (c *Controller) stopLifecycle() (sandboxes.Lifecycle, error) {
 	if c.driver == nil {
 		return sandboxes.Lifecycle{}, fmt.Errorf("sandbox driver is required")
 	}
+	detached, _ := c.configDB.(sandboxes.DetachedRunReader)
 	return sandboxes.Lifecycle{
 		Config:        c.config,
 		Store:         lifecycleStore,
@@ -91,7 +89,7 @@ func (c *Controller) stopLifecycle() (sandboxes.Lifecycle, error) {
 			streams:   c.streams,
 			dashboard: c.dashboard,
 		},
-		Locks: c.lifecycleLocks,
+		Locks: c.lifecycleLocks, DetachedRuns: detached,
 	}, nil
 }
 
