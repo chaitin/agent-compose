@@ -22,7 +22,9 @@ func (c *Controller) cleanupProjectRunSandboxByPolicy(ctx context.Context, sandb
 			}
 			return err
 		}
-		if err := c.stopProjectRunSandbox(ctx, sandbox); err != nil {
+		unlock := c.lifecycleLocks.Lock(sandbox.Summary.ID)
+		defer unlock()
+		if err := c.stopProjectRunSandboxLocked(ctx, sandbox); err != nil {
 			return err
 		}
 		if c.store == nil {
@@ -50,19 +52,18 @@ func (c *Controller) stopProjectRunSandbox(ctx context.Context, sandbox *domain.
 	if err != nil {
 		return err
 	}
-	_, err = lifecycle.StopLoaded(ctx, sandbox)
+	_, err = lifecycle.StopIfIdle(ctx, sandbox)
 	return err
 }
 
 // stopProjectRunSandboxLocked stops a project-run sandbox while the caller
-// owns its lifecycle lock. Keeping the locked form explicit avoids re-entering
-// LifecycleLocks from sticky-binding retirement.
+// owns its lifecycle lock for runtime removal.
 func (c *Controller) stopProjectRunSandboxLocked(ctx context.Context, sandbox *domain.Sandbox) error {
 	lifecycle, err := c.stopLifecycle()
 	if err != nil {
 		return err
 	}
-	_, err = lifecycle.StopLoadedWhileLocked(ctx, sandbox)
+	_, err = lifecycle.StopIfIdleWhileLocked(ctx, sandbox)
 	return err
 }
 
@@ -77,6 +78,7 @@ func (c *Controller) stopLifecycle() (sandboxes.Lifecycle, error) {
 	if c.driver == nil {
 		return sandboxes.Lifecycle{}, fmt.Errorf("sandbox driver is required")
 	}
+	detached, _ := c.configDB.(sandboxes.DetachedRunReader)
 	return sandboxes.Lifecycle{
 		Config:        c.config,
 		Store:         lifecycleStore,
@@ -86,7 +88,7 @@ func (c *Controller) stopLifecycle() (sandboxes.Lifecycle, error) {
 			streams:   c.streams,
 			dashboard: c.dashboard,
 		},
-		Locks: c.lifecycleLocks,
+		Locks: c.lifecycleLocks, DetachedRuns: detached,
 	}, nil
 }
 

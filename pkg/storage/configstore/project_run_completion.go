@@ -79,6 +79,7 @@ func (s *projectStore) StageProjectRunCompletion(ctx context.Context, completion
 		// Kept as SQL: the update guards started_at with CASE over the existing
 		// row, which ent's update setters cannot express.
 		if _, err := tx.ExecContext(ctx, `UPDATE project_run SET status = 'running', cleanup_error = '',
+			detached_capability_token_hash = NULL, detached_capability_json = '',
 			started_at = CASE WHEN started_at = 0 THEN ? ELSE started_at END, updated_at = ?
 			WHERE run_id = ? AND status IN ('pending', 'running')`, now.UnixMilli(), now.Unix(), completion.RunID); err != nil {
 			return domain.ProjectRunCompletionRecord{}, false, fmt.Errorf("keep project run %s active during completion: %w", completion.RunID, err)

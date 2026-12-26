@@ -2,6 +2,7 @@ package configstore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -25,7 +26,7 @@ func TestPostgresRunTransactionPathsIntegration(t *testing.T) {
 	agentID := createRunEventTestAgent(t, runEventTestAgentSpec{Ctx: ctx, Store: store, ProjectID: "p-pg-tx", AgentName: "worker"})
 	run := domain.ProjectRunRecord{
 		RunID: "r-pg-tx", ProjectID: "p-pg-tx", AgentName: "worker", AgentID: agentID,
-		Status: domain.ProjectRunStatusRunning, Prompt: "hi", Labels: map[string]string{"env": "prod"},
+		SandboxID: "sandbox-pg", Status: domain.ProjectRunStatusRunning, Prompt: "hi", Labels: map[string]string{"env": "prod"},
 	}
 	created, err := store.CreateProjectRunWithEvents(ctx, run, []domain.ProjectRunEventRecord{{
 		ID: "e-pg-tx-1", RunID: run.RunID, Kind: domain.ProjectRunEventKindUserMessage, Text: "hi",
@@ -52,6 +53,18 @@ func TestPostgresRunTransactionPathsIntegration(t *testing.T) {
 	if err != nil || updated.Status != domain.ProjectRunStatusRunning {
 		t.Fatalf("update run with events: %+v err=%v", updated, err)
 	}
+	updated.ExecutionID, updated.DetachKind = "exec-pg", domain.DetachKindCommand
+	updated.Deadline = time.Now().Add(time.Hour)
+	binding := domain.DetachedRunCapability{Scope: "00112233445566778899aabbccddeeff", TokenHash: "test-digest"}
+	if err := store.RecordDetachedProjectRun(ctx, updated, binding); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.ResolveDetachedRunCapability(ctx, binding.TokenHash); err != nil || got.Scope != binding.Scope || got.ProjectID != run.ProjectID {
+		t.Fatalf("resolve detached capability: %+v, %v", got, err)
+	}
+	if active, err := store.HasLiveDetachedProjectRun(ctx, run.SandboxID); err != nil || !active {
+		t.Fatalf("live detached run = %v, err = %v", active, err)
+	}
 	completion := domain.ProjectRunCompletionRecord{
 		RunID: run.RunID, TargetStatus: domain.ProjectRunStatusSucceeded,
 		TransitionJSON: `{"status":"succeeded"}`, CleanupAction: "stop",
@@ -61,6 +74,12 @@ func TestPostgresRunTransactionPathsIntegration(t *testing.T) {
 	}})
 	if err != nil || !isNew || staged.RunID != run.RunID {
 		t.Fatalf("stage completion: %+v new=%v err=%v", staged, isNew, err)
+	}
+	if _, err := store.ResolveDetachedRunCapability(ctx, binding.TokenHash); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("staged completion did not revoke detached capability: %v", err)
+	}
+	if active, err := store.HasLiveDetachedProjectRun(ctx, run.SandboxID); err != nil || active {
+		t.Fatalf("staged completion still protects sandbox: active=%v err=%v", active, err)
 	}
 	final := updated
 	final.Status = domain.ProjectRunStatusSucceeded

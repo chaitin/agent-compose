@@ -23,14 +23,11 @@ type Provider interface {
 	ProxyTarget() string
 }
 
-// GuideScope identifies who a capability guide is rendered for: the project
-// agent whose project-scoped OctoBus declarations may be used, and optionally
-// the user the current run acts for. Upstream gateways resolve a project to
-// its owner themselves, so Username may stay empty.
+// GuideScope identifies the project and agent used to route directory reads.
+// Execution identity and trusted headers come from the run context, not the sandbox.
 type GuideScope struct {
 	ProjectID string
 	AgentID   string
-	Username  string
 }
 
 // GuideScopeFromSandbox derives the canonical project and agent scope shared
@@ -114,15 +111,8 @@ func NewDynamicProvider(source GatewaySource, proxyTarget string) *DynamicProvid
 	}
 }
 
-// client builds an OctoBus client from the current settings. ok is false when
-// the gateway is not configured (empty addr) or settings are unreadable.
-func (p *DynamicProvider) client(ctx context.Context) (*capability.Client, bool) {
-	return p.clientWithScope(ctx, capability.Scope{})
-}
-
-// clientWithScope is client with the optional project/user context a directory
-// read attaches. A zero scope sends no context headers.
-func (p *DynamicProvider) clientWithScope(ctx context.Context, scope capability.Scope) (*capability.Client, bool) {
+// client attaches execution metadata only to project-scoped gateway reads.
+func (p *DynamicProvider) client(ctx context.Context, projectID string) (*capability.Client, bool) {
 	if p == nil || p.source == nil {
 		return nil, false
 	}
@@ -130,11 +120,16 @@ func (p *DynamicProvider) clientWithScope(ctx context.Context, scope capability.
 	if err != nil || strings.TrimSpace(settings.Addr) == "" {
 		return nil, false
 	}
+	scope := capability.Scope{ProjectID: strings.TrimSpace(projectID)}
+	if scope.ProjectID != "" {
+		scope.Execution = domain.RootExecutionFromContext(ctx)
+		scope.TrustedHeaders = domain.TrustedHeadersFromContext(ctx)
+	}
 	return capability.NewClient(capability.Config{Addr: settings.Addr, Token: settings.Token, Scope: scope}), true
 }
 
 func (p *DynamicProvider) Status(ctx context.Context) capability.Status {
-	client, ok := p.client(ctx)
+	client, ok := p.client(ctx, "")
 	if !ok {
 		return capability.Status{Configured: false, OK: false, Status: "not_configured"}
 	}
@@ -142,7 +137,7 @@ func (p *DynamicProvider) Status(ctx context.Context) capability.Status {
 }
 
 func (p *DynamicProvider) ListCapsets(ctx context.Context) ([]capability.Capset, error) {
-	client, ok := p.client(ctx)
+	client, ok := p.client(ctx, "")
 	if !ok {
 		return []capability.Capset{}, nil
 	}
@@ -150,7 +145,7 @@ func (p *DynamicProvider) ListCapsets(ctx context.Context) ([]capability.Capset,
 }
 
 func (p *DynamicProvider) Catalog(ctx context.Context, capsetID string) (capability.Catalog, error) {
-	client, ok := p.client(ctx)
+	client, ok := p.client(ctx, "")
 	if !ok {
 		return capability.Catalog{}, capability.ErrNotConfigured
 	}
@@ -158,7 +153,7 @@ func (p *DynamicProvider) Catalog(ctx context.Context, capsetID string) (capabil
 }
 
 func (p *DynamicProvider) CapabilityGuide(ctx context.Context, capsetID string) ([]byte, error) {
-	client, ok := p.client(ctx)
+	client, ok := p.client(ctx, "")
 	if !ok {
 		return nil, capability.ErrNotConfigured
 	}
@@ -166,7 +161,7 @@ func (p *DynamicProvider) CapabilityGuide(ctx context.Context, capsetID string) 
 }
 
 // CapabilityGuideForScope renders an unqualified capset guide through the
-// daemon-wide gateway while carrying the sandbox's project and user context.
+// daemon-wide gateway with the sandbox's project and the run's trusted headers.
 // Qualified declarations never belong to the gateway, so they keep failing the
 // same way they did before this provider gained scope support.
 func (p *DynamicProvider) CapabilityGuideForScope(ctx context.Context, scope GuideScope, declaration string) ([]byte, error) {
@@ -177,7 +172,7 @@ func (p *DynamicProvider) CapabilityGuideForScope(ctx context.Context, scope Gui
 	if parsed.Qualified() {
 		return nil, errProjectOctoBusNotConfigured
 	}
-	client, ok := p.clientWithScope(ctx, capability.Scope{ProjectID: scope.ProjectID, Username: scope.Username})
+	client, ok := p.client(ctx, scope.ProjectID)
 	if !ok {
 		return nil, capability.ErrNotConfigured
 	}

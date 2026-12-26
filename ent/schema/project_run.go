@@ -5,11 +5,11 @@ import (
 	"entgo.io/ent/dialect/entsql"
 	"entgo.io/ent/schema"
 	"entgo.io/ent/schema/field"
+	"entgo.io/ent/schema/index"
 )
 
 // ProjectRun mirrors project_run. The physical primary key is run_id, mapped to
-// the ent ID. scheduler_run_id is the only nullable column in the schema: an
-// empty value is stored as NULL.
+// the ent ID. An absent scheduler_run_id is stored as NULL.
 type ProjectRun struct{ ent.Schema }
 
 func (ProjectRun) Annotations() []schema.Annotation {
@@ -56,7 +56,16 @@ func (ProjectRun) Fields() []ent.Field {
 		field.String("summary_json").Optional(),
 		field.Int("log_incomplete").Optional(),
 		field.String("agent_provider").Optional(),
+		field.String("client_request_id").Optional().Immutable(),
+		field.String("detached_capability_token_hash").Optional().Nillable(),
+		field.String("detached_capability_json").Optional(),
 		field.String("correlation_id").Optional(),
+	}
+}
+
+func (ProjectRun) Indexes() []ent.Index {
+	return []ent.Index{
+		index.Fields("detached_capability_token_hash").Unique().StorageKey("idx_project_run_detached_capability_token"),
 	}
 }
 

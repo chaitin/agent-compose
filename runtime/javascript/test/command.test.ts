@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_COMMAND_MAX_OUTPUT_BYTES,
   normalizeCommandRequest,
@@ -70,6 +70,32 @@ describe("runtime command execution", () => {
         expect(await fs.readFile(result.artifacts.output, "utf8")).toBe("raw-out");
       } finally {
         stdio.restore();
+      }
+    });
+  });
+
+  it("keeps execution credentials and catalog routing out of command overrides", async () => {
+    await withTempSession(async (root) => {
+      const managed = {
+        AGENT_COMPOSE_MPI_SCOPE: "a".repeat(32),
+        CAP_TOKEN: "execution-fixture",
+        CAP_GRPC_TARGET: "daemon.test",
+        SANDBOX_ID: "shared-sandbox",
+        RUNTIME_ROOT: path.join(root, "managed-runtime"),
+      };
+      try {
+        for (const [key, value] of Object.entries(managed)) vi.stubEnv(key, value);
+        const requestFile = await writeRequest(root, {
+          mode: "exec",
+          command: "node",
+          args: ["-e", "process.exit(Object.entries(JSON.parse(process.argv[1])).every(([k, v]) => process.env[k] === v) ? 0 : 1)", JSON.stringify(managed)],
+          env: Object.fromEntries(Object.keys(managed).map((key) => [key, "override"])),
+          artifactDir: path.join(root, "artifacts"),
+        });
+        const result = await runExecCommand({ requestFile, workspace: root });
+        expect(result.success).toBe(true);
+      } finally {
+        vi.unstubAllEnvs();
       }
     });
   });

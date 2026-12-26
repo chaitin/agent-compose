@@ -38,6 +38,9 @@ func (s *projectStore) CreateProjectRunWithEvents(ctx context.Context, run Proje
 		return ProjectRunRecord{}, err
 	}
 	client := newEntTxClient(s.dialect, tx)
+	if err := checkProjectRunRequestID(ctx, client, s.dialect, run); err != nil {
+		return ProjectRunRecord{}, err
+	}
 	err = applyProjectRunCreateFields(client.ProjectRun.Create(), run, true).
 		OnConflict(entsql.ConflictColumns(projectrun.FieldID), entsql.DoNothing()).
 		Exec(ctx)
@@ -52,6 +55,9 @@ func (s *projectStore) CreateProjectRunWithEvents(ctx context.Context, run Proje
 		existing, loadErr := getProjectRunByClient(ctx, client, run.RunID)
 		if loadErr != nil {
 			return ProjectRunRecord{}, fmt.Errorf("load existing project run %s: %w", run.RunID, loadErr)
+		}
+		if run.ClientRequestID != "" && (existing.SchedulerID != run.SchedulerID || existing.SchedulerRunID != run.SchedulerRunID || existing.TriggerID != run.TriggerID) {
+			return ProjectRunRecord{}, requestIDConflict()
 		}
 		run = existing
 	default:

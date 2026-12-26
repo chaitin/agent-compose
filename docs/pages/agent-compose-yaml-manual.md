@@ -1429,9 +1429,7 @@ Setting `scheduler.enabled: false` pauses scheduled triggers. Changing it back t
 
 `scheduler.llm()` runs in the daemon, without starting a sandbox. It reads the upstream address, protocol, and credentials from the project revision’s `variables` and `agents.<name>.env`; the Agent’s values override project variables of the same name. An explicit call `model` takes precedence over `LLM_MODEL` from that merged environment. Overriding the model does not switch a declared connection; if that upstream rejects the model, the call fails. If the daemon cannot use a declared credential, or no connection is declared, it uses the Agent’s protocol preference to select from the daemon catalog. Equally ranked catalog connections are not pinned across calls.
 
-`StartSchedulerRun` accepts an optional opaque `client_request_id`. Reusing it for the same project, Agent, and trigger returns the original Run and does not replace its payload or execute again, including after a lost response. This applies while the Run is retained. Omit the key for a new manual start. The returned `run_id` is daemon-owned; use it for querying and stopping the Run.
-
-`new` creates a new sandbox for scheduler calls. `sticky` allows the scheduler to bind and reuse a sandbox. A trigger-level `sandbox_policy` controls the generated agent call for that trigger.
+`new` creates a new sandbox for scheduler calls. `sticky` allows the scheduler to bind and reuse a sandbox. A trigger-level `sandbox_policy` controls the generated agent call for that trigger. If the effective configuration changes while the old sticky sandbox is in use, the new run can use a replacement without interrupting the old execution. The daemon records a deferred stop and processes it during automatic cleanup once the old sandbox is idle, using its original stopped-runtime policy.
 
 Within one run, `scheduler.shell()` and `scheduler.exec()` steps that ask for a sandbox of their own share the most recently created one while their effective sandbox configuration stays the same; the run stops it when it ends. A step that declares another driver, guest image, workspace, sandbox environment, volumes, pull policy, or Jupyter setting creates and uses a new sandbox, and an explicitly declared workspace is never treated as the same as an inherited one.
 
@@ -1480,6 +1478,21 @@ Script schedulers can run host calls in parallel with `scheduler.llm.async` and 
 | `AGENT_MAX_CONCURRENCY` | `3` | Concurrent `scheduler.agent.async` runs. |
 
 The agent limit is much lower because every parallel agent run creates its own sandbox, sandbox creation has no ceiling of its own, and each run writes through the SQLite pool in SQLite mode (`SQLITE_MAX_OPEN_CONNS`, four connections by default). A value that is not a positive integer is ignored and the default applies. `scheduler.agent.async` always uses the `new` sandbox policy: parallel agents cannot share one.
+
+#### Run request keys
+
+`client_request_id` is an optional field in `StartSchedulerRunRequest` and `RunAgentRequest`, not a YAML setting. Generate a fresh key (for example, a UUID) for each logical start and reuse it only to retry that start, such as after a lost response. If the key is omitted or empty after trimming whitespace, each call starts a new Run.
+
+**A non-empty key must be unique across all projects, Agent Runs and Scheduler Runs in the same database.** This lets the gateway correlate callbacks with the original request. The key is not a credential. Use the daemon-issued `run_id` to query or stop the Run.
+
+- **Scheduler Run:** Retrying `StartSchedulerRun` with the same key, project, Agent and trigger returns the original Run. It does not replace the payload or trusted headers from the first request or start another execution.
+- **Agent Run:** A retry resolves to the same Run ID when the project, Agent, normalized source, scheduler and trigger match.
+- **Conflicts:** Reusing a stored key for a different target or Run type returns `ALREADY_EXISTS`. Finishing a Run does not release its key. The key becomes available when all Run records holding it have been deleted.
+
+**Upgrading to schema version 27:** If your client previously reused keys across Agents or triggers, switch to a new key for each start. The SQLite and PostgreSQL migrations handle existing Runs as follows:
+
+- Agent Runs get an empty `project_run.client_request_id`. Retrying the same request still produces the same Run ID and finds the original record if retained. The daemon does not infer a key from that ID to check other targets.
+- Scheduler Runs keep their stored keys. If multiple retained records have the same key, a retry returns `ALREADY_EXISTS` rather than picking one.
 
 #### Declarative triggers
 

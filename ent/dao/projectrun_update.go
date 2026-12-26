@@ -821,6 +821,46 @@ func (_u *ProjectRunUpdate) ClearAgentProvider() *ProjectRunUpdate {
 	return _u
 }
 
+// SetDetachedCapabilityTokenHash sets the "detached_capability_token_hash" field.
+func (_u *ProjectRunUpdate) SetDetachedCapabilityTokenHash(v string) *ProjectRunUpdate {
+	_u.mutation.SetDetachedCapabilityTokenHash(v)
+	return _u
+}
+
+// SetNillableDetachedCapabilityTokenHash sets the "detached_capability_token_hash" field if the given value is not nil.
+func (_u *ProjectRunUpdate) SetNillableDetachedCapabilityTokenHash(v *string) *ProjectRunUpdate {
+	if v != nil {
+		_u.SetDetachedCapabilityTokenHash(*v)
+	}
+	return _u
+}
+
+// ClearDetachedCapabilityTokenHash clears the value of the "detached_capability_token_hash" field.
+func (_u *ProjectRunUpdate) ClearDetachedCapabilityTokenHash() *ProjectRunUpdate {
+	_u.mutation.ClearDetachedCapabilityTokenHash()
+	return _u
+}
+
+// SetDetachedCapabilityJSON sets the "detached_capability_json" field.
+func (_u *ProjectRunUpdate) SetDetachedCapabilityJSON(v string) *ProjectRunUpdate {
+	_u.mutation.SetDetachedCapabilityJSON(v)
+	return _u
+}
+
+// SetNillableDetachedCapabilityJSON sets the "detached_capability_json" field if the given value is not nil.
+func (_u *ProjectRunUpdate) SetNillableDetachedCapabilityJSON(v *string) *ProjectRunUpdate {
+	if v != nil {
+		_u.SetDetachedCapabilityJSON(*v)
+	}
+	return _u
+}
+
+// ClearDetachedCapabilityJSON clears the value of the "detached_capability_json" field.
+func (_u *ProjectRunUpdate) ClearDetachedCapabilityJSON() *ProjectRunUpdate {
+	_u.mutation.ClearDetachedCapabilityJSON()
+	return _u
+}
+
 // SetCorrelationID sets the "correlation_id" field.
 func (_u *ProjectRunUpdate) SetCorrelationID(v string) *ProjectRunUpdate {
 	_u.mutation.SetCorrelationID(v)
@@ -1130,6 +1170,21 @@ func (_u *ProjectRunUpdate) sqlSave(ctx context.Context) (_node int, err error) 
 	}
 	if _u.mutation.AgentProviderCleared() {
 		_spec.ClearField(projectrun.FieldAgentProvider, field.TypeString)
+	}
+	if _u.mutation.ClientRequestIDCleared() {
+		_spec.ClearField(projectrun.FieldClientRequestID, field.TypeString)
+	}
+	if value, ok := _u.mutation.DetachedCapabilityTokenHash(); ok {
+		_spec.SetField(projectrun.FieldDetachedCapabilityTokenHash, field.TypeString, value)
+	}
+	if _u.mutation.DetachedCapabilityTokenHashCleared() {
+		_spec.ClearField(projectrun.FieldDetachedCapabilityTokenHash, field.TypeString)
+	}
+	if value, ok := _u.mutation.DetachedCapabilityJSON(); ok {
+		_spec.SetField(projectrun.FieldDetachedCapabilityJSON, field.TypeString, value)
+	}
+	if _u.mutation.DetachedCapabilityJSONCleared() {
+		_spec.ClearField(projectrun.FieldDetachedCapabilityJSON, field.TypeString)
 	}
 	if value, ok := _u.mutation.CorrelationID(); ok {
 		_spec.SetField(projectrun.FieldCorrelationID, field.TypeString, value)
@@ -1952,6 +2007,46 @@ func (_u *ProjectRunUpdateOne) ClearAgentProvider() *ProjectRunUpdateOne {
 	return _u
 }
 
+// SetDetachedCapabilityTokenHash sets the "detached_capability_token_hash" field.
+func (_u *ProjectRunUpdateOne) SetDetachedCapabilityTokenHash(v string) *ProjectRunUpdateOne {
+	_u.mutation.SetDetachedCapabilityTokenHash(v)
+	return _u
+}
+
+// SetNillableDetachedCapabilityTokenHash sets the "detached_capability_token_hash" field if the given value is not nil.
+func (_u *ProjectRunUpdateOne) SetNillableDetachedCapabilityTokenHash(v *string) *ProjectRunUpdateOne {
+	if v != nil {
+		_u.SetDetachedCapabilityTokenHash(*v)
+	}
+	return _u
+}
+
+// ClearDetachedCapabilityTokenHash clears the value of the "detached_capability_token_hash" field.
+func (_u *ProjectRunUpdateOne) ClearDetachedCapabilityTokenHash() *ProjectRunUpdateOne {
+	_u.mutation.ClearDetachedCapabilityTokenHash()
+	return _u
+}
+
+// SetDetachedCapabilityJSON sets the "detached_capability_json" field.
+func (_u *ProjectRunUpdateOne) SetDetachedCapabilityJSON(v string) *ProjectRunUpdateOne {
+	_u.mutation.SetDetachedCapabilityJSON(v)
+	return _u
+}
+
+// SetNillableDetachedCapabilityJSON sets the "detached_capability_json" field if the given value is not nil.
+func (_u *ProjectRunUpdateOne) SetNillableDetachedCapabilityJSON(v *string) *ProjectRunUpdateOne {
+	if v != nil {
+		_u.SetDetachedCapabilityJSON(*v)
+	}
+	return _u
+}
+
+// ClearDetachedCapabilityJSON clears the value of the "detached_capability_json" field.
+func (_u *ProjectRunUpdateOne) ClearDetachedCapabilityJSON() *ProjectRunUpdateOne {
+	_u.mutation.ClearDetachedCapabilityJSON()
+	return _u
+}
+
 // SetCorrelationID sets the "correlation_id" field.
 func (_u *ProjectRunUpdateOne) SetCorrelationID(v string) *ProjectRunUpdateOne {
 	_u.mutation.SetCorrelationID(v)
@@ -2291,6 +2386,21 @@ func (_u *ProjectRunUpdateOne) sqlSave(ctx context.Context) (_node *ProjectRun, 
 	}
 	if _u.mutation.AgentProviderCleared() {
 		_spec.ClearField(projectrun.FieldAgentProvider, field.TypeString)
+	}
+	if _u.mutation.ClientRequestIDCleared() {
+		_spec.ClearField(projectrun.FieldClientRequestID, field.TypeString)
+	}
+	if value, ok := _u.mutation.DetachedCapabilityTokenHash(); ok {
+		_spec.SetField(projectrun.FieldDetachedCapabilityTokenHash, field.TypeString, value)
+	}
+	if _u.mutation.DetachedCapabilityTokenHashCleared() {
+		_spec.ClearField(projectrun.FieldDetachedCapabilityTokenHash, field.TypeString)
+	}
+	if value, ok := _u.mutation.DetachedCapabilityJSON(); ok {
+		_spec.SetField(projectrun.FieldDetachedCapabilityJSON, field.TypeString, value)
+	}
+	if _u.mutation.DetachedCapabilityJSONCleared() {
+		_spec.ClearField(projectrun.FieldDetachedCapabilityJSON, field.TypeString)
 	}
 	if value, ok := _u.mutation.CorrelationID(); ok {
 		_spec.SetField(projectrun.FieldCorrelationID, field.TypeString, value)

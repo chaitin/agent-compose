@@ -24,7 +24,9 @@ export type RuntimeCapability = z.infer<typeof toolSchema>;
 export type { CapabilityCallOptions } from "./capability-grpc.js";
 
 async function list(): Promise<RuntimeCapability[]> {
-  const file = await fs.open(path.join(paths.runtimeRoot, "mpi", "capabilities.json"), "r");
+  const scope = process.env.AGENT_COMPOSE_MPI_SCOPE;
+  if (scope !== undefined && !/^[0-9a-f]{32}$/.test(scope)) throw new Error("invalid execution MPI scope");
+  const file = await fs.open(path.join(paths.runtimeRoot, "mpi", scope ?? "", "capabilities.json"), "r");
   let raw: Buffer;
   try {
     raw = Buffer.alloc(1024 * 1024 + 1);

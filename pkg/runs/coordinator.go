@@ -153,6 +153,7 @@ func (c *Coordinator) BeginRun(ctx context.Context, req StartRequest) (domain.Pr
 	if req.ProjectID == "" || req.AgentName == "" {
 		return domain.ProjectRunRecord{}, fmt.Errorf("project id and agent name are required")
 	}
+	clientRequestID := req.ClientRequestID
 	if req.ClientRequestID == "" {
 		req.ClientRequestID = uuid.NewString()
 	}
@@ -184,6 +185,7 @@ func (c *Coordinator) BeginRun(ctx context.Context, req StartRequest) (domain.Pr
 		correlationID = uuid.NewString()
 	}
 	run := domain.ProjectRunRecord{
+		ClientRequestID: clientRequestID,
 		RunID:           runID,
 		ProjectID:       project.ID,
 		ProjectName:     project.Name,
@@ -252,6 +254,11 @@ func (c *Coordinator) ExistingRun(ctx context.Context, req StartRequest) (domain
 			return domain.ProjectRunRecord{}, false, nil
 		}
 		return domain.ProjectRunRecord{}, false, err
+	}
+	// The stable agent run ID predates manual trigger selection and does not
+	// include it. A retry may not switch the initiating scheduler or trigger.
+	if run.SchedulerID != req.SchedulerID || run.SchedulerRunID != req.SchedulerRunID || run.TriggerID != req.TriggerID {
+		return domain.ProjectRunRecord{}, false, domain.ClassifyError(domain.ErrAlreadyExists, "client_request_id belongs to another execution", nil)
 	}
 	return run, true, nil
 }

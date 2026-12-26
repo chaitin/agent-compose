@@ -204,6 +204,17 @@ func (b *SandboxRPCBridge) resolveSandboxCreateAgentConfig(ctx context.Context, 
 		agentConfig.Provider = domain.DefaultAgentProvider
 	}
 	tags := sandboxTagsWithoutAgentIdentity(req.Tags)
+	// The script may provide descriptive tags, but it does not select the
+	// deployment whose authority is attached to the gateway callback.
+	if creation.ProjectID != "" {
+		kept := tags[:0]
+		for _, tag := range tags {
+			if name := strings.TrimSpace(tag.Name); name != "project" && name != "project_id" {
+				kept = append(kept, tag)
+			}
+		}
+		tags = append(kept, domain.SandboxTag{Name: "project", Value: creation.ProjectID}, domain.SandboxTag{Name: "project_id", Value: creation.ProjectID})
+	}
 	tags = append(tags, domain.SandboxTag{Name: domain.AgentSandboxTagProvider, Value: agentConfig.Provider})
 	providerEnvItems := append([]domain.SandboxEnvVar(nil), req.EnvItems...)
 	globalEnvItems, err := b.configDB.ListGlobalEnv(ctx)
@@ -273,7 +284,9 @@ func (b *SandboxRPCBridge) createSandboxWithAgent(ctx context.Context, req sandb
 		_ = b.store.UpdateSandbox(ctx, session)
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	runs.WriteCapabilityGuide(ctx, runs.CapabilityGuideDeps{
+	// A lifecycle RPC is not a guest exec. Never publish a caller's private
+	// directory into the standalone sandbox's shared files.
+	runs.WriteCapabilityGuide(domain.NewContextWithRequestMetadata(ctx, domain.RequestMetadata{}), runs.CapabilityGuideDeps{
 		Provider:       b.cap,
 		Store:          b.store,
 		Streams:        b.streams,
@@ -317,7 +330,7 @@ func (b *SandboxRPCBridge) createSandboxWithAgent(ctx context.Context, req sandb
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	domain.RestoreSandboxTransientFields(loaded, session)
-	b.indexCapabilitySandbox(loaded)
+	b.indexCapabilitySandbox(ctx, loaded)
 	b.publishSandboxLifecycle(ctx, "agent-compose.session.created", loaded, source)
 	return loaded, nil
 }
@@ -344,11 +357,19 @@ func (b *SandboxRPCBridge) resumeSandbox(ctx context.Context, sandboxID, source 
 	if err != nil {
 		return nil, api.ConnectErrorForDomainWrite(apierror.NotApplied(connect.NewError(connect.CodeNotFound, err)), api.ResourceSandbox)
 	}
+	// The host supplies the RPC source even when the scheduler has no
+	// client_request_id. Only the manual entry point skips the project check.
+	if source != domain.SandboxTypeManual {
+		owner := schedulers.SandboxCreationContextFromContext(ctx).ProjectID
+		if owner == "" || owner != capabilities.GuideScopeFromSandbox(session).ProjectID {
+			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("sandbox project does not match scheduler"))
+		}
+	}
 	loaded, err := b.sessionLifecycle().ResumeLoaded(ctx, session, capabilities.SandboxCapsets(session))
 	if err != nil {
 		return nil, api.ConnectErrorForDomainWrite(err, api.ResourceSandbox)
 	}
-	b.indexCapabilitySandbox(loaded)
+	b.indexCapabilitySandbox(ctx, loaded)
 	b.publishSandboxLifecycle(ctx, "agent-compose.session.resumed", loaded, source)
 	return loaded, nil
 }
@@ -359,6 +380,19 @@ func (b *SandboxRPCBridge) ReconcileRuntimeState(ctx context.Context, session *d
 
 func (b *SandboxRPCBridge) RecoverStoppedRuntimeReleases(ctx context.Context) []string {
 	return b.sessionLifecycle().RecoverStoppedRuntimeReleases(ctx)
+}
+
+func (b *SandboxRPCBridge) StickyRetirementCleaner() sandboxes.StickyRetirementCleaner {
+	lifecycle := b.sessionLifecycle()
+	if b.configDB != nil {
+		lifecycle.DetachedRuns = b.configDB
+	}
+	return sandboxes.StickyRetirementCleaner{
+		Lifecycle: lifecycle,
+		OnStopped: func(ctx context.Context, sandbox *domain.Sandbox) {
+			b.publishSandboxLifecycle(ctx, "agent-compose.session.stopped", sandbox, "scheduler")
+		},
+	}
 }
 
 func (b *SandboxRPCBridge) StopSandbox(ctx context.Context, sandboxID string) (*domain.Sandbox, error) {
@@ -400,9 +434,9 @@ func (b *SandboxRPCBridge) stopSandboxWithOptions(ctx context.Context, sandboxID
 	return outcome, nil
 }
 
-func (b *SandboxRPCBridge) indexCapabilitySandbox(session *domain.Sandbox) {
+func (b *SandboxRPCBridge) indexCapabilitySandbox(ctx context.Context, session *domain.Sandbox) {
 	if b != nil && b.capTokens != nil {
-		b.capTokens.IndexSandbox(session, nil)
+		b.capTokens.IndexSandbox(ctx, session)
 	}
 }
 
@@ -479,7 +513,7 @@ func (b *SandboxRPCBridge) sessionLifecycle() sandboxes.Lifecycle {
 			dashboard: b.dashboard,
 		},
 		GuideWriter: func(ctx context.Context, session *domain.Sandbox, capsetIDs []string) {
-			runs.WriteCapabilityGuide(ctx, runs.CapabilityGuideDeps{
+			runs.WriteCapabilityGuide(domain.NewContextWithRequestMetadata(ctx, domain.RequestMetadata{}), runs.CapabilityGuideDeps{
 				Provider:       b.cap,
 				Store:          b.store,
 				Streams:        b.streams,

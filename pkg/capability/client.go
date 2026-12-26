@@ -15,10 +15,10 @@ import (
 const defaultTimeout = 5 * time.Second
 
 type Client struct {
-	addr       string
-	token      string
-	scope      Scope
-	httpClient *http.Client
+	addr         string
+	token        string
+	scopeHeaders http.Header
+	httpClient   *http.Client
 }
 
 func NewClient(config Config) *Client {
@@ -26,14 +26,17 @@ func NewClient(config Config) *Client {
 	if timeout <= 0 {
 		timeout = defaultTimeout
 	}
+	httpClient := &http.Client{Timeout: timeout}
+	scopeHeaders := config.Scope.headers()
+	if len(scopeHeaders) != 0 {
+		// Never carry private gateway headers onto a redirect target.
+		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 	return &Client{
-		addr:  strings.TrimRight(strings.TrimSpace(config.Addr), "/"),
-		token: strings.TrimSpace(config.Token),
-		scope: Scope{
-			ProjectID: strings.TrimSpace(config.Scope.ProjectID),
-			Username:  strings.TrimSpace(config.Scope.Username),
-		},
-		httpClient: &http.Client{Timeout: timeout},
+		addr:         strings.TrimRight(strings.TrimSpace(config.Addr), "/"),
+		token:        strings.TrimSpace(config.Token),
+		scopeHeaders: scopeHeaders,
+		httpClient:   httpClient,
 	}
 }
 
@@ -117,36 +120,23 @@ func (c *Client) CatalogMarkdown(ctx context.Context, capsetID string) ([]byte, 
 	return body, nil
 }
 
-// newRequest builds a directory-read request with the configured credential
-// and, when set, the project and user context headers. A zero Scope adds no
-// headers at all, so existing deployments send exactly what they sent before.
+// newRequest gives each directory read a private copy of the gateway scope.
 func (c *Client) newRequest(ctx context.Context, path, accept string) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.addr+path, nil)
 	if err != nil {
 		return nil, err
 	}
+	req.Header = c.scopeHeaders.Clone()
 	req.Header.Set("Accept", accept)
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	setScopeHeader(req.Header, ProjectScopeHeader, c.scope.ProjectID)
-	setScopeHeader(req.Header, ExtUsernameHeader, c.scope.Username)
 	return req, nil
-}
-
-// setScopeHeader sets a context header unless the value is missing or is not a
-// valid HTTP field value. Skipping an invalid value degrades to the gateway's
-// project-owner fallback instead of failing guide rendering.
-func setScopeHeader(header http.Header, name, value string) {
-	if value == "" || !validHeaderFieldValue(value) {
-		return
-	}
-	header.Set(name, value)
 }
 
 // validHeaderFieldValue reports whether value contains only bytes that are safe
 // to send in an HTTP field value: printable ASCII (0x20-0x7e) and obs-text
-// (0x80-0xff). Control bytes and DEL are rejected so setScopeHeader can skip
+// (0x80-0xff). Control bytes and DEL are rejected so Scope can skip
 // the value instead of letting net/http fail the whole request.
 func validHeaderFieldValue(value string) bool {
 	for i := 0; i < len(value); i++ {

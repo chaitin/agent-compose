@@ -16,7 +16,7 @@ func (p *DynamicProvider) CatalogForScope(ctx context.Context, scope GuideScope,
 	if parsed.Qualified() {
 		return capability.Catalog{}, errProjectOctoBusNotConfigured
 	}
-	client, ok := p.clientWithScope(ctx, capability.Scope{ProjectID: scope.ProjectID, Username: scope.Username})
+	client, ok := p.client(ctx, scope.ProjectID)
 	if !ok {
 		return capability.Catalog{}, capability.ErrNotConfigured
 	}

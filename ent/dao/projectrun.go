@@ -90,6 +90,12 @@ type ProjectRun struct {
 	LogIncomplete int `json:"log_incomplete,omitempty"`
 	// AgentProvider holds the value of the "agent_provider" field.
 	AgentProvider string `json:"agent_provider,omitempty"`
+	// ClientRequestID holds the value of the "client_request_id" field.
+	ClientRequestID string `json:"client_request_id,omitempty"`
+	// DetachedCapabilityTokenHash holds the value of the "detached_capability_token_hash" field.
+	DetachedCapabilityTokenHash *string `json:"detached_capability_token_hash,omitempty"`
+	// DetachedCapabilityJSON holds the value of the "detached_capability_json" field.
+	DetachedCapabilityJSON string `json:"detached_capability_json,omitempty"`
 	// CorrelationID holds the value of the "correlation_id" field.
 	CorrelationID string `json:"correlation_id,omitempty"`
 	selectValues  sql.SelectValues
@@ -102,7 +108,7 @@ func (*ProjectRun) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case projectrun.FieldProjectRevision, projectrun.FieldExitCode, projectrun.FieldSandboxCreated, projectrun.FieldStartedAt, projectrun.FieldCompletedAt, projectrun.FieldDurationMs, projectrun.FieldCreatedAt, projectrun.FieldUpdatedAt, projectrun.FieldDetach, projectrun.FieldDeadline, projectrun.FieldLogIncomplete:
 			values[i] = new(sql.NullInt64)
-		case projectrun.FieldID, projectrun.FieldProjectID, projectrun.FieldProjectName, projectrun.FieldAgentName, projectrun.FieldAgentID, projectrun.FieldSource, projectrun.FieldSchedulerID, projectrun.FieldSchedulerRunID, projectrun.FieldTriggerID, projectrun.FieldStatus, projectrun.FieldSandboxID, projectrun.FieldError, projectrun.FieldErrorStack, projectrun.FieldPrompt, projectrun.FieldOutput, projectrun.FieldResultJSON, projectrun.FieldLogsPath, projectrun.FieldArtifactsDir, projectrun.FieldCleanupError, projectrun.FieldCleanupPolicy, projectrun.FieldDriver, projectrun.FieldImageRef, projectrun.FieldExecutionID, projectrun.FieldDetachKind, projectrun.FieldLogFormat, projectrun.FieldSummaryJSON, projectrun.FieldAgentProvider, projectrun.FieldCorrelationID:
+		case projectrun.FieldID, projectrun.FieldProjectID, projectrun.FieldProjectName, projectrun.FieldAgentName, projectrun.FieldAgentID, projectrun.FieldSource, projectrun.FieldSchedulerID, projectrun.FieldSchedulerRunID, projectrun.FieldTriggerID, projectrun.FieldStatus, projectrun.FieldSandboxID, projectrun.FieldError, projectrun.FieldErrorStack, projectrun.FieldPrompt, projectrun.FieldOutput, projectrun.FieldResultJSON, projectrun.FieldLogsPath, projectrun.FieldArtifactsDir, projectrun.FieldCleanupError, projectrun.FieldCleanupPolicy, projectrun.FieldDriver, projectrun.FieldImageRef, projectrun.FieldExecutionID, projectrun.FieldDetachKind, projectrun.FieldLogFormat, projectrun.FieldSummaryJSON, projectrun.FieldAgentProvider, projectrun.FieldClientRequestID, projectrun.FieldDetachedCapabilityTokenHash, projectrun.FieldDetachedCapabilityJSON, projectrun.FieldCorrelationID:
 			values[i] = new(sql.NullString)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -348,6 +354,25 @@ func (_m *ProjectRun) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.AgentProvider = value.String
 			}
+		case projectrun.FieldClientRequestID:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field client_request_id", values[i])
+			} else if value.Valid {
+				_m.ClientRequestID = value.String
+			}
+		case projectrun.FieldDetachedCapabilityTokenHash:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field detached_capability_token_hash", values[i])
+			} else if value.Valid {
+				_m.DetachedCapabilityTokenHash = new(string)
+				*_m.DetachedCapabilityTokenHash = value.String
+			}
+		case projectrun.FieldDetachedCapabilityJSON:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field detached_capability_json", values[i])
+			} else if value.Valid {
+				_m.DetachedCapabilityJSON = value.String
+			}
 		case projectrun.FieldCorrelationID:
 			if value, ok := values[i].(*sql.NullString); !ok {
 				return fmt.Errorf("unexpected type %T for field correlation_id", values[i])
@@ -502,6 +527,17 @@ func (_m *ProjectRun) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("agent_provider=")
 	builder.WriteString(_m.AgentProvider)
+	builder.WriteString(", ")
+	builder.WriteString("client_request_id=")
+	builder.WriteString(_m.ClientRequestID)
+	builder.WriteString(", ")
+	if v := _m.DetachedCapabilityTokenHash; v != nil {
+		builder.WriteString("detached_capability_token_hash=")
+		builder.WriteString(*v)
+	}
+	builder.WriteString(", ")
+	builder.WriteString("detached_capability_json=")
+	builder.WriteString(_m.DetachedCapabilityJSON)
 	builder.WriteString(", ")
 	builder.WriteString("correlation_id=")
 	builder.WriteString(_m.CorrelationID)

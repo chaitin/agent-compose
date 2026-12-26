@@ -14036,62 +14036,65 @@ func (m *ProjectRevisionMutation) ResetEdge(name string) error {
 // ProjectRunMutation represents an operation that mutates the ProjectRun nodes in the graph.
 type ProjectRunMutation struct {
 	config
-	op                  Op
-	typ                 string
-	id                  *string
-	project_id          *string
-	project_name        *string
-	project_revision    *int64
-	addproject_revision *int64
-	agent_name          *string
-	agent_id            *string
-	source              *string
-	scheduler_id        *string
-	scheduler_run_id    *string
-	trigger_id          *string
-	status              *string
-	sandbox_id          *string
-	exit_code           *int
-	addexit_code        *int
-	error               *string
-	error_stack         *string
-	prompt              *string
-	output              *string
-	result_json         *string
-	logs_path           *string
-	artifacts_dir       *string
-	cleanup_error       *string
-	cleanup_policy      *string
-	sandbox_created     *int
-	addsandbox_created  *int
-	_driver             *string
-	image_ref           *string
-	started_at          *int64
-	addstarted_at       *int64
-	completed_at        *int64
-	addcompleted_at     *int64
-	duration_ms         *int64
-	addduration_ms      *int64
-	created_at          *int64
-	addcreated_at       *int64
-	updated_at          *int64
-	addupdated_at       *int64
-	execution_id        *string
-	detach              *int
-	adddetach           *int
-	deadline            *int64
-	adddeadline         *int64
-	detach_kind         *string
-	log_format          *string
-	summary_json        *string
-	log_incomplete      *int
-	addlog_incomplete   *int
-	agent_provider      *string
-	correlation_id      *string
-	clearedFields       map[string]struct{}
-	done                bool
-	oldValue            func(context.Context) (*ProjectRun, error)
-	predicates          []predicate.ProjectRun
+	op                             Op
+	typ                            string
+	id                             *string
+	project_id                     *string
+	project_name                   *string
+	project_revision               *int64
+	addproject_revision            *int64
+	agent_name                     *string
+	agent_id                       *string
+	source                         *string
+	scheduler_id                   *string
+	scheduler_run_id               *string
+	trigger_id                     *string
+	status                         *string
+	sandbox_id                     *string
+	exit_code                      *int
+	addexit_code                   *int
+	error                          *string
+	error_stack                    *string
+	prompt                         *string
+	output                         *string
+	result_json                    *string
+	logs_path                      *string
+	artifacts_dir                  *string
+	cleanup_error                  *string
+	cleanup_policy                 *string
+	sandbox_created                *int
+	addsandbox_created             *int
+	_driver                        *string
+	image_ref                      *string
+	started_at                     *int64
+	addstarted_at                  *int64
+	completed_at                   *int64
+	addcompleted_at                *int64
+	duration_ms                    *int64
+	addduration_ms                 *int64
+	created_at                     *int64
+	addcreated_at                  *int64
+	updated_at                     *int64
+	addupdated_at                  *int64
+	execution_id                   *string
+	detach                         *int
+	adddetach                      *int
+	deadline                       *int64
+	adddeadline                    *int64
+	detach_kind                    *string
+	log_format                     *string
+	summary_json                   *string
+	log_incomplete                 *int
+	addlog_incomplete              *int
+	agent_provider                 *string
+	client_request_id              *string
+	detached_capability_token_hash *string
+	detached_capability_json       *string
+	correlation_id                 *string
+	clearedFields                  map[string]struct{}
+	done                           bool
+	oldValue                       func(context.Context) (*ProjectRun, error)
+	predicates                     []predicate.ProjectRun
 }
 
 var _ ent.Mutation = (*ProjectRunMutation)(nil)
@@ -16188,6 +16191,153 @@ func (m *ProjectRunMutation) ResetAgentProvider() {
 	delete(m.clearedFields, projectrun.FieldAgentProvider)
 }
 
+// SetClientRequestID sets the "client_request_id" field.
+func (m *ProjectRunMutation) SetClientRequestID(s string) {
+	m.client_request_id = &s
+}
+
+// ClientRequestID returns the value of the "client_request_id" field in the mutation.
+func (m *ProjectRunMutation) ClientRequestID() (r string, exists bool) {
+	v := m.client_request_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldClientRequestID returns the old "client_request_id" field's value of the ProjectRun entity.
+// If the ProjectRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProjectRunMutation) OldClientRequestID(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldClientRequestID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldClientRequestID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldClientRequestID: %w", err)
+	}
+	return oldValue.ClientRequestID, nil
+}
+
+// ClearClientRequestID clears the value of the "client_request_id" field.
+func (m *ProjectRunMutation) ClearClientRequestID() {
+	m.client_request_id = nil
+	m.clearedFields[projectrun.FieldClientRequestID] = struct{}{}
+}
+
+// ClientRequestIDCleared returns if the "client_request_id" field was cleared in this mutation.
+func (m *ProjectRunMutation) ClientRequestIDCleared() bool {
+	_, ok := m.clearedFields[projectrun.FieldClientRequestID]
+	return ok
+}
+
+// ResetClientRequestID resets all changes to the "client_request_id" field.
+func (m *ProjectRunMutation) ResetClientRequestID() {
+	m.client_request_id = nil
+	delete(m.clearedFields, projectrun.FieldClientRequestID)
+}
+
+// SetDetachedCapabilityTokenHash sets the "detached_capability_token_hash" field.
+func (m *ProjectRunMutation) SetDetachedCapabilityTokenHash(s string) {
+	m.detached_capability_token_hash = &s
+}
+
+// DetachedCapabilityTokenHash returns the value of the "detached_capability_token_hash" field in the mutation.
+func (m *ProjectRunMutation) DetachedCapabilityTokenHash() (r string, exists bool) {
+	v := m.detached_capability_token_hash
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDetachedCapabilityTokenHash returns the old "detached_capability_token_hash" field's value of the ProjectRun entity.
+// If the ProjectRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProjectRunMutation) OldDetachedCapabilityTokenHash(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDetachedCapabilityTokenHash is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDetachedCapabilityTokenHash requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDetachedCapabilityTokenHash: %w", err)
+	}
+	return oldValue.DetachedCapabilityTokenHash, nil
+}
+
+// ClearDetachedCapabilityTokenHash clears the value of the "detached_capability_token_hash" field.
+func (m *ProjectRunMutation) ClearDetachedCapabilityTokenHash() {
+	m.detached_capability_token_hash = nil
+	m.clearedFields[projectrun.FieldDetachedCapabilityTokenHash] = struct{}{}
+}
+
+// DetachedCapabilityTokenHashCleared returns if the "detached_capability_token_hash" field was cleared in this mutation.
+func (m *ProjectRunMutation) DetachedCapabilityTokenHashCleared() bool {
+	_, ok := m.clearedFields[projectrun.FieldDetachedCapabilityTokenHash]
+	return ok
+}
+
+// ResetDetachedCapabilityTokenHash resets all changes to the "detached_capability_token_hash" field.
+func (m *ProjectRunMutation) ResetDetachedCapabilityTokenHash() {
+	m.detached_capability_token_hash = nil
+	delete(m.clearedFields, projectrun.FieldDetachedCapabilityTokenHash)
+}
+
+// SetDetachedCapabilityJSON sets the "detached_capability_json" field.
+func (m *ProjectRunMutation) SetDetachedCapabilityJSON(s string) {
+	m.detached_capability_json = &s
+}
+
+// DetachedCapabilityJSON returns the value of the "detached_capability_json" field in the mutation.
+func (m *ProjectRunMutation) DetachedCapabilityJSON() (r string, exists bool) {
+	v := m.detached_capability_json
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDetachedCapabilityJSON returns the old "detached_capability_json" field's value of the ProjectRun entity.
+// If the ProjectRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProjectRunMutation) OldDetachedCapabilityJSON(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDetachedCapabilityJSON is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDetachedCapabilityJSON requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDetachedCapabilityJSON: %w", err)
+	}
+	return oldValue.DetachedCapabilityJSON, nil
+}
+
+// ClearDetachedCapabilityJSON clears the value of the "detached_capability_json" field.
+func (m *ProjectRunMutation) ClearDetachedCapabilityJSON() {
+	m.detached_capability_json = nil
+	m.clearedFields[projectrun.FieldDetachedCapabilityJSON] = struct{}{}
+}
+
+// DetachedCapabilityJSONCleared returns if the "detached_capability_json" field was cleared in this mutation.
+func (m *ProjectRunMutation) DetachedCapabilityJSONCleared() bool {
+	_, ok := m.clearedFields[projectrun.FieldDetachedCapabilityJSON]
+	return ok
+}
+
+// ResetDetachedCapabilityJSON resets all changes to the "detached_capability_json" field.
+func (m *ProjectRunMutation) ResetDetachedCapabilityJSON() {
+	m.detached_capability_json = nil
+	delete(m.clearedFields, projectrun.FieldDetachedCapabilityJSON)
+}
+
 // SetCorrelationID sets the "correlation_id" field.
 func (m *ProjectRunMutation) SetCorrelationID(s string) {
 	m.correlation_id = &s
@@ -16271,7 +16421,7 @@ func (m *ProjectRunMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ProjectRunMutation) Fields() []string {
-	fields := make([]string, 0, 38)
+	fields := make([]string, 0, 41)
 	if m.project_id != nil {
 		fields = append(fields, projectrun.FieldProjectID)
 	}
@@ -16383,6 +16533,15 @@ func (m *ProjectRunMutation) Fields() []string {
 	if m.agent_provider != nil {
 		fields = append(fields, projectrun.FieldAgentProvider)
 	}
+	if m.client_request_id != nil {
+		fields = append(fields, projectrun.FieldClientRequestID)
+	}
+	if m.detached_capability_token_hash != nil {
+		fields = append(fields, projectrun.FieldDetachedCapabilityTokenHash)
+	}
+	if m.detached_capability_json != nil {
+		fields = append(fields, projectrun.FieldDetachedCapabilityJSON)
+	}
 	if m.correlation_id != nil {
 		fields = append(fields, projectrun.FieldCorrelationID)
 	}
@@ -16468,6 +16627,12 @@ func (m *ProjectRunMutation) Field(name string) (ent.Value, bool) {
 		return m.LogIncomplete()
 	case projectrun.FieldAgentProvider:
 		return m.AgentProvider()
+	case projectrun.FieldClientRequestID:
+		return m.ClientRequestID()
+	case projectrun.FieldDetachedCapabilityTokenHash:
+		return m.DetachedCapabilityTokenHash()
+	case projectrun.FieldDetachedCapabilityJSON:
+		return m.DetachedCapabilityJSON()
 	case projectrun.FieldCorrelationID:
 		return m.CorrelationID()
 	}
@@ -16553,6 +16718,12 @@ func (m *ProjectRunMutation) OldField(ctx context.Context, name string) (ent.Val
 		return m.OldLogIncomplete(ctx)
 	case projectrun.FieldAgentProvider:
 		return m.OldAgentProvider(ctx)
+	case projectrun.FieldClientRequestID:
+		return m.OldClientRequestID(ctx)
+	case projectrun.FieldDetachedCapabilityTokenHash:
+		return m.OldDetachedCapabilityTokenHash(ctx)
+	case projectrun.FieldDetachedCapabilityJSON:
+		return m.OldDetachedCapabilityJSON(ctx)
 	case projectrun.FieldCorrelationID:
 		return m.OldCorrelationID(ctx)
 	}
@@ -16822,6 +16993,27 @@ func (m *ProjectRunMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetAgentProvider(v)
+		return nil
+	case projectrun.FieldClientRequestID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetClientRequestID(v)
+		return nil
+	case projectrun.FieldDetachedCapabilityTokenHash:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDetachedCapabilityTokenHash(v)
+		return nil
+	case projectrun.FieldDetachedCapabilityJSON:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDetachedCapabilityJSON(v)
 		return nil
 	case projectrun.FieldCorrelationID:
 		v, ok := value.(string)
@@ -17094,6 +17286,15 @@ func (m *ProjectRunMutation) ClearedFields() []string {
 	if m.FieldCleared(projectrun.FieldAgentProvider) {
 		fields = append(fields, projectrun.FieldAgentProvider)
 	}
+	if m.FieldCleared(projectrun.FieldClientRequestID) {
+		fields = append(fields, projectrun.FieldClientRequestID)
+	}
+	if m.FieldCleared(projectrun.FieldDetachedCapabilityTokenHash) {
+		fields = append(fields, projectrun.FieldDetachedCapabilityTokenHash)
+	}
+	if m.FieldCleared(projectrun.FieldDetachedCapabilityJSON) {
+		fields = append(fields, projectrun.FieldDetachedCapabilityJSON)
+	}
 	if m.FieldCleared(projectrun.FieldCorrelationID) {
 		fields = append(fields, projectrun.FieldCorrelationID)
 	}
@@ -17209,6 +17410,15 @@ func (m *ProjectRunMutation) ClearField(name string) error {
 		return nil
 	case projectrun.FieldAgentProvider:
 		m.ClearAgentProvider()
+		return nil
+	case projectrun.FieldClientRequestID:
+		m.ClearClientRequestID()
+		return nil
+	case projectrun.FieldDetachedCapabilityTokenHash:
+		m.ClearDetachedCapabilityTokenHash()
+		return nil
+	case projectrun.FieldDetachedCapabilityJSON:
+		m.ClearDetachedCapabilityJSON()
 		return nil
 	case projectrun.FieldCorrelationID:
 		m.ClearCorrelationID()
@@ -17331,6 +17541,15 @@ func (m *ProjectRunMutation) ResetField(name string) error {
 		return nil
 	case projectrun.FieldAgentProvider:
 		m.ResetAgentProvider()
+		return nil
+	case projectrun.FieldClientRequestID:
+		m.ResetClientRequestID()
+		return nil
+	case projectrun.FieldDetachedCapabilityTokenHash:
+		m.ResetDetachedCapabilityTokenHash()
+		return nil
+	case projectrun.FieldDetachedCapabilityJSON:
+		m.ResetDetachedCapabilityJSON()
 		return nil
 	case projectrun.FieldCorrelationID:
 		m.ResetCorrelationID()

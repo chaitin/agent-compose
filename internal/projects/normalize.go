@@ -128,6 +128,7 @@ func NormalizeSchedulerRecord(scheduler domain.ProjectSchedulerRecord) (domain.P
 
 func NormalizeRunRecord(run domain.ProjectRunRecord) (domain.ProjectRunRecord, error) {
 	run.RunID = strings.TrimSpace(run.RunID)
+	run.ClientRequestID = strings.TrimSpace(run.ClientRequestID)
 	run.ProjectID = strings.TrimSpace(run.ProjectID)
 	run.ProjectName = strings.TrimSpace(run.ProjectName)
 	run.AgentName = strings.TrimSpace(run.AgentName)

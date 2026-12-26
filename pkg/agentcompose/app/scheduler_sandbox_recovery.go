@@ -100,6 +100,18 @@ func reconcileOrphanedSchedulerSandboxes(
 		if !orphaned {
 			continue
 		}
+		// Startup has not admitted new executions yet. A detached project run
+		// may still own a scheduler sandbox even if the scheduler run is gone.
+		if detached, ok := runs.(sandboxpkg.DetachedRunReader); ok {
+			active, err := detached.HasLiveDetachedProjectRun(ctx, sandbox.Summary.ID)
+			if err != nil {
+				warnings = append(warnings, fmt.Sprintf("check detached runs for scheduler sandbox %s: %v", sandbox.Summary.ID, err))
+				continue
+			}
+			if active {
+				continue
+			}
+		}
 		if _, err := stopper.StopSandbox(ctx, sandbox.Summary.ID); err != nil {
 			warnings = append(warnings, fmt.Sprintf("stop orphaned scheduler sandbox %s: %v", sandbox.Summary.ID, err))
 			continue

@@ -6,11 +6,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chaitin/agent-compose/pkg/capabilities"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	"github.com/chaitin/agent-compose/pkg/execution"
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/chaitin/agent-compose/pkg/workspaces"
 )
 
@@ -47,7 +49,7 @@ func (e *recordingSchedulerWorkspaceEnsurer) Ensure(ctx context.Context, sandbox
 	return e.err
 }
 
-func TestSchedulerSandboxRunnerEnsureUsesWorkspaceEnsurerBeforeGuideAndDriver(t *testing.T) {
+func TestSchedulerSandboxRunnerEnsureProvisionsBeforeDriverWithoutSharedGuide(t *testing.T) {
 	ctx := context.Background()
 	bridge, driver := newTestSandboxRPCBridge(t)
 	workspace, err := bridge.configDB.CreateWorkspaceConfig(ctx, domain.WorkspaceConfig{
@@ -128,8 +130,8 @@ func TestSchedulerSandboxRunnerEnsureUsesWorkspaceEnsurerBeforeGuideAndDriver(t 
 	if len(driver.startCalls) != 1 || len(driver.startSessions) != 1 || driver.startSessions[0] != ensurer.calls[0] {
 		t.Fatalf("driver starts = %#v sessions=%#v, want same ensured sandbox once", driver.startCalls, driver.startSessions)
 	}
-	if got := strings.Join(order, ","); got != "ensure,guide,driver.start" {
-		t.Fatalf("scheduler create order = %q, want ensure,guide,driver.start", got)
+	if got := strings.Join(order, ","); got != "ensure,driver.start" {
+		t.Fatalf("scheduler create order = %q, want ensure,driver.start", got)
 	}
 	if sandbox.Summary.VMStatus != domain.VMStatusRunning || sandbox.WorkspaceProvisioning == nil || sandbox.WorkspaceProvisioning.Status != domain.SandboxWorkspaceProvisioningStatusReady {
 		t.Fatalf("created sandbox state = vm:%q provisioning:%#v", sandbox.Summary.VMStatus, sandbox.WorkspaceProvisioning)
@@ -263,7 +265,7 @@ func TestSchedulerSandboxRunnerEnsureRuntimeFailurePreservesReadyProvisioning(t 
 }
 
 func TestSchedulerSandboxRunnerLoadOrResumeUsesWorkspaceEnsurer(t *testing.T) {
-	t.Run("resume orders workspace guide driver and publishes lifecycle", func(t *testing.T) {
+	t.Run("resume orders workspace driver and does not publish shared guide", func(t *testing.T) {
 		ctx := context.Background()
 		bridge, driver := newTestSandboxRPCBridge(t)
 		workspaceConfig, err := bridge.configDB.CreateWorkspaceConfig(ctx, domain.WorkspaceConfig{
@@ -344,8 +346,8 @@ func TestSchedulerSandboxRunnerLoadOrResumeUsesWorkspaceEnsurer(t *testing.T) {
 		if ensurer.initialStatuses[0] != domain.SandboxWorkspaceProvisioningStatusReady || ensurer.initialWorkspaces[0] == nil || ensurer.initialWorkspaces[0].ConfigJSON != workspace.ConfigJSON {
 			t.Fatalf("workspace Ensure initial status/snapshot = %q/%#v, want ready/%#v", ensurer.initialStatuses[0], ensurer.initialWorkspaces[0], workspace)
 		}
-		if got := strings.Join(order, ","); got != "ensure,guide,driver.start" {
-			t.Fatalf("scheduler resume order = %q, want ensure,guide,driver.start", got)
+		if got := strings.Join(order, ","); got != "ensure,driver.start" {
+			t.Fatalf("scheduler resume order = %q, want ensure,driver.start", got)
 		}
 		if resumed.Workspace == nil || resumed.Workspace.ConfigJSON != workspace.ConfigJSON || resumed.Workspace.ConfigJSON == workspaceConfig.ConfigJSON {
 			t.Fatalf("resumed workspace snapshot = %#v, want original %#v and not updated source %q", resumed.Workspace, workspace, workspaceConfig.ConfigJSON)
@@ -875,6 +877,56 @@ func TestSchedulerSandboxRunnerStickyRunningConfigChangeCreatesReplacement(t *te
 	}
 	if len(resolved.CapsetIDs) != 1 || resolved.CapsetIDs[0] != "B" {
 		t.Fatalf("new CAP_TOKEN capsets = %#v, want [B]", resolved.CapsetIDs)
+	}
+}
+
+func TestIntegrationSchedulerStickyReplacementWhileOldSandboxInUse(t *testing.T) {
+	ctx := t.Context()
+	bridge, driver := newTestSandboxRPCBridge(t)
+	locks := sandboxes.NewLifecycleLocks()
+	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
+		Config: bridge.config, Store: bridge.store, ConfigDB: bridge.configDB,
+		WorkspaceEnsurer: &recordingSchedulerWorkspaceEnsurer{}, Driver: driver, AgentExecutor: bridge.agentExecutor,
+	}, locks)
+	scheduler := createNativeTestScheduler(t, ctx, bridge.configDB, domain.Scheduler{
+		Summary:  domain.SchedulerSummary{ID: "scheduler-sticky-active", Name: "Active", Driver: driverpkg.RuntimeDriverDocker, SandboxPolicy: domain.SchedulerSandboxPolicySticky},
+		EnvItems: []domain.SandboxEnvVar{{Name: "REVISION", Value: "old"}}, Script: "function main() {}",
+	})
+	request := domain.SchedulerAgentRequest{BindingTriggerID: "sticky-trigger"}
+	oldExec := sandboxes.WithExecutionUse(ctx)
+	defer sandboxes.ReleaseExecution(oldExec)
+	old, _, err := runner.Ensure(oldExec, scheduler, request, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scheduler.EnvItems[0].Value = "new"
+	replacement, _, err := runner.Ensure(ctx, scheduler, request, false)
+	if err != nil {
+		t.Fatalf("create replacement while old execution is active: %v", err)
+	}
+	if replacement.Summary.ID == old.Summary.ID || domain.SandboxEnvMap(replacement.EnvItems)["REVISION"] != "new" {
+		t.Fatal("replacement did not use new configuration")
+	}
+	binding, found, err := bridge.configDB.GetSchedulerBinding(ctx, scheduler.Summary.ID, request.BindingTriggerID)
+	if err != nil || !found || binding.SandboxID != replacement.Summary.ID {
+		t.Fatalf("sticky binding = %+v, found=%v, err=%v", binding, found, err)
+	}
+	cleaner := sandboxes.StickyRetirementCleaner{Lifecycle: runner.stopLifecycle()}
+	if result, err := cleaner.Clean(ctx, time.Time{}); err != nil || result.Skipped != 1 || len(driver.stopCalls) != 0 {
+		t.Fatalf("cleanup interrupted active sandbox: result=%+v, stops=%v, err=%v", result, driver.stopCalls, err)
+	}
+	sandboxes.ReleaseExecution(oldExec)
+	// Recovery from disk does not depend on the runner that did the swap.
+	cleaner.Lifecycle.Locks = sandboxes.NewLifecycleLocks()
+	if result, err := cleaner.Clean(ctx, time.Time{}); err != nil || result.Removed != 1 || !slices.Equal(driver.stopCalls, []string{old.Summary.ID}) {
+		t.Fatalf("idle cleanup: result=%+v, stops=%v, err=%v", result, driver.stopCalls, err)
+	}
+	if result, err := cleaner.Clean(ctx, time.Time{}); err != nil || result.Matched != 0 {
+		t.Fatalf("retirement was not cleared: result=%+v, err=%v", result, err)
+	}
+	reused, _, err := runner.Ensure(ctx, scheduler, request, false)
+	if err != nil || reused.Summary.ID != replacement.Summary.ID {
+		t.Fatalf("replacement was not reused: %v", err)
 	}
 }
 

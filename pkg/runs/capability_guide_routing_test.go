@@ -3,8 +3,11 @@ package runs
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -63,21 +66,50 @@ func TestProjectRunCapabilityGuideRoutesManagedScopeAndMergesBestEffort(t *testi
 	}
 }
 
-func TestWriteCapabilityGuideCarriesTrustedUsername(t *testing.T) {
-	provider := &scopedRunGuideProvider{}
-	sandbox := &domain.Sandbox{Summary: domain.SandboxSummary{
-		ID:            "run-sandbox",
-		WorkspacePath: filepath.Join(t.TempDir(), "workspace"),
-		Tags:          []domain.SandboxTag{{Name: "project", Value: "project-1"}},
-	}}
-	ctx := domain.NewContextWithTrustedHeaders(context.Background(), []domain.TrustedHeader{
+type runGuideGateway string
+
+func (g runGuideGateway) GetCapabilityGateway(context.Context) (domain.CapabilityGatewaySettings, error) {
+	return domain.CapabilityGatewaySettings{Addr: string(g)}, nil
+}
+
+func TestIntegrationWriteCapabilityGuideTrustedHeaders(t *testing.T) {
+	ctx := domain.NewContextWithTrustedHeaders(t.Context(), []domain.TrustedHeader{
 		{Name: "x-mpi-user-id", Value: "user-1"},
 		{Name: "x-mpi-username", Value: "alice"},
+		{Name: "x-mpi-username", Value: "bob"},
 	})
-
-	WriteCapabilityGuide(ctx, CapabilityGuideDeps{Provider: provider}, sandbox, []string{"dev"})
-	if provider.scope != (capabilities.GuideScope{ProjectID: "project-1", Username: "alice"}) {
-		t.Fatalf("scope = %#v", provider.scope)
+	for _, tc := range []struct {
+		name, project, userID string
+		usernames             []string
+	}{
+		{name: "scoped", project: "project-1", userID: "user-1", usernames: []string{"alice", "bob"}},
+		{name: "unscoped"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				accept := r.Header.Get("Accept")
+				reads = append(reads, accept)
+				if r.Header.Get(capability.ProjectScopeHeader) != tc.project || r.Header.Get("x-octobus-ext-user-id") != tc.userID {
+					t.Errorf("%s: incorrect project or user ID", accept)
+				}
+				if !slices.Equal(r.Header.Values(capability.ExtUsernameHeader), tc.usernames) {
+					t.Errorf("%s: unexpected username headers", accept)
+				}
+				_, _ = w.Write([]byte(`{"capset_id":"dev"}`))
+			}))
+			defer server.Close()
+			provider := capabilities.NewDynamicProvider(runGuideGateway(server.URL), "proxy:1")
+			sandbox := &domain.Sandbox{Summary: domain.SandboxSummary{
+				ID:            "run-sandbox",
+				WorkspacePath: filepath.Join(t.TempDir(), "workspace"),
+				Tags:          []domain.SandboxTag{{Name: "project", Value: tc.project}},
+			}}
+			WriteCapabilityGuide(ctx, CapabilityGuideDeps{Provider: provider}, sandbox, []string{"dev"})
+			if len(reads) != 2 || !slices.Contains(reads, "application/json") || !slices.Contains(reads, "text/markdown") {
+				t.Fatalf("expected both catalog and guide reads, got %v", reads)
+			}
+		})
 	}
 }
 

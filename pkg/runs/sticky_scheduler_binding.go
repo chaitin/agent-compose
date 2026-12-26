@@ -5,9 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 
@@ -124,9 +122,6 @@ func (c *Controller) resolveStickySchedulerBinding(ctx context.Context, store st
 			return "", &binding, nil, domain.ClassifyError(domain.ErrFailedPrecondition, fmt.Sprintf("sandbox %s has pending completion for run %s", binding.SandboxID, pendingRunID), nil)
 		}
 		retiringHash, retiring := schedulers.RetiringSchedulerBindingConfigHash(binding)
-		if retiring && retiringHash == configHash {
-			return "", &binding, nil, nil
-		}
 		if !retiring {
 			binding, current, err := schedulers.ClaimLegacySchedulerBindingConfigHash(ctx, store, binding, configHash)
 			if err != nil {
@@ -140,25 +135,23 @@ func (c *Controller) resolveStickySchedulerBinding(ctx context.Context, store st
 			}
 		}
 
-		retiringBinding := schedulers.RetiringSchedulerBinding(binding, configHash)
-		claimed, err := store.CompareAndSwapSchedulerBinding(ctx, &binding, retiringBinding)
-		if err != nil {
-			return "", &binding, nil, fmt.Errorf("claim stale sticky sandbox %s retirement: %w", binding.SandboxID, err)
-		}
-		if !claimed {
-			continue
+		retiringBinding := binding
+		if !retiring || retiringHash != configHash {
+			retiringBinding = schedulers.RetiringSchedulerBinding(binding, configHash)
+			claimed, err := store.CompareAndSwapSchedulerBinding(ctx, &binding, retiringBinding)
+			if err != nil {
+				return "", &binding, nil, fmt.Errorf("claim stale sticky sandbox %s retirement: %w", binding.SandboxID, err)
+			}
+			if !claimed {
+				continue
+			}
 		}
 
-		unlock := c.lifecycleLocks.Lock(binding.SandboxID)
-		sandbox, err := c.store.GetSandbox(ctx, binding.SandboxID)
-		if err == nil {
-			err = c.stopProjectRunSandboxLocked(ctx, sandbox)
-		}
-		unlock()
+		lifecycle, err := c.stopLifecycle()
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return "", &retiringBinding, []string{fmt.Sprintf("stale sticky sandbox %s is unavailable; creating a replacement", binding.SandboxID)}, nil
-			}
+			return "", &retiringBinding, nil, err
+		}
+		if _, err := lifecycle.RetireStickySandbox(ctx, binding.SandboxID); err != nil {
 			return "", &retiringBinding, nil, fmt.Errorf("retire stale sticky sandbox %s: %w", binding.SandboxID, err)
 		}
 		return "", &retiringBinding, []string{fmt.Sprintf("sticky sandbox %s used stale scheduler configuration; created a replacement", binding.SandboxID)}, nil

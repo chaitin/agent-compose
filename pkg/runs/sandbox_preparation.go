@@ -107,7 +107,6 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 	tags = append(tags, domain.SandboxTag{Name: domain.AgentSandboxTagProvider, Value: agentConfig.Provider})
 	capabilityVars, capabilityTags := capabilities.BuildGatewaySandboxVars(capabilities.ProxyTarget(c.cap), prepared.CapsetIDs)
 	tags = append(tags, capabilityTags...)
-	trustedHeaders := domain.TrustedHeadersFromContext(ctx)
 	bindingStore, hasBindingStore := c.configDB.(stickyBindingStore)
 	var previousStickyBinding *domain.SchedulerBinding
 	boundSandbox := false
@@ -212,9 +211,10 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 			}
 			sandbox.EnvItems = domain.MergeEnvItems(sandbox.EnvItems, capabilityVars)
 			sandbox.Summary.Tags = MergeSandboxTags(sandbox.Summary.Tags, tags)
-			if err := c.startProjectRunSandbox(ctx, sandbox, sandboxStartEvent{Type: "sandbox.resumed", Message: "sandbox resumed for project run", ProjectID: run.ProjectID}, trustedHeaders); err != nil {
+			if err := c.startProjectRunSandbox(ctx, sandbox, sandboxStartEvent{Type: "sandbox.resumed", Message: "sandbox resumed for project run", ProjectID: run.ProjectID}); err != nil {
 				return SandboxResult{Sandbox: sandbox}, err
 			}
+			c.lifecycleLocks.TrackExecution(ctx, sandbox.Summary.ID)
 			return SandboxResult{Sandbox: sandbox, Warnings: warnings}, nil
 		}
 	}
@@ -291,14 +291,18 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 		_ = c.store.UpdateSandbox(ctx, sandbox)
 		return SandboxResult{Sandbox: sandbox, Created: true, Warnings: volumeWarnings}, err
 	}
-	if err := c.startProjectRunSandboxRuntime(ctx, sandbox, sandboxStartEvent{Type: "sandbox.created", Message: "sandbox started for project run", ProjectID: run.ProjectID}, trustedHeaders); err != nil {
+	if err := c.startProjectRunSandboxRuntime(ctx, sandbox, sandboxStartEvent{Type: "sandbox.created", Message: "sandbox started for project run", ProjectID: run.ProjectID}); err != nil {
 		return SandboxResult{Sandbox: sandbox, Created: true, Warnings: volumeWarnings}, err
 	}
+	c.lifecycleLocks.TrackExecution(ctx, sandbox.Summary.ID)
 	if stickySchedulerID != "" {
 		if !hasBindingStore {
 			return SandboxResult{Sandbox: sandbox, Created: true, Warnings: volumeWarnings}, fmt.Errorf("sticky sandbox binding store is required")
 		}
 		claimed, err := bindingStore.CompareAndSwapSchedulerBinding(ctx, previousStickyBinding, domain.SchedulerBinding{SchedulerID: stickySchedulerID, TriggerID: stickyTriggerID, SandboxID: sandbox.Summary.ID, SandboxConfigHash: stickyConfigHash, SchedulerConfigHash: req.StickyBindingConfigHash})
+		if err != nil || !claimed {
+			sandboxes.ReleaseExecution(ctx)
+		}
 		if err != nil {
 			if stopErr := c.stopProjectRunSandbox(ctx, sandbox); stopErr != nil {
 				return SandboxResult{Sandbox: sandbox, Created: true, Warnings: volumeWarnings}, errors.Join(fmt.Errorf("persist sticky sandbox binding: %w", err), fmt.Errorf("retire unbound sticky sandbox: %w", stopErr))
@@ -429,7 +433,7 @@ type sandboxStartEvent struct {
 	ProjectID string
 }
 
-func (c *Controller) startProjectRunSandbox(ctx context.Context, sandbox *domain.Sandbox, event sandboxStartEvent, trustedHeaders []domain.TrustedHeader) error {
+func (c *Controller) startProjectRunSandbox(ctx context.Context, sandbox *domain.Sandbox, event sandboxStartEvent) error {
 	if sandbox == nil {
 		return fmt.Errorf("sandbox is required")
 	}
@@ -444,7 +448,7 @@ func (c *Controller) startProjectRunSandbox(ctx context.Context, sandbox *domain
 		_ = c.store.UpdateSandbox(ctx, sandbox)
 		return err
 	}
-	return c.startProjectRunSandboxRuntime(ctx, sandbox, event, trustedHeaders)
+	return c.startProjectRunSandboxRuntime(ctx, sandbox, event)
 }
 
 func (c *Controller) ensureProjectRunSandboxWorkspace(ctx context.Context, sandbox *domain.Sandbox) error {
@@ -473,14 +477,7 @@ func (c *Controller) prepareFreshStartAgentEnvironment(ctx context.Context, sand
 	return c.executor.PrepareSandboxAgentEnvironmentFromTags(ctx, sandbox)
 }
 
-func (c *Controller) startProjectRunSandboxRuntime(ctx context.Context, sandbox *domain.Sandbox, event sandboxStartEvent, trustedHeaders []domain.TrustedHeader) error {
-	WriteCapabilityGuide(ctx, CapabilityGuideDeps{
-		Provider:       c.cap,
-		Store:          c.store,
-		Streams:        c.streams,
-		Config:         c.config,
-		WriteGuestFile: c.sandboxGuestFileWriter(sandbox),
-	}, sandbox, capabilities.SandboxCapsets(sandbox))
+func (c *Controller) startProjectRunSandboxRuntime(ctx context.Context, sandbox *domain.Sandbox, event sandboxStartEvent) error {
 	if sandbox.Summary.VMStatus != domain.VMStatusRunning {
 		if err := c.driver.StartSandboxVM(ctx, sandbox); err != nil {
 			sandbox.Summary.VMStatus = domain.VMStatusFailed
@@ -501,7 +498,7 @@ func (c *Controller) startProjectRunSandboxRuntime(ctx context.Context, sandbox 
 	domain.RestoreSandboxTransientFields(loaded, sandbox)
 	*sandbox = *loaded
 	if c.capTokens != nil {
-		c.capTokens.IndexSandbox(loaded, trustedHeaders)
+		c.capTokens.IndexSandbox(ctx, loaded)
 	}
 	return nil
 }

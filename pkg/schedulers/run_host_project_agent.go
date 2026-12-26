@@ -8,6 +8,7 @@ import (
 	"time"
 
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/pkg/sandboxes"
 
 	"github.com/google/uuid"
 )
@@ -59,11 +60,14 @@ func (h *RuntimeHost) ProjectAgent(ctx context.Context, prompt string, request d
 	// reuses (or resumes) the bound sandbox, while the new policy and sandbox
 	// options create one. The run only uses it, so steps and agent calls share
 	// one sticky binding, and the scheduler stops the sandbox afterwards.
+	ctx = sandboxes.WithExecutionUse(ctx)
 	session, eventType, err := h.deps.Sessions.Ensure(ctx, h.scheduler, request, true)
 	if err != nil {
+		sandboxes.ReleaseExecution(ctx)
 		return domain.SchedulerAgentResult{}, err
 	}
 	defer h.shutdownSessionAndRecordEvent(ctx, session.Summary.ID, "scheduler sandbox after agent run", "scheduler sandbox stopped after agent run")
+	defer sandboxes.ReleaseExecution(ctx)
 	if eventType != "" {
 		_ = h.addLinkedSchedulerEvent(ctx, SchedulerEventInput{
 			EventType:       eventType,

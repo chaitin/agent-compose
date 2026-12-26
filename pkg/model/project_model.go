@@ -151,6 +151,10 @@ type ProjectSchedulerRecord struct {
 }
 
 type ProjectRunRecord struct {
+	// ClientRequestID is persisted at creation for idempotency only. Do not
+	// expose it in run responses or events, or recover authority from it.
+	ClientRequestID string `json:"-"`
+
 	// LogIncomplete reports a persistence failure or guest journal gap. It is sticky.
 	LogIncomplete bool `json:"log_incomplete,omitempty"`
 

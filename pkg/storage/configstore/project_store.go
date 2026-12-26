@@ -562,6 +562,9 @@ func (s *projectStore) CreateProjectRun(ctx context.Context, run ProjectRunRecor
 	}
 	defer func() { _ = tx.Rollback() }()
 	client := tx.Client()
+	if err := checkProjectRunRequestID(ctx, client, s.dialect, run); err != nil {
+		return ProjectRunRecord{}, err
+	}
 	if _, err := applyProjectRunCreateFields(client.ProjectRun.Create(), run, true).Save(ctx); err != nil {
 		return ProjectRunRecord{}, fmt.Errorf("insert project run %s: %w", run.RunID, err)
 	}

@@ -85,6 +85,12 @@ const (
 	FieldLogIncomplete = "log_incomplete"
 	// FieldAgentProvider holds the string denoting the agent_provider field in the database.
 	FieldAgentProvider = "agent_provider"
+	// FieldClientRequestID holds the string denoting the client_request_id field in the database.
+	FieldClientRequestID = "client_request_id"
+	// FieldDetachedCapabilityTokenHash holds the string denoting the detached_capability_token_hash field in the database.
+	FieldDetachedCapabilityTokenHash = "detached_capability_token_hash"
+	// FieldDetachedCapabilityJSON holds the string denoting the detached_capability_json field in the database.
+	FieldDetachedCapabilityJSON = "detached_capability_json"
 	// FieldCorrelationID holds the string denoting the correlation_id field in the database.
 	FieldCorrelationID = "correlation_id"
 	// Table holds the table name of the projectrun in the database.
@@ -131,6 +137,9 @@ var Columns = []string{
 	FieldSummaryJSON,
 	FieldLogIncomplete,
 	FieldAgentProvider,
+	FieldClientRequestID,
+	FieldDetachedCapabilityTokenHash,
+	FieldDetachedCapabilityJSON,
 	FieldCorrelationID,
 }
 
@@ -335,6 +344,21 @@ func ByLogIncomplete(opts ...sql.OrderTermOption) OrderOption {
 // ByAgentProvider orders the results by the agent_provider field.
 func ByAgentProvider(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldAgentProvider, opts...).ToFunc()
+}
+
+// ByClientRequestID orders the results by the client_request_id field.
+func ByClientRequestID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldClientRequestID, opts...).ToFunc()
+}
+
+// ByDetachedCapabilityTokenHash orders the results by the detached_capability_token_hash field.
+func ByDetachedCapabilityTokenHash(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldDetachedCapabilityTokenHash, opts...).ToFunc()
+}
+
+// ByDetachedCapabilityJSON orders the results by the detached_capability_json field.
+func ByDetachedCapabilityJSON(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldDetachedCapabilityJSON, opts...).ToFunc()
 }
 
 // ByCorrelationID orders the results by the correlation_id field.

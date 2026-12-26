@@ -13,12 +13,14 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/chaitin/agent-compose/pkg/capabilities"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	"github.com/chaitin/agent-compose/pkg/execution"
 	"github.com/chaitin/agent-compose/pkg/llms"
 	"github.com/chaitin/agent-compose/pkg/llms/runtimefacade"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/runlog"
+	"github.com/chaitin/agent-compose/pkg/runs"
 	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
 	"github.com/chaitin/agent-compose/pkg/storage/configstore"
@@ -26,30 +28,38 @@ import (
 )
 
 type SchedulerCommandExecutor struct {
-	Config   *appconfig.Config
-	Store    *sandboxstore.Store
-	ConfigDB *configstore.ConfigStore
-	Runtimes RuntimeProvider
-	Streams  *sandboxes.StreamBroker
+	Cap       capabilities.Provider
+	CapTokens runs.CapabilityExecutionBinder
+	Config    *appconfig.Config
+	Store     *sandboxstore.Store
+	ConfigDB  *configstore.ConfigStore
+	Runtimes  RuntimeProvider
+	Streams   *sandboxes.StreamBroker
 }
 
 // SchedulerCommandExecutorDeps bundles NewSchedulerCommandExecutor's
 // dependencies.
 type SchedulerCommandExecutorDeps struct {
-	Config   *appconfig.Config
-	Store    *sandboxstore.Store
-	ConfigDB *configstore.ConfigStore
-	Runtimes RuntimeProvider
-	Streams  *sandboxes.StreamBroker
+	Cap       capabilities.Provider
+	CapTokens runs.CapabilityExecutionBinder
+	Config    *appconfig.Config
+	Store     *sandboxstore.Store
+	ConfigDB  *configstore.ConfigStore
+	Runtimes  RuntimeProvider
+	Streams   *sandboxes.StreamBroker
 }
 
 func NewSchedulerCommandExecutor(deps SchedulerCommandExecutorDeps) *SchedulerCommandExecutor {
-	return &SchedulerCommandExecutor{Config: deps.Config, Store: deps.Store, ConfigDB: deps.ConfigDB, Runtimes: deps.Runtimes, Streams: deps.Streams}
+	return &SchedulerCommandExecutor{Config: deps.Config, Store: deps.Store, ConfigDB: deps.ConfigDB, Runtimes: deps.Runtimes, Streams: deps.Streams, Cap: deps.Cap, CapTokens: deps.CapTokens}
 }
 
 //nolint:funlen // closures share mutable state across the whole command lifecycle, same as ExecuteAgentRequest; splitting would relocate rather than reduce the complexity.
 func (e *SchedulerCommandExecutor) ExecuteSchedulerCommand(ctx context.Context, session *domain.Sandbox, request domain.SchedulerCommandRequest) (domain.SchedulerCommandResult, error) {
-	appconfig.ApplyDefaultGuestPaths(e.Config)
+	local := *e
+	cfg := *e.Config
+	appconfig.ApplyDefaultGuestPaths(&cfg)
+	local.Config = &cfg
+	e = &local
 	if session.Summary.VMStatus != domain.VMStatusRunning {
 		return domain.SchedulerCommandResult{}, fmt.Errorf("session is not running")
 	}
@@ -103,6 +113,17 @@ func (e *SchedulerCommandExecutor) ExecuteSchedulerCommand(ctx context.Context, 
 			}
 		}()
 	}
+	deps := runs.CapabilityGuideDeps{Provider: e.Cap, Store: e.Store, Streams: e.Streams, Config: e.Config}
+	if writer, ok := runtime.(GuestFileWriter); ok {
+		deps.WriteGuestFile = func(ctx context.Context, path string, content []byte) error {
+			return writer.WriteGuestFile(ctx, session, vmState, path, content)
+		}
+	}
+	execSession, release, err := runs.PrepareCapabilityExecution(execCtx, deps, e.CapTokens, execSession)
+	if err != nil {
+		return domain.SchedulerCommandResult{}, err
+	}
+	defer release()
 	// A cell's history is its cell log; the sandbox keeps no notebook cell or
 	// event for it. Watchers of the sandbox still see the cell live, and
 	// ListSandboxHistory rebuilds it from the cell log.

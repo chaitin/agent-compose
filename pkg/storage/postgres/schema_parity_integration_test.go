@@ -73,6 +73,7 @@ func TestPostgresSchemaParityIntegration(t *testing.T) {
 		table  string
 		column string
 	}{
+		{table: "project_run", column: "client_request_id"},
 		{table: "scheduler_run", column: "client_request_id"},
 		{table: "scheduler_run", column: "correlation_id"},
 		{table: "scheduler_run", column: "trigger_event_id"},

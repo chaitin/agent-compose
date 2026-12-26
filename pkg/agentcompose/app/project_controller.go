@@ -62,6 +62,8 @@ type projectSandboxStreams interface {
 // stopProjectSandboxDeps bundles the lifecycle dependencies stopProjectSandbox
 // needs, as opposed to session, the sandbox actually being stopped.
 type stopProjectSandboxDeps struct {
+	OnlyIfIdle    bool
+	DetachedRuns  sessionstream.DetachedRunReader
 	SandboxRoot   string
 	Locks         *sessionstream.LifecycleLocks
 	Store         sessionstream.LifecycleStore
@@ -77,7 +79,7 @@ func stopProjectSandbox(ctx context.Context, deps stopProjectSandboxDeps, sessio
 	if deps.Store == nil {
 		return fmt.Errorf("sandbox store is required")
 	}
-	_, err := (sessionstream.Lifecycle{
+	lifecycle := sessionstream.Lifecycle{
 		Config:        &appconfig.Config{SandboxRoot: deps.SandboxRoot},
 		Store:         deps.Store,
 		Driver:        deps.Driver,
@@ -85,8 +87,13 @@ func stopProjectSandbox(ctx context.Context, deps stopProjectSandboxDeps, sessio
 		Notifier: projectSandboxLifecycleNotifier{
 			streams: deps.Streams,
 		},
-		Locks: deps.Locks,
-	}).StopLoaded(ctx, session)
+		Locks: deps.Locks, DetachedRuns: deps.DetachedRuns,
+	}
+	if deps.OnlyIfIdle {
+		_, err := lifecycle.StopIfIdle(ctx, session)
+		return err
+	}
+	_, err := lifecycle.StopLoaded(ctx, session)
 	return err
 }
 

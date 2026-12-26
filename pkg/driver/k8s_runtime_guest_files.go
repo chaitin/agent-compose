@@ -107,7 +107,17 @@ func (r *k8sRuntime) WriteGuestFile(ctx context.Context, sandbox *Sandbox, vmSta
 	if !filepath.IsAbs(guestPath) {
 		return fmt.Errorf("write guest file: guest path %s must be absolute", guestPath)
 	}
-	if _, err := r.EnsureSandbox(ctx, sandbox, vmState, ProxyState{}); err != nil {
+	if content == nil {
+		// Execution cleanup can race an explicit stop. An absent Pod already
+		// has no guest files; deleting a catalog must never recreate it.
+		client, _, err := r.client(vmState.K8sContext)
+		if err != nil {
+			return err
+		}
+		if _, found, err := r.findPod(ctx, client, sandbox, vmState); err != nil || !found {
+			return err
+		}
+	} else if _, err := r.EnsureSandbox(ctx, sandbox, vmState, ProxyState{}); err != nil {
 		return fmt.Errorf("write guest file %s: ensure sandbox: %w", guestPath, err)
 	}
 	// content == nil is callers' (see execution.GuestFileWriterFunc, and

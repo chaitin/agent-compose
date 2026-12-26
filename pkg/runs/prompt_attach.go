@@ -61,7 +61,6 @@ func (c *Controller) preparePromptInteractionRuntime(ctx context.Context, runCtx
 	if c.store == nil || c.runtime == nil {
 		return preparedPromptInteraction{}, fmt.Errorf("prompt runtime dependencies are required")
 	}
-	appconfig.ApplyDefaultGuestPaths(c.config)
 	vmState, err := c.store.GetVMState(sandbox.Summary.ID)
 	if err != nil {
 		return preparedPromptInteraction{}, err
@@ -141,6 +140,7 @@ func (c *Controller) preparePromptInteractionRuntime(ctx context.Context, runCtx
 }
 
 func (c *Controller) runPromptInteraction(ctx context.Context, runCtx interactionRunContext, _ RunAttachInput, receive RunAttachReceiver, send RunAttachSender) (transitionResult TransitionRequest, returnErr error) {
+	c = c.withGuestPaths()
 	run := runCtx.Run
 	sandbox := runCtx.Sandbox
 	prepared, err := c.preparePromptInteractionRuntime(ctx, runCtx)

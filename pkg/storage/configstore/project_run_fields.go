@@ -13,6 +13,7 @@ import (
 func applyProjectRunCreateFields(create *dao.ProjectRunCreate, run ProjectRunRecord, includeLifecycle bool) *dao.ProjectRunCreate {
 	create = create.
 		SetID(run.RunID).
+		SetClientRequestID(run.ClientRequestID).
 		SetProjectID(run.ProjectID).
 		SetProjectName(run.ProjectName).
 		SetProjectRevision(run.ProjectRevision).
@@ -111,6 +112,9 @@ func applyProjectRunUpdateFields(update *dao.ProjectRunUpdate, run ProjectRunRec
 		update = update.SetSchedulerRunID(*ptr)
 	} else {
 		update = update.ClearSchedulerRunID()
+	}
+	if projectRunStatusTerminal(run.Status) {
+		update.ClearDetachedCapabilityTokenHash().SetDetachedCapabilityJSON("")
 	}
 	if includeLifecycle {
 		update = update.

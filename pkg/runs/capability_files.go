@@ -10,7 +10,7 @@ import (
 
 // Publish within the sandbox root and rename a complete snapshot into place.
 // The guest can replace either mpi or the destination with a symlink.
-func publishCapabilityFile(filePath string, content []byte) (returnErr error) {
+func publishCapabilityFile(filePath, executionDir string, content []byte) (returnErr error) {
 	runtimeDir := filepath.Dir(filepath.Dir(filePath))
 	sandboxDir := filepath.Dir(runtimeDir)
 	// The daemon-owned sandbox directory may precede materialization. Only
@@ -23,7 +23,7 @@ func publishCapabilityFile(filePath string, content []byte) (returnErr error) {
 		return err
 	}
 	defer func() { returnErr = errors.Join(returnErr, root.Close()) }()
-	relative := filepath.Join(filepath.Base(runtimeDir), "mpi")
+	relative := filepath.Join(filepath.Base(runtimeDir), "mpi", executionDir)
 	if err := root.MkdirAll(relative, 0o755); err != nil {
 		return err
 	}

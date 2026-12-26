@@ -28,6 +28,7 @@ type SchedulerRunRequest struct {
 }
 
 type schedulerRunStore interface {
+	GetSchedulerRunByClientRequestID(ctx context.Context, key string) (domain.SchedulerRunSummary, error)
 	GetSchedulerRun(ctx context.Context, schedulerID, runID string) (domain.SchedulerRunSummary, error)
 	ListSchedulerRuns(ctx context.Context, schedulerID string, limit int) ([]domain.SchedulerRunSummary, error)
 }
@@ -117,7 +118,7 @@ func (s *SchedulerRunSupervisor) RunScheduler(ctx context.Context, request Sched
 	if err != nil {
 		return domain.SchedulerRunSummary{}, err
 	}
-	started, active, err := s.start(ctx, request, "")
+	started, active, err := s.start(ctx, request, request.runID())
 	if err != nil || active == nil {
 		return started, err
 	}
@@ -142,7 +143,7 @@ func (s *SchedulerRunSupervisor) StartSchedulerRun(ctx context.Context, request 
 	if err := ctx.Err(); err != nil {
 		return domain.SchedulerRunSummary{}, err
 	}
-	runID := identity.NewID(identity.ResourceRun, "scheduler-manual", request.SchedulerID, request.TriggerID, request.ClientRequestID)
+	runID := request.runID()
 	// Cancellation only ends one caller's wait. Shared preparation still
 	// observes daemon shutdown and uses the first caller's trusted metadata.
 	startCtx := domain.NewContextWithRequestMetadata(s.deps.RootCtx, domain.RequestMetadataFromContext(ctx))
@@ -159,6 +160,15 @@ func (s *SchedulerRunSupervisor) StartSchedulerRun(ctx context.Context, request 
 		}
 		return result.Val.(domain.SchedulerRunSummary), nil
 	}
+}
+
+// Keep the released run ID and singleflight scope: callers for a different
+// target must get a conflict, not the first caller's response.
+func (request SchedulerRunRequest) runID() string {
+	if request.ClientRequestID == "" {
+		return ""
+	}
+	return identity.NewID(identity.ResourceRun, "scheduler-manual", request.SchedulerID, request.TriggerID, request.ClientRequestID)
 }
 
 func normalizeSchedulerRunRequest(request SchedulerRunRequest) (SchedulerRunRequest, error) {
@@ -179,8 +189,14 @@ func (s *SchedulerRunSupervisor) start(ctx context.Context, request SchedulerRun
 		return domain.SchedulerRunSummary{}, nil, err
 	}
 	if runID != "" {
-		existing, err := s.GetSchedulerRun(ctx, request.SchedulerID, runID)
+		if s.deps.Store == nil {
+			return domain.SchedulerRunSummary{}, nil, fmt.Errorf("scheduler run store is unavailable")
+		}
+		existing, err := s.deps.Store.GetSchedulerRunByClientRequestID(ctx, request.ClientRequestID)
 		if err == nil {
+			if existing.SchedulerID != request.SchedulerID || existing.TriggerID != request.TriggerID {
+				return domain.SchedulerRunSummary{}, nil, domain.ClassifyError(domain.ErrAlreadyExists, "client_request_id belongs to another execution", nil)
+			}
 			return existing, nil, nil
 		}
 		if !errors.Is(err, domain.ErrNotFound) {
@@ -206,7 +222,11 @@ func (s *SchedulerRunSupervisor) start(ctx context.Context, request SchedulerRun
 		return prepared.Run, nil, nil
 	}
 
-	runCtx, cancel := context.WithCancelCause(s.deps.RootCtx)
+	// Execution outlives the RPC, but not its authority. A replay returns the
+	// existing run above, never replacing the original caller's binding.
+	parent := domain.NewContextWithRequestMetadata(s.deps.RootCtx, domain.RequestMetadataFromContext(ctx))
+	parent = domain.WithRootExecution(parent, domain.ExecutionScheduler, request.ClientRequestID)
+	runCtx, cancel := context.WithCancelCause(parent)
 	cleanup := func() { cancel(context.Canceled) }
 	if timeout := effectiveSchedulerRunTimeout(scheduler, request.Timeout, s.deps.RunTimeout); timeout > 0 {
 		var timeoutCancel context.CancelFunc

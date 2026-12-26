@@ -5,11 +5,11 @@ import (
 	"testing"
 )
 
-func TestExecutionTraceMigrationPreservesV26Rows(t *testing.T) {
+func TestExecutionTraceMigrationPreservesV28Rows(t *testing.T) {
 	ctx := context.Background()
 	db := newMemoryDB(t)
 	chain := loadV2MigrationDesignChain(t)
-	if err := applyMigrationSet(ctx, db, chain[:26]); err != nil {
+	if err := applyMigrationSet(ctx, db, chain[:28]); err != nil {
 		t.Fatal(err)
 	}
 	for _, statement := range []string{
@@ -21,7 +21,7 @@ func TestExecutionTraceMigrationPreservesV26Rows(t *testing.T) {
 		`INSERT INTO event(id,topic,source,correlation_id,payload_hash,payload_json,dispatch_status,parent_event_id,created_at) VALUES('evt-legacy','workflow.done','scheduler','corr-legacy','hash','{}','published_to_bus','evt-payload-parent',1000)`,
 	} {
 		if _, err := db.ExecContext(ctx, statement); err != nil {
-			t.Fatalf("seed v26 row (%s): %v", statement, err)
+			t.Fatalf("seed v28 row (%s): %v", statement, err)
 		}
 	}
 	if err := applyMigrationSet(ctx, db, chain); err != nil {
@@ -62,7 +62,7 @@ func TestExecutionTraceMigrationPreservesV26Rows(t *testing.T) {
 		`INSERT INTO event(id,topic,source,correlation_id,payload_hash,payload_json,dispatch_status,created_at,hop_depth,runtime_parent_event_id,dispatch_reason) VALUES('evt-new','workflow.next','scheduler','corr-1','hash2','{}','dead_letter',2000,3,'evt-1','max_hop_depth_exceeded')`,
 	} {
 		if _, err := db.ExecContext(ctx, statement); err != nil {
-			t.Fatalf("insert v27 row (%s): %v", statement, err)
+			t.Fatalf("insert v29 row (%s): %v", statement, err)
 		}
 	}
 

@@ -247,6 +247,21 @@ func AgentProvider(v string) predicate.ProjectRun {
 	return predicate.ProjectRun(sql.FieldEQ(FieldAgentProvider, v))
 }
 
+// ClientRequestID applies equality check predicate on the "client_request_id" field. It's identical to ClientRequestIDEQ.
+func ClientRequestID(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldEQ(FieldClientRequestID, v))
+}
+
+// DetachedCapabilityTokenHash applies equality check predicate on the "detached_capability_token_hash" field. It's identical to DetachedCapabilityTokenHashEQ.
+func DetachedCapabilityTokenHash(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldEQ(FieldDetachedCapabilityTokenHash, v))
+}
+
+// DetachedCapabilityJSON applies equality check predicate on the "detached_capability_json" field. It's identical to DetachedCapabilityJSONEQ.
+func DetachedCapabilityJSON(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldEQ(FieldDetachedCapabilityJSON, v))
+}
+
 // CorrelationID applies equality check predicate on the "correlation_id" field. It's identical to CorrelationIDEQ.
 func CorrelationID(v string) predicate.ProjectRun {
 	return predicate.ProjectRun(sql.FieldEQ(FieldCorrelationID, v))
@@ -2710,6 +2725,231 @@ func AgentProviderEqualFold(v string) predicate.ProjectRun {
 // AgentProviderContainsFold applies the ContainsFold predicate on the "agent_provider" field.
 func AgentProviderContainsFold(v string) predicate.ProjectRun {
 	return predicate.ProjectRun(sql.FieldContainsFold(FieldAgentProvider, v))
+}
+
+// ClientRequestIDEQ applies the EQ predicate on the "client_request_id" field.
+func ClientRequestIDEQ(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldEQ(FieldClientRequestID, v))
+}
+
+// ClientRequestIDNEQ applies the NEQ predicate on the "client_request_id" field.
+func ClientRequestIDNEQ(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldNEQ(FieldClientRequestID, v))
+}
+
+// ClientRequestIDIn applies the In predicate on the "client_request_id" field.
+func ClientRequestIDIn(vs ...string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldIn(FieldClientRequestID, vs...))
+}
+
+// ClientRequestIDNotIn applies the NotIn predicate on the "client_request_id" field.
+func ClientRequestIDNotIn(vs ...string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldNotIn(FieldClientRequestID, vs...))
+}
+
+// ClientRequestIDGT applies the GT predicate on the "client_request_id" field.
+func ClientRequestIDGT(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldGT(FieldClientRequestID, v))
+}
+
+// ClientRequestIDGTE applies the GTE predicate on the "client_request_id" field.
+func ClientRequestIDGTE(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldGTE(FieldClientRequestID, v))
+}
+
+// ClientRequestIDLT applies the LT predicate on the "client_request_id" field.
+func ClientRequestIDLT(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldLT(FieldClientRequestID, v))
+}
+
+// ClientRequestIDLTE applies the LTE predicate on the "client_request_id" field.
+func ClientRequestIDLTE(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldLTE(FieldClientRequestID, v))
+}
+
+// ClientRequestIDContains applies the Contains predicate on the "client_request_id" field.
+func ClientRequestIDContains(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldContains(FieldClientRequestID, v))
+}
+
+// ClientRequestIDHasPrefix applies the HasPrefix predicate on the "client_request_id" field.
+func ClientRequestIDHasPrefix(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldHasPrefix(FieldClientRequestID, v))
+}
+
+// ClientRequestIDHasSuffix applies the HasSuffix predicate on the "client_request_id" field.
+func ClientRequestIDHasSuffix(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldHasSuffix(FieldClientRequestID, v))
+}
+
+// ClientRequestIDIsNil applies the IsNil predicate on the "client_request_id" field.
+func ClientRequestIDIsNil() predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldIsNull(FieldClientRequestID))
+}
+
+// ClientRequestIDNotNil applies the NotNil predicate on the "client_request_id" field.
+func ClientRequestIDNotNil() predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldNotNull(FieldClientRequestID))
+}
+
+// ClientRequestIDEqualFold applies the EqualFold predicate on the "client_request_id" field.
+func ClientRequestIDEqualFold(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldEqualFold(FieldClientRequestID, v))
+}
+
+// ClientRequestIDContainsFold applies the ContainsFold predicate on the "client_request_id" field.
+func ClientRequestIDContainsFold(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldContainsFold(FieldClientRequestID, v))
+}
+
+// DetachedCapabilityTokenHashEQ applies the EQ predicate on the "detached_capability_token_hash" field.
+func DetachedCapabilityTokenHashEQ(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldEQ(FieldDetachedCapabilityTokenHash, v))
+}
+
+// DetachedCapabilityTokenHashNEQ applies the NEQ predicate on the "detached_capability_token_hash" field.
+func DetachedCapabilityTokenHashNEQ(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldNEQ(FieldDetachedCapabilityTokenHash, v))
+}
+
+// DetachedCapabilityTokenHashIn applies the In predicate on the "detached_capability_token_hash" field.
+func DetachedCapabilityTokenHashIn(vs ...string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldIn(FieldDetachedCapabilityTokenHash, vs...))
+}
+
+// DetachedCapabilityTokenHashNotIn applies the NotIn predicate on the "detached_capability_token_hash" field.
+func DetachedCapabilityTokenHashNotIn(vs ...string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldNotIn(FieldDetachedCapabilityTokenHash, vs...))
+}
+
+// DetachedCapabilityTokenHashGT applies the GT predicate on the "detached_capability_token_hash" field.
+func DetachedCapabilityTokenHashGT(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldGT(FieldDetachedCapabilityTokenHash, v))
+}
+
+// DetachedCapabilityTokenHashGTE applies the GTE predicate on the "detached_capability_token_hash" field.
+func DetachedCapabilityTokenHashGTE(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldGTE(FieldDetachedCapabilityTokenHash, v))
+}
+
+// DetachedCapabilityTokenHashLT applies the LT predicate on the "detached_capability_token_hash" field.
+func DetachedCapabilityTokenHashLT(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldLT(FieldDetachedCapabilityTokenHash, v))
+}
+
+// DetachedCapabilityTokenHashLTE applies the LTE predicate on the "detached_capability_token_hash" field.
+func DetachedCapabilityTokenHashLTE(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldLTE(FieldDetachedCapabilityTokenHash, v))
+}
+
+// DetachedCapabilityTokenHashContains applies the Contains predicate on the "detached_capability_token_hash" field.
+func DetachedCapabilityTokenHashContains(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldContains(FieldDetachedCapabilityTokenHash, v))
+}
+
+// DetachedCapabilityTokenHashHasPrefix applies the HasPrefix predicate on the "detached_capability_token_hash" field.
+func DetachedCapabilityTokenHashHasPrefix(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldHasPrefix(FieldDetachedCapabilityTokenHash, v))
+}
+
+// DetachedCapabilityTokenHashHasSuffix applies the HasSuffix predicate on the "detached_capability_token_hash" field.
+func DetachedCapabilityTokenHashHasSuffix(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldHasSuffix(FieldDetachedCapabilityTokenHash, v))
+}
+
+// DetachedCapabilityTokenHashIsNil applies the IsNil predicate on the "detached_capability_token_hash" field.
+func DetachedCapabilityTokenHashIsNil() predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldIsNull(FieldDetachedCapabilityTokenHash))
+}
+
+// DetachedCapabilityTokenHashNotNil applies the NotNil predicate on the "detached_capability_token_hash" field.
+func DetachedCapabilityTokenHashNotNil() predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldNotNull(FieldDetachedCapabilityTokenHash))
+}
+
+// DetachedCapabilityTokenHashEqualFold applies the EqualFold predicate on the "detached_capability_token_hash" field.
+func DetachedCapabilityTokenHashEqualFold(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldEqualFold(FieldDetachedCapabilityTokenHash, v))
+}
+
+// DetachedCapabilityTokenHashContainsFold applies the ContainsFold predicate on the "detached_capability_token_hash" field.
+func DetachedCapabilityTokenHashContainsFold(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldContainsFold(FieldDetachedCapabilityTokenHash, v))
+}
+
+// DetachedCapabilityJSONEQ applies the EQ predicate on the "detached_capability_json" field.
+func DetachedCapabilityJSONEQ(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldEQ(FieldDetachedCapabilityJSON, v))
+}
+
+// DetachedCapabilityJSONNEQ applies the NEQ predicate on the "detached_capability_json" field.
+func DetachedCapabilityJSONNEQ(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldNEQ(FieldDetachedCapabilityJSON, v))
+}
+
+// DetachedCapabilityJSONIn applies the In predicate on the "detached_capability_json" field.
+func DetachedCapabilityJSONIn(vs ...string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldIn(FieldDetachedCapabilityJSON, vs...))
+}
+
+// DetachedCapabilityJSONNotIn applies the NotIn predicate on the "detached_capability_json" field.
+func DetachedCapabilityJSONNotIn(vs ...string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldNotIn(FieldDetachedCapabilityJSON, vs...))
+}
+
+// DetachedCapabilityJSONGT applies the GT predicate on the "detached_capability_json" field.
+func DetachedCapabilityJSONGT(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldGT(FieldDetachedCapabilityJSON, v))
+}
+
+// DetachedCapabilityJSONGTE applies the GTE predicate on the "detached_capability_json" field.
+func DetachedCapabilityJSONGTE(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldGTE(FieldDetachedCapabilityJSON, v))
+}
+
+// DetachedCapabilityJSONLT applies the LT predicate on the "detached_capability_json" field.
+func DetachedCapabilityJSONLT(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldLT(FieldDetachedCapabilityJSON, v))
+}
+
+// DetachedCapabilityJSONLTE applies the LTE predicate on the "detached_capability_json" field.
+func DetachedCapabilityJSONLTE(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldLTE(FieldDetachedCapabilityJSON, v))
+}
+
+// DetachedCapabilityJSONContains applies the Contains predicate on the "detached_capability_json" field.
+func DetachedCapabilityJSONContains(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldContains(FieldDetachedCapabilityJSON, v))
+}
+
+// DetachedCapabilityJSONHasPrefix applies the HasPrefix predicate on the "detached_capability_json" field.
+func DetachedCapabilityJSONHasPrefix(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldHasPrefix(FieldDetachedCapabilityJSON, v))
+}
+
+// DetachedCapabilityJSONHasSuffix applies the HasSuffix predicate on the "detached_capability_json" field.
+func DetachedCapabilityJSONHasSuffix(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldHasSuffix(FieldDetachedCapabilityJSON, v))
+}
+
+// DetachedCapabilityJSONIsNil applies the IsNil predicate on the "detached_capability_json" field.
+func DetachedCapabilityJSONIsNil() predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldIsNull(FieldDetachedCapabilityJSON))
+}
+
+// DetachedCapabilityJSONNotNil applies the NotNil predicate on the "detached_capability_json" field.
+func DetachedCapabilityJSONNotNil() predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldNotNull(FieldDetachedCapabilityJSON))
+}
+
+// DetachedCapabilityJSONEqualFold applies the EqualFold predicate on the "detached_capability_json" field.
+func DetachedCapabilityJSONEqualFold(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldEqualFold(FieldDetachedCapabilityJSON, v))
+}
+
+// DetachedCapabilityJSONContainsFold applies the ContainsFold predicate on the "detached_capability_json" field.
+func DetachedCapabilityJSONContainsFold(v string) predicate.ProjectRun {
+	return predicate.ProjectRun(sql.FieldContainsFold(FieldDetachedCapabilityJSON, v))
 }
 
 // CorrelationIDEQ applies the EQ predicate on the "correlation_id" field.

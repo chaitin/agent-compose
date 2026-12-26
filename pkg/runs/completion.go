@@ -423,7 +423,12 @@ func (m *CompletionManager) cleanup(ctx context.Context, run domain.ProjectRunRe
 		}
 		return err
 	}
-	return m.lifecycle.Stop(ctx, sandbox)
+	// Like removal, automatic stop yields to another live command or turn.
+	err = m.lifecycle.Stop(ctx, sandbox)
+	if errors.Is(err, sandboxes.ErrSandboxInUse) {
+		return nil
+	}
+	return err
 }
 
 func (m *CompletionManager) sandboxMissing(ctx context.Context, sandboxID string) bool {

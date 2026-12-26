@@ -136,6 +136,26 @@ func (s *startRunStore) CreateProjectRunWithEvents(_ context.Context, run domain
 	return run, nil
 }
 
+func TestExistingRunClientRequestIDRejectsDifferentTrigger(t *testing.T) {
+	id, err := projects.StableProjectRunID("project-1", "worker", domain.ProjectRunSourceManual, "request")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &startRunStore{
+		agent:    domain.ProjectAgentRecord{ProjectID: "project-1", AgentName: "worker"},
+		existing: map[string]domain.ProjectRunRecord{id: {RunID: id, TriggerID: "first", Status: domain.ProjectRunStatusSucceeded}},
+	}
+	coordinator := NewCoordinator(store, projects.StableProjectRunID)
+	req := StartRequest{ProjectID: "project-1", AgentName: "worker", Source: domain.ProjectRunSourceManual, TriggerID: "second", ClientRequestID: "request"}
+	if found, ok, err := coordinator.ExistingRun(t.Context(), req); !errors.Is(err, domain.ErrAlreadyExists) || ok || found.RunID != "" {
+		t.Fatalf("different trigger was allowed to replay: %v", err)
+	}
+	req.TriggerID = "first"
+	if found, ok, err := coordinator.ExistingRun(t.Context(), req); err != nil || !ok || found.RunID != id {
+		t.Fatalf("same request could not replay: %v", err)
+	}
+}
+
 func TestStartProjectRunRetryWithExpiredUpload(t *testing.T) {
 	runID, err := projects.StableProjectRunID("project-1", "worker", string(NormalizeSource("")), "retry-1")
 	if err != nil {

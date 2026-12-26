@@ -9,6 +9,7 @@ import (
 
 	"github.com/chaitin/agent-compose/pkg/capabilities"
 	"github.com/chaitin/agent-compose/pkg/capability"
+	"github.com/chaitin/agent-compose/pkg/model"
 )
 
 func TestProjectAwareCapabilityProviderUsesBareCatalogPathAndQualifiedGuideDeclaration(t *testing.T) {
@@ -16,13 +17,22 @@ func TestProjectAwareCapabilityProviderUsesBareCatalogPathAndQualifiedGuideDecla
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.EscapedPath()
 		gotAuthorization = r.Header.Get("Authorization")
+		if r.Header.Get(capability.ClientRequestIDHeader) != "" || r.Header.Get(capability.ExecutionTypeHeader) != "" ||
+			r.Header.Get(capability.ExtUsernameHeader) != "" || r.Header.Get("x-octobus-ext-role") != "" {
+			t.Error("forwarded private scope to project target")
+		}
 		_, _ = w.Write([]byte("# Upstream guide\n\nx-octobus-capset: dev"))
 	}))
 	defer server.Close()
 
 	store := &mutableCapabilityAgentStore{definition: projectCapabilityDefinition(server.URL, "project-token")}
 	provider := NewCapabilityProvider(staticGatewaySource{}, NewProjectOctoBusTargetResolver(store), "proxy:1")
-	guide, err := capabilities.CapabilityGuideForScope(context.Background(), provider, capabilities.GuideScope{
+	ctx := model.WithRootExecution(context.Background(), model.ExecutionAgent, "turn-1")
+	ctx = model.NewContextWithTrustedHeaders(ctx, []model.TrustedHeader{
+		{Name: "x-mpi-username", Value: "alice"},
+		{Name: "x-mpi-role", Value: "admin"},
+	})
+	guide, err := capabilities.CapabilityGuideForScope(ctx, provider, capabilities.GuideScope{
 		ProjectID: "project-1",
 		AgentID:   "agent-1",
 	}, "internal/dev")
@@ -50,15 +60,19 @@ func TestProjectAwareCapabilityProviderRoutesUnqualifiedGuideThroughGatewayWithS
 		gotPath = r.URL.EscapedPath()
 		gotProject = r.Header.Get(capability.ProjectScopeHeader)
 		gotUsername = r.Header.Get(capability.ExtUsernameHeader)
+		if r.Header.Get(capability.ClientRequestIDHeader) != "turn-1" || r.Header.Get(capability.ExecutionTypeHeader) != "agent" {
+			t.Error("missing gateway scope")
+		}
 		_, _ = w.Write([]byte("# Gateway guide"))
 	}))
 	defer server.Close()
 
 	provider := NewCapabilityProvider(staticGatewaySource{addr: server.URL}, failIfResolved{t: t}, "proxy:1")
-	guide, err := capabilities.CapabilityGuideForScope(context.Background(), provider, capabilities.GuideScope{
+	ctx := model.WithRootExecution(context.Background(), model.ExecutionAgent, "turn-1")
+	ctx = model.NewContextWithTrustedHeaders(ctx, []model.TrustedHeader{{Name: "x-mpi-username", Value: "alice"}})
+	guide, err := capabilities.CapabilityGuideForScope(ctx, provider, capabilities.GuideScope{
 		ProjectID: "project-1",
 		AgentID:   "agent-1",
-		Username:  "alice",
 	}, "legacy")
 	if err != nil {
 		t.Fatal(err)

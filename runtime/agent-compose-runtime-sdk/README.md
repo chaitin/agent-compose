@@ -431,8 +431,17 @@ The returned config can be turned into shell commands with `runtime.ssh.command(
 
 `runtime.capabilities` lets an existing script or Codex-compatible runner use
 the sandbox's declared OctoBus capabilities without an application-side relay.
-It reads the daemon-generated `RUNTIME_ROOT/mpi/capabilities.json` snapshot and
-uses the guest image's `grpcurl` executable through `CAP_GRPC_TARGET`.
+It uses the guest image's `grpcurl` to call capproxy at `CAP_GRPC_TARGET` with
+the current `CAP_TOKEN`. Keep the environment supplied by the daemon. Never
+log the token or reuse it across executions, even in the same sandbox.
+
+`list()`, `describe()` and `call()` read the daemon's snapshot on each lookup:
+
+- When `AGENT_COMPOSE_MPI_SCOPE` is set, read only
+  `$RUNTIME_ROOT/mpi/$AGENT_COMPOSE_MPI_SCOPE/capabilities.json`. The scope must
+  be 32 lowercase hexadecimal characters. An empty or invalid scope or a
+  missing file is an error, not a reason to use the shared snapshot.
+- Only when the variable is unset, read `$RUNTIME_ROOT/mpi/capabilities.json`.
 
 ```js
 import { runtime } from "@chaitin-ai/agent-compose-runtime-sdk";
@@ -452,10 +461,10 @@ const result = await runtime.capabilities.call(selected.id, params, {
 ```
 
 `list()` returns `id`, `capset`, `instance`, `method`, `request_type` and
-`response_type`. It rejects missing, malformed, foreign-sandbox or incomplete
-snapshots. The snapshot is refreshed when the daemon prepares the capability
-guide; it is not a live directory or a grant. Re-prepare the run, or create a
-new sandbox, after recovering an unavailable directory.
+`response_type`. The SDK rejects missing, malformed or incomplete snapshots
+and checks that `sandbox_id` matches `SANDBOX_ID`. The snapshot is not a live
+directory or a grant. If a capset was unavailable during preparation, start a
+new execution after the gateway recovers.
 
 `describe()` returns the unary RPC, top-level request/response Protobuf text,
 and `descriptorSetBase64`: a standard binary `google.protobuf.FileDescriptorSet`
