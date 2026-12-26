@@ -61,6 +61,7 @@ type DaemonApp struct {
 	// opens them. It is served on the TCP listener a sandbox can reach; the unix
 	// socket stays daemon-only.
 	EgressProxy     *proxy.EgressProxy
+	runtimeEcho     *echo.Echo
 	startBackground func(do.Injector) error
 	stopBackground  func(context.Context, do.Injector) error
 	startOnce       sync.Once
@@ -193,6 +194,16 @@ func NewDaemonApp(ctx context.Context, opts DaemonOptions) (*DaemonApp, error) {
 	}
 	installDaemonMiddleware(app, conf, telemetryRecorder)
 
+	var runtimeEcho *echo.Echo
+	if conf.RuntimeListenAddr != "" {
+		// Workloads authenticate at the facade and forward proxy. Never install
+		// the management routes or trust ingress-supplied headers on this router.
+		runtimeEcho = echo.New()
+		runtimeEcho.HTTPErrorHandler = proxy.EchoHTTPErrorHandler
+		runtimeEcho.Use(middleware.RequestLogger(), middleware.Recover(), newDaemonTraceContextMiddleware(telemetryRecorder))
+		agentcomposeapp.RegisterRuntimeRoutes(runtimeEcho, di)
+	}
+
 	startBackground := opts.StartBackground
 	stopBackground := opts.StopBackground
 	if startBackground == nil {
@@ -206,6 +217,7 @@ func NewDaemonApp(ctx context.Context, opts DaemonOptions) (*DaemonApp, error) {
 	return &DaemonApp{
 		DI:              di,
 		Echo:            app,
+		runtimeEcho:     runtimeEcho,
 		Logger:          logger,
 		Config:          conf,
 		Database:        do.MustInvoke[*storagedb.Database](di),
@@ -339,25 +351,44 @@ func (a *DaemonApp) listen() (*daemonServers, error) {
 		return os.Remove(a.Config.AgentComposeSocket)
 	})
 
-	if a.Config.HttpListen != "" {
-		tcpListener, err := net.Listen("tcp", a.Config.HttpListen)
+	for _, tcp := range []struct {
+		name, address string
+		handler       http.Handler
+		workloads     bool
+		enableH2C     bool
+	}{
+		{"HTTP_LISTEN", a.Config.HttpListen, a.Echo, a.Config.RuntimeListenAddr == "", true},
+		{config.RuntimeListenAddrEnvName, a.Config.RuntimeListenAddr, a.runtimeEcho, true, false},
+	} {
+		if tcp.address == "" {
+			continue
+		}
+		if tcp.handler == nil {
+			shutdownErr := servers.shutdown(context.Background())
+			return nil, errors.Join(fmt.Errorf("listen %s %q: handler is nil", tcp.name, tcp.address), shutdownErr)
+		}
+		listener, err := net.Listen("tcp", tcp.address)
 		if err != nil {
 			shutdownErr := servers.shutdown(context.Background())
-			return nil, errors.Join(fmt.Errorf("listen HTTP_LISTEN %q: %w", a.Config.HttpListen, err), shutdownErr)
+			return nil, errors.Join(fmt.Errorf("listen %s %q: %w", tcp.name, tcp.address, err), shutdownErr)
 		}
-		if !isLoopbackListenAddress(a.Config.HttpListen) {
-			a.Logger.Warn("HTTP_LISTEN exposes unencrypted h2c traffic; use a TLS-terminating reverse proxy before exposing this listener", "address", a.Config.HttpListen)
+		if !isLoopbackListenAddress(tcp.address) {
+			if tcp.enableH2C {
+				a.Logger.Warn("HTTP_LISTEN exposes unencrypted h2c traffic; use a TLS-terminating reverse proxy before exposing this listener", "address", tcp.address)
+			} else {
+				a.Logger.Warn(tcp.name+" serves unencrypted workload HTTP and forward-proxy traffic; restrict access to the sandbox network", "address", tcp.address)
+			}
 		}
-		// The egress proxy shares this listener because it is the address a
-		// sandbox can already reach; only absolute-form requests and a CONNECT
-		// carrying a proxy credential are dispatched to it, so the daemon's own
-		// clients keep their paths (and their middleware, which the proxy
-		// deliberately bypasses: it authenticates the sandbox itself).
-		handler := http.Handler(a.Echo)
-		if a.EgressProxy != nil {
-			handler = proxy.EgressDispatchHandler(a.Echo, a.EgressProxy)
+		// Only the workload listener accepts forward-proxy traffic. The proxy
+		// authenticates its own clients before making an egress decision.
+		if tcp.workloads && a.EgressProxy != nil {
+			tcp.handler = proxy.EgressDispatchHandler(tcp.handler, a.EgressProxy)
 		}
-		servers.add("HTTP_LISTEN", a.Config.HttpListen, tcpListener, handler, nil)
+		if tcp.enableH2C {
+			servers.add(tcp.name, tcp.address, listener, tcp.handler, nil)
+		} else {
+			servers.addHTTP(tcp.name, tcp.address, listener, tcp.handler, nil)
+		}
 	}
 
 	return servers, nil
@@ -377,7 +408,11 @@ func isLoopbackListenAddress(address string) bool {
 }
 
 func (s *daemonServers) add(name, value string, listener net.Listener, handler http.Handler, cleanup func() error) {
-	server := &http.Server{Handler: h2c.NewHandler(handler, &http2.Server{})} //nolint:staticcheck // h2c is required for unencrypted HTTP/2 compatibility with Connect bidi streams.
+	s.addHTTP(name, value, listener, h2c.NewHandler(handler, &http2.Server{}), cleanup) //nolint:staticcheck // h2c is required for unencrypted HTTP/2 compatibility with Connect bidi streams.
+}
+
+func (s *daemonServers) addHTTP(name, value string, listener net.Listener, handler http.Handler, cleanup func() error) {
+	server := &http.Server{Handler: handler}
 	if listener.Addr().Network() == "unix" {
 		server.ConnContext = func(ctx context.Context, conn net.Conn) context.Context {
 			if isTrustedUnixSocketConn(conn) {

@@ -77,6 +77,32 @@ Health RPCs, the runtime LLM facade, Jupyter proxy traffic, and webhook
 ingestion retain their existing independent authentication or trust boundaries
 and do not consume the daemon token.
 
+#### Dedicated workload listener
+
+By default the runtime LLM facade and the sandbox forward proxy share
+`HTTP_LISTEN` with the management API. To move both to a separate listener
+in Docker Compose, set these values in `.env` and restart the daemon.
+
+```dotenv
+AGENT_COMPOSE_RUNTIME_LISTEN_ADDR=0.0.0.0:7411
+AGENT_COMPOSE_RUNTIME_BASE_URL=http://agent-compose:7411
+```
+
+Choose a fixed port different from `HTTP_LISTEN`. The guest URL must be a
+plain `http://` origin (no path, query, fragment, or credentials) on that
+port. A concrete bind address can supply the URL when none is set.
+A wildcard bind requires an explicit, guest-reachable URL. Setting only
+the URL does not start another listener. If Kubernetes deployments override
+the Pod callback address with `K8S_RUNTIME_BASE_URL`, point it at the same
+workload listener port.
+
+The workload listener serves only authenticated LLM requests and forward
+proxy traffic. Management routes, webhooks and the UI proxies stay off it.
+Capability gRPC and OTLP keep their own endpoints. Restrict management
+access to trusted clients at the network boundary, keep the workload
+listener reachable from sandboxes and recreate sandboxes that retain the
+old endpoint.
+
 #### GitHub webhooks
 
 Create an enabled webhook source through `PUT /api/webhook-sources/<source-id>`

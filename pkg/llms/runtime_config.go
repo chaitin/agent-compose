@@ -424,6 +424,9 @@ func GuestRuntimeBaseURL(config *appconfig.Config, session *domain.Sandbox) stri
 	if base := strings.TrimRight(strings.TrimSpace(config.RuntimeBaseURL), "/"); base != "" {
 		return base
 	}
+	if strings.TrimSpace(config.RuntimeListenAddr) != "" {
+		return ""
+	}
 	if base := strings.TrimRight(strings.TrimSpace(LookupRuntimeBaseURLEnv(session)), "/"); base != "" {
 		return base
 	}

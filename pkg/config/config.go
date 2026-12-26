@@ -88,6 +88,7 @@ type Config struct {
 	SandboxRoot                string
 	SandboxRootExplicit        bool
 	HttpListen                 string
+	RuntimeListenAddr          string
 	DaemonAuthToken            string
 	AgentComposeSocket         string
 	AgentComposeHost           string
@@ -517,6 +518,7 @@ func buildConfig(sources configSources, normalized configPathsToNormalize) *Conf
 		SandboxRoot:                     normalized.SandboxRoot,
 		SandboxRootExplicit:             sandbox.Explicit,
 		HttpListen:                      daemonHTTP.HttpListen,
+		RuntimeListenAddr:               daemonHTTP.RuntimeListenAddr,
 		DaemonAuthToken:                 daemonHTTP.DaemonAuthToken,
 		AgentComposeSocket:              daemonHTTP.AgentComposeSocket,
 		AgentComposeHost:                daemonHTTP.AgentComposeHost,
@@ -544,7 +546,7 @@ func buildConfig(sources configSources, normalized configPathsToNormalize) *Conf
 		CodexRequestMaxRetries:          llm.CodexRequestMaxRetries,
 		CodexStreamMaxRetries:           llm.CodexStreamMaxRetries,
 		CodexStreamIdleTimeout:          llm.CodexStreamIdleTimeout,
-		RuntimeBaseURL:                  llm.RuntimeBaseURL,
+		RuntimeBaseURL:                  daemonHTTP.RuntimeBaseURL,
 		AgentTimeout:                    timeouts.AgentTimeout,
 		SchedulerRunTimeout:             timeouts.SchedulerRunTimeout,
 		EventDeliveryScope:              sources.EventDelivery,
@@ -716,6 +718,8 @@ func loadSandboxRootConfig(logger *slog.Logger, dataRoot string) (sandboxRootCon
 // the LLM or scheduler HTTP endpoints it talks to.
 type daemonHTTPConfig struct {
 	HttpListen         string
+	RuntimeListenAddr  string
+	RuntimeBaseURL     string
 	DaemonAuthToken    string
 	AgentComposeSocket string
 	AgentComposeHost   string
@@ -729,6 +733,15 @@ func loadDaemonHTTPConfig() (daemonHTTPConfig, error) {
 		if err := validateTCPListenAddress("HTTP_LISTEN", httpListen); err != nil {
 			return daemonHTTPConfig{}, err
 		}
+	}
+	runtimeListen := strings.TrimSpace(os.Getenv(RuntimeListenAddrEnvName))
+	runtimeBase := strings.TrimRight(strings.TrimSpace(os.Getenv("AGENT_COMPOSE_RUNTIME_BASE_URL")), "/")
+	if runtimeListen != "" {
+		base, err := splitRuntimeBaseURL(httpListen, runtimeListen, runtimeBase)
+		if err != nil {
+			return daemonHTTPConfig{}, err
+		}
+		runtimeBase = base
 	}
 	daemonAuthToken := strings.TrimSpace(os.Getenv("AGENT_COMPOSE_AUTH_TOKEN"))
 	agentComposeSocket, err := resolveAgentComposeSocket(os.Getenv("AGENT_COMPOSE_SOCKET"))
@@ -751,6 +764,8 @@ func loadDaemonHTTPConfig() (daemonHTTPConfig, error) {
 	}
 	return daemonHTTPConfig{
 		HttpListen:         httpListen,
+		RuntimeListenAddr:  runtimeListen,
+		RuntimeBaseURL:     runtimeBase,
 		DaemonAuthToken:    daemonAuthToken,
 		AgentComposeSocket: agentComposeSocket,
 		AgentComposeHost:   agentComposeHost,
@@ -769,7 +784,6 @@ type llmEnvConfig struct {
 	LLMMaxOutputTokens     int
 	LLMUpstreamProbe       bool
 	LLMProbeTimeout        time.Duration
-	RuntimeBaseURL         string
 	LLMTimeout             time.Duration
 	CodexRequestMaxRetries uint64
 	CodexStreamMaxRetries  uint64
@@ -783,7 +797,6 @@ func loadLLMEnvConfig(logger *slog.Logger) llmEnvConfig {
 
 	llmModel := os.Getenv("LLM_MODEL")
 	llmMaxOutputTokens := envPositiveInt(logger, "LLM_MAX_OUTPUT_TOKENS")
-	runtimeBaseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("AGENT_COMPOSE_RUNTIME_BASE_URL")), "/")
 
 	llmTimeout := 60 * time.Second
 	if raw := strings.TrimSpace(os.Getenv("LLM_TIMEOUT")); raw != "" {
@@ -828,7 +841,6 @@ func loadLLMEnvConfig(logger *slog.Logger) llmEnvConfig {
 		LLMMaxOutputTokens:     llmMaxOutputTokens,
 		LLMUpstreamProbe:       llmUpstreamProbe,
 		LLMProbeTimeout:        llmProbeTimeout,
-		RuntimeBaseURL:         runtimeBaseURL,
 		LLMTimeout:             llmTimeout,
 		CodexRequestMaxRetries: codexRuntime.requestMaxRetries,
 		CodexStreamMaxRetries:  codexRuntime.streamMaxRetries,
