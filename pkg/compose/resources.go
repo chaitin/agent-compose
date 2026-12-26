@@ -30,6 +30,28 @@ type NormalizedSandboxResourcesSpec struct {
 	MemoryMiB uint32 `yaml:"memory_mib,omitempty" json:"memory_mib,omitempty"`
 }
 
+// AuthoringSpec renders the normalized resource limits back to the compose
+// authoring form (cores and Mi/Gi quantities) that normalizes back losslessly.
+// A nil block, or one that constrains nothing, returns nil.
+func (r *NormalizedSandboxResourcesSpec) AuthoringSpec() *SandboxResourcesSpec {
+	if r == nil || (r.CPUMillis <= 0 && r.MemoryMiB == 0) {
+		return nil
+	}
+	spec := &SandboxResourcesSpec{}
+	if r.CPUMillis > 0 {
+		cpus := float64(r.CPUMillis) / 1000
+		spec.CPUs = &cpus
+	}
+	if r.MemoryMiB > 0 {
+		if r.MemoryMiB%1024 == 0 {
+			spec.Memory = fmt.Sprintf("%dGi", r.MemoryMiB/1024)
+		} else {
+			spec.Memory = fmt.Sprintf("%dMi", r.MemoryMiB)
+		}
+	}
+	return spec
+}
+
 const (
 	// maxSandboxCPUMillis bounds a declaration to a plausible single host. It
 	// only rejects values no driver could honor; there is no deployment

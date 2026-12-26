@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 
+	"github.com/chaitin/agent-compose/pkg/compose"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 )
 
@@ -78,16 +78,27 @@ func restorePolicyBlockKey(agent map[string]any) {
 func restoreRevisionResources(value any) {
 	sandbox, _ := value.(map[string]any)
 	resources, _ := sandbox["resources"].(map[string]any)
-	if millis, ok := resources["cpu_millis"].(float64); ok && millis > 0 {
-		resources["cpus"] = millis / 1000
+	if len(resources) == 0 {
+		return
 	}
-	if mib, ok := resources["memory_mib"].(float64); ok && mib > 0 {
-		unit := "Mi"
-		if math.Mod(mib, 1024) == 0 {
-			mib /= 1024
-			unit = "Gi"
-		}
-		resources["memory"] = strconv.FormatFloat(mib, 'f', -1, 64) + unit
+	var normalized compose.NormalizedSandboxResourcesSpec
+	if millis, ok := resources["cpu_millis"].(float64); ok && millis > 0 && millis == math.Trunc(millis) && millis < float64(math.MaxInt64) {
+		normalized.CPUMillis = int64(millis)
+	}
+	if mib, ok := resources["memory_mib"].(float64); ok && mib > 0 && mib == math.Trunc(mib) && mib <= math.MaxUint32 {
+		normalized.MemoryMiB = uint32(mib)
+	}
+	delete(resources, "cpu_millis")
+	delete(resources, "memory_mib")
+	authored := normalized.AuthoringSpec()
+	if authored == nil {
+		return
+	}
+	if authored.CPUs != nil {
+		resources["cpus"] = *authored.CPUs
+	}
+	if authored.Memory != "" {
+		resources["memory"] = authored.Memory
 	}
 }
 
