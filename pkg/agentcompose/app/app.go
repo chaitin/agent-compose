@@ -326,6 +326,9 @@ func NewCleanupRunner(di do.Injector) (*cleanup.Runner, error) {
 		}},
 		{TTL: config.ImageCacheCleanupTTL, Cleaner: &adapters.ImageCacheCleaner{Cache: imageCache, Sandboxes: store, SandboxRoot: config.SandboxRoot}},
 	}
+	// Sticky retirement has no age threshold; it can finish as soon as the
+	// superseded sandbox is idle.
+	policies = append(policies, cleanup.Policy{TTL: time.Nanosecond, Cleaner: do.MustInvoke[*adapters.SandboxRPCBridge](di).StickyRetirementCleaner()})
 	if uploads := do.MustInvoke[runInputStore](di).Store; uploads != nil {
 		// The store applies its own TTL; the policy TTL only enables it.
 		policies = append(policies, cleanup.Policy{TTL: time.Nanosecond, Cleaner: runinputs.Cleaner{Store: uploads}})
@@ -613,11 +616,13 @@ func NewAgentExecutor(di do.Injector) (*adapters.AgentExecutor, error) {
 
 func NewSchedulerCommandExecutor(di do.Injector) (*adapters.SchedulerCommandExecutor, error) {
 	return adapters.NewSchedulerCommandExecutor(adapters.SchedulerCommandExecutorDeps{
-		Config:   do.MustInvoke[*appconfig.Config](di),
-		Store:    do.MustInvoke[*sandboxstore.Store](di),
-		ConfigDB: do.MustInvoke[*configstore.ConfigStore](di),
-		Runtimes: do.MustInvoke[adapters.RuntimeProvider](di),
-		Streams:  do.MustInvoke[*sandboxes.StreamBroker](di),
+		Cap:       do.MustInvoke[capabilities.Provider](di),
+		CapTokens: do.MustInvoke[*adapters.CapabilitySandboxResolver](di),
+		Config:    do.MustInvoke[*appconfig.Config](di),
+		Store:     do.MustInvoke[*sandboxstore.Store](di),
+		ConfigDB:  do.MustInvoke[*configstore.ConfigStore](di),
+		Runtimes:  do.MustInvoke[adapters.RuntimeProvider](di),
+		Streams:   do.MustInvoke[*sandboxes.StreamBroker](di),
 	}), nil
 }
 
@@ -760,7 +765,7 @@ func NewProjectOctoBusTargetResolver(di do.Injector) (*adapters.ProjectOctoBusTa
 }
 
 func NewCapabilitySandboxResolver(di do.Injector) (*adapters.CapabilitySandboxResolver, error) {
-	return adapters.NewCapabilitySandboxResolver(do.MustInvoke[*sandboxstore.Store](di)), nil
+	return adapters.NewCapabilitySandboxResolver(do.MustInvoke[*sandboxstore.Store](di), do.MustInvoke[*configstore.ConfigStore](di)), nil
 }
 
 func NewEventDispatcher(di do.Injector) (*events.Dispatcher, error) {

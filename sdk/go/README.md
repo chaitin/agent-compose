@@ -88,9 +88,13 @@ A file within the daemon's inline limit travels with the request; a
 larger one is staged through `UploadRunInput` first and referenced by upload id.
 The SDK closes each `Content` on every exit.
 
-`WithRequestID` is the idempotency key of a turn that starts a run: persist it
-and retry with the same key, and the daemon resolves the run the first attempt
-created. It is ignored on a turn that continues an existing run, where the
+For a turn that starts a run, generate and persist a new key before sending it
+with `WithRequestID`. Reuse it only to retry that start while the run is retained.
+Non-empty keys must be unique across projects and both run types (Agent and
+Scheduler) in the same database. Reusing a stored key for a different target or
+run type returns `ALREADY_EXISTS`.
+
+For a turn that continues an existing run, `WithRequestID` is ignored: the
 message's frame ID is the identity. A resend after a lost outcome can run the
 turn — and materialize its files — a second time; read `History` first if that
 matters.

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -112,7 +113,7 @@ func (p testCapabilityProvider) ProxyTarget() string {
 }
 
 func TestSandboxRPCBridgeCallJSONSupportsSandboxRPCs(t *testing.T) {
-	ctx := context.Background()
+	ctx := schedulers.WithSandboxCreationContext(t.Context(), schedulers.SandboxCreationContext{ProjectID: "project-1"})
 	bridge, driver := newTestSandboxRPCBridge(t)
 
 	createJSON, err := callSandboxRPC(ctx, bridge, "CreateSandbox", `{"title":"Scheduler Created","tags":[{"name":"origin","value":"test"}]}`)
@@ -203,6 +204,71 @@ func TestSandboxRPCBridgeCallJSONSupportsSandboxRPCs(t *testing.T) {
 	}
 }
 
+func TestIntegrationSandboxRPCBridgeSchedulerResumeChecksProject(t *testing.T) {
+	for _, tc := range []struct {
+		name, schedulerProject, sandboxProject, requestID string
+		allow                                             bool
+	}{
+		{name: "cross project without request ID", schedulerProject: "a", sandboxProject: "b"},
+		{name: "cross project with discarded request ID", schedulerProject: "a", sandboxProject: "b", requestID: strings.Repeat("x", 257)},
+		{name: "cross project with request ID", schedulerProject: "a", sandboxProject: "b", requestID: "run-1"},
+		{name: "missing scheduler project", sandboxProject: "b"},
+		{name: "missing sandbox project", schedulerProject: "a"},
+		{name: "both projects missing"},
+		{name: "same project without request ID", schedulerProject: "a", sandboxProject: "a", allow: true},
+		{name: "same project with request ID", schedulerProject: "a", sandboxProject: "a", requestID: "run-1", allow: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			bridge, driver := newTestSandboxRPCBridge(t)
+			const token = "resume-test-token"
+			sandbox, err := bridge.store.CreateSandbox(ctx, "resume", "", bridge.config.RuntimeDriver, bridge.config.DefaultImage, "", domain.SandboxTypeManual, nil,
+				[]domain.SandboxEnvVar{{Name: capabilities.SandboxTokenEnvName, Value: token, Secret: true}},
+				[]domain.SandboxTag{{Name: capabilities.CapsetTagName, Value: "dev"}, {Name: "project", Value: tc.sandboxProject}},
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sandbox.Summary.VMStatus = domain.VMStatusStopped
+			if err := bridge.store.UpdateSandbox(ctx, sandbox); err != nil {
+				t.Fatal(err)
+			}
+			bridge.capTokens = NewCapabilitySandboxResolver(bridge.store)
+			if err := bridge.capTokens.Rebuild(ctx); err != nil {
+				t.Fatal(err)
+			}
+			var reads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				reads.Add(1)
+				_, _ = w.Write([]byte(`{"capset_id":"dev"}`))
+			}))
+			defer server.Close()
+			bridge.cap = capabilities.NewDynamicProvider(staticGatewaySource{addr: server.URL}, "agent-compose:9100")
+
+			ctx = domain.NewContextWithTrustedHeaders(ctx, []domain.TrustedHeader{{Name: "x-mpi-user-id", Value: "user-1"}})
+			ctx = domain.WithRootExecution(ctx, domain.ExecutionScheduler, tc.requestID)
+			ctx = schedulers.WithSandboxCreationContext(ctx, schedulers.SandboxCreationContext{ProjectID: tc.schedulerProject})
+			_, err = bridge.CallJSONWithSource(ctx, "ResumeSandbox", `{"sandboxId":"`+sandbox.Summary.ID+`"}`, domain.SandboxTypeScript+":scheduler-1")
+			binding, resolveErr := bridge.capTokens.ResolveCapabilitySandbox(ctx, token)
+			if tc.allow {
+				if err != nil || reads.Load() != 2 || len(driver.startCalls) != 1 {
+					t.Fatalf("same-project resume: err=%v, directory reads=%d, starts=%d", err, reads.Load(), len(driver.startCalls))
+				}
+				if resolveErr != nil || binding.ProjectID != tc.schedulerProject || binding.Execution != (domain.RootExecution{}) || len(binding.TrustedHeaders) != 0 {
+					t.Fatalf("incorrect project or execution binding after resume: %v", resolveErr)
+				}
+				return
+			}
+			if connect.CodeOf(err) != connect.CodePermissionDenied {
+				t.Errorf("resume error = %v, want permission denied", err)
+			}
+			if reads.Load() != 0 || len(driver.startCalls) != 0 || !errors.Is(resolveErr, domain.ErrNotFound) {
+				t.Errorf("denied resume: directory reads=%d, starts=%d, binding err=%v", reads.Load(), len(driver.startCalls), resolveErr)
+			}
+		})
+	}
+}
+
 func TestSandboxRPCBridgeGracefulStopPreservesRequestCancellation(t *testing.T) {
 	bridge, baseDriver := newTestSandboxRPCBridge(t)
 	sandbox, err := bridge.createSandbox(context.Background(), sandboxRPCCreateRequest{Title: "cancel graceful stop"}, domain.SandboxTypeManual)
@@ -247,10 +313,12 @@ func TestSandboxRPCBridgeCreateSandboxInheritsSchedulerAgentEnvironment(t *testi
 		EnvItems:     []domain.SandboxEnvVar{{Name: "AGENT_ENV", Value: "from-agent"}},
 	})
 	ctx = schedulers.WithSandboxCreationContext(ctx, schedulers.SandboxCreationContext{
+		ProjectID:         "own-project",
 		AgentDefinitionID: definition.ID,
 		Provider:          "claude",
 	})
-	responseJSON, err := bridge.CallJSONWithSource(ctx, "CreateSandbox", `{"title":"scheduler child","envItems":[{"name":"REQUEST_ENV","value":"from-script"}]}`, domain.SandboxTypeScript+":scheduler-1")
+	ctx = domain.WithRootExecution(ctx, domain.ExecutionScheduler, "run-id")
+	responseJSON, err := bridge.CallJSONWithSource(ctx, "CreateSandbox", `{"title":"scheduler child","tags":[{"name":"project","value":"other"}],"envItems":[{"name":"REQUEST_ENV","value":"from-script"}]}`, domain.SandboxTypeScript+":scheduler-1")
 	if err != nil {
 		t.Fatalf("CreateSandbox returned error: %v", err)
 	}
@@ -261,6 +329,13 @@ func TestSandboxRPCBridgeCreateSandboxInheritsSchedulerAgentEnvironment(t *testi
 	loaded, err := bridge.store.GetSandbox(ctx, response.Sandbox.Summary.SandboxID)
 	if err != nil {
 		t.Fatalf("GetSandbox returned error: %v", err)
+	}
+	if got := capabilities.GuideScopeFromSandbox(loaded).ProjectID; got != "own-project" {
+		t.Fatalf("unexpected callback project: %q", got)
+	}
+	other := schedulers.WithSandboxCreationContext(ctx, schedulers.SandboxCreationContext{ProjectID: "other"})
+	if _, err := bridge.resumeSandbox(other, loaded.Summary.ID, domain.SandboxTypeScript+":scheduler-2"); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("cross-project resume: %v", err)
 	}
 	env := domain.SandboxEnvMap(loaded.EnvItems)
 	if env["AGENT_ENV"] != "from-agent" || env["REQUEST_ENV"] != "from-script" {
@@ -332,7 +407,7 @@ func TestSandboxRPCBridgeRuntimeReleaseFailureRevokesCapabilityAfterConfirmedSto
 	if err := bridge.store.UpdateSandbox(ctx, sandbox); err != nil {
 		t.Fatalf("UpdateSandbox returned error: %v", err)
 	}
-	resolver.IndexSandbox(sandbox, nil)
+	resolver.IndexSandbox(context.Background(), sandbox)
 	if _, ok := resolver.tokens[capabilityToken]; !ok {
 		t.Fatal("capability token was not indexed before stop")
 	}

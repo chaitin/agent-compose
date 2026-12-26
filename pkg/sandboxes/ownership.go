@@ -44,6 +44,8 @@ type OwnershipRecord struct {
 	CacheDependencies []CacheDependency `json:"cache_dependencies,omitempty"`
 	LifecycleState    string            `json:"lifecycle_state"`
 	StopRequired      bool              `json:"stop_required,omitempty"`
+	// StickyRetirementStart is the runtime start attempt waiting for an idle stop.
+	StickyRetirementStart *time.Time `json:"sticky_retirement_start,omitempty"`
 	// PreviousVMStatus is the sandbox status that the deletion intent replaced
 	// with DELETING. A rollback restores it, so a failed removal does not
 	// rewrite a state such as FAILED into a different lifecycle state. On a

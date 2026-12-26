@@ -32,7 +32,7 @@ func (p *runtimeCatalogProvider) CatalogForScope(_ context.Context, scope GuideS
 
 func TestRuntimeCatalogPreservesRoutingScopeAndSeparatesIdenticalMethods(t *testing.T) {
 	provider := &runtimeCatalogProvider{}
-	scope := GuideScope{ProjectID: "project", AgentID: "agent", Username: "alice"}
+	scope := GuideScope{ProjectID: "project", AgentID: "agent"}
 	result := BuildRuntimeCatalog(context.Background(), provider, scope, "sandbox", []string{"one/dev", "two/dev", "one/dev", "offline"})
 	if len(result.Tools) != 4 || len(result.Unavailable) != 1 || result.Unavailable[0] != "offline" {
 		t.Fatalf("catalog = %#v", result)
@@ -59,7 +59,7 @@ func TestRuntimeCatalogPreservesRoutingScopeAndSeparatesIdenticalMethods(t *test
 }
 
 func TestRuntimeCatalogDoesNotFallBackToUnscopedDirectory(t *testing.T) {
-	result := BuildRuntimeCatalog(context.Background(), nil, GuideScope{Username: "alice"}, "sandbox", []string{"dev"})
+	result := BuildRuntimeCatalog(context.Background(), nil, GuideScope{ProjectID: "project"}, "sandbox", []string{"dev"})
 	if len(result.Tools) != 0 || len(result.Unavailable) != 1 {
 		t.Fatalf("catalog = %#v", result)
 	}

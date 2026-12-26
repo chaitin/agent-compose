@@ -341,7 +341,8 @@ func (c *Controller) executeDetachedProjectRunCommand(ctx context.Context, input
 	run := input.Run
 	executionID := newDetachExecutionID(run)
 	deadline, _ := ctx.Deadline()
-	if err := c.persistDetachedRunFields(ctx, run, executionID, domain.DetachKindCommand, deadline); err != nil {
+	binding := detachedRunCapability(ctx, run, input.Sandbox, input.VMState)
+	if err := c.persistDetachedRunFields(ctx, run, detachedRunFields{executionID: executionID, kind: domain.DetachKindCommand, deadline: deadline, capability: binding}); err != nil {
 		return domain.ExecResult{}, fmt.Errorf("persist detached run fields: %w", err)
 	}
 	artifactsDir := projectRunCommandArtifactsDir(run, input.Sandbox)

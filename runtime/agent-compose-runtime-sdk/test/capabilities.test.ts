@@ -49,6 +49,23 @@ async function catalog(root: string, overrides: Record<string, unknown>) {
 }
 
 describe("runtime.capabilities", () => {
+  it("never falls back to another execution's catalog", async () => {
+    await withTempDir(async (root) => {
+      await setup(root);
+      const scope = "a".repeat(32);
+      vi.stubEnv("AGENT_COMPOSE_MPI_SCOPE", scope);
+      await expect(capabilities.list()).rejects.toThrow();
+      const dir = path.join(root, "mpi", scope);
+      await fs.mkdir(dir);
+      await fs.writeFile(path.join(dir, "capabilities.json"), JSON.stringify({
+        version: 1, sandbox_id: "sandbox", tools: [], unavailable_capsets: [],
+      }));
+      expect(await capabilities.list()).toEqual([]);
+      vi.stubEnv("AGENT_COMPOSE_MPI_SCOPE", "../mpi");
+      await expect(capabilities.list()).rejects.toThrow();
+    });
+  });
+
   it.each(["text", 42, true, null, ["first", 2]])("accepts well-known Protobuf JSON input %j", async (params) => {
     await withTempDir(async (root) => {
       await setup(root);

@@ -76,7 +76,7 @@ func FromDBWithDialect(db *sql.DB, d dialect.Dialect) *ConfigStore {
 		db:                     db,
 		dialect:                d,
 		coreStore:              &coreStore{db: db, client: client},
-		schedulerStore:         &schedulerStore{db: db, client: client},
+		schedulerStore:         &schedulerStore{db: db, dialect: d, client: client},
 		eventStore:             &eventStore{db: db, dialect: d, client: client},
 		projectStore:           &projectStore{db: db, dialect: d, client: client},
 		llmStore:               &llmStore{db: db, client: client},

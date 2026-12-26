@@ -11,7 +11,7 @@ import (
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
-// ScopedCatalogProvider supplies the same project/user scope as the Markdown guide.
+// ScopedCatalogProvider uses the same project and agent routing as the Markdown guide.
 type ScopedCatalogProvider interface {
 	CatalogForScope(context.Context, GuideScope, string) (capability.Catalog, error)
 }

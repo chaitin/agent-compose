@@ -69,13 +69,15 @@ func TestPostgresSchemaParityIntegration(t *testing.T) {
 		}
 	}
 
-	var requestIDCollation string
-	if err := target.DB().QueryRowContext(ctx, `SELECT collation_name FROM information_schema.columns
-		WHERE table_schema = current_schema() AND table_name = 'scheduler_run' AND column_name = 'client_request_id'`).Scan(&requestIDCollation); err != nil {
-		t.Fatalf("read scheduler run request ID collation: %v", err)
-	}
-	if requestIDCollation != "C" {
-		t.Fatalf("scheduler_run.client_request_id collation = %q, want C", requestIDCollation)
+	for _, table := range []string{"project_run", "scheduler_run"} {
+		var requestIDCollation string
+		if err := target.DB().QueryRowContext(ctx, `SELECT collation_name FROM information_schema.columns
+			WHERE table_schema = current_schema() AND table_name = $1 AND column_name = 'client_request_id'`, table).Scan(&requestIDCollation); err != nil {
+			t.Fatalf("read %s request ID collation: %v", table, err)
+		}
+		if requestIDCollation != "C" {
+			t.Fatalf("%s.client_request_id collation = %q, want C", table, requestIDCollation)
+		}
 	}
 
 	sqliteIndexes, err := sqliteIndexNames(ctx, sqliteDB.DB())

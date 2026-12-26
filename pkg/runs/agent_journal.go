@@ -353,7 +353,7 @@ func (p *agentRunProjector) stopHeldTextFlush() {
 // but before the run's terminal database transaction. The guest journal may
 // already have been cleaned up, so confirmed local completion precedes runtime
 // health checks and never requires another attach.
-func (c *Controller) completeCommittedAgentRun(ctx context.Context, runCtx context.Context, run domain.ProjectRunRecord, sandbox *domain.Sandbox) (domain.ProjectRunRecord, bool, error) {
+func (c *Controller) completeCommittedAgentRun(ctx context.Context, runCtx context.Context, run domain.ProjectRunRecord, sandbox *domain.Sandbox, release func()) (domain.ProjectRunRecord, bool, error) {
 	if !usesRunLog(run) || (run.DetachKind != domain.DetachKindAgent && run.DetachKind != domain.DetachKindInteractivePrompt) {
 		return run, false, nil
 	}
@@ -366,6 +366,7 @@ func (c *Controller) completeCommittedAgentRun(ctx context.Context, runCtx conte
 	if resume == nil || resume.Exit == nil {
 		return run, false, nil
 	}
+	release()
 	c.deleteRetainedFacadeTokens(ctx, run)
 	exit := resume.Exit
 	var execErr error

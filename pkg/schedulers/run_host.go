@@ -2,6 +2,7 @@ package schedulers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/chaitin/agent-compose/pkg/events"
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/google/uuid"
 )
 
@@ -54,6 +56,7 @@ type HostSandboxRPC interface {
 }
 
 type SandboxCreationContext struct {
+	ProjectID         string
 	AgentDefinitionID string
 	Provider          string
 }
@@ -176,6 +179,7 @@ func (h *RuntimeHost) CallSandboxRPC(ctx context.Context, method, requestJSON st
 	method = strings.TrimSpace(method)
 	requestJSON = strings.TrimSpace(requestJSON)
 	ctx = WithSandboxCreationContext(ctx, SandboxCreationContext{
+		ProjectID:         strings.TrimSpace(h.scheduler.Summary.ProjectID),
 		AgentDefinitionID: strings.TrimSpace(h.scheduler.Summary.AgentID),
 		Provider:          domain.NormalizeAgentKind(h.scheduler.Summary.DefaultAgent),
 	})
@@ -212,6 +216,8 @@ func (h *RuntimeHost) Agent(ctx context.Context, prompt string, request domain.S
 }
 
 func (h *RuntimeHost) Command(ctx context.Context, request domain.SchedulerCommandRequest) (domain.SchedulerCommandResult, error) {
+	ctx = sandboxes.WithExecutionUse(ctx)
+	defer sandboxes.ReleaseExecution(ctx)
 	cleanupSession := h.commandRequiresCleanup(request)
 	agentRequest := domain.SchedulerAgentRequest{
 		SandboxPolicy:    CommandSandboxPolicy(request),
@@ -369,6 +375,9 @@ func (h *RuntimeHost) CleanupCommandSessions(ctx context.Context) {
 // failure log line; stoppedMessage is the event message recorded on success.
 func (h *RuntimeHost) shutdownSessionAndRecordEvent(ctx context.Context, sessionID, warnContext, stoppedMessage string) {
 	if err := h.deps.Sessions.Shutdown(ctx, sessionID); err != nil {
+		if errors.Is(err, sandboxes.ErrSandboxInUse) {
+			return
+		}
 		slog.Warn("failed to stop "+warnContext, "scheduler_id", h.scheduler.Summary.ID, "sandbox_id", sessionID, "error", err)
 		_ = h.addLinkedSchedulerEvent(ctx, SchedulerEventInput{
 			EventType:       "scheduler.sandbox.stop_failed",

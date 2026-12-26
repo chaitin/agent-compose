@@ -1,6 +1,10 @@
 package capability
 
-import "time"
+import (
+	"time"
+
+	"github.com/chaitin/agent-compose/pkg/model"
+)
 
 const (
 	ProtocolGRPC    = "grpc"
@@ -9,22 +13,26 @@ const (
 )
 
 const (
-	// ProjectScopeHeader carries the sandbox's agent-compose project scope to
-	// the daemon-wide capability gateway, so an upstream gateway can attribute
-	// a directory read that arrives without a caller identity. It mirrors the
-	// header capproxy forwards on the gateway data path.
-	ProjectScopeHeader = "x-octobus-project-id"
-	// ExtUsernameHeader carries the user a directory read runs on behalf of.
-	// Its trusted-ingress form is x-mpi-username.
-	ExtUsernameHeader = "x-octobus-ext-username"
+	// ProjectScopeHeader identifies the project on daemon-wide gateway directory
+	// reads and proxied RPCs. ExecutionTypeHeader and ClientRequestIDHeader
+	// together correlate those requests with the root execution, not a child
+	// Run ID. Project-scoped servers do not receive these three headers.
+	ProjectScopeHeader    = "x-octobus-project-id"
+	ExecutionTypeHeader   = "x-octobus-execution-type"
+	ClientRequestIDHeader = "x-octobus-client-request-id"
+	ExtensionHeaderPrefix = "x-octobus-ext-"
+	// ExtUsernameHeader maps x-mpi-username like any other trusted extension.
+	// A missing username is not inferred from the project owner.
+	ExtUsernameHeader = ExtensionHeaderPrefix + "username"
 )
 
-// Scope is the optional project and user context a directory read attaches to
+// Scope is the optional project and execution context a directory read attaches to
 // its request. The zero value sends no context headers, which keeps legacy
 // gateways and direct OctoBus deployments on their existing behavior.
 type Scope struct {
-	ProjectID string
-	Username  string
+	Execution      model.RootExecution
+	ProjectID      string
+	TrustedHeaders []model.TrustedHeader // Validated x-mpi-* headers from the initiating request.
 }
 
 type Config struct {

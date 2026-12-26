@@ -1221,6 +1221,19 @@ func TestK8sReadGuestFileReportsNonZeroExitCode(t *testing.T) {
 	}
 }
 
+func TestK8sExecutionCatalogCleanupDoesNotStartPod(t *testing.T) {
+	r, client := newTestK8sRuntime()
+	sandbox := testSandbox(t, "sandbox-stopped")
+	if err := r.WriteGuestFile(t.Context(), sandbox, VMState{}, "/data/runtime/mpi/scope/catalog.md", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range client.Actions() {
+		if action.GetVerb() == "create" {
+			t.Fatal("catalog cleanup created a resource")
+		}
+	}
+}
+
 // TestK8sWriteGuestFileDeletesRatherThanTruncatesOnNilContent is the
 // regression test for the k8s-runtime PR's #2 finding: callers (see
 // mcp_config.go, agent_files.go, runtime_config.go) pass content == nil to

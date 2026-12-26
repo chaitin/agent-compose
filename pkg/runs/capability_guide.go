@@ -3,24 +3,19 @@ package runs
 import (
 	"context"
 	"fmt"
-	"github.com/chaitin/agent-compose/pkg/capabilities"
-	appconfig "github.com/chaitin/agent-compose/pkg/config"
-	"github.com/chaitin/agent-compose/pkg/execution"
-	domain "github.com/chaitin/agent-compose/pkg/model"
-	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"log/slog"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-)
 
-// trustedUsernameHeader is the trusted-ingress form of the user identity that
-// a capability guide request forwards downstream as x-octobus-ext-username.
-// It is best-effort: internal triggers have no caller identity and leave the
-// scope empty, so the upstream gateway falls back to the project owner.
-const trustedUsernameHeader = "x-mpi-username"
+	"github.com/chaitin/agent-compose/pkg/capabilities"
+	appconfig "github.com/chaitin/agent-compose/pkg/config"
+	"github.com/chaitin/agent-compose/pkg/execution"
+	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/pkg/sandboxes"
+)
 
 // CapabilityGuideDeps groups the dependencies WriteCapabilityGuide and
 // recordCapabilityGuideWarning need to render a guide and report failures.
@@ -38,6 +33,14 @@ type CapabilityGuideDeps struct {
 	// with a real mount (docker/boxlite/microsandbox), which see the host
 	// write below for free.
 	WriteGuestFile execution.GuestFileWriterFunc
+	// Unset only for the identity-free, standalone sandbox directory.
+	executionDir string
+}
+
+func (d CapabilityGuideDeps) guestFile(name string) string {
+	cfg := *d.Config
+	appconfig.ApplyDefaultGuestPaths(&cfg)
+	return filepath.Join(cfg.GuestRuntimeRoot, "mpi", d.executionDir, name)
 }
 
 func WriteCapabilityGuide(ctx context.Context, deps CapabilityGuideDeps, sandbox *domain.Sandbox, capsetIDs []string) {
@@ -53,7 +56,6 @@ func WriteCapabilityGuide(ctx context.Context, deps CapabilityGuideDeps, sandbox
 	var b strings.Builder
 	rendered := false
 	scope := capabilities.GuideScopeFromSandbox(sandbox)
-	scope.Username = domain.TrustedHeaderValue(ctx, trustedUsernameHeader)
 	for _, id := range ids {
 		guide, err := capabilities.CapabilityGuideForScope(ctx, deps.Provider, scope, id)
 		if err != nil {
@@ -74,14 +76,13 @@ func WriteCapabilityGuide(ctx context.Context, deps CapabilityGuideDeps, sandbox
 	if preamble := capabilities.GuidePreamble(capabilities.ProxyTarget(deps.Provider)); preamble != "" {
 		content = preamble + content
 	}
-	if err := publishCapabilityFile(catalogPath, []byte(content)); err != nil {
+	if err := publishCapabilityFile(catalogPath, deps.executionDir, []byte(content)); err != nil {
 		slog.Warn("capability guide write failed", "sandbox_id", sandbox.Summary.ID, "error", err)
 		recordCapabilityGuideWarning(ctx, deps, sandbox.Summary.ID, "capability guide write failed")
 		return
 	}
 	if deps.WriteGuestFile != nil && deps.Config != nil {
-		appconfig.ApplyDefaultGuestPaths(deps.Config)
-		guestPath := filepath.Join(deps.Config.GuestRuntimeRoot, "mpi", "catalog.md")
+		guestPath := deps.guestFile("catalog.md")
 		if err := deps.WriteGuestFile(ctx, guestPath, []byte(content)); err != nil {
 			slog.Warn("capability guide guest push failed", "sandbox_id", sandbox.Summary.ID, "error", err)
 			recordCapabilityGuideWarning(ctx, deps, sandbox.Summary.ID, "capability guide guest push failed")

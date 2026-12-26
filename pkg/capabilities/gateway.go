@@ -1,6 +1,8 @@
 package capabilities
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -15,9 +17,10 @@ import (
 )
 
 const (
-	ProxyTargetEnvName  = "CAP_GRPC_TARGET"
-	SandboxTokenEnvName = "CAP_TOKEN"
-	CapsetTagName       = "capset"
+	ProxyTargetEnvName    = "CAP_GRPC_TARGET"
+	SandboxTokenEnvName   = "CAP_TOKEN"
+	ExecutionScopeEnvName = "AGENT_COMPOSE_MPI_SCOPE"
+	CapsetTagName         = "capset"
 )
 
 func NormalizeCapsetIDs(ids []string) []string {
@@ -110,6 +113,12 @@ func SandboxGuidePath(sandbox *domain.Sandbox) string {
 
 func SandboxToken(sandbox *domain.Sandbox) string {
 	return sandboxEnvValue(sandbox, SandboxTokenEnvName)
+}
+
+// TokenDigest is the lookup key for a persisted execution credential.
+func TokenDigest(token string) string {
+	digest := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(digest[:])
 }
 
 func SandboxCapsets(sandbox *domain.Sandbox) []string {

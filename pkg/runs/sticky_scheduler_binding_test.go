@@ -229,7 +229,13 @@ func TestResolveStickySchedulerBindingAdoptsLegacyConfigHashWithoutStoppingSandb
 	}
 }
 
-func TestResolveStickySchedulerBindingDoesNotReuseRetiringLegacyBinding(t *testing.T) {
+func TestResolveStickySchedulerBindingFinishesClaimedRetirement(t *testing.T) {
+	t.Run("same config", func(t *testing.T) { testResolveClaimedStickyRetirement(t, "sha256:new") })
+	t.Run("legacy config", func(t *testing.T) { testResolveClaimedStickyRetirement(t, "") })
+}
+
+func testResolveClaimedStickyRetirement(t *testing.T, configHash string) {
+	t.Helper()
 	fixture := newControllerRunFixture(t)
 	sandbox, err := fixture.store.CreateSandbox(fixture.ctx, "sticky", "", "docker", "guest:v1", "", domain.SandboxTypeManual, nil, nil, nil)
 	if err != nil {
@@ -247,7 +253,7 @@ func TestResolveStickySchedulerBindingDoesNotReuseRetiringLegacyBinding(t *testi
 	gotSandboxID, previous, _, err := fixture.controller.resolveStickySchedulerBinding(fixture.ctx, fixture.configDB, stickyBindingKey{
 		SchedulerID: "scheduler-1",
 		TriggerID:   "trigger-1",
-		ConfigHash:  "",
+		ConfigHash:  configHash,
 	})
 	if err != nil {
 		t.Fatalf("resolveStickySchedulerBinding returned error: %v", err)
@@ -255,8 +261,11 @@ func TestResolveStickySchedulerBindingDoesNotReuseRetiringLegacyBinding(t *testi
 	if gotSandboxID != "" || previous == nil {
 		t.Fatalf("resolveStickySchedulerBinding result = %q/%#v, want replacement binding", gotSandboxID, previous)
 	}
-	if desiredHash, ok := schedulers.RetiringSchedulerBindingConfigHash(*previous); !ok || desiredHash != "" {
-		t.Fatalf("previous binding = %#v, want legacy retirement claim", previous)
+	if desiredHash, ok := schedulers.RetiringSchedulerBindingConfigHash(*previous); !ok || desiredHash != configHash {
+		t.Fatalf("previous binding = %#v, want retirement claim for %q", previous, configHash)
+	}
+	if !fixture.driver.stopped {
+		t.Fatal("replacing a retiring binding did not finish its idle stop")
 	}
 }
 

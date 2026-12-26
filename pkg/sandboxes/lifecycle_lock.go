@@ -1,6 +1,7 @@
 package sandboxes
 
 import (
+	"context"
 	"strings"
 	"sync"
 )
@@ -9,8 +10,75 @@ import (
 // daemon process. The lifecycle journal remains the durable crash-recovery
 // boundary; these locks close the live remove/resume/start race.
 type LifecycleLocks struct {
+	mu     sync.Mutex
+	locks  map[string]*lifecycleLock
+	active map[string]int
+}
+
+type executionUseKey struct{}
+type executionUse struct {
 	mu    sync.Mutex
-	locks map[string]*lifecycleLock
+	locks *LifecycleLocks
+	id    string
+}
+
+// WithExecutionUse scopes a non-exclusive reference to one command or agent
+// turn. A nested agent turn owns its own reference, not its parent's.
+func WithExecutionUse(ctx context.Context) context.Context {
+	return context.WithValue(ctx, executionUseKey{}, &executionUse{})
+}
+
+// TrackExecution is called under the lifecycle lock on reuse, or before a
+// newly created sandbox is published. No lock is held during guest work.
+func (l *LifecycleLocks) TrackExecution(ctx context.Context, id string) {
+	use, _ := ctx.Value(executionUseKey{}).(*executionUse)
+	if l == nil || use == nil || id == "" {
+		return
+	}
+	use.mu.Lock()
+	defer use.mu.Unlock()
+	if use.locks == l && use.id == id {
+		return
+	}
+	use.release()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.active == nil {
+		l.active = make(map[string]int)
+	}
+	l.active[id]++
+	use.locks, use.id = l, id
+}
+
+func ReleaseExecution(ctx context.Context) {
+	if use, _ := ctx.Value(executionUseKey{}).(*executionUse); use != nil {
+		use.mu.Lock()
+		defer use.mu.Unlock()
+		use.release()
+	}
+}
+
+func (u *executionUse) release() {
+	l := u.locks
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.active[u.id]--
+	if l.active[u.id] == 0 {
+		delete(l.active, u.id)
+	}
+	u.locks, u.id = nil, ""
+}
+
+func (l *LifecycleLocks) InUse(id string) bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.active[id] > 0
 }
 
 type lifecycleLock struct {

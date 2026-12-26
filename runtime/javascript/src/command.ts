@@ -218,6 +218,14 @@ async function runProcess(
       STATE_ROOT: request.stateRoot,
       RUNTIME_ROOT: request.runtimeRoot,
       ...request.env,
+      // Workload options must not redirect an execution to a shared catalog.
+      ...(process.env.AGENT_COMPOSE_MPI_SCOPE !== undefined ? {
+        AGENT_COMPOSE_MPI_SCOPE: process.env.AGENT_COMPOSE_MPI_SCOPE,
+        CAP_TOKEN: process.env.CAP_TOKEN,
+        CAP_GRPC_TARGET: process.env.CAP_GRPC_TARGET,
+        SANDBOX_ID: process.env.SANDBOX_ID,
+        RUNTIME_ROOT: process.env.RUNTIME_ROOT ?? request.runtimeRoot,
+      } : {}),
       // Reserved control mode is chosen by the daemon, not workload env.
       AGENT_COMPOSE_COMMAND_AGENT_EVENTS: request.agentEvents ? "1" : "0",
     },

@@ -31,6 +31,7 @@ func (c *Controller) completeProjectRunError(ctx, executionCtx context.Context, 
 }
 
 func (c *Controller) completeProjectRun(ctx context.Context, transition TransitionRequest) (domain.ProjectRunRecord, error) {
+	sandboxes.ReleaseExecution(ctx)
 	manager, err := c.completionManager()
 	if err != nil {
 		return domain.ProjectRunRecord{}, err

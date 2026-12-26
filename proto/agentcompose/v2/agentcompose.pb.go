@@ -5383,9 +5383,11 @@ type StartSchedulerRunRequest struct {
 	AgentName   string                 `protobuf:"bytes,2,opt,name=agent_name,json=agentName,proto3" json:"agent_name,omitempty"`
 	TriggerId   string                 `protobuf:"bytes,3,opt,name=trigger_id,json=triggerId,proto3" json:"trigger_id,omitempty"`
 	PayloadJson string                 `protobuf:"bytes,4,opt,name=payload_json,json=payloadJson,proto3" json:"payload_json,omitempty"`
-	// Optional opaque idempotency key, scoped to this project, Agent and trigger.
-	// Retrying a key returns the original Run (and keeps its original payload)
-	// while that Run is retained. An empty key starts a new Run each time.
+	// Optional idempotency key shared by all retained Agent and Scheduler Runs
+	// across all projects in this database. An empty key after trimming whitespace
+	// starts a new Run. A retry for the same project, Agent and trigger returns
+	// the original Run without replacing its payload or executing it again.
+	// Reusing a stored key for another target or Run type returns ALREADY_EXISTS.
 	ClientRequestId string `protobuf:"bytes,5,opt,name=client_request_id,json=clientRequestId,proto3" json:"client_request_id,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
@@ -8782,8 +8784,11 @@ type RunAgentRequest struct {
 	SchedulerId      string                  `protobuf:"bytes,7,opt,name=scheduler_id,json=schedulerId,proto3" json:"scheduler_id,omitempty"`
 	TriggerId        string                  `protobuf:"bytes,8,opt,name=trigger_id,json=triggerId,proto3" json:"trigger_id,omitempty"`
 	OutputSchemaJson string                  `protobuf:"bytes,9,opt,name=output_schema_json,json=outputSchemaJson,proto3" json:"output_schema_json,omitempty"`
-	// Idempotency key scoped by project, agent, and run source. Retries with the
-	// same key resolve to the same persistent Run ID.
+	// Optional idempotency key shared by all retained Agent and Scheduler Runs
+	// across all projects in this database. An empty key after trimming whitespace
+	// starts a new Run. Retries must match the project, Agent, normalized source,
+	// scheduler and trigger to resolve to the original Run ID. Reusing a stored
+	// key for another target or Run type returns ALREADY_EXISTS.
 	ClientRequestId string             `protobuf:"bytes,10,opt,name=client_request_id,json=clientRequestId,proto3" json:"client_request_id,omitempty"`
 	Command         string             `protobuf:"bytes,11,opt,name=command,proto3" json:"command,omitempty"`
 	Jupyter         *RunJupyterSpec    `protobuf:"bytes,12,opt,name=jupyter,proto3" json:"jupyter,omitempty"`

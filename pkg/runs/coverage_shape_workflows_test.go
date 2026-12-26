@@ -2090,6 +2090,12 @@ func TestRunsControllerStickyBindingsAreScopedByTrigger(t *testing.T) {
 }
 
 func TestRunsControllerStickySchedulerConfigChangeCreatesReplacement(t *testing.T) {
+	t.Run("idle", func(t *testing.T) { testProjectRunStickyReplacement(t, false) })
+	t.Run("active execution", func(t *testing.T) { testProjectRunStickyReplacement(t, true) })
+}
+
+func testProjectRunStickyReplacement(t *testing.T, inUse bool) {
+	t.Helper()
 	fixture := newControllerRunFixture(t)
 	scheduler := domain.Scheduler{
 		Summary: domain.SchedulerSummary{
@@ -2138,6 +2144,12 @@ func TestRunsControllerStickySchedulerConfigChangeCreatesReplacement(t *testing.
 		t.Fatal("first managed sticky binding has no effective sandbox config hash")
 	}
 
+	oldExec := sandboxes.WithExecutionUse(fixture.ctx)
+	if inUse {
+		fixture.controller.lifecycleLocks.TrackExecution(oldExec, first.SandboxID)
+		defer sandboxes.ReleaseExecution(oldExec)
+	}
+
 	scheduler.EnvItems[0].Value = "B"
 	scheduler.Summary.ProjectRevision = 2
 	fixture.configDB.revision = domain.ProjectRevisionRecord{ProjectID: "project-1", Revision: 2, SpecJSON: `{"agents":[{"name":"worker","env":[{"name":"BUG_VALUE","value":"B"}]}]}`}
@@ -2154,7 +2166,19 @@ func TestRunsControllerStickySchedulerConfigChangeCreatesReplacement(t *testing.
 	if err != nil {
 		t.Fatalf("GetSandbox(old) returned error: %v", err)
 	}
-	if oldSandbox.Summary.VMStatus != domain.VMStatusStopped {
+	if inUse {
+		if oldSandbox.Summary.VMStatus != domain.VMStatusRunning || fixture.driver.stopped {
+			t.Fatalf("old sandbox stopped during replacement: %q", oldSandbox.Summary.VMStatus)
+		}
+		sandboxes.ReleaseExecution(oldExec)
+		lifecycle, err := fixture.controller.stopLifecycle()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result, err := (sandboxes.StickyRetirementCleaner{Lifecycle: lifecycle}).Clean(fixture.ctx, time.Time{}); err != nil || result.Removed != 1 || !fixture.driver.stopped {
+			t.Fatalf("retire idle sandbox: result=%+v, stopped=%v, err=%v", result, fixture.driver.stopped, err)
+		}
+	} else if oldSandbox.Summary.VMStatus != domain.VMStatusStopped {
 		t.Fatalf("old sandbox status = %q, want stopped", oldSandbox.Summary.VMStatus)
 	}
 	newSandbox, err := fixture.store.GetSandbox(fixture.ctx, second.SandboxID)

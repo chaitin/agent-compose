@@ -38,22 +38,33 @@ func TestCapabilitySandboxTrustedHeadersAreTransient(t *testing.T) {
 	trusted := []domain.TrustedHeader{
 		{Name: "x-mpi-user-id", Value: "user-1"},
 		{Name: "x-mpi-role", Value: "admin"},
+		{Name: "X-Mpi-Role", Value: "auditor"},
 		{Name: "x-other", Value: "ignored"},
 	}
-	resolver.IndexSandbox(sandbox, trusted)
-	binding, err := resolver.ResolveCapabilitySandbox(context.Background(), "sandbox-token")
+	ctx := domain.WithRootExecution(domain.NewContextWithTrustedHeaders(context.Background(), trusted), domain.ExecutionAgent, "turn-1")
+	resolver.IndexSandbox(ctx, sandbox)
+	token, release, err := resolver.BindExecution(ctx, sandbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	binding, err := resolver.ResolveCapabilitySandbox(ctx, token)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []domain.TrustedHeader{
 		{Name: "x-octobus-ext-user-id", Value: "user-1"},
 		{Name: "x-octobus-ext-role", Value: "admin"},
+		{Name: "x-octobus-ext-role", Value: "auditor"},
 	}
 	if !reflect.DeepEqual(binding.TrustedHeaders, want) {
 		t.Fatalf("trusted headers = %#v, want %#v", binding.TrustedHeaders, want)
 	}
 
-	resolver.IndexSandbox(sandbox, nil)
+	if binding.Execution.ClientRequestID != "turn-1" {
+		t.Fatal("execution not indexed")
+	}
+	resolver.IndexSandbox(context.Background(), sandbox)
 	binding, err = resolver.ResolveCapabilitySandbox(context.Background(), "sandbox-token")
 	if err != nil {
 		t.Fatal(err)
@@ -62,15 +73,21 @@ func TestCapabilitySandboxTrustedHeadersAreTransient(t *testing.T) {
 		t.Fatalf("ordinary re-index retained trusted headers: %#v", binding.TrustedHeaders)
 	}
 
-	resolver.IndexSandbox(sandbox, trusted)
+	resolver.IndexSandbox(ctx, sandbox)
+	if _, err := resolver.ResolveCapabilitySandbox(ctx, token); err != nil {
+		t.Fatal("re-index revoked a live execution")
+	}
 	if err := resolver.Rebuild(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := resolver.ResolveCapabilitySandbox(ctx, token); err == nil {
+		t.Fatal("execution token survived resolver rebuild")
 	}
 	binding, err = resolver.ResolveCapabilitySandbox(context.Background(), "sandbox-token")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(binding.TrustedHeaders) != 0 {
+	if len(binding.TrustedHeaders) != 0 || binding.Execution.ClientRequestID != "" {
 		t.Fatalf("resolver rebuild retained trusted headers: %#v", binding.TrustedHeaders)
 	}
 }

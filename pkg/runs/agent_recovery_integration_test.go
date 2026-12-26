@@ -41,7 +41,7 @@ func TestIntegrationJSONLAgentRunResumesUnderItsRunID(t *testing.T) {
 	}
 	// The detach callback holds the earlier run snapshot. It must preserve
 	// what the start transition persisted before launching the task.
-	if err := controller.persistDetachedRunFields(ctx, run, "exec-1", domain.DetachKindAgent, run.Deadline); err != nil {
+	if err := controller.persistDetachedRunFields(ctx, run, detachedRunFields{executionID: "exec-1", kind: domain.DetachKindAgent, deadline: run.Deadline}); err != nil {
 		t.Fatal(err)
 	}
 	persisted, err := controller.configDB.GetProjectRun(ctx, run.RunID)

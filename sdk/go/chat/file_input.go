@@ -59,11 +59,11 @@ func WithFiles(files ...InputFile) SendOption {
 	return func(options *sendOptions) { options.files = append(options.files, files...) }
 }
 
-// WithRequestID pins the idempotency key of a turn that starts a new run:
-// retrying with the same key resolves to the same persistent run. It is ignored
-// when the turn continues an existing run, where the message's client frame ID
-// is the identity. A caller that persists the key before sending can retry
-// after a lost outcome without creating a second run.
+// WithRequestID sets the idempotency key for a turn that starts a run. Use a
+// fresh key and reuse it only to retry that start while the run is retained.
+// Non-empty keys are shared across projects and Agent and Scheduler Runs in
+// the same database. A turn continuing an existing run ignores this option
+// and uses the message's client frame ID instead.
 func WithRequestID(id string) SendOption {
 	return func(options *sendOptions) { options.requestID = id }
 }

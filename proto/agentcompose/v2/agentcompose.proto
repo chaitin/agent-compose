@@ -923,9 +923,11 @@ message StartSchedulerRunRequest {
   string agent_name = 2;
   string trigger_id = 3;
   string payload_json = 4;
-  // Optional opaque idempotency key, scoped to this project, Agent and trigger.
-  // Retrying a key returns the original Run (and keeps its original payload)
-  // while that Run is retained. An empty key starts a new Run each time.
+  // Optional idempotency key shared by all retained Agent and Scheduler Runs
+  // across all projects in this database. An empty key after trimming whitespace
+  // starts a new Run. A retry for the same project, Agent and trigger returns
+  // the original Run without replacing its payload or executing it again.
+  // Reusing a stored key for another target or Run type returns ALREADY_EXISTS.
   string client_request_id = 5;
 }
 
@@ -1387,8 +1389,11 @@ message RunAgentRequest {
   string scheduler_id = 7;
   string trigger_id = 8;
   string output_schema_json = 9;
-  // Idempotency key scoped by project, agent, and run source. Retries with the
-  // same key resolve to the same persistent Run ID.
+  // Optional idempotency key shared by all retained Agent and Scheduler Runs
+  // across all projects in this database. An empty key after trimming whitespace
+  // starts a new Run. Retries must match the project, Agent, normalized source,
+  // scheduler and trigger to resolve to the original Run ID. Reusing a stored
+  // key for another target or Run type returns ALREADY_EXISTS.
   string client_request_id = 10;
   string command = 11;
   RunJupyterSpec jupyter = 12;

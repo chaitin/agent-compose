@@ -1389,9 +1389,7 @@ Scheduler 可以使用声明式 `triggers`，也可以使用 JavaScript `script`
 
 `scheduler.llm()` 在 daemon 内运行，不启动 sandbox。它从 Scheduler 所属项目版本的 `variables` 和 `agents.<name>.env` 读取上游地址、协议和凭据；同名时用 Agent 的值。调用参数里的 `model` 优先于合并后的 `LLM_MODEL`。覆盖模型不会切换已声明的连接；如果上游拒绝这个模型，调用直接报错。如果没有声明连接，或 daemon 无法使用声明的凭据，则按 Agent 的协议偏好从 daemon 模型目录选连接。同优先级的目录连接不会跨调用固定。
 
-`StartSchedulerRun` 接受可选的 `client_request_id`。同一项目、Agent 和触发器用同一个请求键重试（包括启动响应丢失后），会返回原 Run，不替换原输入，也不会再执行一次。原 Run 被清理后不再保留幂等记录。不传请求键时，每次都启动新的手动运行。`run_id` 由 Daemon 生成，用于查询和停止运行。
-
-`new` 为每次调用创建新 sandbox；`sticky` 允许 Scheduler 绑定并复用 sandbox。单个 Trigger 的 `sandbox_policy` 可覆盖执行 Agent 时的策略。
+`new` 为每次调用创建新 sandbox；`sticky` 允许 Scheduler 绑定并复用 sandbox。单个 Trigger 的 `sandbox_policy` 可覆盖执行 Agent 时的策略。如果有效配置变更时旧 sticky sandbox 仍在使用，新运行可以使用替代 sandbox，不会打断旧执行。daemon 会记录待停止事项，在旧 sandbox 空闲后的自动清理中按它原有的停止策略处理。
 
 同一次 run 内，需要独立 sandbox 的 `scheduler.shell()` / `scheduler.exec()` 步骤在生效的 sandbox 配置不变时复用最近创建的 sandbox，该 sandbox 在 run 结束时停止。声明不同 driver、guest image、workspace、sandbox 环境变量、volumes、镜像拉取策略或 Jupyter 配置的步骤会创建并使用新的 sandbox；显式声明的 workspace 不会与继承的 workspace 视为相同。
 
@@ -1434,6 +1432,21 @@ stderr 上调用 SDK（例如 `node a.js & node b.js & wait`）时，较大的�
 | `AGENT_MAX_CONCURRENCY` | `3` | 同时进行的 `scheduler.agent.async` 运行数。 |
 
 agent 的上限明显更低：每个并行 agent 运行都会创建独立 sandbox，而 sandbox 创建本身没有数量限制，且 SQLite 模式下每次运行都要经由 SQLite 连接池写入（`SQLITE_MAX_OPEN_CONNS`，默认 4 条）。非正整数会被忽略并回退到默认值。`scheduler.agent.async` 始终使用 `new` sandbox 策略：并行 agent 无法共享同一个 sandbox。
+
+#### Run 请求键
+
+`client_request_id` 是 `StartSchedulerRunRequest` 和 `RunAgentRequest` 的可选请求字段，不是 YAML 配置项。每次发起新任务时，建议生成一个新键（例如 UUID）。只有重试同一次启动时才复用该键，例如启动响应丢失后。不传或去掉首尾空白后为空时，每次调用都会新建 Run。
+
+**同一数据库内，非空请求键必须跨项目、跨 Agent Run 和 Scheduler Run 全局唯一。** 这样网关就能把回调准确关联到原始请求。请求键不是授权凭据；查询或停止 Run 时，请使用 daemon 分配的 `run_id`。
+
+- **Scheduler Run**：用同一请求键重试 `StartSchedulerRun`，如果项目、Agent 和触发器相同，就返回原 Run。重试不会替换首次请求的输入或可信请求头，也不会重复执行。
+- **Agent Run**：用同一请求键重试时，项目、Agent、规范化后的来源（`source`）、调度器和触发器均须一致，才能得到原 Run ID。
+- **冲突**：把已保存的请求键用于其他目标或另一种 Run 会返回 `ALREADY_EXISTS`。Run 结束并不会释放请求键；只有持有该键的 Run 记录全部清理后，才能将它用于新任务。
+
+**升级到数据库版本 27 时**，如果客户端之前会在不同 Agent 或触发器间复用请求键，请改为每次启动新任务时生成新键。SQLite 和 PostgreSQL 对已有记录的处理相同：
+
+- Agent Run 新增的 `project_run.client_request_id` 默认为空字符串，不回填。重试原请求会算出相同的 Run ID，所以只要原记录还在，就能找到它。daemon 不会从 Run ID 反推请求键来做跨目标查重。
+- Scheduler Run 保留已存的请求键。如果仍有多条记录使用同一个键，重试会返回 `ALREADY_EXISTS`，不会任选一条返回。
 
 #### 声明式 Trigger
 
