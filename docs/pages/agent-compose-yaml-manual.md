@@ -1389,6 +1389,8 @@ policy:
 
 Either field may be declared on its own; an empty `resources: {}` block is an error. `memory` requires a binary unit: a bare `4096` or a decimal `4G` is rejected because it does not say what it means. The accepted range is 64Mi to 1024Gi. `agent-compose config` prints the normalized form, `cpu_millis` (thousandths of a core) and `memory_mib`; that is the canonical spec, not something to paste back under `resources`, which only accepts `cpus` and `memory`.
 
+`GetProject(includeSpec=true)` returns the declared limits as `cpus` and `memory` so you can pass the resource block back to `ValidateProject` without converting units.
+
 **Undeclared keeps today's behavior.** Without `resources`, Docker and Kubernetes sandboxes run without any limit, and BoxLite and Microsandbox VMs use the daemon-wide `SANDBOX_CPUS` / `SANDBOX_MEMORY_MIB` (default 4 CPUs and 4096 MiB). A declared field replaces only its own dimension; an undeclared one keeps that behavior.
 
 **A declaration is a hard requirement.** There is no best-effort switch: a sandbox whose limit cannot be applied is refused at start with a failed-precondition error, never started unconstrained. The refusals are:
