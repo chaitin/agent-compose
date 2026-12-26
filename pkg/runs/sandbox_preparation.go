@@ -178,7 +178,7 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 			} else if pending && pendingRunID != run.RunID {
 				return SandboxResult{}, domain.ClassifyError(domain.ErrFailedPrecondition, fmt.Sprintf("sandbox %s has pending completion for run %s", sandboxID, pendingRunID), nil)
 			}
-			lifecycle, err := c.resolveLifecycle()
+			lifecycle, err := c.requireLifecycle()
 			if err != nil {
 				return SandboxResult{Sandbox: sandbox}, err
 			}
@@ -297,7 +297,7 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 		return SandboxResult{Sandbox: sandbox, Created: true, Warnings: volumeWarnings}, errors.Join(bindErr, removeErr)
 	}
 	sandbox.SetProviderEnvItems(prepared.ProviderEnvItems)
-	lifecycle, err := c.resolveLifecycle()
+	lifecycle, err := c.requireLifecycle()
 	if err != nil {
 		return SandboxResult{Sandbox: sandbox, Created: true, Warnings: volumeWarnings}, err
 	}

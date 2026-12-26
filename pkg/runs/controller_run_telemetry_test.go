@@ -69,17 +69,24 @@ func newTracedRunController(t *testing.T, runtime Runtime, volumeResolver Volume
 	if err != nil {
 		t.Fatalf("NewRecorder returned error: %v", err)
 	}
+	driver := &fakeControllerDriver{store: store}
+	executor := &fakeControllerExecutor{}
 	controller := NewController(ControllerDependencies{
-		Config:           config,
-		Store:            store,
-		ConfigDB:         configDB,
-		WorkspaceEnsurer: &controllerWorkspaceEnsurer{},
-		Driver:           &fakeControllerDriver{store: store},
-		Executor:         &fakeControllerExecutor{},
-		Runtime:          func(*domain.Sandbox) (Runtime, error) { return runtime, nil },
-		Images:           fakeControllerImages{},
-		Volumes:          volumeResolver,
-		Recorder:         recorder,
+		Config:   config,
+		Store:    store,
+		ConfigDB: configDB,
+		Driver:   driver,
+		Executor: executor,
+		Runtime:  func(*domain.Sandbox) (Runtime, error) { return runtime, nil },
+		Images:   fakeControllerImages{},
+		Volumes:  volumeResolver,
+		Recorder: recorder,
+		Lifecycle: newTestRunLifecycle(testRunLifecycleDeps{
+			Config:   config,
+			Store:    store,
+			Driver:   driver,
+			Executor: executor,
+		}),
 	})
 	return controller, spans, metricReader
 }

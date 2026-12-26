@@ -16,10 +16,10 @@ import (
 )
 
 func newWorkspaceMountSchedulerRunner(bridge *SandboxRPCBridge, driver *fakeRPCSandboxDriver) *SchedulerSandboxRunner {
-	return NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config: bridge.config, Store: bridge.store, ConfigDB: bridge.configDB,
+	return newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge:           bridge,
 		WorkspaceEnsurer: workspaces.NewProvisioner(bridge.config, bridge.configDB, bridge.store),
-		Driver:           driver, Streams: bridge.streams, AgentExecutor: bridge.agentExecutor,
+		Driver:           driver,
 	})
 }
 

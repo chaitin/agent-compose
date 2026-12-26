@@ -58,18 +58,10 @@ func TestIntegrationSchedulerStickyResumePreservesReadyFileWorkspace(t *testing.
 	scheduler = createNativeTestScheduler(t, ctx, bridge.configDB, scheduler)
 	request := domain.SchedulerAgentRequest{BindingTriggerID: triggerID}
 	publisher := &schedulerSessionPublisherFake{}
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config:           bridge.config,
-		Store:            bridge.store,
-		ConfigDB:         bridge.configDB,
-		WorkspaceEnsurer: bridge.workspaceEnsurer,
-		Driver:           driver,
-		Cap:              nil,
-		VolumeResolver:   nil,
-		Streams:          bridge.streams,
-		Publisher:        publisher,
-		CapTokens:        nil,
-		AgentExecutor:    bridge.agentExecutor,
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge:    bridge,
+		Driver:    driver,
+		Publisher: publisher,
 	})
 
 	created, eventType, err := runner.Ensure(ctx, scheduler, request, false)

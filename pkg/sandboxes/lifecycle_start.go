@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/chaitin/agent-compose/pkg/capabilities"
 	"github.com/chaitin/agent-compose/pkg/execution"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
@@ -17,7 +16,7 @@ import (
 type StartOptions struct {
 	AgentConfig          execution.AgentConfig
 	AgentDefinition      *domain.AgentDefinition
-	CapsetIDs            []string // falls back to capabilities.SandboxCapsets(sandbox) when empty
+	CapsetIDs            []string // GuideWriter falls back to sandbox capset tags when empty
 	WriteCapabilityGuide bool
 	EventMessage         string // defaults to "sandbox started with <driver> driver using guest image <image>"
 	// DeferAccessIndex defers AccessIndexer.IndexSandbox so callers can index
@@ -30,13 +29,13 @@ type ResumeOptions struct {
 	// is already RUNNING (used for unreachable proxy cold-recovery and explicit
 	// ResumeSandbox RPCs). When false, an already RUNNING sandbox short-circuits.
 	RestartIfRunning     bool
-	CapsetIDs            []string // falls back to capabilities.SandboxCapsets(sandbox) when empty
+	CapsetIDs            []string // GuideWriter falls back to sandbox capset tags when empty
 	WriteCapabilityGuide bool
 	EventMessage         string // defaults to "sandbox resumed with <driver> driver using guest image <image>"
 }
 
 type RefreshOptions struct {
-	CapsetIDs            []string // falls back to capabilities.SandboxCapsets(sandbox) when empty
+	CapsetIDs            []string // GuideWriter falls back to sandbox capset tags when empty
 	WriteCapabilityGuide bool
 }
 
@@ -197,11 +196,7 @@ func (l *Lifecycle) RefreshRunningLocked(ctx context.Context, sandbox *domain.Sa
 		return nil, err
 	}
 	if opts.WriteCapabilityGuide && l.GuideWriter != nil {
-		capsetIDs := opts.CapsetIDs
-		if len(capsetIDs) == 0 {
-			capsetIDs = capabilities.SandboxCapsets(sandbox)
-		}
-		l.GuideWriter(ctx, sandbox, capsetIDs)
+		l.GuideWriter(ctx, sandbox, opts.CapsetIDs)
 	}
 	loaded := sandbox
 	if l.Store != nil {
@@ -329,11 +324,7 @@ func (l *Lifecycle) provisionAndStart(ctx context.Context, sandbox *domain.Sandb
 	}
 
 	if params.writeCapabilityGuide && l.GuideWriter != nil {
-		capsetIDs := params.capsetIDs
-		if len(capsetIDs) == 0 {
-			capsetIDs = capabilities.SandboxCapsets(sandbox)
-		}
-		l.GuideWriter(ctx, sandbox, capsetIDs)
+		l.GuideWriter(ctx, sandbox, params.capsetIDs)
 	}
 
 	if l.Driver == nil {

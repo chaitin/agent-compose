@@ -330,18 +330,24 @@ func TestRunsControllerRunProjectAgentSuccessWorkflow(t *testing.T) {
 	bus := &fakeControllerPublisher{}
 	dashboard := &fakeControllerDashboard{}
 	controller := NewController(ControllerDependencies{
-		Config:           config,
-		Store:            store,
-		ConfigDB:         configDB,
-		WorkspaceEnsurer: &controllerWorkspaceEnsurer{},
-		Driver:           driver,
-		Executor:         executor,
+		Config:   config,
+		Store:    store,
+		ConfigDB: configDB,
+		Driver:   driver,
+		Executor: executor,
 		Runtime: func(*domain.Sandbox) (Runtime, error) {
 			return &fakeControllerRuntime{}, nil
 		},
 		Images:    fakeControllerImages{},
 		Bus:       bus,
 		Dashboard: dashboard,
+		Lifecycle: newTestRunLifecycle(testRunLifecycleDeps{
+			Config:    config,
+			Store:     store,
+			Driver:    driver,
+			Executor:  executor,
+			Dashboard: dashboard,
+		}),
 	})
 	var started bool
 	var startedLogsPath string
@@ -458,14 +464,21 @@ func TestRunsControllerRunProjectAgentResolvesJupyterConfig(t *testing.T) {
 		agent: domain.AgentDefinition{ID: "agent-1", Provider: "codex", Model: "gpt"},
 		runs:  map[string]domain.ProjectRunRecord{},
 	}
+	driver := &fakeControllerDriver{store: store}
+	executor := &fakeControllerExecutor{}
 	controller := NewController(ControllerDependencies{
-		Config:           config,
-		Store:            store,
-		ConfigDB:         configDB,
-		WorkspaceEnsurer: &controllerWorkspaceEnsurer{},
-		Driver:           &fakeControllerDriver{store: store},
-		Executor:         &fakeControllerExecutor{},
-		Images:           fakeControllerImages{},
+		Config:   config,
+		Store:    store,
+		ConfigDB: configDB,
+		Driver:   driver,
+		Executor: executor,
+		Images:   fakeControllerImages{},
+		Lifecycle: newTestRunLifecycle(testRunLifecycleDeps{
+			Config:   config,
+			Store:    store,
+			Driver:   driver,
+			Executor: executor,
+		}),
 	})
 	run, execErr, err := controller.RunProjectAgent(ctx, RunAgentRequest{
 		ProjectID:       "project-1",
@@ -609,17 +622,23 @@ func TestRunsControllerRunProjectAgentCommandWorkflow(t *testing.T) {
 	}
 	runtime := &fakeControllerRuntime{}
 	executor := &fakeControllerExecutor{}
+	driver := &fakeControllerDriver{store: store}
 	controller := NewController(ControllerDependencies{
-		Config:           config,
-		Store:            store,
-		ConfigDB:         configDB,
-		WorkspaceEnsurer: &controllerWorkspaceEnsurer{},
-		Driver:           &fakeControllerDriver{store: store},
-		Executor:         executor,
+		Config:   config,
+		Store:    store,
+		ConfigDB: configDB,
+		Driver:   driver,
+		Executor: executor,
 		Runtime: func(*domain.Sandbox) (Runtime, error) {
 			return runtime, nil
 		},
 		Images: fakeControllerImages{},
+		Lifecycle: newTestRunLifecycle(testRunLifecycleDeps{
+			Config:   config,
+			Store:    store,
+			Driver:   driver,
+			Executor: executor,
+		}),
 	})
 	var started bool
 	var chunks []domain.ExecChunk
@@ -830,17 +849,24 @@ func TestRunsControllerRunProjectAgentCommandNonZeroExitPreservesOutput(t *testi
 		ExitCode: 7,
 		Success:  false,
 	}}
+	driver := &fakeControllerDriver{store: store}
+	executor := &fakeControllerExecutor{}
 	controller := NewController(ControllerDependencies{
-		Config:           config,
-		Store:            store,
-		ConfigDB:         configDB,
-		WorkspaceEnsurer: &controllerWorkspaceEnsurer{},
-		Driver:           &fakeControllerDriver{store: store},
-		Executor:         &fakeControllerExecutor{},
+		Config:   config,
+		Store:    store,
+		ConfigDB: configDB,
+		Driver:   driver,
+		Executor: executor,
 		Runtime: func(*domain.Sandbox) (Runtime, error) {
 			return runtime, nil
 		},
 		Images: fakeControllerImages{},
+		Lifecycle: newTestRunLifecycle(testRunLifecycleDeps{
+			Config:   config,
+			Store:    store,
+			Driver:   driver,
+			Executor: executor,
+		}),
 	})
 	var chunks []domain.ExecChunk
 	run, execErr, err := controller.RunProjectAgent(ctx, RunAgentRequest{
@@ -1591,7 +1617,14 @@ type controllerRunFixture struct {
 	driver     *fakeControllerDriver
 	executor   *fakeControllerExecutor
 	dashboard  *fakeControllerDashboard
+	lifecycle  *sandboxes.Lifecycle
 	controller *Controller
+}
+
+func (f *controllerRunFixture) setCapTokens(indexer CapabilitySandboxIndexer) {
+	f.controller.capTokens = indexer
+	f.lifecycle.AccessIndexer = indexer
+	f.lifecycle.AccessRevoker = indexer
 }
 
 func newControllerRunFixture(t *testing.T) *controllerRunFixture {
@@ -1624,17 +1657,26 @@ func newControllerRunFixture(t *testing.T) *controllerRunFixture {
 	driver := &fakeControllerDriver{store: store}
 	executor := &fakeControllerExecutor{}
 	dashboard := &fakeControllerDashboard{}
+	locks := sandboxes.NewLifecycleLocks()
+	lifecycle := newTestRunLifecycle(testRunLifecycleDeps{
+		Config:    config,
+		Store:     store,
+		Driver:    driver,
+		Executor:  executor,
+		Dashboard: dashboard,
+		Locks:     locks,
+	})
 	controller := NewController(ControllerDependencies{
-		Config:           config,
-		Store:            store,
-		ConfigDB:         configDB,
-		WorkspaceEnsurer: &controllerWorkspaceEnsurer{},
-		Driver:           driver,
-		Executor:         executor,
-		Images:           fakeControllerImages{},
-		SchedulerEngine:  &schedulers.QJSSchedulerEngine{},
-		Dashboard:        dashboard,
-		LifecycleLocks:   sandboxes.NewLifecycleLocks(),
+		Config:          config,
+		Store:           store,
+		ConfigDB:        configDB,
+		Driver:          driver,
+		Executor:        executor,
+		Images:          fakeControllerImages{},
+		SchedulerEngine: &schedulers.QJSSchedulerEngine{},
+		Dashboard:       dashboard,
+		LifecycleLocks:  locks,
+		Lifecycle:       lifecycle,
 	})
 	return &controllerRunFixture{
 		ctx:        ctx,
@@ -1644,6 +1686,7 @@ func newControllerRunFixture(t *testing.T) *controllerRunFixture {
 		driver:     driver,
 		executor:   executor,
 		dashboard:  dashboard,
+		lifecycle:  lifecycle,
 		controller: controller,
 	}
 }
@@ -2171,7 +2214,7 @@ func testProjectRunStickyReplacement(t *testing.T, inUse bool) {
 			t.Fatalf("old sandbox stopped during replacement: %q", oldSandbox.Summary.VMStatus)
 		}
 		sandboxes.ReleaseExecution(oldExec)
-		lifecycle, err := fixture.controller.resolveLifecycle()
+		lifecycle, err := fixture.controller.requireLifecycle()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2513,7 +2556,6 @@ func TestRunsControllerHelperEdgeWorkflows(t *testing.T) {
 	if _, err := appendProjectRunLogChunk(filepath.Join(fileParent, "output.txt"), domain.ExecChunk{Text: "chunk"}); err == nil {
 		t.Fatalf("expected append error under file parent")
 	}
-
 	session.Summary.Tags = []domain.SandboxTag{
 		{Name: capabilities.CapsetTagName, Value: "dev"},
 		{Name: capabilities.CapsetTagName, Value: "missing"},
@@ -3017,17 +3059,24 @@ func newTestRunAttachController(t *testing.T, frames []driverpkg.RuntimeOutputFr
 		runs:     map[string]domain.ProjectRunRecord{},
 	}
 	runtime := &fakeRunAttachRuntime{frames: frames}
+	driver := &fakeControllerDriver{store: store}
+	executor := &fakeControllerExecutor{}
 	controller := NewController(ControllerDependencies{
-		Config:           config,
-		Store:            store,
-		ConfigDB:         configDB,
-		WorkspaceEnsurer: &controllerWorkspaceEnsurer{},
-		Driver:           &fakeControllerDriver{store: store},
-		Executor:         &fakeControllerExecutor{},
+		Config:   config,
+		Store:    store,
+		ConfigDB: configDB,
+		Driver:   driver,
+		Executor: executor,
 		Runtime: func(*domain.Sandbox) (Runtime, error) {
 			return runtime, nil
 		},
 		Images: fakeControllerImages{},
+		Lifecycle: newTestRunLifecycle(testRunLifecycleDeps{
+			Config:   config,
+			Store:    store,
+			Driver:   driver,
+			Executor: executor,
+		}),
 	})
 	return controller, configDB, runtime
 }

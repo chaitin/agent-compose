@@ -16,7 +16,7 @@ func TestEnsureProjectRunSandboxReusePersistsMergedEnvAndTagsBeforeEnsureReload(
 	// Use a real Provisioner so Ensure reloads the sandbox from the store and
 	// replaces *sandbox with the persisted record (the exact path that
 	// previously wiped in-memory EnvItems/Summary.Tags merges).
-	fixture.controller.workspaceEnsurer = workspaces.NewProvisioner(fixture.config, fixture.configDB, fixture.store)
+	fixture.lifecycle.WorkspaceEnsurer = workspaces.NewProvisioner(fixture.config, fixture.configDB, fixture.store)
 	run := persistControllerFixtureRun(t, fixture, domain.ProjectRunRecord{
 		RunID:       "run-reuse-merge",
 		ProjectID:   "project-1",

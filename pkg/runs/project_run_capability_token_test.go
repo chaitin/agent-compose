@@ -52,14 +52,10 @@ func TestProjectRunCapabilityTokenLifecycle(t *testing.T) {
 	t.Run("start and resume index only after running state reload", func(t *testing.T) {
 		fixture := newControllerRunFixture(t)
 		indexer := &recordingCapabilitySandboxIndexer{}
-		fixture.controller.capTokens = indexer
+		fixture.setCapTokens(indexer)
 		sandbox := newProjectRunCapabilitySandbox(t, fixture, domain.VMStatusStopped)
 
-		lifecycle, err := fixture.controller.resolveLifecycle()
-		if err != nil {
-			t.Fatalf("resolveLifecycle: %v", err)
-		}
-		if _, err := lifecycle.ResumeLocked(fixture.ctx, sandbox, sandboxes.ResumeOptions{EventMessage: "resumed"}); err != nil {
+		if _, err := fixture.lifecycle.ResumeLocked(fixture.ctx, sandbox, sandboxes.ResumeOptions{EventMessage: "resumed"}); err != nil {
 			t.Fatalf("ResumeLocked: %v", err)
 		}
 		if len(indexer.indexed) != 1 {
@@ -81,15 +77,11 @@ func TestProjectRunCapabilityTokenLifecycle(t *testing.T) {
 	t.Run("start failure does not index", func(t *testing.T) {
 		fixture := newControllerRunFixture(t)
 		indexer := &recordingCapabilitySandboxIndexer{}
-		fixture.controller.capTokens = indexer
+		fixture.setCapTokens(indexer)
 		fixture.driver.startErr = errors.New("start failed")
 		sandbox := newProjectRunCapabilitySandbox(t, fixture, domain.VMStatusStopped)
 
-		lifecycle, err := fixture.controller.resolveLifecycle()
-		if err != nil {
-			t.Fatalf("resolveLifecycle: %v", err)
-		}
-		if _, err := lifecycle.ResumeLocked(fixture.ctx, sandbox, sandboxes.ResumeOptions{EventMessage: "resumed"}); !errors.Is(err, fixture.driver.startErr) {
+		if _, err := fixture.lifecycle.ResumeLocked(fixture.ctx, sandbox, sandboxes.ResumeOptions{EventMessage: "resumed"}); !errors.Is(err, fixture.driver.startErr) {
 			t.Fatalf("ResumeLocked error = %v", err)
 		}
 		if len(indexer.indexed) != 0 || len(indexer.revoked) != 0 {
@@ -102,7 +94,7 @@ func TestProjectRunCapabilityTokenLifecycle(t *testing.T) {
 			t.Run(status, func(t *testing.T) {
 				fixture := newControllerRunFixture(t)
 				indexer := &recordingCapabilitySandboxIndexer{}
-				fixture.controller.capTokens = indexer
+				fixture.setCapTokens(indexer)
 				sandbox := newProjectRunCapabilitySandbox(t, fixture, status)
 
 				if err := fixture.controller.stopProjectRunSandbox(fixture.ctx, sandbox); err != nil {
@@ -118,7 +110,7 @@ func TestProjectRunCapabilityTokenLifecycle(t *testing.T) {
 	t.Run("stop failure preserves index", func(t *testing.T) {
 		fixture := newControllerRunFixture(t)
 		indexer := &recordingCapabilitySandboxIndexer{}
-		fixture.controller.capTokens = indexer
+		fixture.setCapTokens(indexer)
 		fixture.driver.stopErr = errors.New("stop failed")
 		sandbox := newProjectRunCapabilitySandbox(t, fixture, domain.VMStatusRunning)
 
@@ -133,7 +125,7 @@ func TestProjectRunCapabilityTokenLifecycle(t *testing.T) {
 	t.Run("runtime release failure finalizes confirmed stop", func(t *testing.T) {
 		fixture := newControllerRunFixture(t)
 		indexer := &recordingCapabilitySandboxIndexer{}
-		fixture.controller.capTokens = indexer
+		fixture.setCapTokens(indexer)
 		releaseErr := errors.New("runtime release failed")
 		fixture.driver.removeErr = releaseErr
 		sandbox := newProjectRunCapabilitySandbox(t, fixture, domain.VMStatusRunning)
@@ -193,7 +185,7 @@ func TestProjectRunCapabilityTokenLifecycle(t *testing.T) {
 	t.Run("fallback remove revokes exactly once", func(t *testing.T) {
 		fixture := newControllerRunFixture(t)
 		indexer := &recordingCapabilitySandboxIndexer{}
-		fixture.controller.capTokens = indexer
+		fixture.setCapTokens(indexer)
 		sandbox := newProjectRunCapabilitySandbox(t, fixture, domain.VMStatusRunning)
 
 		err := fixture.controller.cleanupProjectRunSandboxByPolicy(
@@ -217,7 +209,7 @@ func TestProjectRunCapabilityTokenLifecycle(t *testing.T) {
 func TestProjectRunTrustedHeadersRemainTransientAndClearOnReuse(t *testing.T) {
 	fixture := newControllerRunFixture(t)
 	indexer := &recordingCapabilitySandboxIndexer{}
-	fixture.controller.capTokens = indexer
+	fixture.setCapTokens(indexer)
 	run := persistControllerFixtureRun(t, fixture, domain.ProjectRunRecord{
 		RunID:       "run-trusted-headers",
 		ProjectID:   "project-1",
@@ -297,7 +289,7 @@ func TestProjectRunTrustedHeadersRemainTransientAndClearOnReuse(t *testing.T) {
 func TestStartProjectRunPreservesTrustedHeadersForDetachedExecution(t *testing.T) {
 	fixture := newControllerRunFixture(t)
 	indexer := &recordingCapabilitySandboxIndexer{}
-	fixture.controller.capTokens = indexer
+	fixture.setCapTokens(indexer)
 	trusted := []domain.TrustedHeader{{Name: "x-mpi-user-id", Value: "user-1"}}
 	requestCtx := domain.NewContextWithTrustedHeaders(fixture.ctx, trusted)
 	sandbox := newProjectRunCapabilitySandbox(t, fixture, domain.VMStatusRunning)

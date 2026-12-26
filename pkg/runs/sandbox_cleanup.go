@@ -48,7 +48,7 @@ func (c *Controller) cleanupProjectRunSandboxByPolicy(ctx context.Context, sandb
 }
 
 func (c *Controller) stopProjectRunSandbox(ctx context.Context, sandbox *domain.Sandbox) error {
-	lifecycle, err := c.resolveLifecycle()
+	lifecycle, err := c.requireLifecycle()
 	if err != nil {
 		return err
 	}
@@ -59,7 +59,7 @@ func (c *Controller) stopProjectRunSandbox(ctx context.Context, sandbox *domain.
 // stopProjectRunSandboxLocked stops a project-run sandbox while the caller
 // owns its lifecycle lock for runtime removal.
 func (c *Controller) stopProjectRunSandboxLocked(ctx context.Context, sandbox *domain.Sandbox) error {
-	lifecycle, err := c.resolveLifecycle()
+	lifecycle, err := c.requireLifecycle()
 	if err != nil {
 		return err
 	}
@@ -67,66 +67,9 @@ func (c *Controller) stopProjectRunSandboxLocked(ctx context.Context, sandbox *d
 	return err
 }
 
-func (c *Controller) resolveLifecycle() (*sandboxes.Lifecycle, error) {
-	if c.lifecycle != nil {
-		return c.lifecycle, nil
+func (c *Controller) requireLifecycle() (*sandboxes.Lifecycle, error) {
+	if c == nil || c.lifecycle == nil {
+		return nil, fmt.Errorf("sandbox lifecycle is required")
 	}
-	if c.store == nil {
-		return nil, fmt.Errorf("sandbox store is required")
-	}
-	lifecycleStore, ok := c.store.(sandboxes.LifecycleStore)
-	if !ok {
-		return nil, fmt.Errorf("sandbox lifecycle store is required")
-	}
-	if c.driver == nil {
-		return nil, fmt.Errorf("sandbox driver is required")
-	}
-	detached, _ := c.configDB.(sandboxes.DetachedRunReader)
-	return &sandboxes.Lifecycle{
-		Config:           c.config,
-		Store:            lifecycleStore,
-		WorkspaceEnsurer: c.workspaceEnsurer,
-		Driver:           c.driver,
-		AccessRevoker:    c.capTokens,
-		AccessIndexer:    c.capTokens,
-		Notifier: runSandboxLifecycleNotifier{
-			streams:   c.streams,
-			dashboard: c.dashboard,
-		},
-		GuideWriter: func(ctx context.Context, sandbox *domain.Sandbox, capsetIDs []string) {
-			WriteCapabilityGuide(domain.NewContextWithRequestMetadata(ctx, domain.RequestMetadata{}), CapabilityGuideDeps{
-				Provider:       c.cap,
-				Store:          c.store,
-				Streams:        c.streams,
-				Config:         c.config,
-				WriteGuestFile: c.sandboxGuestFileWriter(sandbox),
-			}, sandbox, capsetIDs)
-		},
-		AgentPreparer: c.executor,
-		Locks:         c.lifecycleLocks,
-		DetachedRuns:  detached,
-	}, nil
-}
-
-type runSandboxLifecycleNotifier struct {
-	streams   *sandboxes.StreamBroker
-	dashboard DashboardNotifier
-}
-
-func (n runSandboxLifecycleNotifier) PublishSandboxUpdated(summary *domain.SandboxSummary) {
-	if n.streams != nil {
-		n.streams.PublishSandboxUpdated(summary)
-	}
-}
-
-func (n runSandboxLifecycleNotifier) PublishEventAdded(sandboxID string, event domain.SandboxEvent) {
-	if n.streams != nil {
-		n.streams.PublishEventAdded(sandboxID, event)
-	}
-}
-
-func (n runSandboxLifecycleNotifier) NotifyDashboard(reason string) {
-	if n.dashboard != nil {
-		n.dashboard.Notify(reason)
-	}
+	return c.lifecycle, nil
 }

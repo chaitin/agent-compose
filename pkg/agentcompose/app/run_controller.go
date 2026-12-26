@@ -26,7 +26,6 @@ import (
 	"github.com/chaitin/agent-compose/pkg/storage/sandboxstore"
 	"github.com/chaitin/agent-compose/pkg/telemetry"
 	"github.com/chaitin/agent-compose/pkg/volumes"
-	"github.com/chaitin/agent-compose/pkg/workspaces"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 )
 
@@ -38,12 +37,11 @@ func NewRunController(di do.Injector) (*runs.Controller, error) {
 	imageBackends := do.MustInvoke[*adapters.ImageBackends](di)
 	runtimeProvider := do.MustInvoke[adapters.RuntimeProvider](di)
 	return runs.NewController(runs.ControllerDependencies{
-		Config:           do.MustInvoke[*appconfig.Config](di),
-		Store:            do.MustInvoke[*sandboxstore.Store](di),
-		ConfigDB:         do.MustInvoke[*configstore.ConfigStore](di),
-		WorkspaceEnsurer: do.MustInvoke[workspaces.WorkspaceEnsurer](di),
-		Driver:           do.MustInvoke[*adapters.SandboxDriver](di),
-		Executor:         do.MustInvoke[*adapters.AgentExecutor](di),
+		Config:   do.MustInvoke[*appconfig.Config](di),
+		Store:    do.MustInvoke[*sandboxstore.Store](di),
+		ConfigDB: do.MustInvoke[*configstore.ConfigStore](di),
+		Driver:   do.MustInvoke[*adapters.SandboxDriver](di),
+		Executor: do.MustInvoke[*adapters.AgentExecutor](di),
 		Runtime: func(session *domain.Sandbox) (runs.Runtime, error) {
 			return runtimeProvider.ForSession(session)
 		},

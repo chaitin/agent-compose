@@ -18,7 +18,6 @@ import (
 	"github.com/chaitin/agent-compose/pkg/execution"
 	"github.com/chaitin/agent-compose/pkg/llms"
 	domain "github.com/chaitin/agent-compose/pkg/model"
-	"github.com/chaitin/agent-compose/pkg/runs"
 	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
 	"github.com/chaitin/agent-compose/pkg/storage/configstore"
@@ -32,40 +31,41 @@ type SchedulerVolumeResolver interface {
 }
 
 type SchedulerSandboxRunner struct {
-	Config           *appconfig.Config
-	Store            *sandboxstore.Store
-	ConfigDB         *configstore.ConfigStore
-	workspaceEnsurer workspaces.WorkspaceEnsurer
-	Driver           sandboxes.SandboxDriver
-	Cap              capabilities.Provider
-	Volumes          SchedulerVolumeResolver
-	Streams          *sandboxes.StreamBroker
-	Publisher        schedulers.ControllerPublisher
-	CapTokens        *CapabilitySandboxResolver
-	AgentExecutor    *AgentExecutor
-	LifecycleLocks   *sandboxes.LifecycleLocks
-	lifecycle        *sandboxes.Lifecycle
+	Config         *appconfig.Config
+	Store          *sandboxstore.Store
+	ConfigDB       *configstore.ConfigStore
+	Cap            capabilities.Provider
+	Volumes        SchedulerVolumeResolver
+	Streams        *sandboxes.StreamBroker
+	Publisher      schedulers.ControllerPublisher
+	LifecycleLocks *sandboxes.LifecycleLocks
+	lifecycle      *sandboxes.Lifecycle
 }
 
 // SchedulerSandboxRunnerDeps bundles NewSchedulerSandboxRunner's required
 // dependencies.
 type SchedulerSandboxRunnerDeps struct {
-	Config           *appconfig.Config
-	Store            *sandboxstore.Store
-	ConfigDB         *configstore.ConfigStore
-	WorkspaceEnsurer workspaces.WorkspaceEnsurer
-	Driver           sandboxes.SandboxDriver
-	Cap              capabilities.Provider
-	VolumeResolver   SchedulerVolumeResolver
-	Streams          *sandboxes.StreamBroker
-	Publisher        schedulers.ControllerPublisher
-	CapTokens        *CapabilitySandboxResolver
-	AgentExecutor    *AgentExecutor
-	Lifecycle        *sandboxes.Lifecycle
+	Config         *appconfig.Config
+	Store          *sandboxstore.Store
+	ConfigDB       *configstore.ConfigStore
+	Cap            capabilities.Provider
+	VolumeResolver SchedulerVolumeResolver
+	Streams        *sandboxes.StreamBroker
+	Publisher      schedulers.ControllerPublisher
+	Lifecycle      *sandboxes.Lifecycle
 }
 
 func NewSchedulerSandboxRunner(deps SchedulerSandboxRunnerDeps, locks ...*sandboxes.LifecycleLocks) *SchedulerSandboxRunner {
-	runner := &SchedulerSandboxRunner{Config: deps.Config, Store: deps.Store, ConfigDB: deps.ConfigDB, workspaceEnsurer: deps.WorkspaceEnsurer, Driver: deps.Driver, Cap: deps.Cap, Volumes: deps.VolumeResolver, Streams: deps.Streams, Publisher: deps.Publisher, CapTokens: deps.CapTokens, AgentExecutor: deps.AgentExecutor, lifecycle: deps.Lifecycle}
+	runner := &SchedulerSandboxRunner{
+		Config:    deps.Config,
+		Store:     deps.Store,
+		ConfigDB:  deps.ConfigDB,
+		Cap:       deps.Cap,
+		Volumes:   deps.VolumeResolver,
+		Streams:   deps.Streams,
+		Publisher: deps.Publisher,
+		lifecycle: deps.Lifecycle,
+	}
 	if len(locks) > 0 {
 		runner.LifecycleLocks = locks[0]
 	}
@@ -73,6 +73,13 @@ func NewSchedulerSandboxRunner(deps SchedulerSandboxRunnerDeps, locks ...*sandbo
 		runner.LifecycleLocks = sandboxes.NewLifecycleLocks()
 	}
 	return runner
+}
+
+func (r *SchedulerSandboxRunner) requireLifecycle() (*sandboxes.Lifecycle, error) {
+	if r == nil || r.lifecycle == nil {
+		return nil, fmt.Errorf("sandbox lifecycle is required")
+	}
+	return r.lifecycle, nil
 }
 
 func (r *SchedulerSandboxRunner) Shutdown(ctx context.Context, sessionID string) error {
@@ -85,7 +92,10 @@ func (r *SchedulerSandboxRunner) stopSession(ctx context.Context, sessionID stri
 		return nil
 	}
 	stopCtx := context.WithoutCancel(ctx)
-	lifecycle := r.resolveLifecycle()
+	lifecycle, err := r.requireLifecycle()
+	if err != nil {
+		return err
+	}
 	var outcome sandboxes.StopOutcome
 	var stopErr error
 	if retire {
@@ -108,37 +118,6 @@ func (r *SchedulerSandboxRunner) stopSession(ctx context.Context, sessionID stri
 	}
 	r.publish(stopCtx, "agent-compose.session.stopped", schedulers.SessionTopicPayload(outcome.Sandbox, "scheduler"))
 	return nil
-}
-
-func (r *SchedulerSandboxRunner) resolveLifecycle() *sandboxes.Lifecycle {
-	if r.lifecycle != nil {
-		return r.lifecycle
-	}
-	var detached sandboxes.DetachedRunReader
-	if r.ConfigDB != nil {
-		detached = r.ConfigDB
-	}
-	return &sandboxes.Lifecycle{
-		Config:           r.Config,
-		Store:            r.Store,
-		WorkspaceEnsurer: r.workspaceEnsurer,
-		Driver:           r.Driver,
-		AccessRevoker:    r.CapTokens,
-		AccessIndexer:    r.CapTokens,
-		Notifier:         NewSandboxLifecycleNotifier(r.Streams, nil),
-		GuideWriter: func(ctx context.Context, session *domain.Sandbox, capsetIDs []string) {
-			runs.WriteCapabilityGuide(domain.NewContextWithRequestMetadata(ctx, domain.RequestMetadata{}), runs.CapabilityGuideDeps{
-				Provider:       r.Cap,
-				Store:          r.Store,
-				Streams:        r.Streams,
-				Config:         r.Config,
-				WriteGuestFile: r.AgentExecutor.GuestFileWriterFor(session),
-			}, session, capsetIDs)
-		},
-		AgentPreparer: r.AgentExecutor,
-		Locks:         r.LifecycleLocks,
-		DetachedRuns:  detached,
-	}
 }
 
 // resolvedSchedulerSandboxConfig is the sandbox configuration
@@ -340,7 +319,10 @@ func (r *SchedulerSandboxRunner) Ensure(ctx context.Context, scheduler domain.Sc
 		return nil, "", err
 	}
 	isSticky := cfg.EffectivePolicy == domain.SchedulerSandboxPolicySticky && !cfg.ForceNew
-	lifecycle := r.resolveLifecycle()
+	lifecycle, err := r.requireLifecycle()
+	if err != nil {
+		return nil, "", err
+	}
 	// Commands and agent turns prepare their own capability files at exec
 	// time, including on the running-sticky fast path.
 	loaded, err := lifecycle.StartCreated(ctx, session, sandboxes.StartOptions{
@@ -415,7 +397,10 @@ func (r *SchedulerSandboxRunner) loadOrResumeLocked(ctx context.Context, session
 	if err != nil {
 		return nil, "", err
 	}
-	lifecycle := r.resolveLifecycle()
+	lifecycle, err := r.requireLifecycle()
+	if err != nil {
+		return nil, "", err
+	}
 	res, err := lifecycle.ResumeLocked(ctx, session, sandboxes.ResumeOptions{})
 	if err != nil {
 		return nil, "", err

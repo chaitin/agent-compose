@@ -28,18 +28,10 @@ func TestSchedulerSandboxRunnerLoadResumeAndShutdownCoverage(t *testing.T) {
 	bridge.config.LLMAPIProtocol = "responses"
 	projectTestDaemonLLMConfig(t, ctx, bridge)
 	publisher := &schedulerSessionPublisherFake{}
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config:           bridge.config,
-		Store:            bridge.store,
-		ConfigDB:         bridge.configDB,
-		WorkspaceEnsurer: bridge.workspaceEnsurer,
-		Driver:           driver,
-		Cap:              nil,
-		VolumeResolver:   nil,
-		Streams:          bridge.streams,
-		Publisher:        publisher,
-		CapTokens:        nil,
-		AgentExecutor:    bridge.agentExecutor,
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge:    bridge,
+		Driver:    driver,
+		Publisher: publisher,
 	})
 
 	running, err := bridge.store.CreateSandbox(ctx, "running", "", driverpkg.RuntimeDriverDocker, "", "", "scheduler", nil, nil, nil)
@@ -122,18 +114,9 @@ func TestSchedulerSandboxRunnerReleasedRuntimeResumePreparesAgentEnvironment(t *
 	bridge.config.LLMModel = "gpt-scheduler-retry"
 	bridge.config.LLMAPIProtocol = "responses"
 	projectTestDaemonLLMConfig(t, ctx, bridge)
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config:           bridge.config,
-		Store:            bridge.store,
-		ConfigDB:         bridge.configDB,
-		WorkspaceEnsurer: bridge.workspaceEnsurer,
-		Driver:           driver,
-		Cap:              nil,
-		VolumeResolver:   nil,
-		Streams:          bridge.streams,
-		Publisher:        nil,
-		CapTokens:        nil,
-		AgentExecutor:    bridge.agentExecutor,
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge: bridge,
+		Driver: driver,
 	})
 
 	released, err := bridge.store.CreateSandbox(ctx, "released", "", driverpkg.RuntimeDriverDocker, "", "", "scheduler", nil, nil, []domain.SandboxTag{
@@ -174,18 +157,11 @@ func TestSchedulerSandboxRunnerRuntimeReleaseFailureFinalizesConfirmedStop(t *te
 	publisher := &schedulerSessionPublisherFake{}
 	resolver := NewCapabilitySandboxResolver(bridge.store)
 	resolver.initialized = true
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config:           bridge.config,
-		Store:            bridge.store,
-		ConfigDB:         bridge.configDB,
-		WorkspaceEnsurer: bridge.workspaceEnsurer,
-		Driver:           driver,
-		Cap:              nil,
-		VolumeResolver:   nil,
-		Streams:          bridge.streams,
-		Publisher:        publisher,
-		CapTokens:        resolver,
-		AgentExecutor:    bridge.agentExecutor,
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge:    bridge,
+		Driver:    driver,
+		Publisher: publisher,
+		CapTokens: resolver,
 	})
 
 	const capabilityToken = "capability-token"
@@ -243,18 +219,9 @@ func TestSchedulerSandboxRunnerRuntimeReleaseFailureFinalizesConfirmedStop(t *te
 func TestSchedulerSandboxRunnerRejectsUnsupportedStickyResumeBeforeSideEffects(t *testing.T) {
 	ctx := context.Background()
 	bridge, driver := newTestSandboxRPCBridge(t)
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config:           bridge.config,
-		Store:            bridge.store,
-		ConfigDB:         bridge.configDB,
-		WorkspaceEnsurer: bridge.workspaceEnsurer,
-		Driver:           driver,
-		Cap:              nil,
-		VolumeResolver:   nil,
-		Streams:          bridge.streams,
-		Publisher:        nil,
-		CapTokens:        nil,
-		AgentExecutor:    bridge.agentExecutor,
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge: bridge,
+		Driver: driver,
 	})
 	session, err := bridge.store.CreateSandbox(ctx, "historical sticky", "", driverpkg.RuntimeDriverMicrosandbox, "", "", "scheduler", nil, nil, nil)
 	if err != nil {
@@ -297,18 +264,10 @@ func TestSchedulerSandboxRunnerRejectsUncompiledDriverBeforePersistence(t *testi
 			ctx := context.Background()
 			bridge, sandboxDriver := newTestSandboxRPCBridge(t)
 			publisher := &schedulerSessionPublisherFake{}
-			runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-				Config:           bridge.config,
-				Store:            bridge.store,
-				ConfigDB:         bridge.configDB,
-				WorkspaceEnsurer: bridge.workspaceEnsurer,
-				Driver:           sandboxDriver,
-				Cap:              nil,
-				VolumeResolver:   nil,
-				Streams:          bridge.streams,
-				Publisher:        publisher,
-				CapTokens:        nil,
-				AgentExecutor:    bridge.agentExecutor,
+			runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+				Bridge:    bridge,
+				Driver:    sandboxDriver,
+				Publisher: publisher,
 			})
 			scheduler := domain.Scheduler{Summary: domain.SchedulerSummary{
 				ID:            "scheduler-uncompiled-" + runtimeDriver,
@@ -390,18 +349,10 @@ func TestSchedulerSandboxRunnerResolvesVolumeMounts(t *testing.T) {
 		}},
 		warnings: []string{"volume target /cache overlaps test path"},
 	}
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config:           bridge.config,
-		Store:            bridge.store,
-		ConfigDB:         bridge.configDB,
-		WorkspaceEnsurer: bridge.workspaceEnsurer,
-		Driver:           driver,
-		Cap:              nil,
-		VolumeResolver:   resolver,
-		Streams:          bridge.streams,
-		Publisher:        nil,
-		CapTokens:        nil,
-		AgentExecutor:    bridge.agentExecutor,
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge:         bridge,
+		Driver:         driver,
+		VolumeResolver: resolver,
 	})
 	projectRoot := t.TempDir()
 	projectPath := filepath.Join(projectRoot, "agent-compose.yml")

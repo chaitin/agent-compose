@@ -117,7 +117,6 @@ type Controller struct {
 	config              *appconfig.Config
 	store               SandboxRuntimeStore
 	configDB            ControllerStore
-	workspaceEnsurer    workspaces.WorkspaceEnsurer
 	driver              SandboxDriver
 	executor            AgentExecutor
 	runtime             RuntimeProvider
@@ -153,7 +152,6 @@ type ControllerDependencies struct {
 	Config              *appconfig.Config
 	Store               SandboxRuntimeStore
 	ConfigDB            ControllerStore
-	WorkspaceEnsurer    workspaces.WorkspaceEnsurer
 	Driver              SandboxDriver
 	Executor            AgentExecutor
 	Runtime             RuntimeProvider
@@ -175,8 +173,7 @@ type ControllerDependencies struct {
 	Recorder *telemetry.Recorder
 	// Uploads is optional: nil makes the upload input source unavailable.
 	Uploads UploadResolver
-	// Lifecycle is optional for unit tests; production wires the daemon-wide
-	// singleton.
+	// Lifecycle coordinates sandbox start, resume, refresh, and stop.
 	Lifecycle *sandboxes.Lifecycle
 }
 
@@ -201,7 +198,6 @@ func NewController(deps ControllerDependencies) *Controller {
 		config:              deps.Config,
 		store:               deps.Store,
 		configDB:            deps.ConfigDB,
-		workspaceEnsurer:    deps.WorkspaceEnsurer,
 		driver:              deps.Driver,
 		executor:            deps.Executor,
 		runtime:             deps.Runtime,

@@ -101,7 +101,20 @@ func TestIntegrationDetachedProjectRunRetainsCapabilityScopeAndSandbox(t *testin
 	}
 	locks := sandboxes.NewLifecycleLocks()
 	driver := &fakeControllerDriver{}
-	fresh := &Controller{config: first.config, configDB: store, store: first.store, lifecycleLocks: locks, driver: driver}
+	fresh := &Controller{
+		config:         first.config,
+		configDB:       store,
+		store:          first.store,
+		lifecycleLocks: locks,
+		driver:         driver,
+		lifecycle: newTestRunLifecycle(testRunLifecycleDeps{
+			Config:       first.config,
+			Store:        first.store.(sandboxes.LifecycleStore),
+			Driver:       driver,
+			Locks:        locks,
+			DetachedRuns: store,
+		}),
+	}
 	// Even before the new follower obtains its reference, another run's
 	// stop-on-completion must not stop the surviving detached task.
 	if err := fresh.stopProjectRunSandbox(ctx, sandbox); !errors.Is(err, sandboxes.ErrSandboxInUse) || driver.stopped {

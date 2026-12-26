@@ -69,7 +69,7 @@ func TestSandboxRPCBridgeCreateSessionUsesWorkspaceEnsurer(t *testing.T) {
 		}
 		return bridge.store.UpdateSandbox(ctx, sandbox)
 	}
-	bridge.workspaceEnsurer = ensurer
+	bridge.lifecycle.WorkspaceEnsurer = ensurer
 	bridge.cap = testCapabilityProvider{guide: func(context.Context, string) ([]byte, error) {
 		order = append(order, "guide")
 		return []byte("# capability guide"), nil
@@ -126,7 +126,7 @@ func TestSandboxRPCBridgeCreateSessionWorkspaceEnsurerErrorShortCircuitsDriver(t
 	bridge, driver := newTestSandboxRPCBridge(t)
 	ensureErr := errors.New("workspace provisioning failed")
 	ensurer := &recordingBridgeWorkspaceEnsurer{err: ensureErr}
-	bridge.workspaceEnsurer = ensurer
+	bridge.lifecycle.WorkspaceEnsurer = ensurer
 
 	_, err := bridge.createSandbox(ctx, sandboxRPCCreateRequest{Title: "workspace failure"}, domain.SandboxTypeManual)
 	if err == nil {
@@ -175,7 +175,7 @@ func TestSandboxRPCBridgeCreateSessionRuntimeFailurePreservesReadyProvisioning(t
 		}
 		return bridge.store.UpdateSandbox(ctx, sandbox)
 	}}
-	bridge.workspaceEnsurer = ensurer
+	bridge.lifecycle.WorkspaceEnsurer = ensurer
 	startErr := errors.New("runtime start failed")
 	driver.startErr = startErr
 

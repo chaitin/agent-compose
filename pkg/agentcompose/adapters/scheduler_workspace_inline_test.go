@@ -83,18 +83,11 @@ func TestSchedulerSandboxRunnerEnsureResolvesInlineGitWorkspace(t *testing.T) {
 	bridge, driver := newTestSandboxRPCBridge(t)
 	ensurer := &recordingSchedulerWorkspaceEnsurer{}
 	publisher := &schedulerSessionPublisherFake{}
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config:           bridge.config,
-		Store:            bridge.store,
-		ConfigDB:         bridge.configDB,
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge:           bridge,
 		WorkspaceEnsurer: ensurer,
 		Driver:           driver,
-		Cap:              nil,
-		VolumeResolver:   nil,
-		Streams:          bridge.streams,
 		Publisher:        publisher,
-		CapTokens:        nil,
-		AgentExecutor:    bridge.agentExecutor,
 	})
 
 	scheduler := domain.Scheduler{Summary: domain.SchedulerSummary{
@@ -144,18 +137,11 @@ func TestSchedulerSandboxRunnerEnsureResolvesInlineHTTPWorkspace(t *testing.T) {
 	bridge, driver := newTestSandboxRPCBridge(t)
 	ensurer := &recordingSchedulerWorkspaceEnsurer{}
 	publisher := &schedulerSessionPublisherFake{}
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config:           bridge.config,
-		Store:            bridge.store,
-		ConfigDB:         bridge.configDB,
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge:           bridge,
 		WorkspaceEnsurer: ensurer,
 		Driver:           driver,
-		Cap:              nil,
-		VolumeResolver:   nil,
-		Streams:          bridge.streams,
 		Publisher:        publisher,
-		CapTokens:        nil,
-		AgentExecutor:    bridge.agentExecutor,
 	})
 
 	scheduler := domain.Scheduler{Summary: domain.SchedulerSummary{
@@ -211,18 +197,11 @@ func TestSchedulerSandboxRunnerEnsureResolvesInlineFileWorkspace(t *testing.T) {
 	bridge, driver := newTestSandboxRPCBridge(t)
 	ensurer := &recordingSchedulerWorkspaceEnsurer{}
 	publisher := &schedulerSessionPublisherFake{}
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config:           bridge.config,
-		Store:            bridge.store,
-		ConfigDB:         bridge.configDB,
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge:           bridge,
 		WorkspaceEnsurer: ensurer,
 		Driver:           driver,
-		Cap:              nil,
-		VolumeResolver:   nil,
-		Streams:          bridge.streams,
 		Publisher:        publisher,
-		CapTokens:        nil,
-		AgentExecutor:    bridge.agentExecutor,
 	})
 
 	projectSource := t.TempDir()
@@ -275,18 +254,11 @@ func TestSchedulerSandboxRunnerConcurrentInlineFileWorkspaceGenerationsAreIndepe
 	bridge, driver := newTestSandboxRPCBridge(t)
 	ensurer := &recordingSchedulerWorkspaceEnsurer{}
 	publisher := &schedulerSessionPublisherFake{}
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config:           bridge.config,
-		Store:            bridge.store,
-		ConfigDB:         bridge.configDB,
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge:           bridge,
 		WorkspaceEnsurer: ensurer,
 		Driver:           driver,
-		Cap:              nil,
-		VolumeResolver:   nil,
-		Streams:          bridge.streams,
 		Publisher:        publisher,
-		CapTokens:        nil,
-		AgentExecutor:    bridge.agentExecutor,
 	})
 
 	projectSource := t.TempDir()
@@ -395,18 +367,11 @@ func TestSchedulerSandboxRunnerConcurrentEnsureConsumesIndependentGenerations(t 
 	bridge, driver := newTestSandboxRPCBridge(t)
 	provisioner := workspaces.NewProvisioner(bridge.config, bridge.configDB, bridge.store)
 	publisher := &schedulerSessionPublisherFake{}
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config:           bridge.config,
-		Store:            bridge.store,
-		ConfigDB:         bridge.configDB,
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge:           bridge,
 		WorkspaceEnsurer: provisioner,
 		Driver:           &concurrentInlineWorkspaceDriver{fakeRPCSandboxDriver: driver},
-		Cap:              nil,
-		VolumeResolver:   nil,
-		Streams:          bridge.streams,
 		Publisher:        publisher,
-		CapTokens:        nil,
-		AgentExecutor:    bridge.agentExecutor,
 	})
 
 	projectSource := t.TempDir()
@@ -522,18 +487,11 @@ func TestSchedulerSandboxRunnerEnsureReleasesFileWorkspaceLockOnEnsurerPanic(t *
 		return nil
 	}}
 	publisher := &schedulerSessionPublisherFake{}
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config:           bridge.config,
-		Store:            bridge.store,
-		ConfigDB:         bridge.configDB,
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge:           bridge,
 		WorkspaceEnsurer: ensurer,
 		Driver:           driver,
-		Cap:              nil,
-		VolumeResolver:   nil,
-		Streams:          bridge.streams,
 		Publisher:        publisher,
-		CapTokens:        nil,
-		AgentExecutor:    bridge.agentExecutor,
 	})
 
 	projectSource := t.TempDir()
