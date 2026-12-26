@@ -54,6 +54,10 @@ type fileWorkspaceLockTable struct {
 }
 
 func (t *fileWorkspaceLockTable) lock(id string) func() {
+	if t == nil {
+		return func() {}
+	}
+	id = strings.TrimSpace(id)
 	t.mu.Lock()
 	if t.entries == nil {
 		t.entries = make(map[string]*fileWorkspaceLockEntry)
@@ -71,7 +75,7 @@ func (t *fileWorkspaceLockTable) lock(id string) func() {
 		entry.mu.Unlock()
 		t.mu.Lock()
 		entry.refs--
-		if entry.refs == 0 {
+		if entry.refs == 0 && t.entries[id] == entry {
 			delete(t.entries, id)
 		}
 		t.mu.Unlock()

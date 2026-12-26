@@ -69,73 +69,73 @@ func vmStatusExpectation() string {
 	return strings.Join(names[:len(names)-1], ", ") + ", or " + names[len(names)-1]
 }
 
-// VMStatusEvent identifies a lifecycle event that transitions a sandbox's
+// vmStatusEvent identifies a lifecycle event that transitions a sandbox's
 // persisted VMStatus.
-type VMStatusEvent string
+type vmStatusEvent string
 
 const (
-	EventStart       VMStatusEvent = "start"
-	EventResume      VMStatusEvent = "resume"
-	EventFail        VMStatusEvent = "fail"
-	EventStop        VMStatusEvent = "stop"
-	EventRuntimeLost VMStatusEvent = "runtime_lost"
-	EventDelete      VMStatusEvent = "delete"
+	eventStart       vmStatusEvent = "start"
+	eventResume      vmStatusEvent = "resume"
+	eventFail        vmStatusEvent = "fail"
+	eventStop        vmStatusEvent = "stop"
+	eventRuntimeLost vmStatusEvent = "runtime_lost"
+	eventDelete      vmStatusEvent = "delete"
 )
 
-// VMStatusTransition describes one allowed edge in the sandbox VMStatus
+// vmStatusTransition describes one allowed edge in the sandbox VMStatus
 // transition table.
-type VMStatusTransition struct {
+type vmStatusTransition struct {
 	From  string
-	Event VMStatusEvent
+	Event vmStatusEvent
 	To    string
 }
 
-var vmStatusTransitions = []VMStatusTransition{
-	// EventStart: newly created sandbox reaching running state (1 edge).
-	{From: domain.VMStatusPending, Event: EventStart, To: domain.VMStatusRunning},
+var allowedVMStatusTransitions = []vmStatusTransition{
+	// eventStart: newly created sandbox reaching running state (1 edge).
+	{From: domain.VMStatusPending, Event: eventStart, To: domain.VMStatusRunning},
 
-	// EventResume: resuming a pending/stopped/failed sandbox or cold-recovering
+	// eventResume: resuming a pending/stopped/failed sandbox or cold-recovering
 	// an unreachable running sandbox (4 edges).
-	{From: domain.VMStatusPending, Event: EventResume, To: domain.VMStatusRunning},
-	{From: domain.VMStatusStopped, Event: EventResume, To: domain.VMStatusRunning},
-	{From: domain.VMStatusFailed, Event: EventResume, To: domain.VMStatusRunning},
-	{From: domain.VMStatusRunning, Event: EventResume, To: domain.VMStatusRunning},
+	{From: domain.VMStatusPending, Event: eventResume, To: domain.VMStatusRunning},
+	{From: domain.VMStatusStopped, Event: eventResume, To: domain.VMStatusRunning},
+	{From: domain.VMStatusFailed, Event: eventResume, To: domain.VMStatusRunning},
+	{From: domain.VMStatusRunning, Event: eventResume, To: domain.VMStatusRunning},
 
-	// EventFail: startup/resume/cold-recovery failure or interrupted-startup
+	// eventFail: startup/resume/cold-recovery failure or interrupted-startup
 	// reconciliation (4 edges; never exits DELETING).
-	{From: domain.VMStatusPending, Event: EventFail, To: domain.VMStatusFailed},
-	{From: domain.VMStatusStopped, Event: EventFail, To: domain.VMStatusFailed},
-	{From: domain.VMStatusFailed, Event: EventFail, To: domain.VMStatusFailed},
-	{From: domain.VMStatusRunning, Event: EventFail, To: domain.VMStatusFailed},
+	{From: domain.VMStatusPending, Event: eventFail, To: domain.VMStatusFailed},
+	{From: domain.VMStatusStopped, Event: eventFail, To: domain.VMStatusFailed},
+	{From: domain.VMStatusFailed, Event: eventFail, To: domain.VMStatusFailed},
+	{From: domain.VMStatusRunning, Event: eventFail, To: domain.VMStatusFailed},
 
-	// EventStop: confirmed stop or StartAttemptedAt fence cleanup (4 edges;
+	// eventStop: confirmed stop or StartAttemptedAt fence cleanup (4 edges;
 	// never exits DELETING).
-	{From: domain.VMStatusRunning, Event: EventStop, To: domain.VMStatusStopped},
-	{From: domain.VMStatusPending, Event: EventStop, To: domain.VMStatusStopped},
-	{From: domain.VMStatusFailed, Event: EventStop, To: domain.VMStatusStopped},
-	{From: domain.VMStatusStopped, Event: EventStop, To: domain.VMStatusStopped},
+	{From: domain.VMStatusRunning, Event: eventStop, To: domain.VMStatusStopped},
+	{From: domain.VMStatusPending, Event: eventStop, To: domain.VMStatusStopped},
+	{From: domain.VMStatusFailed, Event: eventStop, To: domain.VMStatusStopped},
+	{From: domain.VMStatusStopped, Event: eventStop, To: domain.VMStatusStopped},
 
-	// EventRuntimeLost: live running runtime discovered unreachable (1 edge).
-	{From: domain.VMStatusRunning, Event: EventRuntimeLost, To: domain.VMStatusStopped},
+	// eventRuntimeLost: live running runtime discovered unreachable (1 edge).
+	{From: domain.VMStatusRunning, Event: eventRuntimeLost, To: domain.VMStatusStopped},
 
-	// EventDelete: marking deletion intent; DELETING -> DELETING is idempotent
+	// eventDelete: marking deletion intent; DELETING -> DELETING is idempotent
 	// for journal-less deletion recovery (5 edges).
-	{From: domain.VMStatusPending, Event: EventDelete, To: domain.VMStatusDeleting},
-	{From: domain.VMStatusRunning, Event: EventDelete, To: domain.VMStatusDeleting},
-	{From: domain.VMStatusStopped, Event: EventDelete, To: domain.VMStatusDeleting},
-	{From: domain.VMStatusFailed, Event: EventDelete, To: domain.VMStatusDeleting},
-	{From: domain.VMStatusDeleting, Event: EventDelete, To: domain.VMStatusDeleting},
+	{From: domain.VMStatusPending, Event: eventDelete, To: domain.VMStatusDeleting},
+	{From: domain.VMStatusRunning, Event: eventDelete, To: domain.VMStatusDeleting},
+	{From: domain.VMStatusStopped, Event: eventDelete, To: domain.VMStatusDeleting},
+	{From: domain.VMStatusFailed, Event: eventDelete, To: domain.VMStatusDeleting},
+	{From: domain.VMStatusDeleting, Event: eventDelete, To: domain.VMStatusDeleting},
 }
 
-// VMStatusTransitions returns a caller-owned copy of the allowed sandbox
+// vmStatusTransitions returns a caller-owned copy of the allowed sandbox
 // VMStatus transition edges.
-func VMStatusTransitions() []VMStatusTransition {
-	return append([]VMStatusTransition(nil), vmStatusTransitions...)
+func vmStatusTransitions() []vmStatusTransition {
+	return append([]vmStatusTransition(nil), allowedVMStatusTransitions...)
 }
 
-func validVMStatusEvent(event VMStatusEvent) bool {
+func validVMStatusEvent(event vmStatusEvent) bool {
 	switch event {
-	case EventStart, EventResume, EventFail, EventStop, EventRuntimeLost, EventDelete:
+	case eventStart, eventResume, eventFail, eventStop, eventRuntimeLost, eventDelete:
 		return true
 	default:
 		return false
@@ -157,9 +157,9 @@ func normalizeRequiredVMStatus(value string) (string, error) {
 	return status, nil
 }
 
-// NextVMStatus validates the (from, event) pair against the sandbox VMStatus
+// nextVMStatus validates the (from, event) pair against the sandbox VMStatus
 // transition table and returns the resulting canonical VMStatus.
-func NextVMStatus(from string, event VMStatusEvent) (string, error) {
+func nextVMStatus(from string, event vmStatusEvent) (string, error) {
 	canonicalFrom, err := normalizeRequiredVMStatus(from)
 	if err != nil {
 		return "", err
@@ -167,7 +167,7 @@ func NextVMStatus(from string, event VMStatusEvent) (string, error) {
 	if !validVMStatusEvent(event) {
 		return "", fmt.Errorf("%w: unknown sandbox VM status event %q", domain.ErrInvalidArgument, event)
 	}
-	for _, edge := range vmStatusTransitions {
+	for _, edge := range allowedVMStatusTransitions {
 		if edge.From == canonicalFrom && edge.Event == event {
 			return edge.To, nil
 		}
@@ -178,12 +178,12 @@ func NextVMStatus(from string, event VMStatusEvent) (string, error) {
 	return "", fmt.Errorf("%w: sandbox VM status transition %q via %q is not allowed", domain.ErrFailedPrecondition, canonicalFrom, event)
 }
 
-// TransitionVMStatus validates and applies a VMStatus transition on sandbox.
-func TransitionVMStatus(sandbox *domain.Sandbox, event VMStatusEvent) error {
+// transitionVMStatus validates and applies a VMStatus transition on sandbox.
+func transitionVMStatus(sandbox *domain.Sandbox, event vmStatusEvent) error {
 	if sandbox == nil {
 		return fmt.Errorf("%w: sandbox is required", domain.ErrInvalidArgument)
 	}
-	next, err := NextVMStatus(sandbox.Summary.VMStatus, event)
+	next, err := nextVMStatus(sandbox.Summary.VMStatus, event)
 	if err != nil {
 		return err
 	}
@@ -191,9 +191,9 @@ func TransitionVMStatus(sandbox *domain.Sandbox, event VMStatusEvent) error {
 	return nil
 }
 
-// RollbackDeletingVMStatus is the sole permitted exit from DELETING, restoring
+// rollbackDeletingVMStatus is the sole permitted exit from DELETING, restoring
 // a sandbox's persisted VMStatus to one of PENDING, RUNNING, STOPPED, or FAILED.
-func RollbackDeletingVMStatus(sandbox *domain.Sandbox, target string) error {
+func rollbackDeletingVMStatus(sandbox *domain.Sandbox, target string) error {
 	if sandbox == nil {
 		return fmt.Errorf("%w: sandbox is required", domain.ErrInvalidArgument)
 	}

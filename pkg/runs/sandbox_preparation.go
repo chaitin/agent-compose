@@ -127,7 +127,7 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 		}
 	}
 	if sandboxID := strings.TrimSpace(req.SandboxID); sandboxID != "" {
-		unlock := c.lifecycleLocks.Lock(sandboxID)
+		unlock := c.lifecycle.Lock(sandboxID)
 		locked := true
 		defer func() {
 			if locked {
@@ -223,7 +223,7 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 				if err != nil {
 					return SandboxResult{Sandbox: sandbox}, err
 				}
-				c.lifecycleLocks.TrackExecution(ctx, refreshed.Summary.ID)
+				lifecycle.TrackExecution(ctx, refreshed.Summary.ID)
 				return SandboxResult{Sandbox: refreshed, Warnings: warnings}, nil
 			}
 			resumed, err := lifecycle.ResumeLocked(ctx, sandbox, sandboxes.ResumeOptions{
@@ -232,7 +232,7 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 			if err != nil {
 				return SandboxResult{Sandbox: sandbox}, err
 			}
-			c.lifecycleLocks.TrackExecution(ctx, resumed.Sandbox.Summary.ID)
+			lifecycle.TrackExecution(ctx, resumed.Sandbox.Summary.ID)
 			c.publishProjectRunSandboxTopic(run.ProjectID, "agent-compose.sandbox.resumed", resumed.Sandbox)
 			return SandboxResult{Sandbox: resumed.Sandbox, Warnings: warnings}, nil
 		}
@@ -273,6 +273,10 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 	if err := c.preflightSandboxRuntime(ctx, run, driver, guestImage, driverK8s); err != nil {
 		return SandboxResult{}, err
 	}
+	lifecycle, err := c.requireLifecycle()
+	if err != nil {
+		return SandboxResult{}, err
+	}
 	sandbox, err := c.store.CreateSandboxWithOptions(ctx,
 		SandboxTitle(run),
 		"",
@@ -297,13 +301,13 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 		return SandboxResult{Sandbox: sandbox, Created: true, Warnings: volumeWarnings}, errors.Join(bindErr, removeErr)
 	}
 	sandbox.SetProviderEnvItems(prepared.ProviderEnvItems)
-	lifecycle, err := c.requireLifecycle()
-	if err != nil {
-		return SandboxResult{Sandbox: sandbox, Created: true, Warnings: volumeWarnings}, err
-	}
 	loaded, err := lifecycle.StartCreated(ctx, sandbox, sandboxes.StartOptions{
-		AgentConfig:      agentConfig,
-		AgentDefinition:  prepared.AgentDefinition,
+		PrepareAgent: func(prepareCtx context.Context, sb *domain.Sandbox) error {
+			if c.executor == nil {
+				return fmt.Errorf("agent executor is required")
+			}
+			return c.executor.PrepareSandboxAgentEnvironment(prepareCtx, sb, agentConfig, prepared.AgentDefinition)
+		},
 		EventMessage:     "sandbox started for project run",
 		DeferAccessIndex: stickySchedulerID != "",
 	})
@@ -311,7 +315,7 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 		return SandboxResult{Sandbox: sandbox, Created: true, Warnings: volumeWarnings}, err
 	}
 	sandbox = loaded
-	c.lifecycleLocks.TrackExecution(ctx, sandbox.Summary.ID)
+	lifecycle.TrackExecution(ctx, sandbox.Summary.ID)
 	if stickySchedulerID != "" {
 		if !hasBindingStore {
 			return SandboxResult{Sandbox: sandbox, Created: true, Warnings: volumeWarnings}, fmt.Errorf("sticky sandbox binding store is required")

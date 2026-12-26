@@ -31,15 +31,15 @@ type SchedulerVolumeResolver interface {
 }
 
 type SchedulerSandboxRunner struct {
-	Config         *appconfig.Config
-	Store          *sandboxstore.Store
-	ConfigDB       *configstore.ConfigStore
-	Cap            capabilities.Provider
-	Volumes        SchedulerVolumeResolver
-	Streams        *sandboxes.StreamBroker
-	Publisher      schedulers.ControllerPublisher
-	LifecycleLocks *sandboxes.LifecycleLocks
-	lifecycle      *sandboxes.Lifecycle
+	Config        *appconfig.Config
+	Store         *sandboxstore.Store
+	ConfigDB      *configstore.ConfigStore
+	Cap           capabilities.Provider
+	Volumes       SchedulerVolumeResolver
+	Streams       *sandboxes.StreamBroker
+	Publisher     schedulers.ControllerPublisher
+	AgentExecutor *AgentExecutor
+	lifecycle     *sandboxes.Lifecycle
 }
 
 // SchedulerSandboxRunnerDeps bundles NewSchedulerSandboxRunner's required
@@ -52,27 +52,22 @@ type SchedulerSandboxRunnerDeps struct {
 	VolumeResolver SchedulerVolumeResolver
 	Streams        *sandboxes.StreamBroker
 	Publisher      schedulers.ControllerPublisher
+	AgentExecutor  *AgentExecutor
 	Lifecycle      *sandboxes.Lifecycle
 }
 
-func NewSchedulerSandboxRunner(deps SchedulerSandboxRunnerDeps, locks ...*sandboxes.LifecycleLocks) *SchedulerSandboxRunner {
-	runner := &SchedulerSandboxRunner{
-		Config:    deps.Config,
-		Store:     deps.Store,
-		ConfigDB:  deps.ConfigDB,
-		Cap:       deps.Cap,
-		Volumes:   deps.VolumeResolver,
-		Streams:   deps.Streams,
-		Publisher: deps.Publisher,
-		lifecycle: deps.Lifecycle,
+func NewSchedulerSandboxRunner(deps SchedulerSandboxRunnerDeps) *SchedulerSandboxRunner {
+	return &SchedulerSandboxRunner{
+		Config:        deps.Config,
+		Store:         deps.Store,
+		ConfigDB:      deps.ConfigDB,
+		Cap:           deps.Cap,
+		Volumes:       deps.VolumeResolver,
+		Streams:       deps.Streams,
+		Publisher:     deps.Publisher,
+		AgentExecutor: deps.AgentExecutor,
+		lifecycle:     deps.Lifecycle,
 	}
-	if len(locks) > 0 {
-		runner.LifecycleLocks = locks[0]
-	}
-	if runner.LifecycleLocks == nil {
-		runner.LifecycleLocks = sandboxes.NewLifecycleLocks()
-	}
-	return runner
 }
 
 func (r *SchedulerSandboxRunner) requireLifecycle() (*sandboxes.Lifecycle, error) {
@@ -314,27 +309,31 @@ func (r *SchedulerSandboxRunner) Ensure(ctx context.Context, scheduler domain.Sc
 		}
 	}
 
+	lifecycle, err := r.requireLifecycle()
+	if err != nil {
+		return nil, "", err
+	}
 	session, err := r.createSchedulerSandbox(ctx, scheduler, request, cfg)
 	if err != nil {
 		return nil, "", err
 	}
 	isSticky := cfg.EffectivePolicy == domain.SchedulerSandboxPolicySticky && !cfg.ForceNew
-	lifecycle, err := r.requireLifecycle()
-	if err != nil {
-		return nil, "", err
-	}
 	// Commands and agent turns prepare their own capability files at exec
 	// time, including on the running-sticky fast path.
 	loaded, err := lifecycle.StartCreated(ctx, session, sandboxes.StartOptions{
-		AgentConfig:      cfg.AgentConfig,
-		AgentDefinition:  cfg.AgentDefinition,
+		PrepareAgent: func(prepareCtx context.Context, sb *domain.Sandbox) error {
+			if r.AgentExecutor == nil {
+				return fmt.Errorf("agent executor is required")
+			}
+			return r.AgentExecutor.PrepareSandboxAgentEnvironment(prepareCtx, sb, cfg.AgentConfig, cfg.AgentDefinition)
+		},
 		CapsetIDs:        scheduler.Summary.CapsetIDs,
 		DeferAccessIndex: isSticky,
 	})
 	if err != nil {
 		return nil, "", err
 	}
-	r.LifecycleLocks.TrackExecution(ctx, loaded.Summary.ID)
+	lifecycle.TrackExecution(ctx, loaded.Summary.ID)
 	if isSticky {
 		claimed, err := r.bindSchedulerSandbox(ctx, domain.SchedulerBinding{
 			SchedulerID:         scheduler.Summary.ID,
@@ -377,17 +376,17 @@ func (r *SchedulerSandboxRunner) Ensure(ctx context.Context, scheduler domain.Sc
 }
 
 func (r *SchedulerSandboxRunner) Load(ctx context.Context, sessionID string) (*domain.Sandbox, error) {
-	unlock := r.LifecycleLocks.Lock(sessionID)
+	unlock := r.lifecycle.Lock(sessionID)
 	defer unlock()
 	session, err := r.Store.GetSandbox(ctx, sessionID)
 	if err == nil && session.Summary.VMStatus == domain.VMStatusRunning {
-		r.LifecycleLocks.TrackExecution(ctx, sessionID)
+		r.lifecycle.TrackExecution(ctx, sessionID)
 	}
 	return session, err
 }
 
 func (r *SchedulerSandboxRunner) LoadOrResume(ctx context.Context, sessionID string) (*domain.Sandbox, string, error) {
-	unlock := r.LifecycleLocks.Lock(sessionID)
+	unlock := r.lifecycle.Lock(sessionID)
 	defer unlock()
 	return r.loadOrResumeLocked(ctx, sessionID)
 }

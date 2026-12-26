@@ -12,7 +12,6 @@ import (
 
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
-	"github.com/chaitin/agent-compose/pkg/execution"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/workspaces"
 )
@@ -67,13 +66,6 @@ type SandboxAccessIndexer interface {
 	IndexSandbox(context.Context, *domain.Sandbox)
 }
 
-// AgentEnvironmentPreparer prepares guest agent runtime configuration before
-// starting a sandbox VM.
-type AgentEnvironmentPreparer interface {
-	PrepareSandboxAgentEnvironment(context.Context, *domain.Sandbox, execution.AgentConfig, *domain.AgentDefinition) error
-	PrepareSandboxAgentEnvironmentFromTags(context.Context, *domain.Sandbox) error
-}
-
 type LifecycleNotifier interface {
 	PublishSandboxUpdated(*domain.SandboxSummary)
 	PublishEventAdded(string, domain.SandboxEvent)
@@ -97,9 +89,64 @@ type Lifecycle struct {
 	AccessIndexer    SandboxAccessIndexer
 	Notifier         LifecycleNotifier
 	GuideWriter      CapabilityGuideWriter
-	AgentPreparer    AgentEnvironmentPreparer
-	Locks            *LifecycleLocks
-	DetachedRuns     DetachedRunReader
+	// PrepareAgentEnvironment prepares guest agent runtime configuration from
+	// persisted sandbox tags before resuming an unstarted or runtime-released
+	// sandbox.
+	PrepareAgentEnvironment func(context.Context, *domain.Sandbox) error
+	Locks                   *LifecycleLocks
+	DetachedRuns            DetachedRunReader
+}
+
+// Lock acquires the per-sandbox lifecycle lock and returns its unlock function.
+// It is nil-safe on both l and l.Locks.
+func (l *Lifecycle) Lock(sandboxID string) func() {
+	if l == nil {
+		return func() {}
+	}
+	return l.Locks.Lock(sandboxID)
+}
+
+// TrackExecution records an active execution reference for sandboxID on
+// l.Locks. It is nil-safe on both l and l.Locks.
+func (l *Lifecycle) TrackExecution(ctx context.Context, sandboxID string) {
+	if l == nil {
+		return
+	}
+	l.Locks.TrackExecution(ctx, sandboxID)
+}
+
+func (l *Lifecycle) sandboxRoot() string {
+	if l == nil || l.Config == nil {
+		return ""
+	}
+	return strings.TrimSpace(l.Config.SandboxRoot)
+}
+
+func (l *Lifecycle) deletionPending(sandboxID string) bool {
+	sandboxRoot := l.sandboxRoot()
+	if sandboxRoot == "" {
+		return false
+	}
+	return DeletionPending(sandboxRoot, sandboxID)
+}
+
+func (l *Lifecycle) checkNotDeleting(sandbox *domain.Sandbox) error {
+	if sandbox == nil {
+		return fmt.Errorf("sandbox is required")
+	}
+	if l.deletionPending(sandbox.Summary.ID) || sandbox.Summary.VMStatus == domain.VMStatusDeleting {
+		return sandboxDeletingError(sandbox.Summary.ID)
+	}
+	return nil
+}
+
+func (l *Lifecycle) reloadLocked(ctx context.Context, sandbox *domain.Sandbox) (*domain.Sandbox, error) {
+	current, err := l.Store.GetSandbox(ctx, sandbox.Summary.ID)
+	if err != nil {
+		return nil, err
+	}
+	domain.RestoreSandboxTransientFields(current, sandbox)
+	return current, nil
 }
 
 func sandboxDeletingError(sandboxID string) error {
@@ -115,14 +162,19 @@ func (l *Lifecycle) CheckResumable(sandbox *domain.Sandbox) error {
 	if sandbox == nil {
 		return fmt.Errorf("sandbox is required")
 	}
-	sandboxRoot := ""
+	if l == nil {
+		return fmt.Errorf("sandbox lifecycle is required")
+	}
+	if err := l.checkNotDeleting(sandbox); err != nil {
+		return err
+	}
+	return l.checkResumableDriver(sandbox)
+}
+
+func (l *Lifecycle) checkResumableDriver(sandbox *domain.Sandbox) error {
 	defaultDriver := ""
 	if l.Config != nil {
-		sandboxRoot = l.Config.SandboxRoot
 		defaultDriver = l.Config.RuntimeDriver
-	}
-	if DeletionPending(sandboxRoot, sandbox.Summary.ID) || sandbox.Summary.VMStatus == domain.VMStatusDeleting {
-		return sandboxDeletingError(sandbox.Summary.ID)
 	}
 	driver, err := driverpkg.ResolveSandboxRuntimeDriver(sandbox.Summary.Driver, defaultDriver)
 	if err != nil {
@@ -145,7 +197,7 @@ func (l *Lifecycle) validateSandboxRuntime(session *domain.Sandbox) error {
 	return validator.ValidateSandboxRuntime(session)
 }
 
-const StalePendingSandboxLastError = "sandbox startup interrupted before runtime reached running state"
+const stalePendingSandboxLastError = "sandbox startup interrupted before runtime reached running state"
 
 func (l *Lifecycle) ReconcilePendingSandbox(ctx context.Context, session *domain.Sandbox, startedAt time.Time) (*domain.Sandbox, error) {
 	if session == nil || session.Summary.VMStatus != domain.VMStatusPending {
@@ -154,11 +206,11 @@ func (l *Lifecycle) ReconcilePendingSandbox(ctx context.Context, session *domain
 	if !session.Summary.CreatedAt.Before(startedAt) {
 		return session, nil
 	}
-	if l.Store == nil {
+	if l == nil || l.Store == nil {
 		return nil, fmt.Errorf("sandbox store is required")
 	}
 	if l.Locks != nil {
-		unlock := l.Locks.Lock(session.Summary.ID)
+		unlock := l.Lock(session.Summary.ID)
 		defer unlock()
 		current, err := l.Store.GetSandbox(ctx, session.Summary.ID)
 		if err != nil {
@@ -169,11 +221,7 @@ func (l *Lifecycle) ReconcilePendingSandbox(ctx context.Context, session *domain
 		}
 		session = current
 	}
-	sandboxRoot := ""
-	if l.Config != nil {
-		sandboxRoot = l.Config.SandboxRoot
-	}
-	if DeletionPending(sandboxRoot, session.Summary.ID) {
+	if l.deletionPending(session.Summary.ID) {
 		return session, nil
 	}
 	vmState, err := l.Store.GetVMState(session.Summary.ID)
@@ -183,19 +231,19 @@ func (l *Lifecycle) ReconcilePendingSandbox(ctx context.Context, session *domain
 	if !vmState.StartedAt.IsZero() {
 		return session, nil
 	}
-	if _, err := NextVMStatus(session.Summary.VMStatus, EventFail); err != nil {
+	if _, err := nextVMStatus(session.Summary.VMStatus, eventFail); err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
 	vmState.StoppedAt = now
 	vmState.BoxID = ""
 	if strings.TrimSpace(vmState.LastError) == "" {
-		vmState.LastError = StalePendingSandboxLastError
+		vmState.LastError = stalePendingSandboxLastError
 	}
 	if err := l.Store.SaveVMState(session.Summary.ID, vmState); err != nil {
 		return nil, err
 	}
-	if err := TransitionVMStatus(session, EventFail); err != nil {
+	if err := transitionVMStatus(session, eventFail); err != nil {
 		return nil, err
 	}
 	if err := l.Store.UpdateSandbox(ctx, session); err != nil {
@@ -218,14 +266,12 @@ func (l *Lifecycle) ReconcileRuntimeState(ctx context.Context, session *domain.S
 	if session == nil || session.Summary.VMStatus != domain.VMStatusRunning {
 		return session, nil
 	}
-	if l.Store == nil {
+	if l == nil || l.Store == nil {
 		return nil, fmt.Errorf("sandbox store is required")
 	}
 	defaultDriver := ""
-	sandboxRoot := ""
 	if l.Config != nil {
 		defaultDriver = l.Config.RuntimeDriver
-		sandboxRoot = l.Config.SandboxRoot
 	}
 	driver, err := driverpkg.ResolveSandboxRuntimeDriver(session.Summary.Driver, defaultDriver)
 	if err != nil {
@@ -254,7 +300,7 @@ func (l *Lifecycle) ReconcileRuntimeState(ctx context.Context, session *domain.S
 	if !ok || alive {
 		return session, nil
 	}
-	unlock := l.Locks.Lock(session.Summary.ID)
+	unlock := l.Lock(session.Summary.ID)
 	defer unlock()
 
 	current, err := l.Store.GetSandbox(ctx, session.Summary.ID)
@@ -264,7 +310,7 @@ func (l *Lifecycle) ReconcileRuntimeState(ctx context.Context, session *domain.S
 	if current.Summary.VMStatus != domain.VMStatusRunning {
 		return current, nil
 	}
-	if DeletionPending(sandboxRoot, current.Summary.ID) {
+	if l.deletionPending(current.Summary.ID) {
 		return current, nil
 	}
 	currentVMState, err := l.Store.GetVMState(current.Summary.ID)
@@ -274,7 +320,7 @@ func (l *Lifecycle) ReconcileRuntimeState(ctx context.Context, session *domain.S
 	if !currentVMState.StartedAt.Equal(vmState.StartedAt) {
 		return current, nil
 	}
-	if _, err := NextVMStatus(current.Summary.VMStatus, EventRuntimeLost); err != nil {
+	if _, err := nextVMStatus(current.Summary.VMStatus, eventRuntimeLost); err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
@@ -284,7 +330,7 @@ func (l *Lifecycle) ReconcileRuntimeState(ctx context.Context, session *domain.S
 	if err := l.Store.SaveVMState(current.Summary.ID, currentVMState); err != nil {
 		return nil, err
 	}
-	if err := TransitionVMStatus(current, EventRuntimeLost); err != nil {
+	if err := transitionVMStatus(current, eventRuntimeLost); err != nil {
 		return nil, err
 	}
 	if err := l.Store.UpdateSandbox(ctx, current); err != nil {

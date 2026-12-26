@@ -12,12 +12,10 @@ import (
 	"github.com/chaitin/agent-compose/pkg/llms/runtimefacade"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/runs"
-	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/chaitin/agent-compose/pkg/storage/configstore"
 	"github.com/chaitin/agent-compose/pkg/storage/sandboxstore"
 )
 
-const stalePendingSandboxLastError = sandboxes.StalePendingSandboxLastError
 const staleProjectRunError = "daemon interrupted project run before reaching terminal state"
 const startupRecoveryTimeout = 30 * time.Second
 
@@ -110,6 +108,9 @@ func withStartupRecoveryBudget(ctx context.Context, recoverState func(context.Co
 }
 
 func reconcilePersistedSandboxes(ctx context.Context, store *sandboxstore.Store, lifecycle sandboxLifecycleReconciler, startedAt time.Time) error {
+	if store == nil || lifecycle == nil {
+		return nil
+	}
 	result, err := store.ListSandboxes(ctx, domain.SandboxListOptions{Limit: 1 << 30})
 	if err != nil {
 		return err
@@ -125,10 +126,6 @@ func reconcilePersistedSandboxes(ctx context.Context, store *sandboxstore.Store,
 		}
 	}
 	return nil
-}
-
-func reconcilePendingSandboxState(ctx context.Context, store *sandboxstore.Store, session *domain.Sandbox, startedAt time.Time) (*domain.Sandbox, error) {
-	return (&sandboxes.Lifecycle{Store: store}).ReconcilePendingSandbox(ctx, session, startedAt)
 }
 
 // projectRunReconcileContext bundles the store/manager, startup timestamp, and

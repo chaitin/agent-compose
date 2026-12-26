@@ -22,7 +22,7 @@ func (c *Controller) cleanupProjectRunSandboxByPolicy(ctx context.Context, sandb
 			}
 			return err
 		}
-		unlock := c.lifecycleLocks.Lock(sandbox.Summary.ID)
+		unlock := c.lifecycle.Lock(sandbox.Summary.ID)
 		defer unlock()
 		if err := c.stopProjectRunSandboxLocked(ctx, sandbox); err != nil {
 			return err

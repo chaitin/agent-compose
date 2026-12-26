@@ -1,6 +1,8 @@
 package runs
 
 import (
+	"context"
+
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/sandboxes"
@@ -12,7 +14,7 @@ type testRunLifecycleDeps struct {
 	Store            sandboxes.LifecycleStore
 	WorkspaceEnsurer workspaces.WorkspaceEnsurer
 	Driver           sandboxes.SandboxDriver
-	Executor         sandboxes.AgentEnvironmentPreparer
+	Executor         AgentExecutor
 	Dashboard        DashboardNotifier
 	CapTokens        CapabilitySandboxIndexer
 	Locks            *sandboxes.LifecycleLocks
@@ -28,17 +30,21 @@ func newTestRunLifecycle(deps testRunLifecycleDeps) *sandboxes.Lifecycle {
 	if deps.Dashboard != nil {
 		notifier = testRunDashboardNotifier{dashboard: deps.Dashboard}
 	}
+	var prepareAgentEnv func(context.Context, *domain.Sandbox) error
+	if deps.Executor != nil {
+		prepareAgentEnv = deps.Executor.PrepareSandboxAgentEnvironmentFromTags
+	}
 	return &sandboxes.Lifecycle{
-		Config:           deps.Config,
-		Store:            deps.Store,
-		WorkspaceEnsurer: ensurer,
-		Driver:           deps.Driver,
-		AccessRevoker:    deps.CapTokens,
-		AccessIndexer:    deps.CapTokens,
-		Notifier:         notifier,
-		AgentPreparer:    deps.Executor,
-		Locks:            deps.Locks,
-		DetachedRuns:     deps.DetachedRuns,
+		Config:                  deps.Config,
+		Store:                   deps.Store,
+		WorkspaceEnsurer:        ensurer,
+		Driver:                  deps.Driver,
+		AccessRevoker:           deps.CapTokens,
+		AccessIndexer:           deps.CapTokens,
+		Notifier:                notifier,
+		PrepareAgentEnvironment: prepareAgentEnv,
+		Locks:                   deps.Locks,
+		DetachedRuns:            deps.DetachedRuns,
 	}
 }
 

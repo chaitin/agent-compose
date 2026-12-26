@@ -75,11 +75,11 @@ func TestIntegrationProjectLocalWorkspaceExistingAndNewSandboxState(t *testing.T
 		Executor: projectWorkspaceExecutor{},
 		Images:   projectWorkspaceImages{},
 		Lifecycle: &sandboxes.Lifecycle{
-			Config:           config,
-			Store:            sandboxStore,
-			WorkspaceEnsurer: provisioner,
-			Driver:           driver,
-			AgentPreparer:    projectWorkspaceExecutor{},
+			Config:                  config,
+			Store:                   sandboxStore,
+			WorkspaceEnsurer:        provisioner,
+			Driver:                  driver,
+			PrepareAgentEnvironment: (projectWorkspaceExecutor{}).PrepareSandboxAgentEnvironmentFromTags,
 		},
 	})
 

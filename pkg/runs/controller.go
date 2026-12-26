@@ -130,7 +130,6 @@ type Controller struct {
 	observer            RunObserver
 	capTokens           CapabilitySandboxIndexer
 	runLogs             *RunLogHub
-	lifecycleLocks      *sandboxes.LifecycleLocks
 	removal             SandboxRemoval
 	completion          *CompletionManager
 	interactiveSessions *InteractiveSessionManager
@@ -165,7 +164,6 @@ type ControllerDependencies struct {
 	Observer            RunObserver
 	CapTokens           CapabilitySandboxIndexer
 	RunLogs             *RunLogHub
-	LifecycleLocks      *sandboxes.LifecycleLocks
 	Removal             SandboxRemoval
 	Completion          *CompletionManager
 	InteractiveSessions *InteractiveSessionManager
@@ -187,9 +185,6 @@ type SandboxRemoval interface {
 }
 
 func NewController(deps ControllerDependencies) *Controller {
-	if deps.LifecycleLocks == nil {
-		deps.LifecycleLocks = sandboxes.NewLifecycleLocks()
-	}
 	interactiveSessions := deps.InteractiveSessions
 	if interactiveSessions == nil {
 		interactiveSessions = NewInteractiveSessionManager()
@@ -211,7 +206,6 @@ func NewController(deps ControllerDependencies) *Controller {
 		observer:            deps.Observer,
 		capTokens:           deps.CapTokens,
 		runLogs:             deps.RunLogs,
-		lifecycleLocks:      deps.LifecycleLocks,
 		removal:             deps.Removal,
 		completion:          deps.Completion,
 		interactiveSessions: interactiveSessions,

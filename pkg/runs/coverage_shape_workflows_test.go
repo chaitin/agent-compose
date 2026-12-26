@@ -1675,7 +1675,6 @@ func newControllerRunFixture(t *testing.T) *controllerRunFixture {
 		Images:          fakeControllerImages{},
 		SchedulerEngine: &schedulers.QJSSchedulerEngine{},
 		Dashboard:       dashboard,
-		LifecycleLocks:  locks,
 		Lifecycle:       lifecycle,
 	})
 	return &controllerRunFixture{
@@ -2189,7 +2188,7 @@ func testProjectRunStickyReplacement(t *testing.T, inUse bool) {
 
 	oldExec := sandboxes.WithExecutionUse(fixture.ctx)
 	if inUse {
-		fixture.controller.lifecycleLocks.TrackExecution(oldExec, first.SandboxID)
+		fixture.controller.lifecycle.TrackExecution(oldExec, first.SandboxID)
 		defer sandboxes.ReleaseExecution(oldExec)
 	}
 

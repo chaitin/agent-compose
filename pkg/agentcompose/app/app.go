@@ -639,21 +639,16 @@ func NewSandboxLifecycle(di do.Injector) (*sandboxes.Lifecycle, error) {
 		AccessRevoker:    capTokens,
 		AccessIndexer:    capTokens,
 		Notifier:         adapters.NewSandboxLifecycleNotifier(streams, dashboardHub),
-		GuideWriter: func(ctx context.Context, session *domain.Sandbox, capsetIDs []string) {
-			if len(capsetIDs) == 0 {
-				capsetIDs = capabilities.SandboxCapsets(session)
-			}
-			runs.WriteCapabilityGuide(domain.NewContextWithRequestMetadata(ctx, domain.RequestMetadata{}), runs.CapabilityGuideDeps{
-				Provider:       capProvider,
-				Store:          store,
-				Streams:        streams,
-				Config:         config,
-				WriteGuestFile: agentExecutor.GuestFileWriterFor(session),
-			}, session, capsetIDs)
-		},
-		AgentPreparer: agentExecutor,
-		Locks:         do.MustInvoke[*sandboxes.LifecycleLocks](di),
-		DetachedRuns:  do.MustInvoke[*configstore.ConfigStore](di),
+		GuideWriter: adapters.NewCapabilityGuideWriter(adapters.CapabilityGuideWriterDeps{
+			Provider:      capProvider,
+			Store:         store,
+			Streams:       streams,
+			Config:        config,
+			AgentExecutor: agentExecutor,
+		}),
+		PrepareAgentEnvironment: agentExecutor.PrepareSandboxAgentEnvironmentFromTags,
+		Locks:                   do.MustInvoke[*sandboxes.LifecycleLocks](di),
+		DetachedRuns:            do.MustInvoke[*configstore.ConfigStore](di),
 	}, nil
 }
 
@@ -678,19 +673,21 @@ func NewSchedulerSandboxRunner(di do.Injector) (*adapters.SchedulerSandboxRunner
 		VolumeResolver: do.MustInvoke[*volumes.Manager](di),
 		Streams:        do.MustInvoke[*sandboxes.StreamBroker](di),
 		Publisher:      do.MustInvoke[*schedulers.Bus](di),
+		AgentExecutor:  do.MustInvoke[*adapters.AgentExecutor](di),
 		Lifecycle:      do.MustInvoke[*sandboxes.Lifecycle](di),
-	}, do.MustInvoke[*sandboxes.LifecycleLocks](di)), nil
+	}), nil
 }
 
 func NewSandboxRPCBridge(di do.Injector) (*adapters.SandboxRPCBridge, error) {
 	return adapters.NewSandboxRPCBridge(adapters.SandboxRPCBridgeDeps{
-		Config:    do.MustInvoke[*appconfig.Config](di),
-		Store:     do.MustInvoke[*sandboxstore.Store](di),
-		ConfigDB:  do.MustInvoke[*configstore.ConfigStore](di),
-		Bus:       do.MustInvoke[*schedulers.Bus](di),
-		Streams:   do.MustInvoke[*sandboxes.StreamBroker](di),
-		Cap:       do.MustInvoke[capabilities.Provider](di),
-		Lifecycle: do.MustInvoke[*sandboxes.Lifecycle](di),
+		Config:        do.MustInvoke[*appconfig.Config](di),
+		Store:         do.MustInvoke[*sandboxstore.Store](di),
+		ConfigDB:      do.MustInvoke[*configstore.ConfigStore](di),
+		Bus:           do.MustInvoke[*schedulers.Bus](di),
+		Streams:       do.MustInvoke[*sandboxes.StreamBroker](di),
+		Cap:           do.MustInvoke[capabilities.Provider](di),
+		AgentExecutor: do.MustInvoke[*adapters.AgentExecutor](di),
+		Lifecycle:     do.MustInvoke[*sandboxes.Lifecycle](di),
 	}), nil
 }
 

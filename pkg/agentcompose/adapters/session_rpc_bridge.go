@@ -26,35 +26,38 @@ import (
 )
 
 type SandboxRPCBridge struct {
-	config    *appconfig.Config
-	store     *sandboxstore.Store
-	configDB  *configstore.ConfigStore
-	bus       *schedulers.Bus
-	streams   *sandboxes.StreamBroker
-	cap       capabilities.Provider
-	lifecycle *sandboxes.Lifecycle
+	config        *appconfig.Config
+	store         *sandboxstore.Store
+	configDB      *configstore.ConfigStore
+	bus           *schedulers.Bus
+	streams       *sandboxes.StreamBroker
+	cap           capabilities.Provider
+	agentExecutor *AgentExecutor
+	lifecycle     *sandboxes.Lifecycle
 }
 
 // SandboxRPCBridgeDeps bundles NewSandboxRPCBridge's required dependencies.
 type SandboxRPCBridgeDeps struct {
-	Config    *appconfig.Config
-	Store     *sandboxstore.Store
-	ConfigDB  *configstore.ConfigStore
-	Bus       *schedulers.Bus
-	Streams   *sandboxes.StreamBroker
-	Cap       capabilities.Provider
-	Lifecycle *sandboxes.Lifecycle
+	Config        *appconfig.Config
+	Store         *sandboxstore.Store
+	ConfigDB      *configstore.ConfigStore
+	Bus           *schedulers.Bus
+	Streams       *sandboxes.StreamBroker
+	Cap           capabilities.Provider
+	AgentExecutor *AgentExecutor
+	Lifecycle     *sandboxes.Lifecycle
 }
 
 func NewSandboxRPCBridge(deps SandboxRPCBridgeDeps) *SandboxRPCBridge {
 	return &SandboxRPCBridge{
-		config:    deps.Config,
-		store:     deps.Store,
-		configDB:  deps.ConfigDB,
-		bus:       deps.Bus,
-		streams:   deps.Streams,
-		cap:       deps.Cap,
-		lifecycle: deps.Lifecycle,
+		config:        deps.Config,
+		store:         deps.Store,
+		configDB:      deps.ConfigDB,
+		bus:           deps.Bus,
+		streams:       deps.Streams,
+		cap:           deps.Cap,
+		agentExecutor: deps.AgentExecutor,
+		lifecycle:     deps.Lifecycle,
 	}
 }
 
@@ -254,6 +257,10 @@ func (b *SandboxRPCBridge) createSandboxWithAgent(ctx context.Context, req sandb
 	if err != nil {
 		return nil, err
 	}
+	lifecycle, err := b.requireLifecycle()
+	if err != nil {
+		return nil, api.ConnectErrorForDomainWrite(err, api.ResourceSandbox)
+	}
 	session, err := b.store.CreateSandboxWithOptions(ctx, req.Title, req.BaseWorkspace, cfg.Driver, cfg.GuestImage, cfg.WorkspaceID, source, cfg.WorkspaceSnapshot, cfg.EnvItems, cfg.Tags, sandboxstore.CreateSandboxOptions{
 		StoppedRuntimePolicy: stoppedRuntimePolicyFromAgentDefinition(cfg.AgentDefinition),
 	})
@@ -261,13 +268,13 @@ func (b *SandboxRPCBridge) createSandboxWithAgent(ctx context.Context, req sandb
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	session.SetProviderEnvItems(cfg.ProviderEnvItems)
-	lifecycle, err := b.requireLifecycle()
-	if err != nil {
-		return nil, api.ConnectErrorForDomainWrite(err, api.ResourceSandbox)
-	}
 	loaded, err := lifecycle.StartCreated(ctx, session, sandboxes.StartOptions{
-		AgentConfig:          cfg.AgentConfig,
-		AgentDefinition:      cfg.AgentDefinition,
+		PrepareAgent: func(prepareCtx context.Context, sb *domain.Sandbox) error {
+			if b.agentExecutor == nil {
+				return fmt.Errorf("agent executor is required")
+			}
+			return b.agentExecutor.PrepareSandboxAgentEnvironment(prepareCtx, sb, cfg.AgentConfig, cfg.AgentDefinition)
+		},
 		CapsetIDs:            req.CapsetIDs,
 		WriteCapabilityGuide: true,
 	})
@@ -296,13 +303,13 @@ func (b *SandboxRPCBridge) ResumeSandbox(ctx context.Context, sandboxID string) 
 }
 
 func (b *SandboxRPCBridge) resumeSandbox(ctx context.Context, sandboxID, source string) (*domain.Sandbox, error) {
-	session, err := b.store.GetSandbox(ctx, sandboxID)
-	if err != nil {
-		return nil, api.ConnectErrorForDomainWrite(apierror.NotApplied(connect.NewError(connect.CodeNotFound, err)), api.ResourceSandbox)
-	}
 	// The host supplies the RPC source even when the scheduler has no
 	// client_request_id. Only the manual entry point skips the project check.
 	if source != domain.SandboxTypeManual {
+		session, err := b.store.GetSandbox(ctx, sandboxID)
+		if err != nil {
+			return nil, api.ConnectErrorForDomainWrite(apierror.NotApplied(connect.NewError(connect.CodeNotFound, err)), api.ResourceSandbox)
+		}
 		owner := schedulers.SandboxCreationContextFromContext(ctx).ProjectID
 		if owner == "" || owner != capabilities.GuideScopeFromSandbox(session).ProjectID {
 			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("sandbox project does not match scheduler"))
@@ -312,11 +319,14 @@ func (b *SandboxRPCBridge) resumeSandbox(ctx context.Context, sandboxID, source 
 	if err != nil {
 		return nil, api.ConnectErrorForDomainWrite(err, api.ResourceSandbox)
 	}
-	resumed, err := lifecycle.Resume(ctx, session.Summary.ID, sandboxes.ResumeOptions{
+	resumed, err := lifecycle.Resume(ctx, sandboxID, sandboxes.ResumeOptions{
 		RestartIfRunning:     true,
 		WriteCapabilityGuide: true,
 	})
 	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil, api.ConnectErrorForDomainWrite(apierror.NotApplied(err), api.ResourceSandbox)
+		}
 		return nil, api.ConnectErrorForDomainWrite(err, api.ResourceSandbox)
 	}
 	loaded := resumed.Sandbox

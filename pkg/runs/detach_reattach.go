@@ -28,10 +28,10 @@ func (c *Controller) ReattachDetachedRun(ctx context.Context, run domain.Project
 	ctx = sandboxes.WithExecutionUse(ctx)
 	defer sandboxes.ReleaseExecution(ctx)
 	transitionCtx := context.WithoutCancel(ctx)
-	unlock := c.lifecycleLocks.Lock(run.SandboxID)
+	unlock := c.lifecycle.Lock(run.SandboxID)
 	sandbox, err := c.store.GetSandbox(transitionCtx, run.SandboxID)
 	if err == nil && sandbox.Summary.VMStatus == domain.VMStatusRunning {
-		c.lifecycleLocks.TrackExecution(ctx, run.SandboxID)
+		c.lifecycle.TrackExecution(ctx, run.SandboxID)
 	}
 	unlock()
 	if err != nil {

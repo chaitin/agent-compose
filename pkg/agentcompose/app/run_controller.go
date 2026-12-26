@@ -55,7 +55,6 @@ func NewRunController(di do.Injector) (*runs.Controller, error) {
 		Observer:        do.MustInvoke[*eventStreamBridge](di),
 		CapTokens:       do.MustInvoke[*adapters.CapabilitySandboxResolver](di),
 		RunLogs:         do.MustInvoke[*runs.RunLogHub](di),
-		LifecycleLocks:  do.MustInvoke[*sandboxes.LifecycleLocks](di),
 		Removal:         do.MustInvoke[*sandboxes.RemovalCoordinator](di),
 		Completion:      do.MustInvoke[*runs.CompletionManager](di),
 		Recorder:        do.MustInvoke[*telemetry.Recorder](di),

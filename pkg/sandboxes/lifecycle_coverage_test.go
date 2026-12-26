@@ -12,7 +12,6 @@ import (
 
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
-	"github.com/chaitin/agent-compose/pkg/execution"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
@@ -304,11 +303,11 @@ func TestLifecycleEnsureProxyReadyBranches(t *testing.T) {
 			Store:            store,
 			WorkspaceEnsurer: &recordingWorkspaceEnsurer{},
 			Driver:           driver,
-			AgentPreparer: fakeAgentPreparer{fromTags: func(_ context.Context, sandbox *domain.Sandbox) error {
+			PrepareAgentEnvironment: func(_ context.Context, sandbox *domain.Sandbox) error {
 				prepareCalls++
 				sandbox.RuntimeEnvItems = []domain.SandboxEnvVar{{Name: "AGENT_COMPOSE_SANDBOX_TOKEN", Value: "retry-token"}}
 				return nil
-			}},
+			},
 		}
 		loaded, loadedProxy, err := lifecycle.EnsureProxyReady(context.Background(), session.Summary.ID)
 		if err != nil {
@@ -338,11 +337,11 @@ func TestLifecycleEnsureProxyReadyBranches(t *testing.T) {
 			Store:            store,
 			WorkspaceEnsurer: &recordingWorkspaceEnsurer{},
 			Driver:           driver,
-			AgentPreparer: fakeAgentPreparer{fromTags: func(_ context.Context, sandbox *domain.Sandbox) error {
+			PrepareAgentEnvironment: func(_ context.Context, sandbox *domain.Sandbox) error {
 				prepareCalls++
 				sandbox.RuntimeEnvItems = []domain.SandboxEnvVar{{Name: "AGENT_COMPOSE_SANDBOX_TOKEN", Value: "replacement-token"}}
 				return nil
-			}},
+			},
 		}
 
 		if _, _, err := lifecycle.EnsureProxyReady(context.Background(), session.Summary.ID); err != nil {
@@ -366,10 +365,10 @@ func TestLifecycleEnsureProxyReadyBranches(t *testing.T) {
 			Store:            store,
 			WorkspaceEnsurer: &recordingWorkspaceEnsurer{},
 			Driver:           &recordingSandboxDriver{},
-			AgentPreparer: fakeAgentPreparer{fromTags: func(context.Context, *domain.Sandbox) error {
+			PrepareAgentEnvironment: func(context.Context, *domain.Sandbox) error {
 				prepareCalls++
 				return nil
-			}},
+			},
 		}
 
 		if _, _, err := lifecycle.EnsureProxyReady(context.Background(), session.Summary.ID); err != nil {
@@ -435,7 +434,7 @@ func TestLifecycleMissingWorkspaceEnsurerReturnsError(t *testing.T) {
 
 	t.Run("resume loaded", func(t *testing.T) {
 		session := lifecycleTestSession("session-resume-missing-ensurer", driverpkg.RuntimeDriverDocker, domain.VMStatusStopped)
-		lifecycle := Lifecycle{}
+		lifecycle := Lifecycle{Store: &fakeLifecycleStore{session: session}}
 
 		_, err := lifecycle.ResumeLocked(context.Background(), session, ResumeOptions{RestartIfRunning: true})
 		if err == nil || !stringsContains(err.Error(), "workspace ensurer is not configured") {
@@ -555,17 +554,21 @@ func TestLifecycleResumeLoadedWorkspaceEnsurerOrdering(t *testing.T) {
 		WorkspaceEnsurer: ensurer,
 		Driver:           driver,
 		Notifier:         notifier,
-		AgentPreparer: fakeAgentPreparer{fromTags: func(_ context.Context, sandbox *domain.Sandbox) error {
+		PrepareAgentEnvironment: func(_ context.Context, sandbox *domain.Sandbox) error {
 			order = append(order, "agent.prepare")
 			sandbox.RuntimeEnvItems = []domain.SandboxEnvVar{{Name: "AGENT_COMPOSE_SANDBOX_TOKEN", Value: "retry-token"}}
 			return nil
-		}},
+		},
 		GuideWriter: func(context.Context, *domain.Sandbox, []string) {
 			order = append(order, "guide")
 		},
 	}
 
-	resumed, err := lifecycle.Resume(context.Background(), session.Summary.ID, ResumeOptions{RestartIfRunning: true, CapsetIDs: []string{"capset-1"}})
+	resumed, err := lifecycle.Resume(context.Background(), session.Summary.ID, ResumeOptions{
+		RestartIfRunning:     true,
+		CapsetIDs:            []string{"capset-1"},
+		WriteCapabilityGuide: true,
+	})
 	if err != nil {
 		t.Fatalf("Resume returned error: %v", err)
 	}
@@ -757,25 +760,6 @@ func (l fakeRuntimeLiveness) IsSandboxAlive(context.Context, string, *domain.San
 
 type fakeFacadeTokenRevoker struct {
 	revoked string
-}
-
-type fakeAgentPreparer struct {
-	fresh    func(context.Context, *domain.Sandbox, execution.AgentConfig, *domain.AgentDefinition) error
-	fromTags func(context.Context, *domain.Sandbox) error
-}
-
-func (p fakeAgentPreparer) PrepareSandboxAgentEnvironment(ctx context.Context, sandbox *domain.Sandbox, cfg execution.AgentConfig, def *domain.AgentDefinition) error {
-	if p.fresh == nil {
-		return nil
-	}
-	return p.fresh(ctx, sandbox, cfg, def)
-}
-
-func (p fakeAgentPreparer) PrepareSandboxAgentEnvironmentFromTags(ctx context.Context, sandbox *domain.Sandbox) error {
-	if p.fromTags == nil {
-		return nil
-	}
-	return p.fromTags(ctx, sandbox)
 }
 
 type fakeSandboxAccessIndexer struct {

@@ -16,6 +16,7 @@ import (
 	"github.com/chaitin/agent-compose/pkg/llms"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/runs"
+	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/chaitin/agent-compose/pkg/storage/configstore"
 	"github.com/chaitin/agent-compose/pkg/storage/sandboxstore"
 )
@@ -40,9 +41,10 @@ func TestReconcilePendingSessionStateMarksStaleStartupFailed(t *testing.T) {
 	if err := store.SaveVMState(session.Summary.ID, domain.VMState{Driver: driverpkg.RuntimeDriverBoxlite}); err != nil {
 		t.Fatalf("SaveVMState returned error: %v", err)
 	}
-	reconciled, err := reconcilePendingSandboxState(ctx, store, session, time.Now())
+	lifecycle := &sandboxes.Lifecycle{Store: store}
+	reconciled, err := lifecycle.ReconcilePendingSandbox(ctx, session, time.Now())
 	if err != nil {
-		t.Fatalf("reconcilePendingSandboxState returned error: %v", err)
+		t.Fatalf("ReconcilePendingSandbox returned error: %v", err)
 	}
 	if reconciled.Summary.VMStatus != domain.VMStatusFailed {
 		t.Fatalf("status = %q", reconciled.Summary.VMStatus)
@@ -51,7 +53,7 @@ func TestReconcilePendingSessionStateMarksStaleStartupFailed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetVMState returned error: %v", err)
 	}
-	if vmState.LastError != stalePendingSandboxLastError || vmState.StoppedAt.IsZero() {
+	if !strings.Contains(vmState.LastError, "startup interrupted") || vmState.StoppedAt.IsZero() {
 		t.Fatalf("vmState = %#v", vmState)
 	}
 	events, err := store.ListEvents(ctx, session.Summary.ID)
@@ -60,12 +62,15 @@ func TestReconcilePendingSessionStateMarksStaleStartupFailed(t *testing.T) {
 	}
 
 	running := &domain.Sandbox{Summary: domain.SandboxSummary{VMStatus: domain.VMStatusRunning}}
-	if got, err := reconcilePendingSandboxState(ctx, store, running, time.Now()); err != nil || got != running {
+	if got, err := lifecycle.ReconcilePendingSandbox(ctx, running, time.Now()); err != nil || got != running {
 		t.Fatalf("running session got=%#v err=%v", got, err)
 	}
 	fresh := &domain.Sandbox{Summary: domain.SandboxSummary{VMStatus: domain.VMStatusPending, CreatedAt: time.Now().Add(time.Hour)}}
-	if got, err := reconcilePendingSandboxState(ctx, store, fresh, time.Now()); err != nil || got != fresh {
+	if got, err := lifecycle.ReconcilePendingSandbox(ctx, fresh, time.Now()); err != nil || got != fresh {
 		t.Fatalf("fresh session got=%#v err=%v", got, err)
+	}
+	if err := reconcilePersistedSandboxes(ctx, store, nil, time.Now()); err != nil {
+		t.Fatalf("reconcilePersistedSandboxes nil lifecycle returned error: %v", err)
 	}
 	if err := startCapabilityProxy(context.Background(), nil); err != nil {
 		t.Fatalf("startCapabilityProxy nil returned error: %v", err)

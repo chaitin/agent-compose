@@ -6,7 +6,6 @@ import (
 	"github.com/chaitin/agent-compose/pkg/capabilities"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	domain "github.com/chaitin/agent-compose/pkg/model"
-	"github.com/chaitin/agent-compose/pkg/runs"
 	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/chaitin/agent-compose/pkg/schedulers"
 	"github.com/chaitin/agent-compose/pkg/storage/configstore"
@@ -56,17 +55,15 @@ func newTestSchedulerSandboxRunner(deps testSchedulerRunnerDeps) *SchedulerSandb
 		if streams == nil {
 			streams = deps.Bridge.streams
 		}
+		if agentExec == nil {
+			agentExec = deps.Bridge.agentExecutor
+		}
 		if deps.Bridge.lifecycle != nil {
 			if ensurer == nil {
 				ensurer = deps.Bridge.lifecycle.WorkspaceEnsurer
 			}
 			if driver == nil {
 				driver = deps.Bridge.lifecycle.Driver
-			}
-			if agentExec == nil {
-				if exec, ok := deps.Bridge.lifecycle.AgentPreparer.(*AgentExecutor); ok {
-					agentExec = exec
-				}
 			}
 			if locks == nil {
 				locks = deps.Bridge.lifecycle.Locks
@@ -80,6 +77,10 @@ func newTestSchedulerSandboxRunner(deps testSchedulerRunnerDeps) *SchedulerSandb
 	if configDB != nil {
 		detached = configDB
 	}
+	var prepareAgentEnv func(context.Context, *domain.Sandbox) error
+	if agentExec != nil {
+		prepareAgentEnv = agentExec.PrepareSandboxAgentEnvironmentFromTags
+	}
 	lifecycle := &sandboxes.Lifecycle{
 		Config:           cfg,
 		Store:            store,
@@ -88,21 +89,16 @@ func newTestSchedulerSandboxRunner(deps testSchedulerRunnerDeps) *SchedulerSandb
 		AccessRevoker:    deps.CapTokens,
 		AccessIndexer:    deps.CapTokens,
 		Notifier:         NewSandboxLifecycleNotifier(streams, nil),
-		GuideWriter: func(ctx context.Context, session *domain.Sandbox, capsetIDs []string) {
-			if len(capsetIDs) == 0 {
-				capsetIDs = capabilities.SandboxCapsets(session)
-			}
-			runs.WriteCapabilityGuide(domain.NewContextWithRequestMetadata(ctx, domain.RequestMetadata{}), runs.CapabilityGuideDeps{
-				Provider:       capProvider,
-				Store:          store,
-				Streams:        streams,
-				Config:         cfg,
-				WriteGuestFile: agentExec.GuestFileWriterFor(session),
-			}, session, capsetIDs)
-		},
-		AgentPreparer: agentExec,
-		Locks:         locks,
-		DetachedRuns:  detached,
+		GuideWriter: NewCapabilityGuideWriter(CapabilityGuideWriterDeps{
+			Provider:      capProvider,
+			Store:         store,
+			Streams:       streams,
+			Config:        cfg,
+			AgentExecutor: agentExec,
+		}),
+		PrepareAgentEnvironment: prepareAgentEnv,
+		Locks:                   locks,
+		DetachedRuns:            detached,
 	}
 	return NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
 		Config:         cfg,
@@ -112,6 +108,7 @@ func newTestSchedulerSandboxRunner(deps testSchedulerRunnerDeps) *SchedulerSandb
 		VolumeResolver: deps.VolumeResolver,
 		Streams:        streams,
 		Publisher:      deps.Publisher,
+		AgentExecutor:  agentExec,
 		Lifecycle:      lifecycle,
-	}, locks)
+	})
 }

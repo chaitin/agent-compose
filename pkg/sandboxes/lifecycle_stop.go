@@ -34,13 +34,22 @@ func (l *Lifecycle) StopIfIdle(ctx context.Context, session *domain.Sandbox) (St
 	if session == nil {
 		return StopOutcome{}, fmt.Errorf("sandbox is required")
 	}
-	unlock := l.Locks.Lock(session.Summary.ID)
+	if l == nil {
+		return StopOutcome{}, fmt.Errorf("sandbox lifecycle is required")
+	}
+	unlock := l.Lock(session.Summary.ID)
 	defer unlock()
 	return l.StopIfIdleWhileLocked(ctx, session)
 }
 
 // StopIfIdleWhileLocked requires the caller to hold the sandbox lifecycle lock.
 func (l *Lifecycle) StopIfIdleWhileLocked(ctx context.Context, session *domain.Sandbox) (StopOutcome, error) {
+	if session == nil {
+		return StopOutcome{}, fmt.Errorf("sandbox is required")
+	}
+	if l == nil {
+		return StopOutcome{}, fmt.Errorf("sandbox lifecycle is required")
+	}
 	id := session.Summary.ID
 	if l.Locks.InUse(id) {
 		return StopOutcome{}, ErrSandboxInUse
@@ -67,6 +76,9 @@ func (l *Lifecycle) StopLoaded(ctx context.Context, session *domain.Sandbox) (St
 func (l *Lifecycle) StopLoadedWithOptions(ctx context.Context, session *domain.Sandbox, options StopOptions) (StopOutcome, error) {
 	if session == nil {
 		return StopOutcome{}, fmt.Errorf("sandbox is required")
+	}
+	if l == nil {
+		return StopOutcome{}, fmt.Errorf("sandbox store is required")
 	}
 	finalizer, canFinalize := l.Driver.(SandboxStopFinalizer)
 	stopAcquired := false
@@ -111,7 +123,7 @@ func (l *Lifecycle) StopLoadedWithOptions(ctx context.Context, session *domain.S
 	} else {
 		stopAcquired = true
 	}
-	unlock := l.Locks.Lock(session.Summary.ID)
+	unlock := l.Lock(session.Summary.ID)
 	defer unlock()
 	outcome, err := l.stopLoadedWhileLocked(stopCtx, session)
 	outcome.Preparation = preparation
@@ -148,6 +160,9 @@ func (l *Lifecycle) StopLoadedWhileLocked(ctx context.Context, session *domain.S
 	if session == nil {
 		return StopOutcome{}, fmt.Errorf("sandbox is required")
 	}
+	if l == nil {
+		return StopOutcome{}, fmt.Errorf("sandbox store is required")
+	}
 	if initiator, ok := l.Driver.(SandboxForceStopInitiator); ok {
 		if err := initiator.BeginSandboxForceStop(session); err != nil {
 			return StopOutcome{}, err
@@ -160,23 +175,18 @@ func (l *Lifecycle) StopLoadedWhileLocked(ctx context.Context, session *domain.S
 }
 
 func (l *Lifecycle) stopLoadedWhileLocked(ctx context.Context, session *domain.Sandbox) (StopOutcome, error) {
-	if l.Store == nil {
+	if l == nil || l.Store == nil {
 		return StopOutcome{}, fmt.Errorf("sandbox store is required")
 	}
-	current, err := l.Store.GetSandbox(ctx, session.Summary.ID)
+	current, err := l.reloadLocked(ctx, session)
 	if err != nil {
 		return StopOutcome{}, err
 	}
-	domain.RestoreSandboxTransientFields(current, session)
 	session = current
-	sandboxRoot := ""
-	if l.Config != nil {
-		sandboxRoot = l.Config.SandboxRoot
+	if err := l.checkNotDeleting(session); err != nil {
+		return StopOutcome{}, err
 	}
-	if DeletionPending(sandboxRoot, session.Summary.ID) || session.Summary.VMStatus == domain.VMStatusDeleting {
-		return StopOutcome{}, sandboxDeletingError(session.Summary.ID)
-	}
-	result, stopErr := StopSandboxRuntime(ctx, StopSandboxRuntimeDeps{SandboxRoot: sandboxRoot, Store: l.Store, Driver: l.Driver}, session)
+	result, stopErr := StopSandboxRuntime(ctx, StopSandboxRuntimeDeps{SandboxRoot: l.sandboxRoot(), Store: l.Store, Driver: l.Driver}, session)
 	if result.Stopped || result.Released {
 		l.publishSandboxUpdated(&session.Summary)
 	}

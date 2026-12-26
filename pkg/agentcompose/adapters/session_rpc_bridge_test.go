@@ -15,6 +15,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/chaitin/agent-compose/pkg/apierror"
 	"github.com/chaitin/agent-compose/pkg/capabilities"
 	"github.com/chaitin/agent-compose/pkg/capability"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
@@ -692,19 +693,30 @@ func TestSandboxRPCBridgeGetSandboxProxyReportsMissingSandboxAsNotFound(t *testi
 	ctx := context.Background()
 	bridge, _ := newTestSandboxRPCBridge(t)
 
-	_, err := callSandboxRPC(ctx, bridge, "GetSandboxProxy", `{"sandboxId":"deadbeefdead"}`)
-	if err == nil {
+	if _, err := callSandboxRPC(ctx, bridge, "GetSandboxProxy", `{"sandboxId":"deadbeefdead"}`); err == nil {
 		t.Fatal("GetSandboxProxy for a missing sandbox returned no error")
+	} else {
+		if got := connect.CodeOf(err); got != connect.CodeNotFound {
+			t.Fatalf("GetSandboxProxy error code = %v, want %v; error = %v", got, connect.CodeNotFound, err)
+		}
+		// The RPC error message is returned to clients, so the storage path behind the
+		// missing sandbox must not travel with it.
+		for _, leaked := range []string{"/", "metadata.json", "read session metadata"} {
+			if strings.Contains(err.Error(), leaked) {
+				t.Fatalf("GetSandboxProxy error %q leaks %q", err, leaked)
+			}
+		}
+	}
+
+	_, err := bridge.ResumeSandbox(ctx, "deadbeefdead")
+	if err == nil {
+		t.Fatal("ResumeSandbox for a missing sandbox returned no error")
 	}
 	if got := connect.CodeOf(err); got != connect.CodeNotFound {
-		t.Fatalf("GetSandboxProxy error code = %v, want %v; error = %v", got, connect.CodeNotFound, err)
+		t.Fatalf("ResumeSandbox missing sandbox code = %v, want %v; err = %v", got, connect.CodeNotFound, err)
 	}
-	// The RPC error message is returned to clients, so the storage path behind the
-	// missing sandbox must not travel with it.
-	for _, leaked := range []string{"/", "metadata.json", "read session metadata"} {
-		if strings.Contains(err.Error(), leaked) {
-			t.Fatalf("GetSandboxProxy error %q leaks %q", err, leaked)
-		}
+	if !apierror.IsNotApplied(err) {
+		t.Fatalf("ResumeSandbox missing sandbox error = %v, want NotApplied marker", err)
 	}
 }
 
@@ -751,32 +763,30 @@ func newTestSandboxRPCBridge(t *testing.T) (*SandboxRPCBridge, *fakeRPCSandboxDr
 		Liveness:         NewSandboxRuntimeLiveness(nil),
 		TokenRevoker:     configDB,
 		Notifier:         NewSandboxLifecycleNotifier(streams, nil),
-		GuideWriter: func(ctx context.Context, session *domain.Sandbox, capsetIDs []string) {
-			if len(capsetIDs) == 0 {
-				capsetIDs = capabilities.SandboxCapsets(session)
-			}
-			var provider capabilities.Provider
-			if bridge != nil {
-				provider = bridge.cap
-			}
-			runs.WriteCapabilityGuide(domain.NewContextWithRequestMetadata(ctx, domain.RequestMetadata{}), runs.CapabilityGuideDeps{
-				Provider:       provider,
-				Store:          store,
-				Streams:        streams,
-				Config:         config,
-				WriteGuestFile: agentExecutor.GuestFileWriterFor(session),
-			}, session, capsetIDs)
-		},
-		AgentPreparer: agentExecutor,
-		Locks:         sandboxes.NewLifecycleLocks(),
+		GuideWriter: NewCapabilityGuideWriter(CapabilityGuideWriterDeps{
+			ProviderFunc: func() capabilities.Provider {
+				if bridge != nil {
+					return bridge.cap
+				}
+				return nil
+			},
+			Store:         store,
+			Streams:       streams,
+			Config:        config,
+			AgentExecutor: agentExecutor,
+		}),
+		PrepareAgentEnvironment: agentExecutor.PrepareSandboxAgentEnvironmentFromTags,
+		Locks:                   sandboxes.NewLifecycleLocks(),
+		DetachedRuns:            configDB,
 	}
 	bridge = NewSandboxRPCBridge(SandboxRPCBridgeDeps{
-		Config:    config,
-		Store:     store,
-		ConfigDB:  configDB,
-		Streams:   streams,
-		Cap:       testCapabilityProvider{},
-		Lifecycle: lifecycle,
+		Config:        config,
+		Store:         store,
+		ConfigDB:      configDB,
+		Streams:       streams,
+		Cap:           testCapabilityProvider{},
+		AgentExecutor: agentExecutor,
+		Lifecycle:     lifecycle,
 	})
 	return bridge, driver
 }

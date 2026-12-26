@@ -102,11 +102,10 @@ func TestIntegrationDetachedProjectRunRetainsCapabilityScopeAndSandbox(t *testin
 	locks := sandboxes.NewLifecycleLocks()
 	driver := &fakeControllerDriver{}
 	fresh := &Controller{
-		config:         first.config,
-		configDB:       store,
-		store:          first.store,
-		lifecycleLocks: locks,
-		driver:         driver,
+		config:   first.config,
+		configDB: store,
+		store:    first.store,
+		driver:   driver,
 		lifecycle: newTestRunLifecycle(testRunLifecycleDeps{
 			Config:       first.config,
 			Store:        first.store.(sandboxes.LifecycleStore),

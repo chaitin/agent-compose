@@ -12,7 +12,6 @@ import (
 
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
-	"github.com/chaitin/agent-compose/pkg/execution"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
@@ -183,18 +182,14 @@ func TestLifecycleStartCreatedDeferAccessIndex(t *testing.T) {
 		WorkspaceEnsurer: &recordingWorkspaceEnsurer{},
 		Driver:           &recordingSandboxDriver{},
 		AccessIndexer:    indexer,
-		AgentPreparer: fakeAgentPreparer{fresh: func(_ context.Context, _ *domain.Sandbox, cfg execution.AgentConfig, _ *domain.AgentDefinition) error {
-			prepareCalled = true
-			if cfg.Provider != "codex" {
-				t.Fatalf("provider = %q, want codex", cfg.Provider)
-			}
-			return nil
-		}},
-		Locks: NewLifecycleLocks(),
+		Locks:            NewLifecycleLocks(),
 	}
 
 	loaded, err := lifecycle.StartCreated(context.Background(), session, StartOptions{
-		AgentConfig:      execution.AgentConfig{Provider: "codex"},
+		PrepareAgent: func(_ context.Context, _ *domain.Sandbox) error {
+			prepareCalled = true
+			return nil
+		},
 		DeferAccessIndex: true,
 	})
 	if err != nil {
@@ -229,10 +224,10 @@ func TestLifecycleRefreshRunningLockedRefreshesWithoutStartingOrMarkingFailed(t 
 			Driver:           driver,
 			Notifier:         notifier,
 			AccessIndexer:    indexer,
-			AgentPreparer: fakeAgentPreparer{fromTags: func(context.Context, *domain.Sandbox) error {
+			PrepareAgentEnvironment: func(context.Context, *domain.Sandbox) error {
 				agentCalls++
 				return nil
-			}},
+			},
 			GuideWriter: func(context.Context, *domain.Sandbox, []string) {
 				guideCalls++
 			},
@@ -335,7 +330,6 @@ func TestLifecycleStartCreatedLocksGuardsDeletionAndPreservesProviderEnv(t *test
 			Store:            store,
 			WorkspaceEnsurer: &recordingWorkspaceEnsurer{},
 			Driver:           driver,
-			AgentPreparer:    fakeAgentPreparer{},
 			Locks:            locks,
 		}
 
@@ -346,10 +340,11 @@ func TestLifecycleStartCreatedLocksGuardsDeletionAndPreservesProviderEnv(t *test
 			done <- err
 		}()
 
+		waitForLifecycleLockUsers(t, locks, sandboxID, 2)
 		select {
 		case err := <-done:
 			t.Fatalf("StartCreated completed while lifecycle lock was held: %v", err)
-		case <-time.After(30 * time.Millisecond):
+		default:
 		}
 
 		if err := WriteOwnershipRecord(sandboxRoot, OwnershipRecord{
@@ -370,34 +365,39 @@ func TestLifecycleStartCreatedLocksGuardsDeletionAndPreservesProviderEnv(t *test
 		}
 	})
 
-	t.Run("reload preserves transient ProviderEnvItems", func(t *testing.T) {
+	t.Run("reload preserves transient ProviderEnvItems and RuntimeEnvItems", func(t *testing.T) {
 		persisted := lifecycleTestSession("session-start-provider-env", driverpkg.RuntimeDriverDocker, domain.VMStatusPending)
 		caller := lifecycleTestSession("session-start-provider-env", driverpkg.RuntimeDriverDocker, domain.VMStatusPending)
 		caller.SetProviderEnvItems([]domain.SandboxEnvVar{{Name: "OPENAI_API_KEY", Value: "secret-val"}})
 
-		store := &fakeLifecycleStore{session: persisted}
+		store := &transientStrippingLifecycleStore{session: persisted}
 		var observedProviderEnv []domain.SandboxEnvVar
 		lifecycle := &Lifecycle{
 			Config:           &appconfig.Config{SandboxRoot: t.TempDir()},
 			Store:            store,
 			WorkspaceEnsurer: &recordingWorkspaceEnsurer{},
 			Driver:           &recordingSandboxDriver{},
-			AgentPreparer: fakeAgentPreparer{fresh: func(_ context.Context, sb *domain.Sandbox, _ execution.AgentConfig, _ *domain.AgentDefinition) error {
-				observedProviderEnv = append([]domain.SandboxEnvVar(nil), sb.ProviderEnvItems...)
-				return nil
-			}},
-			Locks: NewLifecycleLocks(),
+			Locks:            NewLifecycleLocks(),
 		}
 
-		loaded, err := lifecycle.StartCreated(context.Background(), caller, StartOptions{})
+		loaded, err := lifecycle.StartCreated(context.Background(), caller, StartOptions{
+			PrepareAgent: func(_ context.Context, sb *domain.Sandbox) error {
+				observedProviderEnv = append([]domain.SandboxEnvVar(nil), sb.ProviderEnvItems...)
+				sb.RuntimeEnvItems = []domain.SandboxEnvVar{{Name: "RUNTIME_TOKEN", Value: "runtime-secret"}}
+				return nil
+			},
+		})
 		if err != nil {
 			t.Fatalf("StartCreated returned error: %v", err)
 		}
 		if len(observedProviderEnv) != 1 || observedProviderEnv[0].Name != "OPENAI_API_KEY" || observedProviderEnv[0].Value != "secret-val" {
-			t.Fatalf("AgentPreparer saw ProviderEnvItems = %#v, want OPENAI_API_KEY", observedProviderEnv)
+			t.Fatalf("PrepareAgent saw ProviderEnvItems = %#v, want OPENAI_API_KEY", observedProviderEnv)
 		}
-		if got := loaded.ProviderEnvItems; len(got) != 1 || got[0].Value != "secret-val" {
+		if got := loaded.ProviderEnvItems; len(got) != 1 || got[0].Name != "OPENAI_API_KEY" || got[0].Value != "secret-val" {
 			t.Fatalf("loaded ProviderEnvItems = %#v, want OPENAI_API_KEY", got)
+		}
+		if got := loaded.RuntimeEnvItems; len(got) != 1 || got[0].Name != "RUNTIME_TOKEN" || got[0].Value != "runtime-secret" {
+			t.Fatalf("loaded RuntimeEnvItems = %#v, want RUNTIME_TOKEN", got)
 		}
 	})
 }
@@ -607,5 +607,316 @@ func TestLifecycleNilSandboxMessagesAndMarkFailedNotification(t *testing.T) {
 	}
 	if notifier.updated != 1 || notifier.dashboard != "sandbox_updated" {
 		t.Fatalf("markSandboxFailed notifier = %#v, want updated=1 dashboard=sandbox_updated", notifier)
+	}
+}
+
+// transientStrippingLifecycleStore clones sandbox records on read/write and
+// strips json:"-" transient fields, matching real JSON store persistence.
+type transientStrippingLifecycleStore struct {
+	session *domain.Sandbox
+	vmState domain.VMState
+	updated int
+	events  int
+}
+
+func clonePersistedSandbox(src *domain.Sandbox) *domain.Sandbox {
+	cp := *src
+	cp.ProviderEnvItems = nil
+	cp.RuntimeEnvItems = nil
+	cp.ProviderEnvOverrideNames = nil
+	return &cp
+}
+
+func (s *transientStrippingLifecycleStore) GetSandbox(context.Context, string) (*domain.Sandbox, error) {
+	return clonePersistedSandbox(s.session), nil
+}
+
+func (s *transientStrippingLifecycleStore) UpdateSandbox(_ context.Context, session *domain.Sandbox) error {
+	s.updated++
+	s.session = clonePersistedSandbox(session)
+	return nil
+}
+
+func (s *transientStrippingLifecycleStore) GetVMState(string) (domain.VMState, error) {
+	return s.vmState, nil
+}
+
+func (s *transientStrippingLifecycleStore) SaveVMState(_ string, state domain.VMState) error {
+	s.vmState = state
+	return nil
+}
+
+func (s *transientStrippingLifecycleStore) GetProxyState(string) (domain.ProxyState, error) {
+	return domain.ProxyState{}, nil
+}
+
+func (s *transientStrippingLifecycleStore) AddEvent(context.Context, string, domain.SandboxEvent) error {
+	s.events++
+	return nil
+}
+
+type startCtxDriver struct {
+	startFn func(context.Context, *domain.Sandbox) error
+	calls   int
+}
+
+func (d *startCtxDriver) StartSandboxVM(ctx context.Context, sandbox *domain.Sandbox) error {
+	d.calls++
+	return d.startFn(ctx, sandbox)
+}
+
+func (d *startCtxDriver) StopSandboxVM(context.Context, *domain.Sandbox) error {
+	return nil
+}
+
+func TestLifecycleNilStoreAndNilReceiverFailFastWithoutSideEffects(t *testing.T) {
+	t.Run("StartCreated fails fast on nil Store without running side effects", func(t *testing.T) {
+		session := lifecycleTestSession("session-nil-store-start", driverpkg.RuntimeDriverDocker, domain.VMStatusPending)
+		ensurer := &recordingWorkspaceEnsurer{}
+		driver := &recordingSandboxDriver{}
+		prepareCalls := 0
+		guideCalls := 0
+		lifecycle := &Lifecycle{
+			Config:           &appconfig.Config{SandboxRoot: t.TempDir()},
+			Store:            nil,
+			WorkspaceEnsurer: ensurer,
+			Driver:           driver,
+			GuideWriter:      func(context.Context, *domain.Sandbox, []string) { guideCalls++ },
+			Locks:            NewLifecycleLocks(),
+		}
+		_, err := lifecycle.StartCreated(context.Background(), session, StartOptions{
+			PrepareAgent: func(context.Context, *domain.Sandbox) error {
+				prepareCalls++
+				return nil
+			},
+		})
+		if err == nil || !stringsContains(err.Error(), "sandbox store is required") {
+			t.Fatalf("StartCreated error = %v, want sandbox store is required", err)
+		}
+		if ensurer.calls != 0 || prepareCalls != 0 || guideCalls != 0 || driver.calls != 0 {
+			t.Fatalf("side effects occurred on nil Store: ensure=%d prepare=%d guide=%d driver=%d", ensurer.calls, prepareCalls, guideCalls, driver.calls)
+		}
+	})
+
+	t.Run("ResumeLocked fails fast on nil Store with PrepareAgentEnvironment set", func(t *testing.T) {
+		session := lifecycleTestSession("session-nil-store-resume", driverpkg.RuntimeDriverDocker, domain.VMStatusStopped)
+		ensurer := &recordingWorkspaceEnsurer{}
+		driver := &recordingSandboxDriver{}
+		prepareCalls := 0
+		lifecycle := &Lifecycle{
+			Config:           &appconfig.Config{SandboxRoot: t.TempDir()},
+			Store:            nil,
+			WorkspaceEnsurer: ensurer,
+			Driver:           driver,
+			PrepareAgentEnvironment: func(context.Context, *domain.Sandbox) error {
+				prepareCalls++
+				return nil
+			},
+		}
+		_, err := lifecycle.ResumeLocked(context.Background(), session, ResumeOptions{})
+		if err == nil || !stringsContains(err.Error(), "sandbox store is required") {
+			t.Fatalf("ResumeLocked error = %v, want sandbox store is required", err)
+		}
+		if ensurer.calls != 0 || prepareCalls != 0 || driver.calls != 0 {
+			t.Fatalf("side effects occurred on nil Store: ensure=%d prepare=%d driver=%d", ensurer.calls, prepareCalls, driver.calls)
+		}
+	})
+
+	t.Run("RefreshRunningLocked fails fast on nil Store", func(t *testing.T) {
+		session := lifecycleTestSession("session-nil-store-refresh", driverpkg.RuntimeDriverDocker, domain.VMStatusRunning)
+		ensurer := &recordingWorkspaceEnsurer{}
+		lifecycle := &Lifecycle{
+			Config:           &appconfig.Config{SandboxRoot: t.TempDir()},
+			Store:            nil,
+			WorkspaceEnsurer: ensurer,
+		}
+		_, err := lifecycle.RefreshRunningLocked(context.Background(), session, RefreshOptions{})
+		if err == nil || !stringsContains(err.Error(), "sandbox store is required") {
+			t.Fatalf("RefreshRunningLocked error = %v, want sandbox store is required", err)
+		}
+		if ensurer.calls != 0 {
+			t.Fatalf("WorkspaceEnsurer called %d times on nil Store", ensurer.calls)
+		}
+	})
+
+	t.Run("nil Lifecycle receiver guards all methods without panicking", func(t *testing.T) {
+		var nilLifecycle *Lifecycle
+		session := lifecycleTestSession("session-nil-receiver", driverpkg.RuntimeDriverDocker, domain.VMStatusPending)
+		unlock := nilLifecycle.Lock(session.Summary.ID)
+		unlock()
+		nilLifecycle.IndexSandboxAccess(context.Background(), session)
+		if err := nilLifecycle.CheckResumable(session); err == nil {
+			t.Fatal("(*Lifecycle)(nil).CheckResumable returned nil error")
+		}
+		if _, err := nilLifecycle.StartCreated(context.Background(), session, StartOptions{}); err == nil {
+			t.Fatal("(*Lifecycle)(nil).StartCreated returned nil error")
+		}
+		if _, err := nilLifecycle.ResumeLocked(context.Background(), session, ResumeOptions{}); err == nil {
+			t.Fatal("(*Lifecycle)(nil).ResumeLocked returned nil error")
+		}
+		if _, err := nilLifecycle.RefreshRunningLocked(context.Background(), session, RefreshOptions{}); err == nil {
+			t.Fatal("(*Lifecycle)(nil).RefreshRunningLocked returned nil error")
+		}
+		if _, _, err := nilLifecycle.EnsureProxyReady(context.Background(), session.Summary.ID); err == nil {
+			t.Fatal("(*Lifecycle)(nil).EnsureProxyReady returned nil error")
+		}
+	})
+}
+
+func TestLifecycleEnsureProxyReadyUsesOuterContextForPostStartPersistence(t *testing.T) {
+	session := lifecycleTestSession("session-proxy-outer-ctx", driverpkg.RuntimeDriverDocker, domain.VMStatusStopped)
+	proxyState := domain.ProxyState{Enabled: true, HostPort: unusedTCPPort(t), GuestPort: 8888}
+	store := &ctxCheckingLifecycleStore{
+		fakeLifecycleStore: fakeLifecycleStore{
+			session:    session,
+			proxyState: proxyState,
+		},
+	}
+	driver := &startCtxDriver{
+		startFn: func(startCtx context.Context, _ *domain.Sandbox) error {
+			// Wait until the bounded startCtx deadline expires right as
+			// StartSandboxVM succeeds, simulating a slow VM start that finishes
+			// right at SandboxStartTimeout.
+			<-startCtx.Done()
+			return nil
+		},
+	}
+	lifecycle := &Lifecycle{
+		Config:           &appconfig.Config{SandboxRoot: t.TempDir(), SandboxStartTimeout: 10 * time.Millisecond},
+		Store:            store,
+		WorkspaceEnsurer: &recordingWorkspaceEnsurer{},
+		Driver:           driver,
+		Locks:            NewLifecycleLocks(),
+	}
+
+	loaded, gotProxy, err := lifecycle.EnsureProxyReady(context.Background(), session.Summary.ID)
+	if err != nil {
+		t.Fatalf("EnsureProxyReady returned error: %v", err)
+	}
+	if driver.calls != 1 {
+		t.Fatalf("StartSandboxVM calls = %d, want 1", driver.calls)
+	}
+	if store.updateCalls != 1 || store.updateCtxErr != nil {
+		t.Fatalf("post-start UpdateSandbox calls=%d ctxErr=%v, want 1 and nil", store.updateCalls, store.updateCtxErr)
+	}
+	if loaded.Summary.VMStatus != domain.VMStatusRunning || gotProxy != proxyState {
+		t.Fatalf("loaded/proxy = %#v/%#v, want RUNNING and proxyState", loaded, gotProxy)
+	}
+}
+
+func TestLifecycleEmptySandboxRootDoesNotProbeCWDLifecycleJournal(t *testing.T) {
+	cwd := t.TempDir()
+	sandboxID := "session-cwd-journal"
+	if err := WriteOwnershipRecord(cwd, OwnershipRecord{
+		SandboxID:      sandboxID,
+		SandboxPath:    filepath.Join(cwd, sandboxID),
+		LifecycleState: "deleting",
+	}); err != nil {
+		t.Fatalf("WriteOwnershipRecord: %v", err)
+	}
+	t.Chdir(cwd)
+
+	if DeletionPending("", sandboxID) {
+		t.Fatal("DeletionPending(\"\", id) probed CWD .lifecycle journal")
+	}
+
+	for _, tc := range []struct {
+		name   string
+		config *appconfig.Config
+	}{
+		{name: "nil config", config: nil},
+		{name: "empty sandbox root", config: &appconfig.Config{SandboxRoot: ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := lifecycleTestSession(sandboxID, driverpkg.RuntimeDriverDocker, domain.VMStatusPending)
+			store := &fakeLifecycleStore{session: session}
+			lifecycle := &Lifecycle{
+				Config:           tc.config,
+				Store:            store,
+				WorkspaceEnsurer: &recordingWorkspaceEnsurer{},
+				Driver:           &recordingSandboxDriver{},
+				Locks:            NewLifecycleLocks(),
+			}
+			if err := lifecycle.CheckResumable(session); err != nil {
+				t.Fatalf("CheckResumable errored due to CWD journal: %v", err)
+			}
+			started, err := lifecycle.StartCreated(context.Background(), session, StartOptions{})
+			if err != nil {
+				t.Fatalf("StartCreated errored due to CWD journal: %v", err)
+			}
+			if started.Summary.VMStatus != domain.VMStatusRunning {
+				t.Fatalf("VMStatus = %q, want RUNNING", started.Summary.VMStatus)
+			}
+		})
+	}
+}
+
+type failingDeleteIntentStore struct {
+	sandbox     *domain.Sandbox
+	updateErr   error
+	updateCalls int
+}
+
+func (s *failingDeleteIntentStore) GetSandbox(context.Context, string) (*domain.Sandbox, error) {
+	cp := *s.sandbox
+	return &cp, nil
+}
+
+func (s *failingDeleteIntentStore) ListSandboxes(context.Context, domain.SandboxListOptions) (domain.SandboxListResult, error) {
+	return domain.SandboxListResult{}, nil
+}
+
+func (s *failingDeleteIntentStore) UpdateSandbox(_ context.Context, sandbox *domain.Sandbox) error {
+	s.updateCalls++
+	if s.updateErr != nil {
+		return s.updateErr
+	}
+	cp := *sandbox
+	s.sandbox = &cp
+	return nil
+}
+
+func (s *failingDeleteIntentStore) RemoveSandbox(context.Context, string) error {
+	return nil
+}
+
+type noopRemovalRuntime struct{}
+
+func (noopRemovalRuntime) StopSandboxVM(context.Context, *domain.Sandbox) error   { return nil }
+func (noopRemovalRuntime) RemoveSandboxVM(context.Context, *domain.Sandbox) error { return nil }
+
+func TestRemovalCoordinatorFailedDeletionIntentCommitDoesNotIssueSecondUpdate(t *testing.T) {
+	sandboxRoot := t.TempDir()
+	sandboxID := "sandbox-failed-intent"
+	sandbox := &domain.Sandbox{
+		Summary: domain.SandboxSummary{
+			ID:            sandboxID,
+			Driver:        driverpkg.RuntimeDriverDocker,
+			VMStatus:      domain.VMStatusStopped,
+			WorkspacePath: filepath.Join(sandboxRoot, sandboxID, "workspace"),
+		},
+	}
+	storeErr := errors.New("db unavailable")
+	store := &failingDeleteIntentStore{sandbox: sandbox, updateErr: storeErr}
+	coordinator := &RemovalCoordinator{
+		SandboxRoot: sandboxRoot,
+		Store:       store,
+		Runtime:     noopRemovalRuntime{},
+		Locks:       NewLifecycleLocks(),
+	}
+
+	_, err := coordinator.Remove(context.Background(), sandboxID, false)
+	if !errors.Is(err, storeErr) {
+		t.Fatalf("Remove error = %v, want %v", err, storeErr)
+	}
+	if store.updateCalls != 1 {
+		t.Fatalf("UpdateSandbox calls = %d, want 1 (rollback must not issue redundant second write)", store.updateCalls)
+	}
+	record, readErr := ReadOwnershipRecord(sandboxRoot, sandboxID)
+	if readErr != nil {
+		t.Fatalf("ReadOwnershipRecord: %v", readErr)
+	}
+	if record.LifecycleState != "active" {
+		t.Fatalf("journal LifecycleState = %q, want active", record.LifecycleState)
 	}
 }

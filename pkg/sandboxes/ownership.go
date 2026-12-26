@@ -154,6 +154,9 @@ func ReadOwnershipRecord(sandboxRoot, sandboxID string) (OwnershipRecord, error)
 // journal-only intent is revalidated against active runs there anyway. Only a
 // readable record in the deleting state blocks a start.
 func DeletionPending(sandboxRoot, sandboxID string) bool {
+	if strings.TrimSpace(sandboxRoot) == "" {
+		return false
+	}
 	record, err := ReadOwnershipRecord(sandboxRoot, sandboxID)
 	if err != nil {
 		return false
