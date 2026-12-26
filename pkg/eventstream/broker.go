@@ -86,16 +86,17 @@ func (c Config) normalized() Config {
 type Broker struct {
 	cfg Config
 
-	epoch     string
-	active    atomic.Bool
-	seq       uint64
-	subs      map[*Subscription]struct{}
-	ring      *ringBuffer
-	idleTimer *time.Timer
-	lastUnsub time.Time
-	closed    bool
-	now       func() time.Time
-	newEpoch  func() string
+	epoch       string
+	active      atomic.Bool
+	seq         uint64
+	subs        map[*Subscription]struct{}
+	ring        *ringBuffer
+	replayTypes map[string]uint64
+	idleTimer   *time.Timer
+	lastUnsub   time.Time
+	closed      bool
+	now         func() time.Time
+	newEpoch    func() string
 
 	mu sync.Mutex
 }
@@ -127,6 +128,30 @@ func (b *Broker) Config() Config {
 // the idle reclaim has not run yet.
 func (b *Broker) Active() bool {
 	return b != nil && b.active.Load()
+}
+
+// NeedsEventsFor lets expensive producers skip work until a matching
+// subscription exists. Replayable types remain needed for the entire epoch,
+// including disconnects and periods with only unrelated subscribers.
+func (b *Broker) NeedsEventsFor(eventType string) bool {
+	if b == nil || !b.cfg.Enabled || eventType == "" || !b.active.Load() {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || !b.active.Load() {
+		return false
+	}
+	if b.cfg.ReplayEvents > 0 && !IsLogType(eventType) {
+		_, ok := b.replayTypes[eventType]
+		return ok
+	}
+	for sub := range b.subs {
+		if sub.filter.MatchesType(eventType) {
+			return true
+		}
+	}
+	return false
 }
 
 // SubscriberCount returns the current number of live subscriptions.
@@ -164,7 +189,8 @@ func (b *Broker) Subscribe(filter Filter, cursorToken string) (*Subscription, Su
 	if len(b.subs) >= b.cfg.MaxSubscribers {
 		return nil, SubscribeResult{}, ErrTooManySubscribers
 	}
-	if !b.active.Load() {
+	activatedNow := !b.active.Load()
+	if activatedNow {
 		b.activateLocked()
 	}
 	sub := &Subscription{
@@ -174,6 +200,30 @@ func (b *Broker) Subscribe(filter Filter, cursorToken string) (*Subscription, Su
 	}
 	result := b.subscribeResultLocked(cursor, hasCursor, filter)
 	b.subs[sub] = struct{}{}
+	if b.cfg.ReplayEvents > 0 {
+		var newlyTracked []string
+		for _, typ := range eventTypes {
+			if !IsLogType(typ) && filter.MatchesType(typ) {
+				if _, exists := b.replayTypes[typ]; !exists {
+					newlyTracked = append(newlyTracked, typ)
+				}
+			}
+		}
+		if len(newlyTracked) > 0 {
+			// A mid-epoch subscription enabling a previously untracked type
+			// advances b.seq as a watermark barrier so earlier cursors at the
+			// same sequence (which may have missed skipped events) cannot
+			// bypass replay_incomplete when widening their filter.
+			if !activatedNow {
+				b.seq++
+				result.HeadCursor = EncodeCursor(b.epoch, b.seq)
+				result.ReplayFloor = EncodeCursor(b.epoch, b.replayFloorLocked())
+			}
+			for _, typ := range newlyTracked {
+				b.replayTypes[typ] = b.seq
+			}
+		}
+	}
 	if b.idleTimer != nil {
 		b.idleTimer.Stop()
 		b.idleTimer = nil
@@ -214,10 +264,28 @@ func (b *Broker) subscribeResultLocked(cursor Cursor, hasCursor bool, filter Fil
 		result.Reason = "cursor_ahead"
 		return result
 	}
+	// With replay disabled producers can skip work while disconnected. A
+	// cursor at the head therefore cannot prove the snapshot is current.
+	if b.cfg.ReplayEvents == 0 {
+		result.SyncRequired = true
+		result.Reason = "replay_disabled"
+		return result
+	}
 	if !b.ring.canReplay(cursor.Sequence, head) {
 		result.SyncRequired = true
 		result.Reason = "cursor_expired"
 		return result
+	}
+	for _, typ := range eventTypes {
+		if IsLogType(typ) || !filter.MatchesType(typ) {
+			continue
+		}
+		trackedAt, ok := b.replayTypes[typ]
+		if !ok || cursor.Sequence < trackedAt {
+			result.SyncRequired = true
+			result.Reason = "replay_incomplete"
+			return result
+		}
 	}
 	result.Replay = b.ring.since(cursor.Sequence, filter)
 	return result
@@ -229,6 +297,7 @@ func (b *Broker) activateLocked() {
 	}
 	b.seq = 0
 	b.ring = newRingBuffer(b.cfg.ReplayEvents)
+	b.replayTypes = make(map[string]uint64)
 	b.lastUnsub = time.Time{}
 	b.active.Store(true)
 }
@@ -238,6 +307,7 @@ func (b *Broker) deactivateLocked() {
 	b.epoch = ""
 	b.seq = 0
 	b.ring = nil
+	b.replayTypes = nil
 	b.lastUnsub = time.Time{}
 	if b.idleTimer != nil {
 		b.idleTimer.Stop()
@@ -373,6 +443,7 @@ func (b *Broker) Close() {
 	}
 	b.subs = make(map[*Subscription]struct{})
 	b.ring = nil
+	b.replayTypes = nil
 	b.mu.Unlock()
 	for _, sub := range subs {
 		sub.closeChannel()
@@ -441,9 +512,10 @@ func (s *Subscription) recordDrop(event *Event) {
 
 // ringBuffer is a fixed-capacity circular buffer of replayable events.
 type ringBuffer struct {
-	items []*Event
-	start int
-	size  int
+	items      []*Event
+	start      int
+	size       int
+	evictedSeq uint64
 }
 
 func newRingBuffer(capacity int) *ringBuffer {
@@ -462,6 +534,9 @@ func (r *ringBuffer) add(event *Event) {
 		r.size++
 		return
 	}
+	if evicted := r.items[r.start]; evicted != nil && evicted.Sequence > r.evictedSeq {
+		r.evictedSeq = evicted.Sequence
+	}
 	r.items[r.start] = event
 	r.start = (r.start + 1) % len(r.items)
 }
@@ -473,18 +548,21 @@ func (r *ringBuffer) oldestSequence() (uint64, bool) {
 	return r.items[r.start].Sequence, true
 }
 
-// canReplay reports whether a cursor is new enough that every control event it
-// has not seen is still in the ring. A cursor equal to head is always valid;
-// with an empty ring only the head is valid.
+// canReplay reports whether a cursor is new enough that every replayable event
+// after it is still in the ring. A cursor equal to head is always valid, and
+// before any eviction occurs every sequence since epoch start remains valid even
+// if b.seq advanced for a mid-epoch tracking watermark barrier.
 func (r *ringBuffer) canReplay(sequence, head uint64) bool {
 	if sequence == head {
 		return true
 	}
-	oldest, ok := r.oldestSequence()
-	if !ok {
+	if r == nil {
 		return false
 	}
-	return sequence+1 >= oldest
+	if r.evictedSeq > 0 {
+		return sequence >= r.evictedSeq
+	}
+	return true
 }
 
 func (r *ringBuffer) since(sequence uint64, filter Filter) []*Event {

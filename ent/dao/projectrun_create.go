@@ -550,6 +550,20 @@ func (_c *ProjectRunCreate) SetNillableDetachedCapabilityJSON(v *string) *Projec
 	return _c
 }
 
+// SetCorrelationID sets the "correlation_id" field.
+func (_c *ProjectRunCreate) SetCorrelationID(v string) *ProjectRunCreate {
+	_c.mutation.SetCorrelationID(v)
+	return _c
+}
+
+// SetNillableCorrelationID sets the "correlation_id" field if the given value is not nil.
+func (_c *ProjectRunCreate) SetNillableCorrelationID(v *string) *ProjectRunCreate {
+	if v != nil {
+		_c.SetCorrelationID(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *ProjectRunCreate) SetID(v string) *ProjectRunCreate {
 	_c.mutation.SetID(v)
@@ -797,6 +811,10 @@ func (_c *ProjectRunCreate) createSpec() (*ProjectRun, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.DetachedCapabilityJSON(); ok {
 		_spec.SetField(projectrun.FieldDetachedCapabilityJSON, field.TypeString, value)
 		_node.DetachedCapabilityJSON = value
+	}
+	if value, ok := _c.mutation.CorrelationID(); ok {
+		_spec.SetField(projectrun.FieldCorrelationID, field.TypeString, value)
+		_node.CorrelationID = value
 	}
 	return _node, _spec
 }
@@ -1591,6 +1609,24 @@ func (u *ProjectRunUpsert) UpdateDetachedCapabilityJSON() *ProjectRunUpsert {
 // ClearDetachedCapabilityJSON clears the value of the "detached_capability_json" field.
 func (u *ProjectRunUpsert) ClearDetachedCapabilityJSON() *ProjectRunUpsert {
 	u.SetNull(projectrun.FieldDetachedCapabilityJSON)
+	return u
+}
+
+// SetCorrelationID sets the "correlation_id" field.
+func (u *ProjectRunUpsert) SetCorrelationID(v string) *ProjectRunUpsert {
+	u.Set(projectrun.FieldCorrelationID, v)
+	return u
+}
+
+// UpdateCorrelationID sets the "correlation_id" field to the value that was provided on create.
+func (u *ProjectRunUpsert) UpdateCorrelationID() *ProjectRunUpsert {
+	u.SetExcluded(projectrun.FieldCorrelationID)
+	return u
+}
+
+// ClearCorrelationID clears the value of the "correlation_id" field.
+func (u *ProjectRunUpsert) ClearCorrelationID() *ProjectRunUpsert {
+	u.SetNull(projectrun.FieldCorrelationID)
 	return u
 }
 
@@ -2510,6 +2546,27 @@ func (u *ProjectRunUpsertOne) UpdateDetachedCapabilityJSON() *ProjectRunUpsertOn
 func (u *ProjectRunUpsertOne) ClearDetachedCapabilityJSON() *ProjectRunUpsertOne {
 	return u.Update(func(s *ProjectRunUpsert) {
 		s.ClearDetachedCapabilityJSON()
+	})
+}
+
+// SetCorrelationID sets the "correlation_id" field.
+func (u *ProjectRunUpsertOne) SetCorrelationID(v string) *ProjectRunUpsertOne {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.SetCorrelationID(v)
+	})
+}
+
+// UpdateCorrelationID sets the "correlation_id" field to the value that was provided on create.
+func (u *ProjectRunUpsertOne) UpdateCorrelationID() *ProjectRunUpsertOne {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.UpdateCorrelationID()
+	})
+}
+
+// ClearCorrelationID clears the value of the "correlation_id" field.
+func (u *ProjectRunUpsertOne) ClearCorrelationID() *ProjectRunUpsertOne {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.ClearCorrelationID()
 	})
 }
 
@@ -3595,6 +3652,27 @@ func (u *ProjectRunUpsertBulk) UpdateDetachedCapabilityJSON() *ProjectRunUpsertB
 func (u *ProjectRunUpsertBulk) ClearDetachedCapabilityJSON() *ProjectRunUpsertBulk {
 	return u.Update(func(s *ProjectRunUpsert) {
 		s.ClearDetachedCapabilityJSON()
+	})
+}
+
+// SetCorrelationID sets the "correlation_id" field.
+func (u *ProjectRunUpsertBulk) SetCorrelationID(v string) *ProjectRunUpsertBulk {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.SetCorrelationID(v)
+	})
+}
+
+// UpdateCorrelationID sets the "correlation_id" field to the value that was provided on create.
+func (u *ProjectRunUpsertBulk) UpdateCorrelationID() *ProjectRunUpsertBulk {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.UpdateCorrelationID()
+	})
+}
+
+// ClearCorrelationID clears the value of the "correlation_id" field.
+func (u *ProjectRunUpsertBulk) ClearCorrelationID() *ProjectRunUpsertBulk {
+	return u.Update(func(s *ProjectRunUpsert) {
+		s.ClearCorrelationID()
 	})
 }
 

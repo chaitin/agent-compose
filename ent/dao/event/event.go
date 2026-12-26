@@ -61,6 +61,12 @@ const (
 	FieldDispatchedAt = "dispatched_at"
 	// FieldPublisherProjectID holds the string denoting the publisher_project_id field in the database.
 	FieldPublisherProjectID = "publisher_project_id"
+	// FieldHopDepth holds the string denoting the hop_depth field in the database.
+	FieldHopDepth = "hop_depth"
+	// FieldRuntimeParentEventID holds the string denoting the runtime_parent_event_id field in the database.
+	FieldRuntimeParentEventID = "runtime_parent_event_id"
+	// FieldDispatchReason holds the string denoting the dispatch_reason field in the database.
+	FieldDispatchReason = "dispatch_reason"
 	// Table holds the table name of the event in the database.
 	Table = "event"
 )
@@ -93,6 +99,9 @@ var Columns = []string{
 	FieldCreatedAt,
 	FieldDispatchedAt,
 	FieldPublisherProjectID,
+	FieldHopDepth,
+	FieldRuntimeParentEventID,
+	FieldDispatchReason,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -236,4 +245,19 @@ func ByDispatchedAt(opts ...sql.OrderTermOption) OrderOption {
 // ByPublisherProjectID orders the results by the publisher_project_id field.
 func ByPublisherProjectID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldPublisherProjectID, opts...).ToFunc()
+}
+
+// ByHopDepth orders the results by the hop_depth field.
+func ByHopDepth(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldHopDepth, opts...).ToFunc()
+}
+
+// ByRuntimeParentEventID orders the results by the runtime_parent_event_id field.
+func ByRuntimeParentEventID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRuntimeParentEventID, opts...).ToFunc()
+}
+
+// ByDispatchReason orders the results by the dispatch_reason field.
+func ByDispatchReason(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldDispatchReason, opts...).ToFunc()
 }

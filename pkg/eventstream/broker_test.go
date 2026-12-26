@@ -296,8 +296,11 @@ func TestEventCatalogAndSeverityParsing(t *testing.T) {
 	if EventTypes()[0] != TypeRunStatus {
 		t.Fatal("EventTypes returned its backing slice")
 	}
-	if !IsKnownType(TypeRunEvent) || IsKnownType("run.unknown") {
+	if !IsKnownType(TypeRunEvent) || !IsKnownType(TypeExecutionEventChanged) || IsKnownType("run.unknown") {
 		t.Fatal("IsKnownType mismatch")
+	}
+	if IsLogType(TypeExecutionEventChanged) {
+		t.Fatal("execution.event.changed must not be classified as a log type")
 	}
 	for level, want := range map[string]Severity{"": SeverityInfo, "info": SeverityInfo, "warn": SeverityWarning, "warning": SeverityWarning, "error": SeverityError, "fatal": SeverityError} {
 		if got := ParseSeverity(level); got != want {
@@ -308,4 +311,409 @@ func TestEventCatalogAndSeverityParsing(t *testing.T) {
 	if !filter.IncludeLogs() {
 		t.Fatal("IncludeLogs false for includeLogs filter")
 	}
+}
+
+func TestBrokerExecutionEventChangedFilterAndReplay(t *testing.T) {
+	cfg := testConfig()
+	cfg.ReplayEvents = 4
+	broker := NewBroker(cfg)
+	defer broker.Close()
+
+	exactSub, _, err := broker.Subscribe(mustFilter(t, []string{"p1"}, []string{TypeExecutionEventChanged}, SeverityInfo, false), "")
+	if err != nil {
+		t.Fatalf("Subscribe exact: %v", err)
+	}
+	defer exactSub.Close()
+	wildcardSub, _, err := broker.Subscribe(mustFilter(t, nil, []string{"execution.*"}, SeverityInfo, false), "")
+	if err != nil {
+		t.Fatalf("Subscribe wildcard: %v", err)
+	}
+	defer wildcardSub.Close()
+
+	if !broker.Publish(&Event{
+		Type:                  TypeExecutionEventChanged,
+		ProjectID:             "p1",
+		Severity:              SeverityWarning,
+		ExecutionEventChanged: &ExecutionEventChangedEvent{EventID: "evt_1"},
+	}) {
+		t.Fatal("execution.event.changed was not delivered")
+	}
+	gotExact := receive(t, exactSub.Events())
+	gotWild := receive(t, wildcardSub.Events())
+	if gotExact.ID == "" || gotExact.ID != gotWild.ID || gotExact.ExecutionEventChanged.EventID != "evt_1" {
+		t.Fatalf("delivered = %+v / %+v", gotExact, gotWild)
+	}
+
+	// Non-log event enters replay ring and is replayed on reconnect.
+	replaySub, resume, err := broker.Subscribe(mustFilter(t, []string{"p1"}, []string{TypeExecutionEventChanged}, SeverityInfo, false), EncodeCursorMust(t, broker, 0))
+	if err != nil {
+		t.Fatalf("Subscribe replay: %v", err)
+	}
+	defer replaySub.Close()
+	if resume.SyncRequired || len(resume.Replay) != 1 || resume.Replay[0].ID != gotExact.ID {
+		t.Fatalf("replay = %+v, want event %q", resume, gotExact.ID)
+	}
+}
+
+func TestBrokerNeedsEventsFor(t *testing.T) {
+	var nilBroker *Broker
+	if nilBroker.NeedsEventsFor(TypeExecutionEventChanged) {
+		t.Fatal("nil broker reported subscribers")
+	}
+
+	disabled := NewBroker(Config{Enabled: false})
+	if disabled.NeedsEventsFor(TypeExecutionEventChanged) {
+		t.Fatal("disabled broker reported subscribers")
+	}
+
+	cfg := testConfig()
+	cfg.ReplayEvents = 0
+	broker := NewBroker(cfg)
+	defer broker.Close()
+	if broker.NeedsEventsFor(TypeExecutionEventChanged) {
+		t.Fatal("inactive broker reported subscribers")
+	}
+
+	// Log-only subscriber does not match execution.event.changed.
+	logSub, _, err := broker.Subscribe(mustFilter(t, nil, []string{TypeRunLog}, SeverityInfo, false), "")
+	if err != nil {
+		t.Fatalf("Subscribe log: %v", err)
+	}
+	if !broker.NeedsEventsFor(TypeRunLog) {
+		t.Fatal("expected run.log subscriber match")
+	}
+	if broker.NeedsEventsFor(TypeExecutionEventChanged) {
+		t.Fatal("run.log-only subscriber unexpectedly matched execution.event.changed")
+	}
+	if broker.NeedsEventsFor("") {
+		t.Fatal("empty event type unexpectedly matched")
+	}
+
+	// Unrelated wildcard does not match execution.event.changed or run.log (when includeLogs=false).
+	runWildSub, _, err := broker.Subscribe(mustFilter(t, nil, []string{"run.*"}, SeverityInfo, false), "")
+	if err != nil {
+		t.Fatalf("Subscribe run.*: %v", err)
+	}
+	if !broker.NeedsEventsFor(TypeRunStatus) {
+		t.Fatal("run.* subscriber should match run.status")
+	}
+	if broker.NeedsEventsFor(TypeExecutionEventChanged) {
+		t.Fatal("run.* subscriber unexpectedly matched execution.event.changed")
+	}
+	logSub.Close()
+	if broker.NeedsEventsFor(TypeRunLog) {
+		t.Fatal("run.* without includeLogs unexpectedly matched run.log")
+	}
+
+	// Exact TypeExecutionEventChanged subscriber matches.
+	exactSub, _, err := broker.Subscribe(mustFilter(t, []string{"p1"}, []string{TypeExecutionEventChanged}, SeverityError, false), "")
+	if err != nil {
+		t.Fatalf("Subscribe exact: %v", err)
+	}
+	if !broker.NeedsEventsFor(TypeExecutionEventChanged) {
+		t.Fatal("exact execution.event.changed subscriber did not match")
+	}
+	exactSub.Close()
+	if broker.NeedsEventsFor(TypeExecutionEventChanged) {
+		t.Fatal("closed exact subscriber still matched")
+	}
+
+	// Wildcard execution.* subscriber matches.
+	wildSub, _, err := broker.Subscribe(mustFilter(t, nil, []string{"execution.*"}, SeverityInfo, false), "")
+	if err != nil {
+		t.Fatalf("Subscribe execution.*: %v", err)
+	}
+	if !broker.NeedsEventsFor(TypeExecutionEventChanged) {
+		t.Fatal("execution.* subscriber did not match execution.event.changed")
+	}
+	wildSub.Close()
+	if broker.NeedsEventsFor(TypeExecutionEventChanged) {
+		t.Fatal("closed execution.* subscriber still matched")
+	}
+
+	// Unfiltered (empty type list) subscriber matches all non-log types including execution.event.changed.
+	allSub, _, err := broker.Subscribe(mustFilter(t, nil, nil, SeverityInfo, false), "")
+	if err != nil {
+		t.Fatalf("Subscribe all: %v", err)
+	}
+	if !broker.NeedsEventsFor(TypeExecutionEventChanged) {
+		t.Fatal("unfiltered subscriber did not match execution.event.changed")
+	}
+	if broker.NeedsEventsFor(TypeRunLog) {
+		t.Fatal("unfiltered subscriber with includeLogs=false unexpectedly matched run.log")
+	}
+
+	// With replay disabled, only live subscriptions require events.
+	allSub.Close()
+	runWildSub.Close()
+	if !broker.Active() {
+		t.Fatal("expected broker to remain active during idle window")
+	}
+	if broker.NeedsEventsFor(TypeExecutionEventChanged) || broker.NeedsEventsFor(TypeRunStatus) {
+		t.Fatal("broker with zero live subscribers reported matches")
+	}
+
+	broker.Close()
+	if broker.NeedsEventsFor(TypeExecutionEventChanged) {
+		t.Fatal("closed broker reported subscribers")
+	}
+}
+
+func TestBrokerDisabledReplayRequiresSyncEvenAtHead(t *testing.T) {
+	cfg := testConfig()
+	cfg.ReplayEvents = 0
+	broker := NewBroker(cfg)
+	defer broker.Close()
+	filter := mustFilter(t, nil, []string{TypeExecutionEventChanged}, SeverityInfo, false)
+	sub, initial, err := broker.Subscribe(filter, "")
+	if err != nil || initial.SyncRequired {
+		t.Fatalf("initial subscription: %+v, %v", initial, err)
+	}
+	sub.Close()
+	// No producer was active during the disconnect, so the head did not move.
+	resumed, result, err := broker.Subscribe(filter, initial.HeadCursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resumed.Close()
+	if !result.SyncRequired || result.Reason != "replay_disabled" || len(result.Replay) != 0 {
+		t.Fatalf("resume without replay: %+v", result)
+	}
+}
+
+func TestBrokerReplayInterestEndsWithEpoch(t *testing.T) {
+	b := NewBroker(testConfig())
+	defer b.Close()
+	sub, _, err := b.Subscribe(mustFilter(t, nil, []string{"execution.*"}, SeverityInfo, false), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub.Close()
+	if !b.NeedsEventsFor(TypeExecutionEventChanged) {
+		t.Fatal("lost replay interest during idle period")
+	}
+	if !b.deactivateIfIdleAt(b.now().Add(b.cfg.IdleTimeout)) {
+		t.Fatal("expected idle expiry")
+	}
+	logs, _, err := b.Subscribe(mustFilter(t, nil, []string{TypeRunLog}, SeverityInfo, false), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logs.Close()
+	if b.NeedsEventsFor(TypeExecutionEventChanged) {
+		t.Fatal("replay interest leaked across epochs")
+	}
+}
+
+func TestBrokerWidenedFilterCursorResumeRequiresSync(t *testing.T) {
+	t.Run("untracked type added on reconnect", func(t *testing.T) {
+		broker := NewBroker(testConfig())
+		defer broker.Close()
+
+		sub, initial, err := broker.Subscribe(mustFilter(t, nil, []string{TypeRunStatus}, SeverityInfo, false), "")
+		if err != nil {
+			t.Fatalf("Subscribe initial: %v", err)
+		}
+		sub.Close()
+
+		widened, resume, err := broker.Subscribe(
+			mustFilter(t, nil, []string{TypeRunStatus, TypeExecutionEventChanged}, SeverityInfo, false),
+			initial.HeadCursor,
+		)
+		if err != nil {
+			t.Fatalf("Subscribe widened: %v", err)
+		}
+		defer widened.Close()
+		if !resume.SyncRequired || resume.Reason != "replay_incomplete" || len(resume.Replay) != 0 {
+			t.Fatalf("widened resume = %+v, want SyncRequired reason=replay_incomplete", resume)
+		}
+	})
+
+	t.Run("log-only subscriber widens to unfiltered", func(t *testing.T) {
+		broker := NewBroker(testConfig())
+		defer broker.Close()
+
+		sub, initial, err := broker.Subscribe(mustFilter(t, nil, []string{TypeRunLog}, SeverityInfo, false), "")
+		if err != nil {
+			t.Fatalf("Subscribe log: %v", err)
+		}
+		sub.Close()
+
+		widened, resume, err := broker.Subscribe(mustFilter(t, nil, nil, SeverityInfo, false), initial.HeadCursor)
+		if err != nil {
+			t.Fatalf("Subscribe unfiltered: %v", err)
+		}
+		defer widened.Close()
+		if !resume.SyncRequired || resume.Reason != "replay_incomplete" || len(resume.Replay) != 0 {
+			t.Fatalf("unfiltered resume = %+v, want SyncRequired reason=replay_incomplete", resume)
+		}
+	})
+
+	t.Run("type tracked later in epoch than cursor sequence", func(t *testing.T) {
+		broker := NewBroker(testConfig())
+		defer broker.Close()
+
+		sub1, initial1, err := broker.Subscribe(mustFilter(t, nil, []string{TypeRunStatus}, SeverityInfo, false), "")
+		if err != nil {
+			t.Fatalf("Subscribe client 1: %v", err)
+		}
+		if !broker.Publish(testEvent(TypeRunStatus, "p1", SeverityInfo)) {
+			t.Fatal("run.status event was not delivered")
+		}
+		ev1 := receive(t, sub1.Events())
+		sub1.Close()
+
+		// A topic event skipped while execution.event.changed is untracked does
+		// not advance b.seq, so client 2 subscribing mid-epoch must establish a
+		// watermark barrier above ev1.Cursor.
+		sub2, initial2, err := broker.Subscribe(mustFilter(t, nil, []string{TypeExecutionEventChanged}, SeverityInfo, false), "")
+		if err != nil {
+			t.Fatalf("Subscribe client 2: %v", err)
+		}
+		if !broker.Publish(testEvent(TypeExecutionEventChanged, "p1", SeverityInfo)) {
+			t.Fatal("execution.event.changed event was not delivered")
+		}
+		sub2.Close()
+
+		// Client 1's cursors (both initial seq=0 and ev1 seq=1) predate
+		// execution.event.changed tracking and must require sync when widening.
+		for name, cursor := range map[string]string{
+			"initial cursor": initial1.HeadCursor,
+			"last event":     ev1.Cursor,
+		} {
+			resumed1, resume1, err := broker.Subscribe(
+				mustFilter(t, nil, []string{TypeRunStatus, TypeExecutionEventChanged}, SeverityInfo, false),
+				cursor,
+			)
+			if err != nil {
+				t.Fatalf("Subscribe client 1 widened (%s): %v", name, err)
+			}
+			resumed1.Close()
+			if !resume1.SyncRequired || resume1.Reason != "replay_incomplete" || len(resume1.Replay) != 0 {
+				t.Fatalf("client 1 widened (%s) resume = %+v, want SyncRequired reason=replay_incomplete", name, resume1)
+			}
+		}
+
+		// Client 1 keeping its narrow run.status filter replays normally without sync.
+		narrow1, narrowResume1, err := broker.Subscribe(
+			mustFilter(t, nil, []string{TypeRunStatus}, SeverityInfo, false),
+			ev1.Cursor,
+		)
+		if err != nil {
+			t.Fatalf("Subscribe client 1 narrow: %v", err)
+		}
+		narrow1.Close()
+		if narrowResume1.SyncRequired || len(narrowResume1.Replay) != 0 {
+			t.Fatalf("client 1 narrow resume = %+v, want SyncRequired=false", narrowResume1)
+		}
+
+		// Client 2's cursor matches execution.event.changed tracking and replays normally.
+		resumed2, resume2, err := broker.Subscribe(
+			mustFilter(t, nil, []string{TypeExecutionEventChanged}, SeverityInfo, false),
+			initial2.HeadCursor,
+		)
+		if err != nil {
+			t.Fatalf("Subscribe client 2 replay: %v", err)
+		}
+		defer resumed2.Close()
+		if resume2.SyncRequired || len(resume2.Replay) != 1 || resume2.Replay[0].Type != TypeExecutionEventChanged {
+			t.Fatalf("client 2 replay = %+v, want 1 replayed execution.event.changed", resume2)
+		}
+	})
+
+	t.Run("mid-epoch tracking on empty ring still guards seq 0 widening", func(t *testing.T) {
+		broker := NewBroker(testConfig())
+		defer broker.Close()
+
+		sub1, initial1, err := broker.Subscribe(mustFilter(t, nil, []string{TypeRunStatus}, SeverityInfo, false), "")
+		if err != nil {
+			t.Fatalf("Subscribe client 1: %v", err)
+		}
+		sub1.Close()
+
+		sub2, initial2, err := broker.Subscribe(mustFilter(t, nil, []string{TypeExecutionEventChanged}, SeverityInfo, false), "")
+		if err != nil {
+			t.Fatalf("Subscribe client 2: %v", err)
+		}
+		sub2.Close()
+
+		// Client 1 widening from seq=0 must require sync because events could
+		// have been skipped before client 2 activated execution.event.changed.
+		widened, widenedResume, err := broker.Subscribe(
+			mustFilter(t, nil, []string{TypeRunStatus, TypeExecutionEventChanged}, SeverityInfo, false),
+			initial1.HeadCursor,
+		)
+		if err != nil {
+			t.Fatalf("Subscribe widened: %v", err)
+		}
+		widened.Close()
+		if !widenedResume.SyncRequired || widenedResume.Reason != "replay_incomplete" {
+			t.Fatalf("widened resume = %+v, want SyncRequired reason=replay_incomplete", widenedResume)
+		}
+
+		// Client 1 keeping run.status and client 2 keeping execution.event.changed
+		// both resume cleanly without spurious SyncRequired.
+		narrow1, narrowResume1, err := broker.Subscribe(
+			mustFilter(t, nil, []string{TypeRunStatus}, SeverityInfo, false),
+			initial1.HeadCursor,
+		)
+		if err != nil {
+			t.Fatalf("Subscribe narrow1: %v", err)
+		}
+		narrow1.Close()
+		if narrowResume1.SyncRequired {
+			t.Fatalf("narrow1 resume = %+v, want SyncRequired=false", narrowResume1)
+		}
+		same2, sameResume2, err := broker.Subscribe(
+			mustFilter(t, nil, []string{TypeExecutionEventChanged}, SeverityInfo, false),
+			initial2.HeadCursor,
+		)
+		if err != nil {
+			t.Fatalf("Subscribe same2: %v", err)
+		}
+		same2.Close()
+		if sameResume2.SyncRequired {
+			t.Fatalf("same2 resume = %+v, want SyncRequired=false", sameResume2)
+		}
+	})
+
+	t.Run("same or narrower filter replays normally", func(t *testing.T) {
+		broker := NewBroker(testConfig())
+		defer broker.Close()
+
+		sub, initial, err := broker.Subscribe(
+			mustFilter(t, nil, []string{TypeRunStatus, TypeExecutionEventChanged}, SeverityInfo, false),
+			"",
+		)
+		if err != nil {
+			t.Fatalf("Subscribe initial: %v", err)
+		}
+		broker.Publish(testEvent(TypeRunStatus, "p1", SeverityInfo))
+		broker.Publish(testEvent(TypeExecutionEventChanged, "p1", SeverityInfo))
+		sub.Close()
+
+		sameSub, sameResume, err := broker.Subscribe(
+			mustFilter(t, nil, []string{TypeRunStatus, TypeExecutionEventChanged}, SeverityInfo, false),
+			initial.HeadCursor,
+		)
+		if err != nil {
+			t.Fatalf("Subscribe same filter: %v", err)
+		}
+		defer sameSub.Close()
+		if sameResume.SyncRequired || len(sameResume.Replay) != 2 {
+			t.Fatalf("same filter resume = %+v, want 2 replayed events", sameResume)
+		}
+
+		narrowSub, narrowResume, err := broker.Subscribe(
+			mustFilter(t, nil, []string{TypeRunStatus}, SeverityInfo, false),
+			initial.HeadCursor,
+		)
+		if err != nil {
+			t.Fatalf("Subscribe narrower filter: %v", err)
+		}
+		defer narrowSub.Close()
+		if narrowResume.SyncRequired || len(narrowResume.Replay) != 1 || narrowResume.Replay[0].Type != TypeRunStatus {
+			t.Fatalf("narrower filter resume = %+v, want 1 run.status replay", narrowResume)
+		}
+	})
 }

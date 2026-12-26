@@ -55,6 +55,7 @@ func ProjectRunSummaryToProto(run domain.ProjectRunRecord) *agentcomposev2.RunSu
 		Warnings:        append([]string(nil), run.Warnings...),
 		LogSummary:      runLogSummaryToProto(run.SummaryJSON),
 		LogIncomplete:   run.LogIncomplete,
+		CorrelationId:   run.CorrelationID,
 	}
 }
 

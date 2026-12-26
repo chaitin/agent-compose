@@ -61,6 +61,10 @@ func (SchedulerRun) Fields() []ent.Field {
 		// run (its row or a newly linked sandbox). Zero marks rows last written
 		// before the counter existed.
 		field.Int64("change_seq").Optional(),
+		field.String("correlation_id").Optional(),
+		field.String("trigger_event_id").Optional(),
+		field.String("trigger_publisher_run_id").Optional(),
+		field.String("trigger_publisher_type").Optional(),
 	}
 }
 

@@ -221,17 +221,22 @@ service EngineService {
   rpc GetCapabilities(GetEngineCapabilitiesRequest) returns (GetEngineCapabilitiesResponse);
 }
 
-// EventService is the daemon's opt-in observation-event subscription surface.
-// It is disabled unless EVENT_STREAM_ENABLED is set; the first WatchEvents
-// subscription activates the in-process broker.
+// EventService is the daemon's event observation and execution-event query
+// surface. WatchEvents is disabled unless EVENT_STREAM_ENABLED is set, and the
+// first WatchEvents subscription activates the in-process broker;
+// GetEventStreamCapabilities and ListCorrelationEvents are always available.
 service EventService {
-  // Capabilities reports whether the feature is enabled and the limits the
-  // daemon applies to WatchEvents.
+  // Capabilities reports whether WatchEvents is enabled and the limits the
+  // daemon applies to it.
   rpc GetEventStreamCapabilities(GetEventStreamCapabilitiesRequest) returns (GetEventStreamCapabilitiesResponse);
   // WatchEvents streams daemon observation events. The daemon pushes events
   // on this connection; the client does not poll. Log events require
   // include_logs=true.
   rpc WatchEvents(WatchEventsRequest) returns (stream WatchEventsResponse);
+  // Lists persistent topic events sharing correlation_id, ordered by sequence
+  // ASC and bounded to at most 1000 events. Available even when
+  // EVENT_STREAM_ENABLED is false.
+  rpc ListCorrelationEvents(ListCorrelationEventsRequest) returns (ListCorrelationEventsResponse);
 }
 
 enum ProjectValidationSeverity {
@@ -929,6 +934,10 @@ message StartSchedulerRunRequest {
   // the original Run without replacing its payload or executing it again.
   // Reusing a stored key for another target or Run type returns ALREADY_EXISTS.
   string client_request_id = 5;
+  // Optional execution group, independent of client_request_id. After trimming,
+  // use 1..128 characters from [A-Za-z0-9._:@/-]. Empty creates a new group.
+  // An idempotent replay retains the original run's group.
+  string correlation_id = 6;
 }
 
 message StartSchedulerRunResponse {
@@ -1033,6 +1042,21 @@ message SchedulerRun {
   string trigger_name = 18;
   // Key from StartSchedulerRun, preserved in reads and status events.
   string client_request_id = 19;
+  // Correlation group shared across causally related runs and topic events
+  // within one Engine. Empty for historical runs created before tracking.
+  string correlation_id = 20;
+  // Persistent topic event ID that triggered this run. Set only for real
+  // event-dispatched runs; empty for manual, cron, interval, and timeout runs.
+  string trigger_event_id = 21;
+  // Topic of trigger_event_id (projected from trigger_source when
+  // trigger_event_id is non-empty). Empty for non-event runs.
+  string trigger_topic = 22;
+  // Direct publisher run ID of trigger_event_id when published by a
+  // SchedulerRun. Empty for webhook, InvokeScheduler, or non-event runs.
+  string trigger_publisher_run_id = 23;
+  // Direct publisher type of trigger_event_id (for example "scheduler" or
+  // "webhook"). Empty for non-event runs.
+  string trigger_publisher_type = 24;
 }
 
 message SetSchedulerEnabledRequest {
@@ -1416,6 +1440,10 @@ message RunAgentRequest {
   // StartAgentRun with interactive=true) accepts the same parts and applies the
   // same prompt merge; later human turns use AttachHumanMessage.input.
   repeated AgentInputPart input = 18;
+  // Optional execution group, independent of client_request_id. After trimming,
+  // use 1..128 characters from [A-Za-z0-9._:@/-]. Empty creates a new group.
+  // An idempotent replay retains the original run's group.
+  string correlation_id = 19;
 }
 
 message RunAgentResponse {
@@ -2119,6 +2147,9 @@ message RunSummary {
   RunLogSummary log_summary = 23;
   // True when log persistence failed or the guest journal lost retained output.
   bool log_incomplete = 24;
+  // Correlation group this Agent Run belongs to within this Engine. Empty for
+  // historical runs created before tracking.
+  string correlation_id = 25;
 }
 
 message RunDetail {
@@ -3516,7 +3547,7 @@ message StreamEvent {
   google.protobuf.Timestamp occurred_at = 4;
   // One of run.status, run.event, run.log, scheduler.run.status,
   // scheduler.event, scheduler.updated, sandbox.status, sandbox.event,
-  // sandbox.cell.output, or sandbox.removed.
+  // sandbox.cell.output, sandbox.removed, or execution.event.changed.
   string type = 5;
   // Empty when the source cannot attribute the event to a project.
   string project_id = 6;
@@ -3532,6 +3563,7 @@ message StreamEvent {
     StreamSandboxEvent sandbox_event = 15;
     StreamSandboxCellOutput sandbox_cell_output = 16;
     StreamSandboxRemoved sandbox_removed = 19;
+    StreamExecutionEventChanged execution_event_changed = 20;
   }
 }
 
@@ -3614,4 +3646,68 @@ message StreamSandboxCellOutput {
   string cell_id = 3;
   string stream = 4;
   string data = 5;
+}
+
+enum ExecutionEventDispatchStatus {
+  EXECUTION_EVENT_DISPATCH_STATUS_UNSPECIFIED = 0;
+  EXECUTION_EVENT_DISPATCH_STATUS_PENDING = 1;
+  EXECUTION_EVENT_DISPATCH_STATUS_PUBLISHING_TO_BUS = 2;
+  EXECUTION_EVENT_DISPATCH_STATUS_RETRYING = 3;
+  EXECUTION_EVENT_DISPATCH_STATUS_PUBLISHED_TO_BUS = 4;
+  EXECUTION_EVENT_DISPATCH_STATUS_NO_SUBSCRIBER = 5;
+  EXECUTION_EVENT_DISPATCH_STATUS_DEAD_LETTER = 6;
+  EXECUTION_EVENT_DISPATCH_STATUS_CANCELED = 7;
+}
+
+enum ExecutionEventDispatchReason {
+  EXECUTION_EVENT_DISPATCH_REASON_UNSPECIFIED = 0;
+  EXECUTION_EVENT_DISPATCH_REASON_NO_SUBSCRIBER = 1;
+  EXECUTION_EVENT_DISPATCH_REASON_INVALID_PAYLOAD = 2;
+  EXECUTION_EVENT_DISPATCH_REASON_TARGET_UNAVAILABLE = 3;
+  EXECUTION_EVENT_DISPATCH_REASON_ATTEMPTS_EXHAUSTED = 4;
+  EXECUTION_EVENT_DISPATCH_REASON_MAX_HOP_DEPTH_EXCEEDED = 5;
+  EXECUTION_EVENT_DISPATCH_REASON_CANCELED_BY_CALLER = 6;
+  EXECUTION_EVENT_DISPATCH_REASON_SCHEDULER_BUSY = 7;
+  EXECUTION_EVENT_DISPATCH_REASON_QUEUE_FULL = 8;
+  EXECUTION_EVENT_DISPATCH_REASON_DELIVERY_ERROR = 9;
+}
+
+message ListCorrelationEventsRequest {
+  // Required non-empty correlation_id within this Engine.
+  string correlation_id = 1;
+  // Maximum events to return. Zero defaults to 1000; values above 1000 are
+  // rejected with INVALID_ARGUMENT.
+  uint32 limit = 2;
+}
+
+message ListCorrelationEventsResponse {
+  repeated ExecutionEvent events = 1;
+  bool truncated = 2;
+}
+
+message ExecutionEvent {
+  string event_id = 1;
+  string correlation_id = 2;
+  // Runtime-confirmed direct upstream event ID only; empty for root events or
+  // historical rows without runtime confirmation.
+  string parent_event_id = 3;
+  string publisher_type = 4;
+  string publisher_project_id = 5;
+  string publisher_run_id = 6;
+  string topic = 7;
+  // First occurrence timestamp (mapped from event.created_at).
+  google.protobuf.Timestamp occurred_at = 8;
+  ExecutionEventDispatchStatus dispatch_status = 9;
+  // Closed, display-safe reason code. Never exposes raw last_error or payload.
+  ExecutionEventDispatchReason dispatch_reason = 10;
+}
+
+// StreamExecutionEventChanged is a staleness hint emitted after a persistent
+// topic event is created or its dispatch status/reason changes. Consumers fetch
+// authoritative event details via ListCorrelationEvents.
+message StreamExecutionEventChanged {
+  string event_id = 1;
+  string publisher_type = 2;
+  string publisher_project_id = 3;
+  string publisher_run_id = 4;
 }

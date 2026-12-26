@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chaitin/agent-compose/pkg/apierror"
 	"github.com/chaitin/agent-compose/pkg/events"
 	"github.com/chaitin/agent-compose/pkg/identity"
 	domain "github.com/chaitin/agent-compose/pkg/model"
@@ -19,6 +20,7 @@ var errSchedulerRunTimedOut = errors.New("scheduler run timed out")
 
 type SchedulerRunRequest struct {
 	ClientRequestID string
+	CorrelationID   string
 	SchedulerID     string
 	TriggerID       string
 	PayloadJSON     string
@@ -179,6 +181,11 @@ func normalizeSchedulerRunRequest(request SchedulerRunRequest) (SchedulerRunRequ
 	if request.TriggerID == "" {
 		return request, domain.ClassifyError(domain.ErrRequired, "scheduler trigger id is required", nil)
 	}
+	correlationID, err := events.ValidateCorrelationID(request.CorrelationID)
+	if err != nil {
+		return request, apierror.NotApplied(domain.ClassifyError(domain.ErrInvalidArgument, err.Error(), err))
+	}
+	request.CorrelationID = correlationID
 	return request, nil
 }
 
@@ -207,16 +214,12 @@ func (s *SchedulerRunSupervisor) start(ctx context.Context, request SchedulerRun
 	}
 	prepared, err := s.deps.Prepare(ctx, RunTriggerRequest{
 		Scheduler: scheduler, Trigger: trigger, PayloadJSON: request.PayloadJSON, Source: "manual", RunID: runID, ClientRequestID: request.ClientRequestID,
+		CorrelationID: request.CorrelationID,
 	})
 	if err != nil {
 		return domain.SchedulerRunSummary{}, nil, err
 	}
-	if prepared.Duplicate {
-		// Another request may have inserted the same Run after our first read.
-		existing, err := s.GetSchedulerRun(ctx, request.SchedulerID, runID)
-		return existing, nil, err
-	}
-	if SchedulerRunStatusIsTerminal(prepared.Run.Status) {
+	if prepared.Duplicate || SchedulerRunStatusIsTerminal(prepared.Run.Status) {
 		return prepared.Run, nil, nil
 	}
 

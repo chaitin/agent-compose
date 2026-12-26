@@ -1718,44 +1718,48 @@ func (m *CredentialHandleMutation) ResetEdge(name string) error {
 // EventMutation represents an operation that mutates the Event nodes in the graph.
 type EventMutation struct {
 	config
-	op                   Op
-	typ                  string
-	id                   *int64
-	event_id             *string
-	topic                *string
-	source               *string
-	provider             *string
-	intent               *string
-	correlation_id       *string
-	idempotency_key      *string
-	delivery_id          *string
-	payload_hash         *string
-	payload_json         *string
-	dispatch_status      *string
-	parent_event_id      *string
-	publisher_type       *string
-	publisher_id         *string
-	publisher_run_id     *string
-	replay_of_event_id   *string
-	claim_id             *string
-	claim_until          *int64
-	addclaim_until       *int64
-	attempt_count        *int
-	addattempt_count     *int
-	next_attempt_at      *int64
-	addnext_attempt_at   *int64
-	last_error           *string
-	dead_letter_at       *int64
-	adddead_letter_at    *int64
-	created_at           *int64
-	addcreated_at        *int64
-	dispatched_at        *int64
-	adddispatched_at     *int64
-	publisher_project_id *string
-	clearedFields        map[string]struct{}
-	done                 bool
-	oldValue             func(context.Context) (*Event, error)
-	predicates           []predicate.Event
+	op                      Op
+	typ                     string
+	id                      *int64
+	event_id                *string
+	topic                   *string
+	source                  *string
+	provider                *string
+	intent                  *string
+	correlation_id          *string
+	idempotency_key         *string
+	delivery_id             *string
+	payload_hash            *string
+	payload_json            *string
+	dispatch_status         *string
+	parent_event_id         *string
+	publisher_type          *string
+	publisher_id            *string
+	publisher_run_id        *string
+	replay_of_event_id      *string
+	claim_id                *string
+	claim_until             *int64
+	addclaim_until          *int64
+	attempt_count           *int
+	addattempt_count        *int
+	next_attempt_at         *int64
+	addnext_attempt_at      *int64
+	last_error              *string
+	dead_letter_at          *int64
+	adddead_letter_at       *int64
+	created_at              *int64
+	addcreated_at           *int64
+	dispatched_at           *int64
+	adddispatched_at        *int64
+	publisher_project_id    *string
+	hop_depth               *int
+	addhop_depth            *int
+	runtime_parent_event_id *string
+	dispatch_reason         *string
+	clearedFields           map[string]struct{}
+	done                    bool
+	oldValue                func(context.Context) (*Event, error)
+	predicates              []predicate.Event
 }
 
 var _ ent.Mutation = (*EventMutation)(nil)
@@ -3108,6 +3112,174 @@ func (m *EventMutation) ResetPublisherProjectID() {
 	delete(m.clearedFields, event.FieldPublisherProjectID)
 }
 
+// SetHopDepth sets the "hop_depth" field.
+func (m *EventMutation) SetHopDepth(i int) {
+	m.hop_depth = &i
+	m.addhop_depth = nil
+}
+
+// HopDepth returns the value of the "hop_depth" field in the mutation.
+func (m *EventMutation) HopDepth() (r int, exists bool) {
+	v := m.hop_depth
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldHopDepth returns the old "hop_depth" field's value of the Event entity.
+// If the Event object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EventMutation) OldHopDepth(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldHopDepth is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldHopDepth requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldHopDepth: %w", err)
+	}
+	return oldValue.HopDepth, nil
+}
+
+// AddHopDepth adds i to the "hop_depth" field.
+func (m *EventMutation) AddHopDepth(i int) {
+	if m.addhop_depth != nil {
+		*m.addhop_depth += i
+	} else {
+		m.addhop_depth = &i
+	}
+}
+
+// AddedHopDepth returns the value that was added to the "hop_depth" field in this mutation.
+func (m *EventMutation) AddedHopDepth() (r int, exists bool) {
+	v := m.addhop_depth
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearHopDepth clears the value of the "hop_depth" field.
+func (m *EventMutation) ClearHopDepth() {
+	m.hop_depth = nil
+	m.addhop_depth = nil
+	m.clearedFields[event.FieldHopDepth] = struct{}{}
+}
+
+// HopDepthCleared returns if the "hop_depth" field was cleared in this mutation.
+func (m *EventMutation) HopDepthCleared() bool {
+	_, ok := m.clearedFields[event.FieldHopDepth]
+	return ok
+}
+
+// ResetHopDepth resets all changes to the "hop_depth" field.
+func (m *EventMutation) ResetHopDepth() {
+	m.hop_depth = nil
+	m.addhop_depth = nil
+	delete(m.clearedFields, event.FieldHopDepth)
+}
+
+// SetRuntimeParentEventID sets the "runtime_parent_event_id" field.
+func (m *EventMutation) SetRuntimeParentEventID(s string) {
+	m.runtime_parent_event_id = &s
+}
+
+// RuntimeParentEventID returns the value of the "runtime_parent_event_id" field in the mutation.
+func (m *EventMutation) RuntimeParentEventID() (r string, exists bool) {
+	v := m.runtime_parent_event_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRuntimeParentEventID returns the old "runtime_parent_event_id" field's value of the Event entity.
+// If the Event object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EventMutation) OldRuntimeParentEventID(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRuntimeParentEventID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRuntimeParentEventID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRuntimeParentEventID: %w", err)
+	}
+	return oldValue.RuntimeParentEventID, nil
+}
+
+// ClearRuntimeParentEventID clears the value of the "runtime_parent_event_id" field.
+func (m *EventMutation) ClearRuntimeParentEventID() {
+	m.runtime_parent_event_id = nil
+	m.clearedFields[event.FieldRuntimeParentEventID] = struct{}{}
+}
+
+// RuntimeParentEventIDCleared returns if the "runtime_parent_event_id" field was cleared in this mutation.
+func (m *EventMutation) RuntimeParentEventIDCleared() bool {
+	_, ok := m.clearedFields[event.FieldRuntimeParentEventID]
+	return ok
+}
+
+// ResetRuntimeParentEventID resets all changes to the "runtime_parent_event_id" field.
+func (m *EventMutation) ResetRuntimeParentEventID() {
+	m.runtime_parent_event_id = nil
+	delete(m.clearedFields, event.FieldRuntimeParentEventID)
+}
+
+// SetDispatchReason sets the "dispatch_reason" field.
+func (m *EventMutation) SetDispatchReason(s string) {
+	m.dispatch_reason = &s
+}
+
+// DispatchReason returns the value of the "dispatch_reason" field in the mutation.
+func (m *EventMutation) DispatchReason() (r string, exists bool) {
+	v := m.dispatch_reason
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDispatchReason returns the old "dispatch_reason" field's value of the Event entity.
+// If the Event object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EventMutation) OldDispatchReason(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDispatchReason is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDispatchReason requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDispatchReason: %w", err)
+	}
+	return oldValue.DispatchReason, nil
+}
+
+// ClearDispatchReason clears the value of the "dispatch_reason" field.
+func (m *EventMutation) ClearDispatchReason() {
+	m.dispatch_reason = nil
+	m.clearedFields[event.FieldDispatchReason] = struct{}{}
+}
+
+// DispatchReasonCleared returns if the "dispatch_reason" field was cleared in this mutation.
+func (m *EventMutation) DispatchReasonCleared() bool {
+	_, ok := m.clearedFields[event.FieldDispatchReason]
+	return ok
+}
+
+// ResetDispatchReason resets all changes to the "dispatch_reason" field.
+func (m *EventMutation) ResetDispatchReason() {
+	m.dispatch_reason = nil
+	delete(m.clearedFields, event.FieldDispatchReason)
+}
+
 // Where appends a list predicates to the EventMutation builder.
 func (m *EventMutation) Where(ps ...predicate.Event) {
 	m.predicates = append(m.predicates, ps...)
@@ -3142,7 +3314,7 @@ func (m *EventMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *EventMutation) Fields() []string {
-	fields := make([]string, 0, 25)
+	fields := make([]string, 0, 28)
 	if m.event_id != nil {
 		fields = append(fields, event.FieldEventID)
 	}
@@ -3218,6 +3390,15 @@ func (m *EventMutation) Fields() []string {
 	if m.publisher_project_id != nil {
 		fields = append(fields, event.FieldPublisherProjectID)
 	}
+	if m.hop_depth != nil {
+		fields = append(fields, event.FieldHopDepth)
+	}
+	if m.runtime_parent_event_id != nil {
+		fields = append(fields, event.FieldRuntimeParentEventID)
+	}
+	if m.dispatch_reason != nil {
+		fields = append(fields, event.FieldDispatchReason)
+	}
 	return fields
 }
 
@@ -3276,6 +3457,12 @@ func (m *EventMutation) Field(name string) (ent.Value, bool) {
 		return m.DispatchedAt()
 	case event.FieldPublisherProjectID:
 		return m.PublisherProjectID()
+	case event.FieldHopDepth:
+		return m.HopDepth()
+	case event.FieldRuntimeParentEventID:
+		return m.RuntimeParentEventID()
+	case event.FieldDispatchReason:
+		return m.DispatchReason()
 	}
 	return nil, false
 }
@@ -3335,6 +3522,12 @@ func (m *EventMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldDispatchedAt(ctx)
 	case event.FieldPublisherProjectID:
 		return m.OldPublisherProjectID(ctx)
+	case event.FieldHopDepth:
+		return m.OldHopDepth(ctx)
+	case event.FieldRuntimeParentEventID:
+		return m.OldRuntimeParentEventID(ctx)
+	case event.FieldDispatchReason:
+		return m.OldDispatchReason(ctx)
 	}
 	return nil, fmt.Errorf("unknown Event field %s", name)
 }
@@ -3519,6 +3712,27 @@ func (m *EventMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetPublisherProjectID(v)
 		return nil
+	case event.FieldHopDepth:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetHopDepth(v)
+		return nil
+	case event.FieldRuntimeParentEventID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRuntimeParentEventID(v)
+		return nil
+	case event.FieldDispatchReason:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDispatchReason(v)
+		return nil
 	}
 	return fmt.Errorf("unknown Event field %s", name)
 }
@@ -3545,6 +3759,9 @@ func (m *EventMutation) AddedFields() []string {
 	if m.adddispatched_at != nil {
 		fields = append(fields, event.FieldDispatchedAt)
 	}
+	if m.addhop_depth != nil {
+		fields = append(fields, event.FieldHopDepth)
+	}
 	return fields
 }
 
@@ -3565,6 +3782,8 @@ func (m *EventMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedCreatedAt()
 	case event.FieldDispatchedAt:
 		return m.AddedDispatchedAt()
+	case event.FieldHopDepth:
+		return m.AddedHopDepth()
 	}
 	return nil, false
 }
@@ -3615,6 +3834,13 @@ func (m *EventMutation) AddField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddDispatchedAt(v)
+		return nil
+	case event.FieldHopDepth:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddHopDepth(v)
 		return nil
 	}
 	return fmt.Errorf("unknown Event numeric field %s", name)
@@ -3674,6 +3900,15 @@ func (m *EventMutation) ClearedFields() []string {
 	}
 	if m.FieldCleared(event.FieldPublisherProjectID) {
 		fields = append(fields, event.FieldPublisherProjectID)
+	}
+	if m.FieldCleared(event.FieldHopDepth) {
+		fields = append(fields, event.FieldHopDepth)
+	}
+	if m.FieldCleared(event.FieldRuntimeParentEventID) {
+		fields = append(fields, event.FieldRuntimeParentEventID)
+	}
+	if m.FieldCleared(event.FieldDispatchReason) {
+		fields = append(fields, event.FieldDispatchReason)
 	}
 	return fields
 }
@@ -3739,6 +3974,15 @@ func (m *EventMutation) ClearField(name string) error {
 		return nil
 	case event.FieldPublisherProjectID:
 		m.ClearPublisherProjectID()
+		return nil
+	case event.FieldHopDepth:
+		m.ClearHopDepth()
+		return nil
+	case event.FieldRuntimeParentEventID:
+		m.ClearRuntimeParentEventID()
+		return nil
+	case event.FieldDispatchReason:
+		m.ClearDispatchReason()
 		return nil
 	}
 	return fmt.Errorf("unknown Event nullable field %s", name)
@@ -3822,6 +4066,15 @@ func (m *EventMutation) ResetField(name string) error {
 		return nil
 	case event.FieldPublisherProjectID:
 		m.ResetPublisherProjectID()
+		return nil
+	case event.FieldHopDepth:
+		m.ResetHopDepth()
+		return nil
+	case event.FieldRuntimeParentEventID:
+		m.ResetRuntimeParentEventID()
+		return nil
+	case event.FieldDispatchReason:
+		m.ResetDispatchReason()
 		return nil
 	}
 	return fmt.Errorf("unknown Event field %s", name)
@@ -13837,6 +14090,7 @@ type ProjectRunMutation struct {
 	client_request_id              *string
 	detached_capability_token_hash *string
 	detached_capability_json       *string
+	correlation_id                 *string
 	clearedFields                  map[string]struct{}
 	done                           bool
 	oldValue                       func(context.Context) (*ProjectRun, error)
@@ -16084,6 +16338,55 @@ func (m *ProjectRunMutation) ResetDetachedCapabilityJSON() {
 	delete(m.clearedFields, projectrun.FieldDetachedCapabilityJSON)
 }
 
+// SetCorrelationID sets the "correlation_id" field.
+func (m *ProjectRunMutation) SetCorrelationID(s string) {
+	m.correlation_id = &s
+}
+
+// CorrelationID returns the value of the "correlation_id" field in the mutation.
+func (m *ProjectRunMutation) CorrelationID() (r string, exists bool) {
+	v := m.correlation_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCorrelationID returns the old "correlation_id" field's value of the ProjectRun entity.
+// If the ProjectRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProjectRunMutation) OldCorrelationID(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCorrelationID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCorrelationID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCorrelationID: %w", err)
+	}
+	return oldValue.CorrelationID, nil
+}
+
+// ClearCorrelationID clears the value of the "correlation_id" field.
+func (m *ProjectRunMutation) ClearCorrelationID() {
+	m.correlation_id = nil
+	m.clearedFields[projectrun.FieldCorrelationID] = struct{}{}
+}
+
+// CorrelationIDCleared returns if the "correlation_id" field was cleared in this mutation.
+func (m *ProjectRunMutation) CorrelationIDCleared() bool {
+	_, ok := m.clearedFields[projectrun.FieldCorrelationID]
+	return ok
+}
+
+// ResetCorrelationID resets all changes to the "correlation_id" field.
+func (m *ProjectRunMutation) ResetCorrelationID() {
+	m.correlation_id = nil
+	delete(m.clearedFields, projectrun.FieldCorrelationID)
+}
+
 // Where appends a list predicates to the ProjectRunMutation builder.
 func (m *ProjectRunMutation) Where(ps ...predicate.ProjectRun) {
 	m.predicates = append(m.predicates, ps...)
@@ -16118,7 +16421,7 @@ func (m *ProjectRunMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ProjectRunMutation) Fields() []string {
-	fields := make([]string, 0, 40)
+	fields := make([]string, 0, 41)
 	if m.project_id != nil {
 		fields = append(fields, projectrun.FieldProjectID)
 	}
@@ -16239,6 +16542,9 @@ func (m *ProjectRunMutation) Fields() []string {
 	if m.detached_capability_json != nil {
 		fields = append(fields, projectrun.FieldDetachedCapabilityJSON)
 	}
+	if m.correlation_id != nil {
+		fields = append(fields, projectrun.FieldCorrelationID)
+	}
 	return fields
 }
 
@@ -16327,6 +16633,8 @@ func (m *ProjectRunMutation) Field(name string) (ent.Value, bool) {
 		return m.DetachedCapabilityTokenHash()
 	case projectrun.FieldDetachedCapabilityJSON:
 		return m.DetachedCapabilityJSON()
+	case projectrun.FieldCorrelationID:
+		return m.CorrelationID()
 	}
 	return nil, false
 }
@@ -16416,6 +16724,8 @@ func (m *ProjectRunMutation) OldField(ctx context.Context, name string) (ent.Val
 		return m.OldDetachedCapabilityTokenHash(ctx)
 	case projectrun.FieldDetachedCapabilityJSON:
 		return m.OldDetachedCapabilityJSON(ctx)
+	case projectrun.FieldCorrelationID:
+		return m.OldCorrelationID(ctx)
 	}
 	return nil, fmt.Errorf("unknown ProjectRun field %s", name)
 }
@@ -16705,6 +17015,13 @@ func (m *ProjectRunMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetDetachedCapabilityJSON(v)
 		return nil
+	case projectrun.FieldCorrelationID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCorrelationID(v)
+		return nil
 	}
 	return fmt.Errorf("unknown ProjectRun field %s", name)
 }
@@ -16978,6 +17295,9 @@ func (m *ProjectRunMutation) ClearedFields() []string {
 	if m.FieldCleared(projectrun.FieldDetachedCapabilityJSON) {
 		fields = append(fields, projectrun.FieldDetachedCapabilityJSON)
 	}
+	if m.FieldCleared(projectrun.FieldCorrelationID) {
+		fields = append(fields, projectrun.FieldCorrelationID)
+	}
 	return fields
 }
 
@@ -17099,6 +17419,9 @@ func (m *ProjectRunMutation) ClearField(name string) error {
 		return nil
 	case projectrun.FieldDetachedCapabilityJSON:
 		m.ClearDetachedCapabilityJSON()
+		return nil
+	case projectrun.FieldCorrelationID:
+		m.ClearCorrelationID()
 		return nil
 	}
 	return fmt.Errorf("unknown ProjectRun nullable field %s", name)
@@ -17227,6 +17550,9 @@ func (m *ProjectRunMutation) ResetField(name string) error {
 		return nil
 	case projectrun.FieldDetachedCapabilityJSON:
 		m.ResetDetachedCapabilityJSON()
+		return nil
+	case projectrun.FieldCorrelationID:
+		m.ResetCorrelationID()
 		return nil
 	}
 	return fmt.Errorf("unknown ProjectRun field %s", name)
@@ -25236,32 +25562,36 @@ func (m *SchedulerEventMutation) ResetEdge(name string) error {
 // SchedulerRunMutation represents an operation that mutates the SchedulerRun nodes in the graph.
 type SchedulerRunMutation struct {
 	config
-	op                   Op
-	typ                  string
-	id                   *string
-	scheduler_id         *string
-	client_request_id    *string
-	trigger_id           *string
-	trigger_kind         *string
-	trigger_source       *string
-	status               *string
-	started_at           *int64
-	addstarted_at        *int64
-	completed_at         *int64
-	addcompleted_at      *int64
-	duration_ms          *int64
-	addduration_ms       *int64
-	error                *string
-	result_json          *string
-	payload_json         *string
-	source_script_sha256 *string
-	artifacts_dir        *string
-	change_seq           *int64
-	addchange_seq        *int64
-	clearedFields        map[string]struct{}
-	done                 bool
-	oldValue             func(context.Context) (*SchedulerRun, error)
-	predicates           []predicate.SchedulerRun
+	op                       Op
+	typ                      string
+	id                       *string
+	scheduler_id             *string
+	client_request_id        *string
+	trigger_id               *string
+	trigger_kind             *string
+	trigger_source           *string
+	status                   *string
+	started_at               *int64
+	addstarted_at            *int64
+	completed_at             *int64
+	addcompleted_at          *int64
+	duration_ms              *int64
+	addduration_ms           *int64
+	error                    *string
+	result_json              *string
+	payload_json             *string
+	source_script_sha256     *string
+	artifacts_dir            *string
+	change_seq               *int64
+	addchange_seq            *int64
+	correlation_id           *string
+	trigger_event_id         *string
+	trigger_publisher_run_id *string
+	trigger_publisher_type   *string
+	clearedFields            map[string]struct{}
+	done                     bool
+	oldValue                 func(context.Context) (*SchedulerRun, error)
+	predicates               []predicate.SchedulerRun
 }
 
 var _ ent.Mutation = (*SchedulerRunMutation)(nil)
@@ -26160,6 +26490,202 @@ func (m *SchedulerRunMutation) ResetChangeSeq() {
 	delete(m.clearedFields, schedulerrun.FieldChangeSeq)
 }
 
+// SetCorrelationID sets the "correlation_id" field.
+func (m *SchedulerRunMutation) SetCorrelationID(s string) {
+	m.correlation_id = &s
+}
+
+// CorrelationID returns the value of the "correlation_id" field in the mutation.
+func (m *SchedulerRunMutation) CorrelationID() (r string, exists bool) {
+	v := m.correlation_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCorrelationID returns the old "correlation_id" field's value of the SchedulerRun entity.
+// If the SchedulerRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *SchedulerRunMutation) OldCorrelationID(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCorrelationID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCorrelationID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCorrelationID: %w", err)
+	}
+	return oldValue.CorrelationID, nil
+}
+
+// ClearCorrelationID clears the value of the "correlation_id" field.
+func (m *SchedulerRunMutation) ClearCorrelationID() {
+	m.correlation_id = nil
+	m.clearedFields[schedulerrun.FieldCorrelationID] = struct{}{}
+}
+
+// CorrelationIDCleared returns if the "correlation_id" field was cleared in this mutation.
+func (m *SchedulerRunMutation) CorrelationIDCleared() bool {
+	_, ok := m.clearedFields[schedulerrun.FieldCorrelationID]
+	return ok
+}
+
+// ResetCorrelationID resets all changes to the "correlation_id" field.
+func (m *SchedulerRunMutation) ResetCorrelationID() {
+	m.correlation_id = nil
+	delete(m.clearedFields, schedulerrun.FieldCorrelationID)
+}
+
+// SetTriggerEventID sets the "trigger_event_id" field.
+func (m *SchedulerRunMutation) SetTriggerEventID(s string) {
+	m.trigger_event_id = &s
+}
+
+// TriggerEventID returns the value of the "trigger_event_id" field in the mutation.
+func (m *SchedulerRunMutation) TriggerEventID() (r string, exists bool) {
+	v := m.trigger_event_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTriggerEventID returns the old "trigger_event_id" field's value of the SchedulerRun entity.
+// If the SchedulerRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *SchedulerRunMutation) OldTriggerEventID(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTriggerEventID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTriggerEventID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTriggerEventID: %w", err)
+	}
+	return oldValue.TriggerEventID, nil
+}
+
+// ClearTriggerEventID clears the value of the "trigger_event_id" field.
+func (m *SchedulerRunMutation) ClearTriggerEventID() {
+	m.trigger_event_id = nil
+	m.clearedFields[schedulerrun.FieldTriggerEventID] = struct{}{}
+}
+
+// TriggerEventIDCleared returns if the "trigger_event_id" field was cleared in this mutation.
+func (m *SchedulerRunMutation) TriggerEventIDCleared() bool {
+	_, ok := m.clearedFields[schedulerrun.FieldTriggerEventID]
+	return ok
+}
+
+// ResetTriggerEventID resets all changes to the "trigger_event_id" field.
+func (m *SchedulerRunMutation) ResetTriggerEventID() {
+	m.trigger_event_id = nil
+	delete(m.clearedFields, schedulerrun.FieldTriggerEventID)
+}
+
+// SetTriggerPublisherRunID sets the "trigger_publisher_run_id" field.
+func (m *SchedulerRunMutation) SetTriggerPublisherRunID(s string) {
+	m.trigger_publisher_run_id = &s
+}
+
+// TriggerPublisherRunID returns the value of the "trigger_publisher_run_id" field in the mutation.
+func (m *SchedulerRunMutation) TriggerPublisherRunID() (r string, exists bool) {
+	v := m.trigger_publisher_run_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTriggerPublisherRunID returns the old "trigger_publisher_run_id" field's value of the SchedulerRun entity.
+// If the SchedulerRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *SchedulerRunMutation) OldTriggerPublisherRunID(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTriggerPublisherRunID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTriggerPublisherRunID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTriggerPublisherRunID: %w", err)
+	}
+	return oldValue.TriggerPublisherRunID, nil
+}
+
+// ClearTriggerPublisherRunID clears the value of the "trigger_publisher_run_id" field.
+func (m *SchedulerRunMutation) ClearTriggerPublisherRunID() {
+	m.trigger_publisher_run_id = nil
+	m.clearedFields[schedulerrun.FieldTriggerPublisherRunID] = struct{}{}
+}
+
+// TriggerPublisherRunIDCleared returns if the "trigger_publisher_run_id" field was cleared in this mutation.
+func (m *SchedulerRunMutation) TriggerPublisherRunIDCleared() bool {
+	_, ok := m.clearedFields[schedulerrun.FieldTriggerPublisherRunID]
+	return ok
+}
+
+// ResetTriggerPublisherRunID resets all changes to the "trigger_publisher_run_id" field.
+func (m *SchedulerRunMutation) ResetTriggerPublisherRunID() {
+	m.trigger_publisher_run_id = nil
+	delete(m.clearedFields, schedulerrun.FieldTriggerPublisherRunID)
+}
+
+// SetTriggerPublisherType sets the "trigger_publisher_type" field.
+func (m *SchedulerRunMutation) SetTriggerPublisherType(s string) {
+	m.trigger_publisher_type = &s
+}
+
+// TriggerPublisherType returns the value of the "trigger_publisher_type" field in the mutation.
+func (m *SchedulerRunMutation) TriggerPublisherType() (r string, exists bool) {
+	v := m.trigger_publisher_type
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTriggerPublisherType returns the old "trigger_publisher_type" field's value of the SchedulerRun entity.
+// If the SchedulerRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *SchedulerRunMutation) OldTriggerPublisherType(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTriggerPublisherType is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTriggerPublisherType requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTriggerPublisherType: %w", err)
+	}
+	return oldValue.TriggerPublisherType, nil
+}
+
+// ClearTriggerPublisherType clears the value of the "trigger_publisher_type" field.
+func (m *SchedulerRunMutation) ClearTriggerPublisherType() {
+	m.trigger_publisher_type = nil
+	m.clearedFields[schedulerrun.FieldTriggerPublisherType] = struct{}{}
+}
+
+// TriggerPublisherTypeCleared returns if the "trigger_publisher_type" field was cleared in this mutation.
+func (m *SchedulerRunMutation) TriggerPublisherTypeCleared() bool {
+	_, ok := m.clearedFields[schedulerrun.FieldTriggerPublisherType]
+	return ok
+}
+
+// ResetTriggerPublisherType resets all changes to the "trigger_publisher_type" field.
+func (m *SchedulerRunMutation) ResetTriggerPublisherType() {
+	m.trigger_publisher_type = nil
+	delete(m.clearedFields, schedulerrun.FieldTriggerPublisherType)
+}
+
 // Where appends a list predicates to the SchedulerRunMutation builder.
 func (m *SchedulerRunMutation) Where(ps ...predicate.SchedulerRun) {
 	m.predicates = append(m.predicates, ps...)
@@ -26194,7 +26720,7 @@ func (m *SchedulerRunMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *SchedulerRunMutation) Fields() []string {
-	fields := make([]string, 0, 15)
+	fields := make([]string, 0, 19)
 	if m.scheduler_id != nil {
 		fields = append(fields, schedulerrun.FieldSchedulerID)
 	}
@@ -26240,6 +26766,18 @@ func (m *SchedulerRunMutation) Fields() []string {
 	if m.change_seq != nil {
 		fields = append(fields, schedulerrun.FieldChangeSeq)
 	}
+	if m.correlation_id != nil {
+		fields = append(fields, schedulerrun.FieldCorrelationID)
+	}
+	if m.trigger_event_id != nil {
+		fields = append(fields, schedulerrun.FieldTriggerEventID)
+	}
+	if m.trigger_publisher_run_id != nil {
+		fields = append(fields, schedulerrun.FieldTriggerPublisherRunID)
+	}
+	if m.trigger_publisher_type != nil {
+		fields = append(fields, schedulerrun.FieldTriggerPublisherType)
+	}
 	return fields
 }
 
@@ -26278,6 +26816,14 @@ func (m *SchedulerRunMutation) Field(name string) (ent.Value, bool) {
 		return m.ArtifactsDir()
 	case schedulerrun.FieldChangeSeq:
 		return m.ChangeSeq()
+	case schedulerrun.FieldCorrelationID:
+		return m.CorrelationID()
+	case schedulerrun.FieldTriggerEventID:
+		return m.TriggerEventID()
+	case schedulerrun.FieldTriggerPublisherRunID:
+		return m.TriggerPublisherRunID()
+	case schedulerrun.FieldTriggerPublisherType:
+		return m.TriggerPublisherType()
 	}
 	return nil, false
 }
@@ -26317,6 +26863,14 @@ func (m *SchedulerRunMutation) OldField(ctx context.Context, name string) (ent.V
 		return m.OldArtifactsDir(ctx)
 	case schedulerrun.FieldChangeSeq:
 		return m.OldChangeSeq(ctx)
+	case schedulerrun.FieldCorrelationID:
+		return m.OldCorrelationID(ctx)
+	case schedulerrun.FieldTriggerEventID:
+		return m.OldTriggerEventID(ctx)
+	case schedulerrun.FieldTriggerPublisherRunID:
+		return m.OldTriggerPublisherRunID(ctx)
+	case schedulerrun.FieldTriggerPublisherType:
+		return m.OldTriggerPublisherType(ctx)
 	}
 	return nil, fmt.Errorf("unknown SchedulerRun field %s", name)
 }
@@ -26430,6 +26984,34 @@ func (m *SchedulerRunMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetChangeSeq(v)
+		return nil
+	case schedulerrun.FieldCorrelationID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCorrelationID(v)
+		return nil
+	case schedulerrun.FieldTriggerEventID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTriggerEventID(v)
+		return nil
+	case schedulerrun.FieldTriggerPublisherRunID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTriggerPublisherRunID(v)
+		return nil
+	case schedulerrun.FieldTriggerPublisherType:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTriggerPublisherType(v)
 		return nil
 	}
 	return fmt.Errorf("unknown SchedulerRun field %s", name)
@@ -26551,6 +27133,18 @@ func (m *SchedulerRunMutation) ClearedFields() []string {
 	if m.FieldCleared(schedulerrun.FieldChangeSeq) {
 		fields = append(fields, schedulerrun.FieldChangeSeq)
 	}
+	if m.FieldCleared(schedulerrun.FieldCorrelationID) {
+		fields = append(fields, schedulerrun.FieldCorrelationID)
+	}
+	if m.FieldCleared(schedulerrun.FieldTriggerEventID) {
+		fields = append(fields, schedulerrun.FieldTriggerEventID)
+	}
+	if m.FieldCleared(schedulerrun.FieldTriggerPublisherRunID) {
+		fields = append(fields, schedulerrun.FieldTriggerPublisherRunID)
+	}
+	if m.FieldCleared(schedulerrun.FieldTriggerPublisherType) {
+		fields = append(fields, schedulerrun.FieldTriggerPublisherType)
+	}
 	return fields
 }
 
@@ -26604,6 +27198,18 @@ func (m *SchedulerRunMutation) ClearField(name string) error {
 	case schedulerrun.FieldChangeSeq:
 		m.ClearChangeSeq()
 		return nil
+	case schedulerrun.FieldCorrelationID:
+		m.ClearCorrelationID()
+		return nil
+	case schedulerrun.FieldTriggerEventID:
+		m.ClearTriggerEventID()
+		return nil
+	case schedulerrun.FieldTriggerPublisherRunID:
+		m.ClearTriggerPublisherRunID()
+		return nil
+	case schedulerrun.FieldTriggerPublisherType:
+		m.ClearTriggerPublisherType()
+		return nil
 	}
 	return fmt.Errorf("unknown SchedulerRun nullable field %s", name)
 }
@@ -26656,6 +27262,18 @@ func (m *SchedulerRunMutation) ResetField(name string) error {
 		return nil
 	case schedulerrun.FieldChangeSeq:
 		m.ResetChangeSeq()
+		return nil
+	case schedulerrun.FieldCorrelationID:
+		m.ResetCorrelationID()
+		return nil
+	case schedulerrun.FieldTriggerEventID:
+		m.ResetTriggerEventID()
+		return nil
+	case schedulerrun.FieldTriggerPublisherRunID:
+		m.ResetTriggerPublisherRunID()
+		return nil
+	case schedulerrun.FieldTriggerPublisherType:
+		m.ResetTriggerPublisherType()
 		return nil
 	}
 	return fmt.Errorf("unknown SchedulerRun field %s", name)

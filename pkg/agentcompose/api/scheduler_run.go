@@ -8,25 +8,34 @@ import (
 )
 
 func schedulerRunToProto(run domain.SchedulerRunSummary, scheduler domain.ProjectSchedulerRecord) *agentcomposev2.SchedulerRun {
+	triggerTopic := ""
+	if strings.TrimSpace(run.TriggerEventID) != "" {
+		triggerTopic = run.TriggerSource
+	}
 	return &agentcomposev2.SchedulerRun{
-		RunId:              run.ID,
-		ClientRequestId:    run.ClientRequestID,
-		ProjectId:          scheduler.ProjectID,
-		AgentName:          scheduler.AgentName,
-		SchedulerId:        scheduler.SchedulerID,
-		TriggerId:          run.TriggerID,
-		TriggerName:        declaredTriggerName(scheduler, run.TriggerID),
-		TriggerKind:        triggerKindToProto(run.TriggerKind),
-		TriggerSource:      run.TriggerSource,
-		Status:             schedulerRunStatusToProto(run.Status),
-		StartedAt:          projectTimestamp(run.StartedAt),
-		CompletedAt:        projectTimestamp(run.CompletedAt),
-		DurationMs:         run.DurationMs,
-		Error:              run.Error,
-		ResultJson:         run.ResultJSON,
-		PayloadJson:        run.PayloadJSON,
-		SourceScriptSha256: run.SourceScriptHash,
-		ArtifactsDir:       run.ArtifactsDir,
+		RunId:                 run.ID,
+		ClientRequestId:       run.ClientRequestID,
+		ProjectId:             scheduler.ProjectID,
+		AgentName:             scheduler.AgentName,
+		SchedulerId:           scheduler.SchedulerID,
+		TriggerId:             run.TriggerID,
+		TriggerName:           declaredTriggerName(scheduler, run.TriggerID),
+		TriggerKind:           triggerKindToProto(run.TriggerKind),
+		TriggerSource:         run.TriggerSource,
+		CorrelationId:         run.CorrelationID,
+		TriggerEventId:        run.TriggerEventID,
+		TriggerTopic:          triggerTopic,
+		TriggerPublisherRunId: run.TriggerPublisherRunID,
+		TriggerPublisherType:  run.TriggerPublisherType,
+		Status:                schedulerRunStatusToProto(run.Status),
+		StartedAt:             projectTimestamp(run.StartedAt),
+		CompletedAt:           projectTimestamp(run.CompletedAt),
+		DurationMs:            run.DurationMs,
+		Error:                 run.Error,
+		ResultJson:            run.ResultJSON,
+		PayloadJson:           run.PayloadJSON,
+		SourceScriptSha256:    run.SourceScriptHash,
+		ArtifactsDir:          run.ArtifactsDir,
 	}
 }
 

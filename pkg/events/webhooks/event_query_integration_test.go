@@ -132,6 +132,58 @@ func testEventQueryHTTPWorkflow(t *testing.T) {
 	if sandboxEvents[child.ID] != "sandbox-1" || sandboxEvents[forwarded.ID] != "sandbox-2" {
 		t.Fatalf("trace sandbox events = %#v, want child and correlation sibling", sandboxEvents)
 	}
+
+	// Verify real SQLite-backed DTO projection of publisher_project_id and
+	// dispatch_reason, while never exposing last_error.
+	const secretErr = "sqlite internal failure: /tmp/sensitive"
+	deadLetter, err := store.CreateEvent(ctx, domain.TopicEventRecord{
+		ID:                 "scheduler-dead-letter",
+		Topic:              "workflow.deploy.failed",
+		Source:             domain.TopicEventSourceScheduler,
+		CorrelationID:      "corr-dto-sqlite",
+		DispatchStatus:     domain.TopicEventDispatchDeadLetter,
+		DispatchReason:     domain.EventDispatchReasonAttemptsExhausted,
+		PublisherType:      domain.TopicEventSourceScheduler,
+		PublisherID:        "scheduler-1",
+		PublisherRunID:     "run-9",
+		PublisherProjectID: "project-dto",
+		LastError:          secretErr,
+		PayloadJSON:        `{"ok":true}`,
+	})
+	if err != nil {
+		t.Fatalf("create dead-letter event: %v", err)
+	}
+	for _, path := range []string{
+		"/api/events/" + deadLetter.ID,
+		"/api/events?correlation_id=corr-dto-sqlite&view=summary",
+		"/api/events/" + deadLetter.ID + "/trace",
+	} {
+		body := getEventQueryResponse(t, app, path)
+		if strings.Contains(body, "last_error") || strings.Contains(body, secretErr) {
+			t.Fatalf("GET %s leaked last_error: %s", path, body)
+		}
+	}
+	var full webhooks.TopicEventResponse
+	if err := json.Unmarshal([]byte(getEventQueryResponse(t, app, "/api/events/"+deadLetter.ID)), &full); err != nil {
+		t.Fatalf("decode full dead-letter event: %v", err)
+	}
+	if full.Event.PublisherProjectID != "project-dto" || full.Event.DispatchReason != domain.EventDispatchReasonAttemptsExhausted {
+		t.Fatalf("full dead-letter event = %#v", full.Event)
+	}
+	var deadSummary webhooks.EventSummaryListResponse
+	if err := json.Unmarshal([]byte(getEventQueryResponse(t, app, "/api/events?correlation_id=corr-dto-sqlite&view=summary")), &deadSummary); err != nil {
+		t.Fatalf("decode summary dead-letter event: %v", err)
+	}
+	if len(deadSummary.Items) != 1 || deadSummary.Items[0].PublisherProjectID != "project-dto" || deadSummary.Items[0].DispatchReason != domain.EventDispatchReasonAttemptsExhausted {
+		t.Fatalf("summary dead-letter event = %#v", deadSummary)
+	}
+	var deadTrace webhooks.EventTraceResponse
+	if err := json.Unmarshal([]byte(getEventQueryResponse(t, app, "/api/events/"+deadLetter.ID+"/trace")), &deadTrace); err != nil {
+		t.Fatalf("decode trace dead-letter event: %v", err)
+	}
+	if deadTrace.Event.PublisherProjectID != "project-dto" || deadTrace.Event.DispatchReason != domain.EventDispatchReasonAttemptsExhausted {
+		t.Fatalf("trace dead-letter event = %#v", deadTrace.Event)
+	}
 }
 
 func getEventQueryResponse(t *testing.T, app *echo.Echo, target string) string {

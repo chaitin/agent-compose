@@ -218,7 +218,9 @@ func RegisterRoutes(di do.Injector) {
 	app.Any(path+"*", echo.WrapHandler(handler))
 	path, handler = agentcomposev2connect.NewDashboardServiceHandler(api.NewDashboardV2Handler(do.MustInvoke[*dashboard.Hub](di)), handlerOptions...)
 	app.Any(path+"*", echo.WrapHandler(handler))
-	path, handler = agentcomposev2connect.NewEventServiceHandler(api.NewEventStreamHandler(do.MustInvoke[*eventstream.Broker](di)), handlerOptions...)
+	eventHandler := api.NewEventStreamHandler(do.MustInvoke[*eventstream.Broker](di)).
+		WithCorrelationEventStore(do.MustInvoke[*configstore.ConfigStore](di))
+	path, handler = agentcomposev2connect.NewEventServiceHandler(eventHandler, handlerOptions...)
 	app.Any(path+"*", echo.WrapHandler(handler))
 	path, handler = agentcomposev2connect.NewCapabilityServiceHandler(api.NewCapabilityV2Handler(do.MustInvoke[capabilities.Provider](di), capabilityRuntimeConfig{config: do.MustInvoke[*appconfig.Config](di)}), handlerOptions...)
 	app.Any(path+"*", echo.WrapHandler(handler))
@@ -693,6 +695,7 @@ func NewConfigStore(di do.Injector) (*configstore.ConfigStore, error) {
 		if cfg.EventStream.Enabled {
 			if bridge, bridgeErr := do.Invoke[*eventStreamBridge](di); bridgeErr == nil && bridge != nil {
 				store.SetRunEventObserver(bridge.RunEventsAppended)
+				store.SetTopicEventObserver(bridge.TopicEventChanged, bridge.ActiveForTopicEvents)
 			}
 		}
 	}
@@ -769,11 +772,15 @@ func NewCapabilitySandboxResolver(di do.Injector) (*adapters.CapabilitySandboxRe
 }
 
 func NewEventDispatcher(di do.Injector) (*events.Dispatcher, error) {
-	return events.NewDispatcher(
+	dispatcher := events.NewDispatcher(
 		do.MustInvoke[context.Context](di),
 		do.MustInvoke[*configstore.ConfigStore](di),
 		do.MustInvoke[*schedulers.Bus](di),
-	), nil
+	)
+	if cfg, err := do.Invoke[*appconfig.Config](di); err == nil && cfg != nil {
+		dispatcher.SetMaxHopDepth(cfg.EventMaxHopDepth)
+	}
+	return dispatcher, nil
 }
 
 type capabilityRuntimeConfig struct {

@@ -142,7 +142,7 @@ func TestEventDispatcherWorkflows(t *testing.T) {
 		},
 		IsBusy: func([]schedulers.EventTarget) bool { return true },
 	})
-	dispatcher.Dispatch(domain.SchedulerTopicEvent{Topic: "topic.one", Source: domain.TopicEventSourceWebhook, CreatedAt: time.Now().UTC(), Retry: func(_ context.Context, reason string) error {
+	dispatcher.Dispatch(domain.SchedulerTopicEvent{Topic: "topic.one", Source: domain.TopicEventSourceWebhook, CreatedAt: time.Now().UTC(), Retry: func(_ context.Context, _, reason string) error {
 		retryReason = reason
 		return nil
 	}})
@@ -244,7 +244,7 @@ func TestEventDispatcherWebhookAndWrapperWorkflows(t *testing.T) {
 			return nil, false
 		},
 	})
-	dispatcher.Dispatch(domain.SchedulerTopicEvent{Topic: "topic.webhook", Source: domain.TopicEventSourceWebhook, CreatedAt: time.Now().UTC(), Retry: func(_ context.Context, reason string) error {
+	dispatcher.Dispatch(domain.SchedulerTopicEvent{Topic: "topic.webhook", Source: domain.TopicEventSourceWebhook, CreatedAt: time.Now().UTC(), Retry: func(_ context.Context, _, reason string) error {
 		retryReason = reason
 		return nil
 	}})
@@ -317,7 +317,7 @@ func TestEventDispatcherWebhookAndWrapperWorkflows(t *testing.T) {
 			left = append(left, schedulerID)
 		},
 	})
-	dispatcher.Dispatch(domain.SchedulerTopicEvent{Topic: "topic.webhook", Source: domain.TopicEventSourceWebhook, CreatedAt: time.Now().UTC(), Retry: func(_ context.Context, reason string) error {
+	dispatcher.Dispatch(domain.SchedulerTopicEvent{Topic: "topic.webhook", Source: domain.TopicEventSourceWebhook, CreatedAt: time.Now().UTC(), Retry: func(_ context.Context, _, reason string) error {
 		retryReason = reason
 		return nil
 	}})
@@ -353,7 +353,7 @@ func TestEventDispatcherWebhookAndWrapperWorkflows(t *testing.T) {
 			rolledBack <- prepared.Scheduler.Summary.ID
 		},
 	})
-	dispatcher.Dispatch(domain.SchedulerTopicEvent{Topic: "topic.webhook", Source: domain.TopicEventSourceWebhook, CreatedAt: time.Now().UTC(), Retry: func(_ context.Context, reason string) error {
+	dispatcher.Dispatch(domain.SchedulerTopicEvent{Topic: "topic.webhook", Source: domain.TopicEventSourceWebhook, CreatedAt: time.Now().UTC(), Retry: func(_ context.Context, _, reason string) error {
 		retryReason = reason
 		return nil
 	}})
@@ -578,6 +578,17 @@ type runStoreFake struct {
 	created   []domain.SchedulerRunSummary
 	updated   []domain.SchedulerRunSummary
 	lastError map[string]string
+}
+
+func (s *runStoreFake) GetSchedulerRun(_ context.Context, schedulerID, runID string) (domain.SchedulerRunSummary, error) {
+	for _, runs := range [][]domain.SchedulerRunSummary{s.updated, s.created} {
+		for i := len(runs) - 1; i >= 0; i-- {
+			if runs[i].SchedulerID == schedulerID && runs[i].ID == runID {
+				return runs[i], nil
+			}
+		}
+	}
+	return domain.SchedulerRunSummary{}, domain.ErrNotFound
 }
 
 func (s *runStoreFake) CreateSchedulerRun(_ context.Context, run domain.SchedulerRunSummary) error {

@@ -891,6 +891,7 @@ func projectRunFromEntity(entity *dao.ProjectRun) ProjectRunRecord {
 		Source:          entity.Source,
 		SchedulerID:     entity.SchedulerID,
 		TriggerID:       entity.TriggerID,
+		CorrelationID:   entity.CorrelationID,
 		Status:          entity.Status,
 		SandboxID:       entity.SandboxID,
 		ExitCode:        entity.ExitCode,

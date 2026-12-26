@@ -168,6 +168,7 @@ type ProjectRunRecord struct {
 	SchedulerID     string    `json:"scheduler_id,omitempty"`
 	SchedulerRunID  string    `json:"-"`
 	TriggerID       string    `json:"trigger_id,omitempty"`
+	CorrelationID   string    `json:"correlation_id,omitempty"`
 	Status          string    `json:"status"`
 	SandboxID       string    `json:"sandbox_id,omitempty"`
 	ExitCode        int       `json:"exit_code,omitempty"`

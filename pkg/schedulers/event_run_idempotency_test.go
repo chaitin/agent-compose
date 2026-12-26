@@ -33,9 +33,20 @@ func (s *conflictRunStore) CreateSchedulerRun(_ context.Context, run domain.Sche
 	return nil
 }
 
+func (s *conflictRunStore) GetSchedulerRun(_ context.Context, schedulerID, runID string) (domain.SchedulerRunSummary, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	run, ok := s.runs[runID]
+	if !ok || run.SchedulerID != schedulerID {
+		return domain.SchedulerRunSummary{}, domain.ErrNotFound
+	}
+	return run, nil
+}
+
 func (s *conflictRunStore) UpdateSchedulerRun(_ context.Context, run domain.SchedulerRunSummary) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.runs[run.ID] = run
 	s.updates = append(s.updates, run)
 	return nil
 }
@@ -209,6 +220,8 @@ func TestEventExecutorReusesRunForRedeliveredEvent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first run returned error: %v", err)
 	}
+	request.CorrelationID = "different-group"
+	request.PayloadJSON = `{"changed":true}`
 	second, err := executor.Run(ctx, request)
 	if err != nil {
 		t.Fatalf("redelivered run returned error: %v", err)
@@ -217,6 +230,9 @@ func TestEventExecutorReusesRunForRedeliveredEvent(t *testing.T) {
 	wantID := eventRunID("evt-1", "scheduler-1", "trigger-1")
 	if first.ID != wantID || second.ID != wantID {
 		t.Fatalf("run ids = %q/%q, want the stable %q", first.ID, second.ID, wantID)
+	}
+	if second.CorrelationID != first.CorrelationID || second.Status != first.Status || second.PayloadJSON != first.PayloadJSON || !second.CompletedAt.Equal(first.CompletedAt) {
+		t.Fatalf("redelivery returned a new summary: first=%+v second=%+v", first, second)
 	}
 	if runs := store.createdRuns(); len(runs) != 1 || runs[0].ID != wantID {
 		t.Fatalf("created runs = %#v, want exactly the stable run", runs)
@@ -233,6 +249,20 @@ func TestEventExecutorReusesRunForRedeliveredEvent(t *testing.T) {
 	}
 	if delivery.RunID != wantID || delivery.Status != domain.EventDeliveryStatusRunSucceeded {
 		t.Fatalf("delivery = %+v, want the succeeded stable run", delivery)
+	}
+}
+
+func TestDuplicateManualRunWhileBusyReturnsExistingSummary(t *testing.T) {
+	store := newConflictRunStore()
+	scheduler, trigger := eventTriggeredScheduler()
+	existing := domain.SchedulerRunSummary{ID: "manual", SchedulerID: scheduler.Summary.ID, Status: domain.SchedulerRunStatusSucceeded, CorrelationID: "original"}
+	if err := store.CreateSchedulerRun(t.Context(), existing); err != nil {
+		t.Fatal(err)
+	}
+	executor := newIdempotentExecutorEntering(t, store, &countingEngine{}, nil, "", func(domain.Scheduler) bool { return false })
+	got, err := executor.Run(t.Context(), RunTriggerRequest{RunID: existing.ID, Scheduler: scheduler, Trigger: &trigger, Source: "manual", PayloadJSON: `{}`})
+	if err != nil || got.ID != existing.ID || got.Status != existing.Status || got.CorrelationID != existing.CorrelationID {
+		t.Fatalf("replay while busy = %+v, %v", got, err)
 	}
 }
 
@@ -301,7 +331,7 @@ func TestEventDispatcherAcksEventWhoseRunAlreadyExists(t *testing.T) {
 			acks++
 			return nil
 		},
-		Retry: func(context.Context, string) error {
+		Retry: func(context.Context, string, string) error {
 			retries++
 			return nil
 		},

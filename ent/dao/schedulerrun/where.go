@@ -137,6 +137,26 @@ func ChangeSeq(v int64) predicate.SchedulerRun {
 	return predicate.SchedulerRun(sql.FieldEQ(FieldChangeSeq, v))
 }
 
+// CorrelationID applies equality check predicate on the "correlation_id" field. It's identical to CorrelationIDEQ.
+func CorrelationID(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldEQ(FieldCorrelationID, v))
+}
+
+// TriggerEventID applies equality check predicate on the "trigger_event_id" field. It's identical to TriggerEventIDEQ.
+func TriggerEventID(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldEQ(FieldTriggerEventID, v))
+}
+
+// TriggerPublisherRunID applies equality check predicate on the "trigger_publisher_run_id" field. It's identical to TriggerPublisherRunIDEQ.
+func TriggerPublisherRunID(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldEQ(FieldTriggerPublisherRunID, v))
+}
+
+// TriggerPublisherType applies equality check predicate on the "trigger_publisher_type" field. It's identical to TriggerPublisherTypeEQ.
+func TriggerPublisherType(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldEQ(FieldTriggerPublisherType, v))
+}
+
 // SchedulerIDEQ applies the EQ predicate on the "scheduler_id" field.
 func SchedulerIDEQ(v string) predicate.SchedulerRun {
 	return predicate.SchedulerRun(sql.FieldEQ(FieldSchedulerID, v))
@@ -1140,6 +1160,306 @@ func ChangeSeqIsNil() predicate.SchedulerRun {
 // ChangeSeqNotNil applies the NotNil predicate on the "change_seq" field.
 func ChangeSeqNotNil() predicate.SchedulerRun {
 	return predicate.SchedulerRun(sql.FieldNotNull(FieldChangeSeq))
+}
+
+// CorrelationIDEQ applies the EQ predicate on the "correlation_id" field.
+func CorrelationIDEQ(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldEQ(FieldCorrelationID, v))
+}
+
+// CorrelationIDNEQ applies the NEQ predicate on the "correlation_id" field.
+func CorrelationIDNEQ(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldNEQ(FieldCorrelationID, v))
+}
+
+// CorrelationIDIn applies the In predicate on the "correlation_id" field.
+func CorrelationIDIn(vs ...string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldIn(FieldCorrelationID, vs...))
+}
+
+// CorrelationIDNotIn applies the NotIn predicate on the "correlation_id" field.
+func CorrelationIDNotIn(vs ...string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldNotIn(FieldCorrelationID, vs...))
+}
+
+// CorrelationIDGT applies the GT predicate on the "correlation_id" field.
+func CorrelationIDGT(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldGT(FieldCorrelationID, v))
+}
+
+// CorrelationIDGTE applies the GTE predicate on the "correlation_id" field.
+func CorrelationIDGTE(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldGTE(FieldCorrelationID, v))
+}
+
+// CorrelationIDLT applies the LT predicate on the "correlation_id" field.
+func CorrelationIDLT(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldLT(FieldCorrelationID, v))
+}
+
+// CorrelationIDLTE applies the LTE predicate on the "correlation_id" field.
+func CorrelationIDLTE(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldLTE(FieldCorrelationID, v))
+}
+
+// CorrelationIDContains applies the Contains predicate on the "correlation_id" field.
+func CorrelationIDContains(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldContains(FieldCorrelationID, v))
+}
+
+// CorrelationIDHasPrefix applies the HasPrefix predicate on the "correlation_id" field.
+func CorrelationIDHasPrefix(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldHasPrefix(FieldCorrelationID, v))
+}
+
+// CorrelationIDHasSuffix applies the HasSuffix predicate on the "correlation_id" field.
+func CorrelationIDHasSuffix(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldHasSuffix(FieldCorrelationID, v))
+}
+
+// CorrelationIDIsNil applies the IsNil predicate on the "correlation_id" field.
+func CorrelationIDIsNil() predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldIsNull(FieldCorrelationID))
+}
+
+// CorrelationIDNotNil applies the NotNil predicate on the "correlation_id" field.
+func CorrelationIDNotNil() predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldNotNull(FieldCorrelationID))
+}
+
+// CorrelationIDEqualFold applies the EqualFold predicate on the "correlation_id" field.
+func CorrelationIDEqualFold(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldEqualFold(FieldCorrelationID, v))
+}
+
+// CorrelationIDContainsFold applies the ContainsFold predicate on the "correlation_id" field.
+func CorrelationIDContainsFold(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldContainsFold(FieldCorrelationID, v))
+}
+
+// TriggerEventIDEQ applies the EQ predicate on the "trigger_event_id" field.
+func TriggerEventIDEQ(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldEQ(FieldTriggerEventID, v))
+}
+
+// TriggerEventIDNEQ applies the NEQ predicate on the "trigger_event_id" field.
+func TriggerEventIDNEQ(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldNEQ(FieldTriggerEventID, v))
+}
+
+// TriggerEventIDIn applies the In predicate on the "trigger_event_id" field.
+func TriggerEventIDIn(vs ...string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldIn(FieldTriggerEventID, vs...))
+}
+
+// TriggerEventIDNotIn applies the NotIn predicate on the "trigger_event_id" field.
+func TriggerEventIDNotIn(vs ...string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldNotIn(FieldTriggerEventID, vs...))
+}
+
+// TriggerEventIDGT applies the GT predicate on the "trigger_event_id" field.
+func TriggerEventIDGT(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldGT(FieldTriggerEventID, v))
+}
+
+// TriggerEventIDGTE applies the GTE predicate on the "trigger_event_id" field.
+func TriggerEventIDGTE(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldGTE(FieldTriggerEventID, v))
+}
+
+// TriggerEventIDLT applies the LT predicate on the "trigger_event_id" field.
+func TriggerEventIDLT(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldLT(FieldTriggerEventID, v))
+}
+
+// TriggerEventIDLTE applies the LTE predicate on the "trigger_event_id" field.
+func TriggerEventIDLTE(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldLTE(FieldTriggerEventID, v))
+}
+
+// TriggerEventIDContains applies the Contains predicate on the "trigger_event_id" field.
+func TriggerEventIDContains(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldContains(FieldTriggerEventID, v))
+}
+
+// TriggerEventIDHasPrefix applies the HasPrefix predicate on the "trigger_event_id" field.
+func TriggerEventIDHasPrefix(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldHasPrefix(FieldTriggerEventID, v))
+}
+
+// TriggerEventIDHasSuffix applies the HasSuffix predicate on the "trigger_event_id" field.
+func TriggerEventIDHasSuffix(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldHasSuffix(FieldTriggerEventID, v))
+}
+
+// TriggerEventIDIsNil applies the IsNil predicate on the "trigger_event_id" field.
+func TriggerEventIDIsNil() predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldIsNull(FieldTriggerEventID))
+}
+
+// TriggerEventIDNotNil applies the NotNil predicate on the "trigger_event_id" field.
+func TriggerEventIDNotNil() predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldNotNull(FieldTriggerEventID))
+}
+
+// TriggerEventIDEqualFold applies the EqualFold predicate on the "trigger_event_id" field.
+func TriggerEventIDEqualFold(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldEqualFold(FieldTriggerEventID, v))
+}
+
+// TriggerEventIDContainsFold applies the ContainsFold predicate on the "trigger_event_id" field.
+func TriggerEventIDContainsFold(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldContainsFold(FieldTriggerEventID, v))
+}
+
+// TriggerPublisherRunIDEQ applies the EQ predicate on the "trigger_publisher_run_id" field.
+func TriggerPublisherRunIDEQ(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldEQ(FieldTriggerPublisherRunID, v))
+}
+
+// TriggerPublisherRunIDNEQ applies the NEQ predicate on the "trigger_publisher_run_id" field.
+func TriggerPublisherRunIDNEQ(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldNEQ(FieldTriggerPublisherRunID, v))
+}
+
+// TriggerPublisherRunIDIn applies the In predicate on the "trigger_publisher_run_id" field.
+func TriggerPublisherRunIDIn(vs ...string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldIn(FieldTriggerPublisherRunID, vs...))
+}
+
+// TriggerPublisherRunIDNotIn applies the NotIn predicate on the "trigger_publisher_run_id" field.
+func TriggerPublisherRunIDNotIn(vs ...string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldNotIn(FieldTriggerPublisherRunID, vs...))
+}
+
+// TriggerPublisherRunIDGT applies the GT predicate on the "trigger_publisher_run_id" field.
+func TriggerPublisherRunIDGT(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldGT(FieldTriggerPublisherRunID, v))
+}
+
+// TriggerPublisherRunIDGTE applies the GTE predicate on the "trigger_publisher_run_id" field.
+func TriggerPublisherRunIDGTE(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldGTE(FieldTriggerPublisherRunID, v))
+}
+
+// TriggerPublisherRunIDLT applies the LT predicate on the "trigger_publisher_run_id" field.
+func TriggerPublisherRunIDLT(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldLT(FieldTriggerPublisherRunID, v))
+}
+
+// TriggerPublisherRunIDLTE applies the LTE predicate on the "trigger_publisher_run_id" field.
+func TriggerPublisherRunIDLTE(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldLTE(FieldTriggerPublisherRunID, v))
+}
+
+// TriggerPublisherRunIDContains applies the Contains predicate on the "trigger_publisher_run_id" field.
+func TriggerPublisherRunIDContains(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldContains(FieldTriggerPublisherRunID, v))
+}
+
+// TriggerPublisherRunIDHasPrefix applies the HasPrefix predicate on the "trigger_publisher_run_id" field.
+func TriggerPublisherRunIDHasPrefix(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldHasPrefix(FieldTriggerPublisherRunID, v))
+}
+
+// TriggerPublisherRunIDHasSuffix applies the HasSuffix predicate on the "trigger_publisher_run_id" field.
+func TriggerPublisherRunIDHasSuffix(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldHasSuffix(FieldTriggerPublisherRunID, v))
+}
+
+// TriggerPublisherRunIDIsNil applies the IsNil predicate on the "trigger_publisher_run_id" field.
+func TriggerPublisherRunIDIsNil() predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldIsNull(FieldTriggerPublisherRunID))
+}
+
+// TriggerPublisherRunIDNotNil applies the NotNil predicate on the "trigger_publisher_run_id" field.
+func TriggerPublisherRunIDNotNil() predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldNotNull(FieldTriggerPublisherRunID))
+}
+
+// TriggerPublisherRunIDEqualFold applies the EqualFold predicate on the "trigger_publisher_run_id" field.
+func TriggerPublisherRunIDEqualFold(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldEqualFold(FieldTriggerPublisherRunID, v))
+}
+
+// TriggerPublisherRunIDContainsFold applies the ContainsFold predicate on the "trigger_publisher_run_id" field.
+func TriggerPublisherRunIDContainsFold(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldContainsFold(FieldTriggerPublisherRunID, v))
+}
+
+// TriggerPublisherTypeEQ applies the EQ predicate on the "trigger_publisher_type" field.
+func TriggerPublisherTypeEQ(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldEQ(FieldTriggerPublisherType, v))
+}
+
+// TriggerPublisherTypeNEQ applies the NEQ predicate on the "trigger_publisher_type" field.
+func TriggerPublisherTypeNEQ(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldNEQ(FieldTriggerPublisherType, v))
+}
+
+// TriggerPublisherTypeIn applies the In predicate on the "trigger_publisher_type" field.
+func TriggerPublisherTypeIn(vs ...string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldIn(FieldTriggerPublisherType, vs...))
+}
+
+// TriggerPublisherTypeNotIn applies the NotIn predicate on the "trigger_publisher_type" field.
+func TriggerPublisherTypeNotIn(vs ...string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldNotIn(FieldTriggerPublisherType, vs...))
+}
+
+// TriggerPublisherTypeGT applies the GT predicate on the "trigger_publisher_type" field.
+func TriggerPublisherTypeGT(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldGT(FieldTriggerPublisherType, v))
+}
+
+// TriggerPublisherTypeGTE applies the GTE predicate on the "trigger_publisher_type" field.
+func TriggerPublisherTypeGTE(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldGTE(FieldTriggerPublisherType, v))
+}
+
+// TriggerPublisherTypeLT applies the LT predicate on the "trigger_publisher_type" field.
+func TriggerPublisherTypeLT(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldLT(FieldTriggerPublisherType, v))
+}
+
+// TriggerPublisherTypeLTE applies the LTE predicate on the "trigger_publisher_type" field.
+func TriggerPublisherTypeLTE(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldLTE(FieldTriggerPublisherType, v))
+}
+
+// TriggerPublisherTypeContains applies the Contains predicate on the "trigger_publisher_type" field.
+func TriggerPublisherTypeContains(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldContains(FieldTriggerPublisherType, v))
+}
+
+// TriggerPublisherTypeHasPrefix applies the HasPrefix predicate on the "trigger_publisher_type" field.
+func TriggerPublisherTypeHasPrefix(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldHasPrefix(FieldTriggerPublisherType, v))
+}
+
+// TriggerPublisherTypeHasSuffix applies the HasSuffix predicate on the "trigger_publisher_type" field.
+func TriggerPublisherTypeHasSuffix(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldHasSuffix(FieldTriggerPublisherType, v))
+}
+
+// TriggerPublisherTypeIsNil applies the IsNil predicate on the "trigger_publisher_type" field.
+func TriggerPublisherTypeIsNil() predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldIsNull(FieldTriggerPublisherType))
+}
+
+// TriggerPublisherTypeNotNil applies the NotNil predicate on the "trigger_publisher_type" field.
+func TriggerPublisherTypeNotNil() predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldNotNull(FieldTriggerPublisherType))
+}
+
+// TriggerPublisherTypeEqualFold applies the EqualFold predicate on the "trigger_publisher_type" field.
+func TriggerPublisherTypeEqualFold(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldEqualFold(FieldTriggerPublisherType, v))
+}
+
+// TriggerPublisherTypeContainsFold applies the ContainsFold predicate on the "trigger_publisher_type" field.
+func TriggerPublisherTypeContainsFold(v string) predicate.SchedulerRun {
+	return predicate.SchedulerRun(sql.FieldContainsFold(FieldTriggerPublisherType, v))
 }
 
 // And groups predicates with the AND operator between them.

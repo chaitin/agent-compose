@@ -414,6 +414,17 @@ type cancelRunStore struct {
 	lastError string
 }
 
+func (s *cancelRunStore) GetSchedulerRun(_ context.Context, schedulerID, runID string) (domain.SchedulerRunSummary, error) {
+	for _, runs := range [][]domain.SchedulerRunSummary{s.updated, s.created} {
+		for i := len(runs) - 1; i >= 0; i-- {
+			if runs[i].SchedulerID == schedulerID && runs[i].ID == runID {
+				return runs[i], nil
+			}
+		}
+	}
+	return domain.SchedulerRunSummary{}, domain.ErrNotFound
+}
+
 func (s *cancelRunStore) CreateSchedulerRun(_ context.Context, run domain.SchedulerRunSummary) error {
 	s.created = append(s.created, run)
 	return nil
@@ -630,6 +641,68 @@ func TestStartSchedulerRunCallerCancellationDoesNotCancelSharedStart(t *testing.
 		}
 		if prepares != 1 || operator != "first" {
 			t.Fatalf("prepares = %d, operator = %q; want a single preparation with first caller metadata", prepares, operator)
+		}
+	})
+}
+
+func TestStartSchedulerRunValidatesCorrelationIDBeforeSingleflight(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		root, shutdown := context.WithCancel(t.Context())
+		defer shutdown()
+		store := newSupervisorRunStore()
+		preparing, finish := make(chan struct{}), make(chan struct{})
+		supervisor := newSchedulerRunSupervisor(schedulerRunSupervisorDependencies{
+			RootCtx: root,
+			Store:   store,
+			LoadSchedulerForRun: func(_ context.Context, id, trigger string) (domain.Scheduler, *domain.SchedulerTrigger, error) {
+				return domain.Scheduler{Summary: domain.SchedulerSummary{ID: id}}, &domain.SchedulerTrigger{ID: trigger}, nil
+			},
+			Prepare: func(ctx context.Context, req RunTriggerRequest) (PreparedRun, error) {
+				close(preparing)
+				select {
+				case <-ctx.Done():
+					return PreparedRun{}, ctx.Err()
+				case <-finish:
+				}
+				run := domain.SchedulerRunSummary{
+					ID:              req.RunID,
+					SchedulerID:     req.Scheduler.Summary.ID,
+					TriggerID:       req.Trigger.ID,
+					ClientRequestID: req.ClientRequestID,
+					CorrelationID:   req.CorrelationID,
+					Status:          domain.SchedulerRunStatusSucceeded,
+				}
+				store.set(run)
+				return PreparedRun{Run: run}, nil
+			},
+		})
+		validReq := SchedulerRunRequest{
+			SchedulerID:     "scheduler",
+			TriggerID:       "trigger",
+			ClientRequestID: "request:sf",
+			CorrelationID:   "group-ok",
+		}
+		validResult := make(chan domain.SchedulerRunSummary, 1)
+		validErr := make(chan error, 1)
+		go func() {
+			run, err := supervisor.StartSchedulerRun(t.Context(), validReq)
+			validResult <- run
+			validErr <- err
+		}()
+		<-preparing
+		// A concurrent caller with a malformed correlation_id and the same
+		// ClientRequestID must fail immediately without joining singleflight.
+		invalidReq := validReq
+		invalidReq.CorrelationID = "bad group"
+		if _, err := supervisor.StartSchedulerRun(t.Context(), invalidReq); !errors.Is(err, domain.ErrInvalidArgument) {
+			t.Fatalf("concurrent invalid correlation_id error = %v, want ErrInvalidArgument", err)
+		}
+		close(finish)
+		if err := <-validErr; err != nil {
+			t.Fatalf("valid caller error = %v", err)
+		}
+		if run := <-validResult; run.CorrelationID != "group-ok" {
+			t.Fatalf("valid caller run = %+v, want group-ok", run)
 		}
 	})
 }

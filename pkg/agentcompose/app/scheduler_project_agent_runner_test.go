@@ -24,9 +24,9 @@ func TestSchedulerProjectAgentRunnerAnnouncesPersistedRunBeforeExecution(t *test
 		t.Run(map[bool]string{false: "persisted run", true: "rejected creation"}[creationFails], func(t *testing.T) {
 			announced := false
 			ctx := context.Background()
-			child := domain.ProjectRunRecord{RunID: "child", SchedulerRunID: "parent", Status: domain.ProjectRunStatusPending}
+			child := domain.ProjectRunRecord{RunID: "child", SchedulerRunID: "parent", CorrelationID: "corr-parent", Status: domain.ProjectRunStatusPending}
 			runner := schedulerProjectAgentRunner{controller: schedulerAgentStarterFake{start: func(gotCtx context.Context, req runs.RunAgentRequest) (runs.StartedProjectRun, error) {
-				if gotCtx != ctx || req.SchedulerRunID != "parent" || req.Source != domain.ProjectRunSourceScheduler || req.Provider != "claude" || req.Prompt != "review" {
+				if gotCtx != ctx || req.SchedulerRunID != "parent" || req.CorrelationID != "corr-parent" || req.Source != domain.ProjectRunSourceScheduler || req.Provider != "claude" || req.Prompt != "review" {
 					t.Fatalf("request = %#v", req)
 				}
 				if creationFails {
@@ -40,7 +40,7 @@ func TestSchedulerProjectAgentRunnerAnnouncesPersistedRunBeforeExecution(t *test
 				}}, nil
 			}}}
 			run, _, err := runner.RunProjectAgent(ctx, schedulers.HostProjectAgentRequest{
-				SchedulerRunID: "parent", Provider: "claude", Prompt: "review",
+				SchedulerRunID: "parent", CorrelationID: "corr-parent", Provider: "claude", Prompt: "review",
 				OnCreated: func(gotCtx context.Context, got domain.ProjectRunRecord) {
 					if gotCtx != ctx || got.RunID != child.RunID || got.SchedulerRunID != "parent" {
 						t.Fatalf("created run = %#v", got)

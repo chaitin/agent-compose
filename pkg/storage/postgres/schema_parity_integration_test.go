@@ -69,14 +69,27 @@ func TestPostgresSchemaParityIntegration(t *testing.T) {
 		}
 	}
 
-	for _, table := range []string{"project_run", "scheduler_run"} {
-		var requestIDCollation string
+	for _, col := range []struct {
+		table  string
+		column string
+	}{
+		{table: "project_run", column: "client_request_id"},
+		{table: "scheduler_run", column: "client_request_id"},
+		{table: "scheduler_run", column: "correlation_id"},
+		{table: "scheduler_run", column: "trigger_event_id"},
+		{table: "scheduler_run", column: "trigger_publisher_run_id"},
+		{table: "scheduler_run", column: "trigger_publisher_type"},
+		{table: "project_run", column: "correlation_id"},
+		{table: "event", column: "runtime_parent_event_id"},
+		{table: "event", column: "dispatch_reason"},
+	} {
+		var collation string
 		if err := target.DB().QueryRowContext(ctx, `SELECT collation_name FROM information_schema.columns
-			WHERE table_schema = current_schema() AND table_name = $1 AND column_name = 'client_request_id'`, table).Scan(&requestIDCollation); err != nil {
-			t.Fatalf("read %s request ID collation: %v", table, err)
+			WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2`, col.table, col.column).Scan(&collation); err != nil {
+			t.Fatalf("read %s.%s collation: %v", col.table, col.column, err)
 		}
-		if requestIDCollation != "C" {
-			t.Fatalf("%s.client_request_id collation = %q, want C", table, requestIDCollation)
+		if collation != "C" {
+			t.Fatalf("%s.%s collation = %q, want C", col.table, col.column, collation)
 		}
 	}
 

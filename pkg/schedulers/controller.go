@@ -111,10 +111,13 @@ type ControllerDependencies struct {
 	// EventDeliveryScope bounds which Projects receive a published event. An
 	// empty value selects the Project scope.
 	EventDeliveryScope domain.EventDeliveryScope
-	Schedulers         map[string]domain.Scheduler
-	Running            map[string]int
-	Now                func() time.Time
-	NewID              func() string
+	// MaxEventHopDepth bounds vertical event-trigger chaining depth before
+	// further dispatch is dead-lettered as max_hop_depth_exceeded.
+	MaxEventHopDepth int
+	Schedulers       map[string]domain.Scheduler
+	Running          map[string]int
+	Now              func() time.Time
+	NewID            func() string
 }
 
 type Controller struct {
@@ -186,6 +189,7 @@ func (c *Controller) init() {
 			Notify:                     c.notify,
 			Observer:                   c.deps.Observer,
 			Refresh:                    c.Refresh,
+			NewCorrelationID:           c.newID,
 		})
 	}
 	if c.invocations == nil {
@@ -235,6 +239,7 @@ func (c *Controller) init() {
 			Abort:        c.Abort,
 			Rollback:     c.Rollback,
 			RunTimeout:   c.runTimeout,
+			MaxHopDepth:  c.deps.MaxEventHopDepth,
 			EnterRun:     c.EnterRun,
 			LeaveRun:     c.LeaveRun,
 		})
@@ -480,8 +485,8 @@ func (c *Controller) UpdateTriggerEventDelivery(ctx context.Context, run domain.
 	if c == nil || c.deps.Store == nil {
 		return
 	}
-	metadata := ParseTriggerEventMetadata(run.PayloadJSON)
-	if metadata.EventID == "" || run.SchedulerID == "" || run.TriggerID == "" {
+	eventID := strings.TrimSpace(run.TriggerEventID)
+	if eventID == "" || run.SchedulerID == "" || run.TriggerID == "" {
 		return
 	}
 	status := domain.EventDeliveryStatusRunStarted
@@ -500,14 +505,14 @@ func (c *Controller) UpdateTriggerEventDelivery(ctx context.Context, run domain.
 		errText = run.Error
 	}
 	if err := c.deps.Store.UpsertEventDelivery(ctx, domain.EventDelivery{
-		EventID:     metadata.EventID,
+		EventID:     eventID,
 		SchedulerID: run.SchedulerID,
 		TriggerID:   run.TriggerID,
 		RunID:       run.ID,
 		Status:      status,
 		Error:       errText,
 	}); err != nil {
-		slog.Warn("failed to update event delivery", "event_id", metadata.EventID, "scheduler_id", run.SchedulerID, "trigger_id", run.TriggerID, "run_id", run.ID, "error", err)
+		slog.Warn("failed to update event delivery", "event_id", eventID, "scheduler_id", run.SchedulerID, "trigger_id", run.TriggerID, "run_id", run.ID, "error", err)
 	}
 }
 

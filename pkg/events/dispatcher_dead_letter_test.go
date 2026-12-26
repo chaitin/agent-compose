@@ -56,8 +56,8 @@ func TestDispatcherDeadLettersUndecodableEvent(t *testing.T) {
 		t.Fatalf("releases = %#v, want exactly one dead-letter release", store.releases)
 	}
 	release := store.releases[0]
-	if release.EventID != "event-bad" || release.Status != domain.TopicEventDispatchDeadLetter {
-		t.Fatalf("release = %#v, want a dead-letter release", release)
+	if release.EventID != "event-bad" || release.Status != domain.TopicEventDispatchDeadLetter || release.DispatchReason != domain.EventDispatchReasonInvalidPayload {
+		t.Fatalf("release = %#v, want a dead-letter invalid_payload release", release)
 	}
 	if release.LastError == "" {
 		t.Fatal("dead-letter release lost the decode error")
@@ -81,19 +81,19 @@ func TestDispatcherDeliveryCallbacksReleaseClaim(t *testing.T) {
 	if len(bus.events) != 2 {
 		t.Fatalf("bus events = %#v, want two deliveries", bus.events)
 	}
-	if err := bus.events[0].Retry(ctx, "scheduler is already running"); err != nil {
+	if err := bus.events[0].Retry(ctx, domain.EventDispatchReasonSchedulerBusy, "scheduler is already running"); err != nil {
 		t.Fatalf("Retry callback: %v", err)
 	}
-	if err := bus.events[1].DeadLetter(ctx, "scheduler trigger no longer exists"); err != nil {
+	if err := bus.events[1].DeadLetter(ctx, domain.EventDispatchReasonTargetUnavailable, "scheduler trigger no longer exists"); err != nil {
 		t.Fatalf("DeadLetter callback: %v", err)
 	}
 	if len(store.releases) != 2 {
 		t.Fatalf("releases = %#v", store.releases)
 	}
-	if got := store.releases[0]; got.EventID != "event-retry" || got.Status != domain.TopicEventDispatchRetrying || got.LastError != "scheduler is already running" {
+	if got := store.releases[0]; got.EventID != "event-retry" || got.Status != domain.TopicEventDispatchRetrying || got.DispatchReason != domain.EventDispatchReasonSchedulerBusy || got.LastError != "scheduler is already running" {
 		t.Fatalf("retry release = %#v", got)
 	}
-	if got := store.releases[1]; got.EventID != "event-permanent" || got.Status != domain.TopicEventDispatchDeadLetter || got.LastError != "scheduler trigger no longer exists" {
+	if got := store.releases[1]; got.EventID != "event-permanent" || got.Status != domain.TopicEventDispatchDeadLetter || got.DispatchReason != domain.EventDispatchReasonTargetUnavailable || got.LastError != "scheduler trigger no longer exists" {
 		t.Fatalf("dead-letter release = %#v", got)
 	}
 }

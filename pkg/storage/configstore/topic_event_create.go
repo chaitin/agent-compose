@@ -14,7 +14,7 @@ import (
 )
 
 func (s *eventStore) CreateEvent(ctx context.Context, item domain.TopicEventRecord) (domain.TopicEventRecord, error) {
-	normalized, err := normalizeTopicEventRecord(item, true)
+	normalized, err := events.NormalizeTopicEventRecord(item, true)
 	if err != nil {
 		return domain.TopicEventRecord{}, err
 	}
@@ -47,6 +47,7 @@ func (s *eventStore) CreateEvent(ctx context.Context, item domain.TopicEventReco
 	if err := tx.Commit(); err != nil {
 		return domain.TopicEventRecord{}, fmt.Errorf("commit event: %w", err)
 	}
+	s.notifyTopicEventCreated(normalized)
 	return normalized, nil
 }
 
@@ -66,7 +67,10 @@ func insertTopicEvent(ctx context.Context, client *dao.Client, item domain.Topic
 		SetPayloadHash(item.PayloadHash).
 		SetPayloadJSON(item.PayloadJSON).
 		SetDispatchStatus(item.DispatchStatus).
+		SetDispatchReason(item.DispatchReason).
 		SetParentEventID(item.ParentEventID).
+		SetRuntimeParentEventID(item.RuntimeParentEventID).
+		SetHopDepth(item.HopDepth).
 		SetPublisherType(item.PublisherType).
 		SetPublisherID(item.PublisherID).
 		SetPublisherRunID(item.PublisherRunID).

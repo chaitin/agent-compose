@@ -46,7 +46,8 @@ func applyProjectRunCreateFields(create *dao.ProjectRunCreate, run ProjectRunRec
 		SetLogFormat(run.LogFormat).
 		SetSummaryJSON(run.SummaryJSON).
 		SetLogIncomplete(BoolToInt(run.LogIncomplete)).
-		SetAgentProvider(run.AgentProvider)
+		SetAgentProvider(run.AgentProvider).
+		SetCorrelationID(run.CorrelationID)
 	if includeLifecycle {
 		create = create.
 			SetExecutionID(run.ExecutionID).

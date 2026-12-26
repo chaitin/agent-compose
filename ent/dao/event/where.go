@@ -177,6 +177,21 @@ func PublisherProjectID(v string) predicate.Event {
 	return predicate.Event(sql.FieldEQ(FieldPublisherProjectID, v))
 }
 
+// HopDepth applies equality check predicate on the "hop_depth" field. It's identical to HopDepthEQ.
+func HopDepth(v int) predicate.Event {
+	return predicate.Event(sql.FieldEQ(FieldHopDepth, v))
+}
+
+// RuntimeParentEventID applies equality check predicate on the "runtime_parent_event_id" field. It's identical to RuntimeParentEventIDEQ.
+func RuntimeParentEventID(v string) predicate.Event {
+	return predicate.Event(sql.FieldEQ(FieldRuntimeParentEventID, v))
+}
+
+// DispatchReason applies equality check predicate on the "dispatch_reason" field. It's identical to DispatchReasonEQ.
+func DispatchReason(v string) predicate.Event {
+	return predicate.Event(sql.FieldEQ(FieldDispatchReason, v))
+}
+
 // EventIDEQ applies the EQ predicate on the "event_id" field.
 func EventIDEQ(v string) predicate.Event {
 	return predicate.Event(sql.FieldEQ(FieldEventID, v))
@@ -1820,6 +1835,206 @@ func PublisherProjectIDEqualFold(v string) predicate.Event {
 // PublisherProjectIDContainsFold applies the ContainsFold predicate on the "publisher_project_id" field.
 func PublisherProjectIDContainsFold(v string) predicate.Event {
 	return predicate.Event(sql.FieldContainsFold(FieldPublisherProjectID, v))
+}
+
+// HopDepthEQ applies the EQ predicate on the "hop_depth" field.
+func HopDepthEQ(v int) predicate.Event {
+	return predicate.Event(sql.FieldEQ(FieldHopDepth, v))
+}
+
+// HopDepthNEQ applies the NEQ predicate on the "hop_depth" field.
+func HopDepthNEQ(v int) predicate.Event {
+	return predicate.Event(sql.FieldNEQ(FieldHopDepth, v))
+}
+
+// HopDepthIn applies the In predicate on the "hop_depth" field.
+func HopDepthIn(vs ...int) predicate.Event {
+	return predicate.Event(sql.FieldIn(FieldHopDepth, vs...))
+}
+
+// HopDepthNotIn applies the NotIn predicate on the "hop_depth" field.
+func HopDepthNotIn(vs ...int) predicate.Event {
+	return predicate.Event(sql.FieldNotIn(FieldHopDepth, vs...))
+}
+
+// HopDepthGT applies the GT predicate on the "hop_depth" field.
+func HopDepthGT(v int) predicate.Event {
+	return predicate.Event(sql.FieldGT(FieldHopDepth, v))
+}
+
+// HopDepthGTE applies the GTE predicate on the "hop_depth" field.
+func HopDepthGTE(v int) predicate.Event {
+	return predicate.Event(sql.FieldGTE(FieldHopDepth, v))
+}
+
+// HopDepthLT applies the LT predicate on the "hop_depth" field.
+func HopDepthLT(v int) predicate.Event {
+	return predicate.Event(sql.FieldLT(FieldHopDepth, v))
+}
+
+// HopDepthLTE applies the LTE predicate on the "hop_depth" field.
+func HopDepthLTE(v int) predicate.Event {
+	return predicate.Event(sql.FieldLTE(FieldHopDepth, v))
+}
+
+// HopDepthIsNil applies the IsNil predicate on the "hop_depth" field.
+func HopDepthIsNil() predicate.Event {
+	return predicate.Event(sql.FieldIsNull(FieldHopDepth))
+}
+
+// HopDepthNotNil applies the NotNil predicate on the "hop_depth" field.
+func HopDepthNotNil() predicate.Event {
+	return predicate.Event(sql.FieldNotNull(FieldHopDepth))
+}
+
+// RuntimeParentEventIDEQ applies the EQ predicate on the "runtime_parent_event_id" field.
+func RuntimeParentEventIDEQ(v string) predicate.Event {
+	return predicate.Event(sql.FieldEQ(FieldRuntimeParentEventID, v))
+}
+
+// RuntimeParentEventIDNEQ applies the NEQ predicate on the "runtime_parent_event_id" field.
+func RuntimeParentEventIDNEQ(v string) predicate.Event {
+	return predicate.Event(sql.FieldNEQ(FieldRuntimeParentEventID, v))
+}
+
+// RuntimeParentEventIDIn applies the In predicate on the "runtime_parent_event_id" field.
+func RuntimeParentEventIDIn(vs ...string) predicate.Event {
+	return predicate.Event(sql.FieldIn(FieldRuntimeParentEventID, vs...))
+}
+
+// RuntimeParentEventIDNotIn applies the NotIn predicate on the "runtime_parent_event_id" field.
+func RuntimeParentEventIDNotIn(vs ...string) predicate.Event {
+	return predicate.Event(sql.FieldNotIn(FieldRuntimeParentEventID, vs...))
+}
+
+// RuntimeParentEventIDGT applies the GT predicate on the "runtime_parent_event_id" field.
+func RuntimeParentEventIDGT(v string) predicate.Event {
+	return predicate.Event(sql.FieldGT(FieldRuntimeParentEventID, v))
+}
+
+// RuntimeParentEventIDGTE applies the GTE predicate on the "runtime_parent_event_id" field.
+func RuntimeParentEventIDGTE(v string) predicate.Event {
+	return predicate.Event(sql.FieldGTE(FieldRuntimeParentEventID, v))
+}
+
+// RuntimeParentEventIDLT applies the LT predicate on the "runtime_parent_event_id" field.
+func RuntimeParentEventIDLT(v string) predicate.Event {
+	return predicate.Event(sql.FieldLT(FieldRuntimeParentEventID, v))
+}
+
+// RuntimeParentEventIDLTE applies the LTE predicate on the "runtime_parent_event_id" field.
+func RuntimeParentEventIDLTE(v string) predicate.Event {
+	return predicate.Event(sql.FieldLTE(FieldRuntimeParentEventID, v))
+}
+
+// RuntimeParentEventIDContains applies the Contains predicate on the "runtime_parent_event_id" field.
+func RuntimeParentEventIDContains(v string) predicate.Event {
+	return predicate.Event(sql.FieldContains(FieldRuntimeParentEventID, v))
+}
+
+// RuntimeParentEventIDHasPrefix applies the HasPrefix predicate on the "runtime_parent_event_id" field.
+func RuntimeParentEventIDHasPrefix(v string) predicate.Event {
+	return predicate.Event(sql.FieldHasPrefix(FieldRuntimeParentEventID, v))
+}
+
+// RuntimeParentEventIDHasSuffix applies the HasSuffix predicate on the "runtime_parent_event_id" field.
+func RuntimeParentEventIDHasSuffix(v string) predicate.Event {
+	return predicate.Event(sql.FieldHasSuffix(FieldRuntimeParentEventID, v))
+}
+
+// RuntimeParentEventIDIsNil applies the IsNil predicate on the "runtime_parent_event_id" field.
+func RuntimeParentEventIDIsNil() predicate.Event {
+	return predicate.Event(sql.FieldIsNull(FieldRuntimeParentEventID))
+}
+
+// RuntimeParentEventIDNotNil applies the NotNil predicate on the "runtime_parent_event_id" field.
+func RuntimeParentEventIDNotNil() predicate.Event {
+	return predicate.Event(sql.FieldNotNull(FieldRuntimeParentEventID))
+}
+
+// RuntimeParentEventIDEqualFold applies the EqualFold predicate on the "runtime_parent_event_id" field.
+func RuntimeParentEventIDEqualFold(v string) predicate.Event {
+	return predicate.Event(sql.FieldEqualFold(FieldRuntimeParentEventID, v))
+}
+
+// RuntimeParentEventIDContainsFold applies the ContainsFold predicate on the "runtime_parent_event_id" field.
+func RuntimeParentEventIDContainsFold(v string) predicate.Event {
+	return predicate.Event(sql.FieldContainsFold(FieldRuntimeParentEventID, v))
+}
+
+// DispatchReasonEQ applies the EQ predicate on the "dispatch_reason" field.
+func DispatchReasonEQ(v string) predicate.Event {
+	return predicate.Event(sql.FieldEQ(FieldDispatchReason, v))
+}
+
+// DispatchReasonNEQ applies the NEQ predicate on the "dispatch_reason" field.
+func DispatchReasonNEQ(v string) predicate.Event {
+	return predicate.Event(sql.FieldNEQ(FieldDispatchReason, v))
+}
+
+// DispatchReasonIn applies the In predicate on the "dispatch_reason" field.
+func DispatchReasonIn(vs ...string) predicate.Event {
+	return predicate.Event(sql.FieldIn(FieldDispatchReason, vs...))
+}
+
+// DispatchReasonNotIn applies the NotIn predicate on the "dispatch_reason" field.
+func DispatchReasonNotIn(vs ...string) predicate.Event {
+	return predicate.Event(sql.FieldNotIn(FieldDispatchReason, vs...))
+}
+
+// DispatchReasonGT applies the GT predicate on the "dispatch_reason" field.
+func DispatchReasonGT(v string) predicate.Event {
+	return predicate.Event(sql.FieldGT(FieldDispatchReason, v))
+}
+
+// DispatchReasonGTE applies the GTE predicate on the "dispatch_reason" field.
+func DispatchReasonGTE(v string) predicate.Event {
+	return predicate.Event(sql.FieldGTE(FieldDispatchReason, v))
+}
+
+// DispatchReasonLT applies the LT predicate on the "dispatch_reason" field.
+func DispatchReasonLT(v string) predicate.Event {
+	return predicate.Event(sql.FieldLT(FieldDispatchReason, v))
+}
+
+// DispatchReasonLTE applies the LTE predicate on the "dispatch_reason" field.
+func DispatchReasonLTE(v string) predicate.Event {
+	return predicate.Event(sql.FieldLTE(FieldDispatchReason, v))
+}
+
+// DispatchReasonContains applies the Contains predicate on the "dispatch_reason" field.
+func DispatchReasonContains(v string) predicate.Event {
+	return predicate.Event(sql.FieldContains(FieldDispatchReason, v))
+}
+
+// DispatchReasonHasPrefix applies the HasPrefix predicate on the "dispatch_reason" field.
+func DispatchReasonHasPrefix(v string) predicate.Event {
+	return predicate.Event(sql.FieldHasPrefix(FieldDispatchReason, v))
+}
+
+// DispatchReasonHasSuffix applies the HasSuffix predicate on the "dispatch_reason" field.
+func DispatchReasonHasSuffix(v string) predicate.Event {
+	return predicate.Event(sql.FieldHasSuffix(FieldDispatchReason, v))
+}
+
+// DispatchReasonIsNil applies the IsNil predicate on the "dispatch_reason" field.
+func DispatchReasonIsNil() predicate.Event {
+	return predicate.Event(sql.FieldIsNull(FieldDispatchReason))
+}
+
+// DispatchReasonNotNil applies the NotNil predicate on the "dispatch_reason" field.
+func DispatchReasonNotNil() predicate.Event {
+	return predicate.Event(sql.FieldNotNull(FieldDispatchReason))
+}
+
+// DispatchReasonEqualFold applies the EqualFold predicate on the "dispatch_reason" field.
+func DispatchReasonEqualFold(v string) predicate.Event {
+	return predicate.Event(sql.FieldEqualFold(FieldDispatchReason, v))
+}
+
+// DispatchReasonContainsFold applies the ContainsFold predicate on the "dispatch_reason" field.
+func DispatchReasonContainsFold(v string) predicate.Event {
+	return predicate.Event(sql.FieldContainsFold(FieldDispatchReason, v))
 }
 
 // And groups predicates with the AND operator between them.

@@ -21,11 +21,13 @@ const (
 	maxWatchEventTypes = 64
 )
 
-// EventStreamHandler serves the opt-in observation stream. The broker owns
-// lifecycle and filtering; this handler only validates the request, batches
-// frames, and maps domain events to proto.
+// EventStreamHandler serves EventService: the opt-in observation stream and
+// bounded correlation-event queries. The broker owns stream lifecycle and
+// filtering; this handler validates requests, batches frames, and maps domain
+// events to proto.
 type EventStreamHandler struct {
-	broker *eventstream.Broker
+	broker            *eventstream.Broker
+	correlationEvents CorrelationEventStore
 }
 
 func NewEventStreamHandler(broker *eventstream.Broker) *EventStreamHandler {
@@ -390,6 +392,13 @@ func streamEventToProto(event *eventstream.Event) *agentcomposev2.StreamEvent {
 			CellId:    event.SandboxCellOutput.CellID,
 			Stream:    event.SandboxCellOutput.Stream,
 			Data:      event.SandboxCellOutput.Data,
+		}}
+	case event.ExecutionEventChanged != nil:
+		out.Payload = &agentcomposev2.StreamEvent_ExecutionEventChanged{ExecutionEventChanged: &agentcomposev2.StreamExecutionEventChanged{
+			EventId:            event.ExecutionEventChanged.EventID,
+			PublisherType:      event.ExecutionEventChanged.PublisherType,
+			PublisherProjectId: event.ExecutionEventChanged.PublisherProjectID,
+			PublisherRunId:     event.ExecutionEventChanged.PublisherRunID,
 		}}
 	default:
 		return nil

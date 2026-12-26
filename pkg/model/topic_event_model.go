@@ -24,6 +24,17 @@ const (
 	TopicEventDispatchDeadLetter     = "dead_letter"
 	TopicEventDispatchCanceled       = "canceled"
 
+	// Closed, display-safe dispatch reason codes persisted on event.dispatch_reason.
+	EventDispatchReasonNoSubscriber        = "no_subscriber"
+	EventDispatchReasonInvalidPayload      = "invalid_payload"
+	EventDispatchReasonTargetUnavailable   = "target_unavailable"
+	EventDispatchReasonAttemptsExhausted   = "attempts_exhausted"
+	EventDispatchReasonMaxHopDepthExceeded = "max_hop_depth_exceeded"
+	EventDispatchReasonCanceledByCaller    = "canceled_by_caller"
+	EventDispatchReasonSchedulerBusy       = "scheduler_busy"
+	EventDispatchReasonQueueFull           = "queue_full"
+	EventDispatchReasonDeliveryError       = "delivery_error"
+
 	EventDeliveryStatusMatched      = "matched"
 	EventDeliveryStatusRunStarted   = "run_started"
 	EventDeliveryStatusRunSucceeded = "run_succeeded"
@@ -32,22 +43,25 @@ const (
 )
 
 type TopicEventRecord struct {
-	ID             string `json:"event_id"`
-	Sequence       int64  `json:"sequence"`
-	Topic          string `json:"topic"`
-	Source         string `json:"source"`
-	Provider       string `json:"provider,omitempty"`
-	Intent         string `json:"intent,omitempty"`
-	CorrelationID  string `json:"correlation_id"`
-	IdempotencyKey string `json:"idempotency_key,omitempty"`
-	DeliveryID     string `json:"delivery_id,omitempty"`
-	PayloadHash    string `json:"payload_hash"`
-	PayloadJSON    string `json:"payload_json"`
-	DispatchStatus string `json:"dispatch_status"`
-	ParentEventID  string `json:"parent_event_id,omitempty"`
-	PublisherType  string `json:"publisher_type,omitempty"`
-	PublisherID    string `json:"publisher_id,omitempty"`
-	PublisherRunID string `json:"publisher_run_id,omitempty"`
+	ID                   string `json:"event_id"`
+	Sequence             int64  `json:"sequence"`
+	Topic                string `json:"topic"`
+	Source               string `json:"source"`
+	Provider             string `json:"provider,omitempty"`
+	Intent               string `json:"intent,omitempty"`
+	CorrelationID        string `json:"correlation_id"`
+	IdempotencyKey       string `json:"idempotency_key,omitempty"`
+	DeliveryID           string `json:"delivery_id,omitempty"`
+	PayloadHash          string `json:"payload_hash"`
+	PayloadJSON          string `json:"payload_json"`
+	DispatchStatus       string `json:"dispatch_status"`
+	DispatchReason       string `json:"dispatch_reason,omitempty"`
+	ParentEventID        string `json:"parent_event_id,omitempty"`
+	RuntimeParentEventID string `json:"runtime_parent_event_id,omitempty"`
+	HopDepth             int    `json:"hop_depth,omitempty"`
+	PublisherType        string `json:"publisher_type,omitempty"`
+	PublisherID          string `json:"publisher_id,omitempty"`
+	PublisherRunID       string `json:"publisher_run_id,omitempty"`
 	// PublisherProjectID is the Engine Project whose scheduler published the
 	// event. It is empty for daemon-level publishers such as webhook ingress.
 	PublisherProjectID string    `json:"publisher_project_id,omitempty"`
@@ -92,21 +106,40 @@ type TopicEventFilter struct {
 }
 
 type EventSummary struct {
-	ID             string
-	Sequence       int64
-	Topic          string
-	Source         string
-	Provider       string
-	Intent         string
-	CorrelationID  string
-	DeliveryID     string
-	DispatchStatus string
-	ParentEventID  string
-	PublisherType  string
-	PublisherID    string
-	PublisherRunID string
-	CreatedAt      time.Time
-	DispatchedAt   time.Time
+	ID                 string
+	Sequence           int64
+	Topic              string
+	Source             string
+	Provider           string
+	Intent             string
+	CorrelationID      string
+	DeliveryID         string
+	DispatchStatus     string
+	DispatchReason     string
+	ParentEventID      string
+	PublisherType      string
+	PublisherID        string
+	PublisherRunID     string
+	PublisherProjectID string
+	CreatedAt          time.Time
+	DispatchedAt       time.Time
+}
+
+// ExecutionEvent is the bounded, metadata-only event projection returned by
+// ListCorrelationEvents. It omits PayloadJSON and LastError by design so raw
+// payloads and internal errors never cross the execution-trace boundary.
+type ExecutionEvent struct {
+	EventID            string
+	Sequence           int64
+	CorrelationID      string
+	ParentEventID      string
+	PublisherType      string
+	PublisherProjectID string
+	PublisherRunID     string
+	Topic              string
+	OccurredAt         time.Time
+	DispatchStatus     string
+	DispatchReason     string
 }
 
 type EventTopicSummary struct {

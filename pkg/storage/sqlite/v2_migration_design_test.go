@@ -430,7 +430,7 @@ func loadV2MigrationDesignChain(t *testing.T) []migration {
 	}
 	// Keep the expected chain length in sync with the migration tests so
 	// new or missing migrations prompt a check of the upgrade coverage.
-	const want = 28
+	const want = 29
 	if len(chain) != want {
 		t.Fatalf("migration count = %d, want %d", len(chain), want)
 	}

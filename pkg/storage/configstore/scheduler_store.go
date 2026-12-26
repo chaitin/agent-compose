@@ -448,6 +448,10 @@ func createSchedulerRun(ctx context.Context, tx *dao.Tx, run domain.SchedulerRun
 		SetClientRequestID(run.ClientRequestID).
 		SetArtifactsDir(strings.TrimSpace(run.ArtifactsDir)).
 		SetChangeSeq(changeSeq).
+		SetCorrelationID(strings.TrimSpace(run.CorrelationID)).
+		SetTriggerEventID(strings.TrimSpace(run.TriggerEventID)).
+		SetTriggerPublisherRunID(strings.TrimSpace(run.TriggerPublisherRunID)).
+		SetTriggerPublisherType(strings.TrimSpace(run.TriggerPublisherType)).
 		OnConflict(entsql.ConflictColumns(schedulerrun.FieldID), entsql.DoNothing()).
 		Exec(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -469,6 +473,9 @@ func (s *schedulerStore) UpdateSchedulerRun(ctx context.Context, run domain.Sche
 }
 
 func updateSchedulerRun(ctx context.Context, tx *dao.Tx, run domain.SchedulerRunSummary, changeSeq int64) error {
+	// Provenance columns (trigger_source, correlation_id, trigger_event_id,
+	// trigger_publisher_*) are immutable after creation so later lifecycle
+	// updates cannot clear or rewrite event-trigger attribution.
 	affected, err := tx.SchedulerRun.Update().
 		Where(
 			schedulerrun.SchedulerIDEQ(strings.TrimSpace(run.SchedulerID)),
@@ -476,7 +483,6 @@ func updateSchedulerRun(ctx context.Context, tx *dao.Tx, run domain.SchedulerRun
 		).
 		SetTriggerID(strings.TrimSpace(run.TriggerID)).
 		SetTriggerKind(strings.TrimSpace(run.TriggerKind)).
-		SetTriggerSource(strings.TrimSpace(run.TriggerSource)).
 		SetStatus(schedulers.NormalizeRunStatus(run.Status)).
 		SetStartedAt(run.StartedAt.UTC().UnixMilli()).
 		SetCompletedAt(domain.NonZeroTimeUnixMilli(run.CompletedAt)).
@@ -847,22 +853,26 @@ func schedulerTriggerFromEntity(entity *dao.SchedulerTrigger) domain.SchedulerTr
 // schedulerRunFromEntity maps one scheduler_run row to the domain value.
 func schedulerRunFromEntity(entity *dao.SchedulerRun) domain.SchedulerRunSummary {
 	return domain.SchedulerRunSummary{
-		ID:               entity.ID,
-		SchedulerID:      entity.SchedulerID,
-		TriggerID:        entity.TriggerID,
-		TriggerKind:      entity.TriggerKind,
-		TriggerSource:    entity.TriggerSource,
-		Status:           entity.Status,
-		StartedAt:        storedtime.ParseStoredTime(entity.StartedAt),
-		CompletedAt:      storedtime.ParseStoredTime(entity.CompletedAt),
-		DurationMs:       entity.DurationMs,
-		Error:            entity.Error,
-		ResultJSON:       entity.ResultJSON,
-		PayloadJSON:      entity.PayloadJSON,
-		SourceScriptHash: entity.SourceScriptSha256,
-		ClientRequestID:  entity.ClientRequestID,
-		ArtifactsDir:     entity.ArtifactsDir,
-		ChangeSeq:        entity.ChangeSeq,
+		ID:                    entity.ID,
+		SchedulerID:           entity.SchedulerID,
+		TriggerID:             entity.TriggerID,
+		TriggerKind:           entity.TriggerKind,
+		TriggerSource:         entity.TriggerSource,
+		CorrelationID:         entity.CorrelationID,
+		TriggerEventID:        entity.TriggerEventID,
+		TriggerPublisherRunID: entity.TriggerPublisherRunID,
+		TriggerPublisherType:  entity.TriggerPublisherType,
+		Status:                entity.Status,
+		StartedAt:             storedtime.ParseStoredTime(entity.StartedAt),
+		CompletedAt:           storedtime.ParseStoredTime(entity.CompletedAt),
+		DurationMs:            entity.DurationMs,
+		Error:                 entity.Error,
+		ResultJSON:            entity.ResultJSON,
+		PayloadJSON:           entity.PayloadJSON,
+		SourceScriptHash:      entity.SourceScriptSha256,
+		ClientRequestID:       entity.ClientRequestID,
+		ArtifactsDir:          entity.ArtifactsDir,
+		ChangeSeq:             entity.ChangeSeq,
 	}
 }
 

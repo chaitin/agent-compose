@@ -344,6 +344,86 @@ func (_u *SchedulerRunUpdate) ClearChangeSeq() *SchedulerRunUpdate {
 	return _u
 }
 
+// SetCorrelationID sets the "correlation_id" field.
+func (_u *SchedulerRunUpdate) SetCorrelationID(v string) *SchedulerRunUpdate {
+	_u.mutation.SetCorrelationID(v)
+	return _u
+}
+
+// SetNillableCorrelationID sets the "correlation_id" field if the given value is not nil.
+func (_u *SchedulerRunUpdate) SetNillableCorrelationID(v *string) *SchedulerRunUpdate {
+	if v != nil {
+		_u.SetCorrelationID(*v)
+	}
+	return _u
+}
+
+// ClearCorrelationID clears the value of the "correlation_id" field.
+func (_u *SchedulerRunUpdate) ClearCorrelationID() *SchedulerRunUpdate {
+	_u.mutation.ClearCorrelationID()
+	return _u
+}
+
+// SetTriggerEventID sets the "trigger_event_id" field.
+func (_u *SchedulerRunUpdate) SetTriggerEventID(v string) *SchedulerRunUpdate {
+	_u.mutation.SetTriggerEventID(v)
+	return _u
+}
+
+// SetNillableTriggerEventID sets the "trigger_event_id" field if the given value is not nil.
+func (_u *SchedulerRunUpdate) SetNillableTriggerEventID(v *string) *SchedulerRunUpdate {
+	if v != nil {
+		_u.SetTriggerEventID(*v)
+	}
+	return _u
+}
+
+// ClearTriggerEventID clears the value of the "trigger_event_id" field.
+func (_u *SchedulerRunUpdate) ClearTriggerEventID() *SchedulerRunUpdate {
+	_u.mutation.ClearTriggerEventID()
+	return _u
+}
+
+// SetTriggerPublisherRunID sets the "trigger_publisher_run_id" field.
+func (_u *SchedulerRunUpdate) SetTriggerPublisherRunID(v string) *SchedulerRunUpdate {
+	_u.mutation.SetTriggerPublisherRunID(v)
+	return _u
+}
+
+// SetNillableTriggerPublisherRunID sets the "trigger_publisher_run_id" field if the given value is not nil.
+func (_u *SchedulerRunUpdate) SetNillableTriggerPublisherRunID(v *string) *SchedulerRunUpdate {
+	if v != nil {
+		_u.SetTriggerPublisherRunID(*v)
+	}
+	return _u
+}
+
+// ClearTriggerPublisherRunID clears the value of the "trigger_publisher_run_id" field.
+func (_u *SchedulerRunUpdate) ClearTriggerPublisherRunID() *SchedulerRunUpdate {
+	_u.mutation.ClearTriggerPublisherRunID()
+	return _u
+}
+
+// SetTriggerPublisherType sets the "trigger_publisher_type" field.
+func (_u *SchedulerRunUpdate) SetTriggerPublisherType(v string) *SchedulerRunUpdate {
+	_u.mutation.SetTriggerPublisherType(v)
+	return _u
+}
+
+// SetNillableTriggerPublisherType sets the "trigger_publisher_type" field if the given value is not nil.
+func (_u *SchedulerRunUpdate) SetNillableTriggerPublisherType(v *string) *SchedulerRunUpdate {
+	if v != nil {
+		_u.SetTriggerPublisherType(*v)
+	}
+	return _u
+}
+
+// ClearTriggerPublisherType clears the value of the "trigger_publisher_type" field.
+func (_u *SchedulerRunUpdate) ClearTriggerPublisherType() *SchedulerRunUpdate {
+	_u.mutation.ClearTriggerPublisherType()
+	return _u
+}
+
 // Mutation returns the SchedulerRunMutation object of the builder.
 func (_u *SchedulerRunUpdate) Mutation() *SchedulerRunMutation {
 	return _u.mutation
@@ -486,6 +566,30 @@ func (_u *SchedulerRunUpdate) sqlSave(ctx context.Context) (_node int, err error
 	}
 	if _u.mutation.ChangeSeqCleared() {
 		_spec.ClearField(schedulerrun.FieldChangeSeq, field.TypeInt64)
+	}
+	if value, ok := _u.mutation.CorrelationID(); ok {
+		_spec.SetField(schedulerrun.FieldCorrelationID, field.TypeString, value)
+	}
+	if _u.mutation.CorrelationIDCleared() {
+		_spec.ClearField(schedulerrun.FieldCorrelationID, field.TypeString)
+	}
+	if value, ok := _u.mutation.TriggerEventID(); ok {
+		_spec.SetField(schedulerrun.FieldTriggerEventID, field.TypeString, value)
+	}
+	if _u.mutation.TriggerEventIDCleared() {
+		_spec.ClearField(schedulerrun.FieldTriggerEventID, field.TypeString)
+	}
+	if value, ok := _u.mutation.TriggerPublisherRunID(); ok {
+		_spec.SetField(schedulerrun.FieldTriggerPublisherRunID, field.TypeString, value)
+	}
+	if _u.mutation.TriggerPublisherRunIDCleared() {
+		_spec.ClearField(schedulerrun.FieldTriggerPublisherRunID, field.TypeString)
+	}
+	if value, ok := _u.mutation.TriggerPublisherType(); ok {
+		_spec.SetField(schedulerrun.FieldTriggerPublisherType, field.TypeString, value)
+	}
+	if _u.mutation.TriggerPublisherTypeCleared() {
+		_spec.ClearField(schedulerrun.FieldTriggerPublisherType, field.TypeString)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
@@ -825,6 +929,86 @@ func (_u *SchedulerRunUpdateOne) ClearChangeSeq() *SchedulerRunUpdateOne {
 	return _u
 }
 
+// SetCorrelationID sets the "correlation_id" field.
+func (_u *SchedulerRunUpdateOne) SetCorrelationID(v string) *SchedulerRunUpdateOne {
+	_u.mutation.SetCorrelationID(v)
+	return _u
+}
+
+// SetNillableCorrelationID sets the "correlation_id" field if the given value is not nil.
+func (_u *SchedulerRunUpdateOne) SetNillableCorrelationID(v *string) *SchedulerRunUpdateOne {
+	if v != nil {
+		_u.SetCorrelationID(*v)
+	}
+	return _u
+}
+
+// ClearCorrelationID clears the value of the "correlation_id" field.
+func (_u *SchedulerRunUpdateOne) ClearCorrelationID() *SchedulerRunUpdateOne {
+	_u.mutation.ClearCorrelationID()
+	return _u
+}
+
+// SetTriggerEventID sets the "trigger_event_id" field.
+func (_u *SchedulerRunUpdateOne) SetTriggerEventID(v string) *SchedulerRunUpdateOne {
+	_u.mutation.SetTriggerEventID(v)
+	return _u
+}
+
+// SetNillableTriggerEventID sets the "trigger_event_id" field if the given value is not nil.
+func (_u *SchedulerRunUpdateOne) SetNillableTriggerEventID(v *string) *SchedulerRunUpdateOne {
+	if v != nil {
+		_u.SetTriggerEventID(*v)
+	}
+	return _u
+}
+
+// ClearTriggerEventID clears the value of the "trigger_event_id" field.
+func (_u *SchedulerRunUpdateOne) ClearTriggerEventID() *SchedulerRunUpdateOne {
+	_u.mutation.ClearTriggerEventID()
+	return _u
+}
+
+// SetTriggerPublisherRunID sets the "trigger_publisher_run_id" field.
+func (_u *SchedulerRunUpdateOne) SetTriggerPublisherRunID(v string) *SchedulerRunUpdateOne {
+	_u.mutation.SetTriggerPublisherRunID(v)
+	return _u
+}
+
+// SetNillableTriggerPublisherRunID sets the "trigger_publisher_run_id" field if the given value is not nil.
+func (_u *SchedulerRunUpdateOne) SetNillableTriggerPublisherRunID(v *string) *SchedulerRunUpdateOne {
+	if v != nil {
+		_u.SetTriggerPublisherRunID(*v)
+	}
+	return _u
+}
+
+// ClearTriggerPublisherRunID clears the value of the "trigger_publisher_run_id" field.
+func (_u *SchedulerRunUpdateOne) ClearTriggerPublisherRunID() *SchedulerRunUpdateOne {
+	_u.mutation.ClearTriggerPublisherRunID()
+	return _u
+}
+
+// SetTriggerPublisherType sets the "trigger_publisher_type" field.
+func (_u *SchedulerRunUpdateOne) SetTriggerPublisherType(v string) *SchedulerRunUpdateOne {
+	_u.mutation.SetTriggerPublisherType(v)
+	return _u
+}
+
+// SetNillableTriggerPublisherType sets the "trigger_publisher_type" field if the given value is not nil.
+func (_u *SchedulerRunUpdateOne) SetNillableTriggerPublisherType(v *string) *SchedulerRunUpdateOne {
+	if v != nil {
+		_u.SetTriggerPublisherType(*v)
+	}
+	return _u
+}
+
+// ClearTriggerPublisherType clears the value of the "trigger_publisher_type" field.
+func (_u *SchedulerRunUpdateOne) ClearTriggerPublisherType() *SchedulerRunUpdateOne {
+	_u.mutation.ClearTriggerPublisherType()
+	return _u
+}
+
 // Mutation returns the SchedulerRunMutation object of the builder.
 func (_u *SchedulerRunUpdateOne) Mutation() *SchedulerRunMutation {
 	return _u.mutation
@@ -997,6 +1181,30 @@ func (_u *SchedulerRunUpdateOne) sqlSave(ctx context.Context) (_node *SchedulerR
 	}
 	if _u.mutation.ChangeSeqCleared() {
 		_spec.ClearField(schedulerrun.FieldChangeSeq, field.TypeInt64)
+	}
+	if value, ok := _u.mutation.CorrelationID(); ok {
+		_spec.SetField(schedulerrun.FieldCorrelationID, field.TypeString, value)
+	}
+	if _u.mutation.CorrelationIDCleared() {
+		_spec.ClearField(schedulerrun.FieldCorrelationID, field.TypeString)
+	}
+	if value, ok := _u.mutation.TriggerEventID(); ok {
+		_spec.SetField(schedulerrun.FieldTriggerEventID, field.TypeString, value)
+	}
+	if _u.mutation.TriggerEventIDCleared() {
+		_spec.ClearField(schedulerrun.FieldTriggerEventID, field.TypeString)
+	}
+	if value, ok := _u.mutation.TriggerPublisherRunID(); ok {
+		_spec.SetField(schedulerrun.FieldTriggerPublisherRunID, field.TypeString, value)
+	}
+	if _u.mutation.TriggerPublisherRunIDCleared() {
+		_spec.ClearField(schedulerrun.FieldTriggerPublisherRunID, field.TypeString)
+	}
+	if value, ok := _u.mutation.TriggerPublisherType(); ok {
+		_spec.SetField(schedulerrun.FieldTriggerPublisherType, field.TypeString, value)
+	}
+	if _u.mutation.TriggerPublisherTypeCleared() {
+		_spec.ClearField(schedulerrun.FieldTriggerPublisherType, field.TypeString)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	_node = &SchedulerRun{config: _u.config}

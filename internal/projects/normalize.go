@@ -147,6 +147,7 @@ func NormalizeRunRecord(run domain.ProjectRunRecord) (domain.ProjectRunRecord, e
 	run.ImageRef = strings.TrimSpace(run.ImageRef)
 	run.ExecutionID = strings.TrimSpace(run.ExecutionID)
 	run.DetachKind = strings.TrimSpace(run.DetachKind)
+	run.CorrelationID = strings.TrimSpace(run.CorrelationID)
 	if run.RunID == "" || run.ProjectID == "" {
 		return domain.ProjectRunRecord{}, fmt.Errorf("project run id and project id are required")
 	}

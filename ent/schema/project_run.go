@@ -59,6 +59,7 @@ func (ProjectRun) Fields() []ent.Field {
 		field.String("client_request_id").Optional().Immutable(),
 		field.String("detached_capability_token_hash").Optional().Nillable(),
 		field.String("detached_capability_json").Optional(),
+		field.String("correlation_id").Optional(),
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 
 type HostProjectAgentRequest struct {
 	SchedulerRunID     string
+	CorrelationID      string
 	ProjectID          string
 	AgentName          string
 	Prompt             string
@@ -76,8 +77,13 @@ func (h *RuntimeHost) ProjectAgent(ctx context.Context, prompt string, request d
 			LinkedSandboxID: session.Summary.ID,
 		})
 	}
+	schedulerRunID := ""
+	if h.execution.Kind == ExecutionKindTrigger {
+		schedulerRunID = h.execution.ID
+	}
 	run, execErr, err := h.deps.ProjectAgentRunner.RunProjectAgent(ctx, HostProjectAgentRequest{
-		SchedulerRunID:     h.execution.ID,
+		SchedulerRunID:     schedulerRunID,
+		CorrelationID:      h.execution.CorrelationID,
 		ProjectID:          h.scheduler.Summary.ProjectID,
 		AgentName:          h.scheduler.Summary.AgentName,
 		Prompt:             prompt,

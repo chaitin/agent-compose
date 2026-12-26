@@ -41,6 +41,14 @@ const (
 	FieldArtifactsDir = "artifacts_dir"
 	// FieldChangeSeq holds the string denoting the change_seq field in the database.
 	FieldChangeSeq = "change_seq"
+	// FieldCorrelationID holds the string denoting the correlation_id field in the database.
+	FieldCorrelationID = "correlation_id"
+	// FieldTriggerEventID holds the string denoting the trigger_event_id field in the database.
+	FieldTriggerEventID = "trigger_event_id"
+	// FieldTriggerPublisherRunID holds the string denoting the trigger_publisher_run_id field in the database.
+	FieldTriggerPublisherRunID = "trigger_publisher_run_id"
+	// FieldTriggerPublisherType holds the string denoting the trigger_publisher_type field in the database.
+	FieldTriggerPublisherType = "trigger_publisher_type"
 	// Table holds the table name of the schedulerrun in the database.
 	Table = "scheduler_run"
 )
@@ -63,6 +71,10 @@ var Columns = []string{
 	FieldSourceScriptSha256,
 	FieldArtifactsDir,
 	FieldChangeSeq,
+	FieldCorrelationID,
+	FieldTriggerEventID,
+	FieldTriggerPublisherRunID,
+	FieldTriggerPublisherType,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -156,4 +168,24 @@ func ByArtifactsDir(opts ...sql.OrderTermOption) OrderOption {
 // ByChangeSeq orders the results by the change_seq field.
 func ByChangeSeq(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldChangeSeq, opts...).ToFunc()
+}
+
+// ByCorrelationID orders the results by the correlation_id field.
+func ByCorrelationID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldCorrelationID, opts...).ToFunc()
+}
+
+// ByTriggerEventID orders the results by the trigger_event_id field.
+func ByTriggerEventID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldTriggerEventID, opts...).ToFunc()
+}
+
+// ByTriggerPublisherRunID orders the results by the trigger_publisher_run_id field.
+func ByTriggerPublisherRunID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldTriggerPublisherRunID, opts...).ToFunc()
+}
+
+// ByTriggerPublisherType orders the results by the trigger_publisher_type field.
+func ByTriggerPublisherType(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldTriggerPublisherType, opts...).ToFunc()
 }
