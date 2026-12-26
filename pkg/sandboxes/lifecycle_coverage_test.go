@@ -437,7 +437,7 @@ func TestLifecycleMissingWorkspaceEnsurerReturnsError(t *testing.T) {
 		session := lifecycleTestSession("session-resume-missing-ensurer", driverpkg.RuntimeDriverDocker, domain.VMStatusStopped)
 		lifecycle := Lifecycle{}
 
-		_, err := lifecycle.ResumeLocked(context.Background(), session, ResumeOptions{RunningPolicy: RunningRestartAndNotify})
+		_, err := lifecycle.ResumeLocked(context.Background(), session, ResumeOptions{RestartIfRunning: true})
 		if err == nil || !stringsContains(err.Error(), "workspace ensurer is not configured") {
 			t.Fatalf("ResumeLocked error = %v, want missing workspace ensurer error", err)
 		}
@@ -480,7 +480,7 @@ func TestLifecycleRejectsUnsupportedRuntimeBeforeResumeSideEffects(t *testing.T)
 			},
 		}
 
-		_, err := lifecycle.Resume(context.Background(), session.Summary.ID, ResumeOptions{RunningPolicy: RunningRestartAndNotify, CapsetIDs: []string{"dev"}})
+		_, err := lifecycle.Resume(context.Background(), session.Summary.ID, ResumeOptions{RestartIfRunning: true, CapsetIDs: []string{"dev"}})
 		if !errors.Is(err, domain.ErrUnsupported) || !errors.Is(err, driverpkg.ErrRuntimeDriverNotCompiled) {
 			t.Fatalf("Resume error = %v, want unsupported runtime", err)
 		}
@@ -565,7 +565,7 @@ func TestLifecycleResumeLoadedWorkspaceEnsurerOrdering(t *testing.T) {
 		},
 	}
 
-	resumed, err := lifecycle.Resume(context.Background(), session.Summary.ID, ResumeOptions{RunningPolicy: RunningRestartAndNotify, CapsetIDs: []string{"capset-1"}})
+	resumed, err := lifecycle.Resume(context.Background(), session.Summary.ID, ResumeOptions{RestartIfRunning: true, CapsetIDs: []string{"capset-1"}})
 	if err != nil {
 		t.Fatalf("Resume returned error: %v", err)
 	}
@@ -600,7 +600,7 @@ func TestLifecycleResumeLoadedWorkspaceEnsurerFailureStopsBeforeGuideAndDriver(t
 		},
 	}
 
-	_, err := lifecycle.Resume(context.Background(), session.Summary.ID, ResumeOptions{RunningPolicy: RunningRestartAndNotify})
+	_, err := lifecycle.Resume(context.Background(), session.Summary.ID, ResumeOptions{RestartIfRunning: true})
 	if !errors.Is(err, ensureErr) {
 		t.Fatalf("Resume error = %v, want %v", err, ensureErr)
 	}
@@ -631,7 +631,7 @@ func TestLifecycleResumeLoadedRuntimeFailurePreservesReadyProvisioning(t *testin
 		Driver:           driver,
 	}
 
-	_, err := lifecycle.Resume(context.Background(), session.Summary.ID, ResumeOptions{RunningPolicy: RunningRestartAndNotify})
+	_, err := lifecycle.Resume(context.Background(), session.Summary.ID, ResumeOptions{RestartIfRunning: true})
 	if !errors.Is(err, startErr) {
 		t.Fatalf("Resume error = %v, want %v", err, startErr)
 	}

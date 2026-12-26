@@ -59,7 +59,7 @@ func TestProjectRunCapabilityTokenLifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatalf("resolveLifecycle: %v", err)
 		}
-		if _, err := lifecycle.ResumeLocked(fixture.ctx, sandbox, sandboxes.ResumeOptions{RunningPolicy: sandboxes.RunningRefreshOnly, EventMessage: "resumed"}); err != nil {
+		if _, err := lifecycle.ResumeLocked(fixture.ctx, sandbox, sandboxes.ResumeOptions{EventMessage: "resumed"}); err != nil {
 			t.Fatalf("ResumeLocked: %v", err)
 		}
 		if len(indexer.indexed) != 1 {
@@ -89,7 +89,7 @@ func TestProjectRunCapabilityTokenLifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatalf("resolveLifecycle: %v", err)
 		}
-		if _, err := lifecycle.ResumeLocked(fixture.ctx, sandbox, sandboxes.ResumeOptions{RunningPolicy: sandboxes.RunningRefreshOnly, EventMessage: "resumed"}); !errors.Is(err, fixture.driver.startErr) {
+		if _, err := lifecycle.ResumeLocked(fixture.ctx, sandbox, sandboxes.ResumeOptions{EventMessage: "resumed"}); !errors.Is(err, fixture.driver.startErr) {
 			t.Fatalf("ResumeLocked error = %v", err)
 		}
 		if len(indexer.indexed) != 0 || len(indexer.revoked) != 0 {

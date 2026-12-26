@@ -14,25 +14,6 @@ import (
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
-// RunningPolicy explicitly selects how resume handles a sandbox whose stored
-// VMStatus is already running.
-type RunningPolicy int
-
-const (
-	// RunningShortCircuit checks deletion pending and runtime validity, then
-	// returns the running sandbox unchanged without touching workspace, guide,
-	// persistence, or events. Used by SchedulerSandboxRunner.LoadOrResume.
-	RunningShortCircuit RunningPolicy = iota
-	// RunningRefreshOnly ensures the workspace, rewrites the capability guide,
-	// updates state, and records events/access index, while skipping
-	// PrepareAgentEnvironment and StartSandboxVM. Used by pkg/runs.
-	RunningRefreshOnly
-	// RunningRestartAndNotify checks fresh-start agent preparation and
-	// unconditionally calls StartSandboxVM to restart the runtime. Used by
-	// EnsureProxyReady (unreachable cold recovery) and explicit ResumeSandbox.
-	RunningRestartAndNotify
-)
-
 type StartOptions struct {
 	AgentConfig          execution.AgentConfig
 	AgentDefinition      *domain.AgentDefinition
@@ -45,10 +26,18 @@ type StartOptions struct {
 }
 
 type ResumeOptions struct {
-	RunningPolicy        RunningPolicy
+	// RestartIfRunning forces a runtime start even when the persisted VMStatus
+	// is already RUNNING (used for unreachable proxy cold-recovery and explicit
+	// ResumeSandbox RPCs). When false, an already RUNNING sandbox short-circuits.
+	RestartIfRunning     bool
 	CapsetIDs            []string // falls back to capabilities.SandboxCapsets(sandbox) when empty
 	WriteCapabilityGuide bool
 	EventMessage         string // defaults to "sandbox resumed with <driver> driver using guest image <image>"
+}
+
+type RefreshOptions struct {
+	CapsetIDs            []string // falls back to capabilities.SandboxCapsets(sandbox) when empty
+	WriteCapabilityGuide bool
 }
 
 type ResumeResult struct {
@@ -58,7 +47,6 @@ type ResumeResult struct {
 
 type provisionParams struct {
 	freshCreate          bool
-	runningPolicy        RunningPolicy
 	agentConfig          execution.AgentConfig
 	agentDefinition      *domain.AgentDefinition
 	capsetIDs            []string
@@ -105,12 +93,30 @@ func jupyterNotEnabledError(id string) error {
 
 const markSandboxFailedTimeout = 5 * time.Second
 
-// StartCreated runs workspace provisioning, agent preparation, capability guide
-// publication, runtime startup, persistence, notifications, and optional access
-// indexing for a newly created sandbox record.
-func (l Lifecycle) StartCreated(ctx context.Context, sandbox *domain.Sandbox, opts StartOptions) (*domain.Sandbox, error) {
+// StartCreated locks sandbox, verifies it is not pending deletion, and runs
+// workspace provisioning, agent preparation, capability guide publication,
+// runtime startup, persistence, notifications, and optional access indexing for
+// a newly created sandbox record.
+func (l *Lifecycle) StartCreated(ctx context.Context, sandbox *domain.Sandbox, opts StartOptions) (*domain.Sandbox, error) {
 	if sandbox == nil {
 		return nil, fmt.Errorf("sandbox is required")
+	}
+	unlock := l.Locks.Lock(sandbox.Summary.ID)
+	defer unlock()
+	if l.Store != nil {
+		current, err := l.Store.GetSandbox(ctx, sandbox.Summary.ID)
+		if err != nil {
+			return nil, err
+		}
+		domain.RestoreSandboxTransientFields(current, sandbox)
+		sandbox = current
+	}
+	sandboxRoot := ""
+	if l.Config != nil {
+		sandboxRoot = l.Config.SandboxRoot
+	}
+	if DeletionPending(sandboxRoot, sandbox.Summary.ID) || sandbox.Summary.VMStatus == domain.VMStatusDeleting {
+		return nil, sandboxDeletingError(sandbox.Summary.ID)
 	}
 	eventMessage := opts.EventMessage
 	if eventMessage == "" {
@@ -129,8 +135,8 @@ func (l Lifecycle) StartCreated(ctx context.Context, sandbox *domain.Sandbox, op
 }
 
 // Resume locks sandboxID, loads its current persisted record, and resumes it
-// via ResumeLocked.
-func (l Lifecycle) Resume(ctx context.Context, sandboxID string, opts ResumeOptions) (ResumeResult, error) {
+// via resumeCurrentLocked.
+func (l *Lifecycle) Resume(ctx context.Context, sandboxID string, opts ResumeOptions) (ResumeResult, error) {
 	unlock := l.Locks.Lock(sandboxID)
 	defer unlock()
 	if l.Store == nil {
@@ -144,9 +150,9 @@ func (l Lifecycle) Resume(ctx context.Context, sandboxID string, opts ResumeOpti
 }
 
 // ResumeLocked resumes sandbox while the caller already owns its lifecycle lock.
-func (l Lifecycle) ResumeLocked(ctx context.Context, sandbox *domain.Sandbox, opts ResumeOptions) (ResumeResult, error) {
+func (l *Lifecycle) ResumeLocked(ctx context.Context, sandbox *domain.Sandbox, opts ResumeOptions) (ResumeResult, error) {
 	if sandbox == nil {
-		return ResumeResult{}, fmt.Errorf("sandbox is being deleted")
+		return ResumeResult{}, fmt.Errorf("sandbox is required")
 	}
 	if l.Store != nil {
 		current, err := l.Store.GetSandbox(ctx, sandbox.Summary.ID)
@@ -159,11 +165,64 @@ func (l Lifecycle) ResumeLocked(ctx context.Context, sandbox *domain.Sandbox, op
 	return l.resumeCurrentLocked(ctx, sandbox, opts)
 }
 
-func (l Lifecycle) resumeCurrentLocked(ctx context.Context, sandbox *domain.Sandbox, opts ResumeOptions) (ResumeResult, error) {
+// RefreshRunningLocked refreshes workspace mounts, capability guide files, and
+// capability access indexing for an already RUNNING sandbox while the caller
+// owns its lifecycle lock. It never starts the VM, never mutates VMStatus, and
+// never marks a live sandbox FAILED on workspace-ensure error.
+func (l *Lifecycle) RefreshRunningLocked(ctx context.Context, sandbox *domain.Sandbox, opts RefreshOptions) (*domain.Sandbox, error) {
+	if sandbox == nil {
+		return nil, fmt.Errorf("sandbox is required")
+	}
+	if l.Store != nil {
+		current, err := l.Store.GetSandbox(ctx, sandbox.Summary.ID)
+		if err != nil {
+			return nil, err
+		}
+		domain.RestoreSandboxTransientFields(current, sandbox)
+		sandbox = current
+	}
+	if err := l.CheckResumable(sandbox); err != nil {
+		return nil, err
+	}
+	if sandbox.Summary.VMStatus != domain.VMStatusRunning {
+		return nil, fmt.Errorf("%w: sandbox %s is %s, not running", domain.ErrFailedPrecondition, sandbox.Summary.ID, sandbox.Summary.VMStatus)
+	}
+	if domain.SandboxWorkspaceUnavailable(sandbox) {
+		return nil, domain.ClassifyError(domain.ErrFailedPrecondition, "sandbox workspace was reclaimed and cannot be resumed", nil)
+	}
+	if l.WorkspaceEnsurer == nil {
+		return nil, fmt.Errorf("workspace ensurer is not configured")
+	}
+	if err := l.WorkspaceEnsurer.Ensure(ctx, sandbox); err != nil {
+		return nil, err
+	}
+	if opts.WriteCapabilityGuide && l.GuideWriter != nil {
+		capsetIDs := opts.CapsetIDs
+		if len(capsetIDs) == 0 {
+			capsetIDs = capabilities.SandboxCapsets(sandbox)
+		}
+		l.GuideWriter(ctx, sandbox, capsetIDs)
+	}
+	loaded := sandbox
+	if l.Store != nil {
+		reloaded, err := l.Store.GetSandbox(ctx, sandbox.Summary.ID)
+		if err != nil {
+			return nil, err
+		}
+		domain.RestoreSandboxTransientFields(reloaded, sandbox)
+		loaded = reloaded
+	}
+	if l.AccessIndexer != nil {
+		l.AccessIndexer.IndexSandbox(ctx, loaded)
+	}
+	return loaded, nil
+}
+
+func (l *Lifecycle) resumeCurrentLocked(ctx context.Context, sandbox *domain.Sandbox, opts ResumeOptions) (ResumeResult, error) {
 	if err := l.CheckResumable(sandbox); err != nil {
 		return ResumeResult{}, err
 	}
-	if sandbox.Summary.VMStatus == domain.VMStatusRunning && opts.RunningPolicy == RunningShortCircuit {
+	if sandbox.Summary.VMStatus == domain.VMStatusRunning && !opts.RestartIfRunning {
 		return ResumeResult{Sandbox: sandbox, Resumed: false}, nil
 	}
 	eventMessage := opts.EventMessage
@@ -172,7 +231,6 @@ func (l Lifecycle) resumeCurrentLocked(ctx context.Context, sandbox *domain.Sand
 	}
 	loaded, err := l.provisionAndStart(ctx, sandbox, provisionParams{
 		freshCreate:          false,
-		runningPolicy:        opts.RunningPolicy,
 		capsetIDs:            opts.CapsetIDs,
 		writeCapabilityGuide: opts.WriteCapabilityGuide,
 		eventType:            "sandbox.resumed",
@@ -188,13 +246,16 @@ func (l Lifecycle) resumeCurrentLocked(ctx context.Context, sandbox *domain.Sand
 // resolver. Callers that start a sandbox with StartOptions.DeferAccessIndex
 // call this only after their subsequent business step (such as a sticky CAS)
 // has succeeded.
-func (l Lifecycle) IndexSandboxAccess(ctx context.Context, sandbox *domain.Sandbox) {
+func (l *Lifecycle) IndexSandboxAccess(ctx context.Context, sandbox *domain.Sandbox) {
 	if l.AccessIndexer != nil && sandbox != nil {
 		l.AccessIndexer.IndexSandbox(ctx, sandbox)
 	}
 }
 
-func (l Lifecycle) EnsureProxyReady(ctx context.Context, sessionID string) (*domain.Sandbox, domain.ProxyState, error) {
+func (l *Lifecycle) EnsureProxyReady(ctx context.Context, sessionID string) (*domain.Sandbox, domain.ProxyState, error) {
+	if l.Store == nil {
+		return nil, domain.ProxyState{}, fmt.Errorf("sandbox store is required")
+	}
 	unlock := l.Locks.Lock(sessionID)
 	defer unlock()
 	session, err := l.Store.GetSandbox(ctx, sessionID)
@@ -206,7 +267,7 @@ func (l Lifecycle) EnsureProxyReady(ctx context.Context, sessionID string) (*dom
 		sandboxRoot = l.Config.SandboxRoot
 	}
 	if DeletionPending(sandboxRoot, session.Summary.ID) || session.Summary.VMStatus == domain.VMStatusDeleting {
-		return nil, domain.ProxyState{}, fmt.Errorf("sandbox %s is being deleted", session.Summary.ID)
+		return nil, domain.ProxyState{}, sandboxDeletingError(session.Summary.ID)
 	}
 	proxyState, err := l.Store.GetProxyState(session.Summary.ID)
 	if err != nil {
@@ -229,11 +290,11 @@ func (l Lifecycle) EnsureProxyReady(ctx context.Context, sessionID string) (*dom
 		defer cancel()
 	}
 	resumed, err := l.resumeCurrentLocked(startCtx, session, ResumeOptions{
-		RunningPolicy:        RunningRestartAndNotify,
+		RestartIfRunning:     true,
 		WriteCapabilityGuide: true,
 	})
 	if err != nil {
-		return nil, domain.ProxyState{}, sandboxLookupError(session.Summary.ID, err)
+		return nil, domain.ProxyState{}, err
 	}
 	proxyState, err = l.Store.GetProxyState(session.Summary.ID)
 	if err != nil {
@@ -242,7 +303,7 @@ func (l Lifecycle) EnsureProxyReady(ctx context.Context, sessionID string) (*dom
 	return resumed.Sandbox, proxyState, nil
 }
 
-func (l Lifecycle) provisionAndStart(ctx context.Context, sandbox *domain.Sandbox, params provisionParams) (*domain.Sandbox, error) {
+func (l *Lifecycle) provisionAndStart(ctx context.Context, sandbox *domain.Sandbox, params provisionParams) (*domain.Sandbox, error) {
 	transitionEvent := EventResume
 	if params.freshCreate {
 		transitionEvent = EventStart
@@ -275,18 +336,22 @@ func (l Lifecycle) provisionAndStart(ctx context.Context, sandbox *domain.Sandbo
 		l.GuideWriter(ctx, sandbox, capsetIDs)
 	}
 
-	shouldStart := params.freshCreate || params.runningPolicy == RunningRestartAndNotify || sandbox.Summary.VMStatus != domain.VMStatusRunning
-	if shouldStart {
-		if err := l.Driver.StartSandboxVM(ctx, sandbox); err != nil {
-			l.markSandboxFailed(ctx, sandbox)
-			return nil, err
-		}
+	if l.Driver == nil {
+		l.markSandboxFailed(ctx, sandbox)
+		return nil, fmt.Errorf("sandbox driver is required")
+	}
+	if err := l.Driver.StartSandboxVM(ctx, sandbox); err != nil {
+		l.markSandboxFailed(ctx, sandbox)
+		return nil, err
 	}
 
 	if err := TransitionVMStatus(sandbox, transitionEvent); err != nil {
 		return nil, err
 	}
 	sandbox.StoppedRuntime = nil
+	if l.Store == nil {
+		return nil, fmt.Errorf("sandbox store is required")
+	}
 	if err := l.Store.UpdateSandbox(ctx, sandbox); err != nil {
 		return nil, err
 	}
@@ -311,15 +376,12 @@ func (l Lifecycle) provisionAndStart(ctx context.Context, sandbox *domain.Sandbo
 	return loaded, nil
 }
 
-func (l Lifecycle) prepareAgentForStart(ctx context.Context, sandbox *domain.Sandbox, params provisionParams) error {
+func (l *Lifecycle) prepareAgentForStart(ctx context.Context, sandbox *domain.Sandbox, params provisionParams) error {
 	if params.freshCreate {
 		if l.AgentPreparer == nil {
 			return fmt.Errorf("agent executor is required")
 		}
 		return l.AgentPreparer.PrepareSandboxAgentEnvironment(ctx, sandbox, params.agentConfig, params.agentDefinition)
-	}
-	if params.runningPolicy == RunningRefreshOnly && sandbox.Summary.VMStatus == domain.VMStatusRunning {
-		return nil
 	}
 	if l.AgentPreparer == nil {
 		return nil
@@ -334,7 +396,7 @@ func (l Lifecycle) prepareAgentForStart(ctx context.Context, sandbox *domain.San
 	return l.AgentPreparer.PrepareSandboxAgentEnvironmentFromTags(ctx, sandbox)
 }
 
-func (l Lifecycle) markSandboxFailed(ctx context.Context, sandbox *domain.Sandbox) {
+func (l *Lifecycle) markSandboxFailed(ctx context.Context, sandbox *domain.Sandbox) {
 	if sandbox == nil {
 		return
 	}
@@ -346,5 +408,7 @@ func (l Lifecycle) markSandboxFailed(ctx context.Context, sandbox *domain.Sandbo
 	}
 	failCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), markSandboxFailedTimeout)
 	defer cancel()
-	_ = l.Store.UpdateSandbox(failCtx, sandbox)
+	if err := l.Store.UpdateSandbox(failCtx, sandbox); err == nil {
+		l.publishSandboxUpdated(&sandbox.Summary)
+	}
 }

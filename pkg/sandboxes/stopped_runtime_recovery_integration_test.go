@@ -133,7 +133,7 @@ func TestLifecycleSerializesRuntimeReleaseAgainstResume(t *testing.T) {
 	}
 	resumeDone := make(chan error, 1)
 	go func() {
-		_, err := lifecycle.Resume(context.Background(), sandbox.Summary.ID, sandboxes.ResumeOptions{RunningPolicy: sandboxes.RunningRestartAndNotify})
+		_, err := lifecycle.Resume(context.Background(), sandbox.Summary.ID, sandboxes.ResumeOptions{RestartIfRunning: true})
 		resumeDone <- err
 	}()
 	select {

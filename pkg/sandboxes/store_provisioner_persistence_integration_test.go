@@ -75,7 +75,7 @@ func TestIntegrationStoreProvisionerReconstructionPersistencePreservesReadyWorks
 		WorkspaceEnsurer: provisioner,
 		Driver:           driver,
 	}
-	resumedResult, err := lifecycle.Resume(ctx, reconstructed.Summary.ID, sandboxes.ResumeOptions{RunningPolicy: sandboxes.RunningRestartAndNotify})
+	resumedResult, err := lifecycle.Resume(ctx, reconstructed.Summary.ID, sandboxes.ResumeOptions{RestartIfRunning: true})
 	if err != nil {
 		t.Fatalf("resume through reconstructed lifecycle: %v", err)
 	}
@@ -188,7 +188,7 @@ func seedPersistenceWorkspace(t *testing.T, ctx context.Context, root string) pe
 		WorkspaceEnsurer: workspaces.NewProvisioner(config, configDB, sandboxStore),
 		Driver:           initialDriver,
 	}
-	runningResult, err := lifecycle.Resume(ctx, sandbox.Summary.ID, sandboxes.ResumeOptions{RunningPolicy: sandboxes.RunningRestartAndNotify})
+	runningResult, err := lifecycle.Resume(ctx, sandbox.Summary.ID, sandboxes.ResumeOptions{RestartIfRunning: true})
 	if err != nil {
 		t.Fatalf("provision and start initial sandbox: %v", err)
 	}

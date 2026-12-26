@@ -491,7 +491,7 @@ func TestRemovalCoordinatorSerializesConcurrentResume(t *testing.T) {
 
 	resumeDone := make(chan error, 1)
 	go func() {
-		_, resumeErr := lifecycle.Resume(context.Background(), sandbox.Summary.ID, sandboxes.ResumeOptions{RunningPolicy: sandboxes.RunningRestartAndNotify})
+		_, resumeErr := lifecycle.Resume(context.Background(), sandbox.Summary.ID, sandboxes.ResumeOptions{RestartIfRunning: true})
 		resumeDone <- resumeErr
 	}()
 	<-runtime.startEntered

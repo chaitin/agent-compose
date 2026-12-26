@@ -212,14 +212,22 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 			}
 			sandbox.EnvItems = domain.MergeEnvItems(sandbox.EnvItems, capabilityVars)
 			sandbox.Summary.Tags = MergeSandboxTags(sandbox.Summary.Tags, tags)
-			// Persist merged env/tags before ResumeLocked so Provisioner.Ensure's
-			// post-ensure reload cannot silently overwrite the in-memory merge.
+			// Persist merged env/tags before RefreshRunningLocked/ResumeLocked so
+			// Provisioner.Ensure's post-ensure reload cannot silently overwrite
+			// the in-memory merge.
 			if err := c.store.UpdateSandbox(ctx, sandbox); err != nil {
 				return SandboxResult{Sandbox: sandbox}, err
 			}
+			if sandbox.Summary.VMStatus == domain.VMStatusRunning {
+				refreshed, err := lifecycle.RefreshRunningLocked(ctx, sandbox, sandboxes.RefreshOptions{})
+				if err != nil {
+					return SandboxResult{Sandbox: sandbox}, err
+				}
+				c.lifecycleLocks.TrackExecution(ctx, refreshed.Summary.ID)
+				return SandboxResult{Sandbox: refreshed, Warnings: warnings}, nil
+			}
 			resumed, err := lifecycle.ResumeLocked(ctx, sandbox, sandboxes.ResumeOptions{
-				RunningPolicy: sandboxes.RunningRefreshOnly,
-				EventMessage:  "sandbox resumed for project run",
+				EventMessage: "sandbox resumed for project run",
 			})
 			if err != nil {
 				return SandboxResult{Sandbox: sandbox}, err

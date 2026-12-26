@@ -323,8 +323,7 @@ func (b *SandboxRPCBridge) resumeSandbox(ctx context.Context, sandboxID, source 
 		}
 	}
 	resumed, err := b.resolveLifecycle().Resume(ctx, session.Summary.ID, sandboxes.ResumeOptions{
-		RunningPolicy:        sandboxes.RunningRestartAndNotify,
-		CapsetIDs:            capabilities.SandboxCapsets(session),
+		RestartIfRunning:     true,
 		WriteCapabilityGuide: true,
 	})
 	if err != nil {

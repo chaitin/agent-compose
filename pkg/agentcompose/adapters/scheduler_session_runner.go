@@ -416,10 +416,7 @@ func (r *SchedulerSandboxRunner) loadOrResumeLocked(ctx context.Context, session
 		return nil, "", err
 	}
 	lifecycle := r.resolveLifecycle()
-	res, err := lifecycle.ResumeLocked(ctx, session, sandboxes.ResumeOptions{
-		RunningPolicy: sandboxes.RunningShortCircuit,
-		CapsetIDs:     capabilities.SandboxCapsets(session),
-	})
+	res, err := lifecycle.ResumeLocked(ctx, session, sandboxes.ResumeOptions{})
 	if err != nil {
 		return nil, "", err
 	}

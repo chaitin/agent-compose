@@ -14,7 +14,7 @@ import (
 // RetireStickySandbox stops a superseded sandbox if idle, or journals the stop
 // for cleanup. Callers claim the retiring binding before invoking this method;
 // they may install its replacement once the old stop is durable.
-func (l Lifecycle) RetireStickySandbox(ctx context.Context, sandboxID string) (StopOutcome, error) {
+func (l *Lifecycle) RetireStickySandbox(ctx context.Context, sandboxID string) (StopOutcome, error) {
 	unlock := l.Locks.Lock(sandboxID)
 	defer unlock()
 	sandbox, err := l.Store.GetSandbox(ctx, sandboxID)
@@ -98,7 +98,7 @@ func (c StickyRetirementCleaner) Clean(ctx context.Context, _ time.Time) (cleanu
 	return result, joined
 }
 
-func (l Lifecycle) finishStickyRetirement(ctx context.Context, sandboxID string) (StopOutcome, error) {
+func (l *Lifecycle) finishStickyRetirement(ctx context.Context, sandboxID string) (StopOutcome, error) {
 	unlock := l.Locks.Lock(sandboxID)
 	defer unlock()
 	root := l.Config.SandboxRoot
