@@ -4,10 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
-
-	"github.com/google/uuid"
 
 	"github.com/chaitin/agent-compose/pkg/agentcompose/adapters"
 	"github.com/chaitin/agent-compose/pkg/capproxy"
@@ -15,17 +12,18 @@ import (
 	"github.com/chaitin/agent-compose/pkg/llms/runtimefacade"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/runs"
+	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/chaitin/agent-compose/pkg/storage/configstore"
 	"github.com/chaitin/agent-compose/pkg/storage/sandboxstore"
 )
 
-const stalePendingSandboxLastError = "sandbox startup interrupted before runtime reached running state"
+const stalePendingSandboxLastError = sandboxes.StalePendingSandboxLastError
 const staleProjectRunError = "daemon interrupted project run before reaching terminal state"
 const startupRecoveryTimeout = 30 * time.Second
 
-type runtimeReconciler interface {
+type sandboxLifecycleReconciler interface {
+	ReconcilePendingSandbox(context.Context, *domain.Sandbox, time.Time) (*domain.Sandbox, error)
 	ReconcileRuntimeState(context.Context, *domain.Sandbox) (*domain.Sandbox, error)
-	StopSandbox(context.Context, string) (*domain.Sandbox, error)
 }
 
 type backgroundSchedulerController interface {
@@ -38,7 +36,8 @@ type backgroundSchedulerController interface {
 type backgroundManagersDeps struct {
 	Sandboxes   *sandboxstore.Store
 	ConfigDB    *configstore.ConfigStore
-	Bridge      runtimeReconciler
+	Lifecycle   sandboxLifecycleReconciler
+	Bridge      schedulerSandboxStopper
 	Schedulers  backgroundSchedulerController
 	Events      *events.Dispatcher
 	CapProxy    *capproxy.Server
@@ -57,7 +56,7 @@ type detachedRunReattacher interface {
 func startBackgroundManagers(ctx context.Context, deps backgroundManagersDeps) error {
 	startedAt := time.Now().UTC()
 	if err := withStartupRecoveryBudget(ctx, func(recoveryCtx context.Context) error {
-		return reconcilePersistedSandboxes(recoveryCtx, deps.Sandboxes, deps.Bridge, startedAt)
+		return reconcilePersistedSandboxes(recoveryCtx, deps.Sandboxes, deps.Lifecycle, startedAt)
 	}); err != nil {
 		slog.Warn("failed to reconcile persisted sandbox state on startup", "error", err)
 	}
@@ -110,18 +109,18 @@ func withStartupRecoveryBudget(ctx context.Context, recoverState func(context.Co
 	return recoverState(recoveryCtx)
 }
 
-func reconcilePersistedSandboxes(ctx context.Context, store *sandboxstore.Store, bridge runtimeReconciler, startedAt time.Time) error {
+func reconcilePersistedSandboxes(ctx context.Context, store *sandboxstore.Store, lifecycle sandboxLifecycleReconciler, startedAt time.Time) error {
 	result, err := store.ListSandboxes(ctx, domain.SandboxListOptions{Limit: 1 << 30})
 	if err != nil {
 		return err
 	}
 	for _, session := range result.Sandboxes {
-		reconciled, err := reconcilePendingSandboxState(ctx, store, session, startedAt)
+		reconciled, err := lifecycle.ReconcilePendingSandbox(ctx, session, startedAt)
 		if err != nil {
 			slog.Warn("failed to reconcile pending sandbox state", "sandbox_id", session.Summary.ID, "error", err)
 			continue
 		}
-		if _, err := bridge.ReconcileRuntimeState(ctx, reconciled); err != nil {
+		if _, err := lifecycle.ReconcileRuntimeState(ctx, reconciled); err != nil {
 			slog.Warn("failed to reconcile sandbox runtime state", "sandbox_id", session.Summary.ID, "error", err)
 		}
 	}
@@ -129,40 +128,7 @@ func reconcilePersistedSandboxes(ctx context.Context, store *sandboxstore.Store,
 }
 
 func reconcilePendingSandboxState(ctx context.Context, store *sandboxstore.Store, session *domain.Sandbox, startedAt time.Time) (*domain.Sandbox, error) {
-	if session == nil || session.Summary.VMStatus != domain.VMStatusPending {
-		return session, nil
-	}
-	if !session.Summary.CreatedAt.Before(startedAt) {
-		return session, nil
-	}
-	vmState, err := store.GetVMState(session.Summary.ID)
-	if err != nil {
-		return nil, err
-	}
-	if !vmState.StartedAt.IsZero() {
-		return session, nil
-	}
-	now := time.Now().UTC()
-	vmState.StoppedAt = now
-	vmState.BoxID = ""
-	if strings.TrimSpace(vmState.LastError) == "" {
-		vmState.LastError = stalePendingSandboxLastError
-	}
-	if err := store.SaveVMState(session.Summary.ID, vmState); err != nil {
-		return nil, err
-	}
-	session.Summary.VMStatus = domain.VMStatusFailed
-	if err := store.UpdateSandbox(ctx, session); err != nil {
-		return nil, err
-	}
-	_ = store.AddEvent(ctx, session.Summary.ID, domain.SandboxEvent{
-		ID:        uuid.NewString(),
-		Type:      "sandbox.startup_interrupted",
-		Level:     "warn",
-		Message:   "sandbox marked failed after a previous startup was interrupted before the VM became ready",
-		CreatedAt: now,
-	})
-	return store.GetSandbox(ctx, session.Summary.ID)
+	return (&sandboxes.Lifecycle{Store: store}).ReconcilePendingSandbox(ctx, session, startedAt)
 }
 
 // projectRunReconcileContext bundles the store/manager, startup timestamp, and

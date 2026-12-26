@@ -53,7 +53,7 @@ func TestStartupRecoveryBudgetDoesNotStrandInterruptedRunIntegration(t *testing.
 			t.Error(err)
 		}
 	})
-	if err := startBackgroundManagers(ctx, backgroundManagersDeps{Sandboxes: sandboxes, Bridge: budgetExhaustingRuntime{}, Schedulers: schedulerRecovery, Completions: completion}); err != nil {
+	if err := startBackgroundManagers(ctx, backgroundManagersDeps{Sandboxes: sandboxes, Lifecycle: budgetExhaustingRuntime{}, Bridge: budgetExhaustingRuntime{}, Schedulers: schedulerRecovery, Completions: completion}); err != nil {
 		t.Fatal(err)
 	}
 	current, err := store.GetSchedulerRun(ctx, scheduler.ID, run.ID)
@@ -82,7 +82,7 @@ func TestStartupRecoveryFailureDoesNotStartSchedulersIntegration(t *testing.T) {
 	}
 	want := errors.New("recovery store unavailable")
 	scheduler := &budgetRecoveryScheduler{failRecovery: want}
-	err = startBackgroundManagers(context.Background(), backgroundManagersDeps{Sandboxes: sandboxes, Bridge: budgetExhaustingRuntime{}, Schedulers: scheduler})
+	err = startBackgroundManagers(context.Background(), backgroundManagersDeps{Sandboxes: sandboxes, Lifecycle: budgetExhaustingRuntime{}, Bridge: budgetExhaustingRuntime{}, Schedulers: scheduler})
 	if !errors.Is(err, want) {
 		t.Fatalf("startup error = %v, want recovery failure %v", err, want)
 	}
@@ -92,6 +92,10 @@ func TestStartupRecoveryFailureDoesNotStartSchedulersIntegration(t *testing.T) {
 }
 
 type budgetExhaustingRuntime struct{}
+
+func (budgetExhaustingRuntime) ReconcilePendingSandbox(_ context.Context, sandbox *domain.Sandbox, _ time.Time) (*domain.Sandbox, error) {
+	return sandbox, nil
+}
 
 func (budgetExhaustingRuntime) ReconcileRuntimeState(ctx context.Context, sandbox *domain.Sandbox) (*domain.Sandbox, error) {
 	<-ctx.Done()

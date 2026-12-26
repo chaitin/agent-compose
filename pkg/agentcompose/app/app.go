@@ -351,12 +351,14 @@ func StartBackground(di do.Injector) error {
 	// and the managers below must not wait for a slow or unreachable upstream;
 	// StopBackground waits for the sweep so it cannot outlive the store it reads.
 	do.MustInvoke[*adapters.LLMUpstreamProber](di).StartProbeConfigured(ctx, do.MustInvoke[*configstore.ConfigStore](di))
-	for _, warning := range do.MustInvoke[*adapters.SandboxRPCBridge](di).RecoverStoppedRuntimeReleases(ctx) {
+	lifecycle := do.MustInvoke[*sandboxes.Lifecycle](di)
+	for _, warning := range lifecycle.RecoverStoppedRuntimeReleases(ctx) {
 		slog.Warn("failed to recover stopped runtime release", "warning", warning)
 	}
 	if err := startBackgroundManagers(ctx, backgroundManagersDeps{
 		Sandboxes:   do.MustInvoke[*sandboxstore.Store](di),
 		ConfigDB:    do.MustInvoke[*configstore.ConfigStore](di),
+		Lifecycle:   lifecycle,
 		Bridge:      do.MustInvoke[*adapters.SandboxRPCBridge](di),
 		Schedulers:  do.MustInvoke[*schedulers.Controller](di),
 		Events:      do.MustInvoke[*events.Dispatcher](di),

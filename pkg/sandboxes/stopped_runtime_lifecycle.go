@@ -56,6 +56,9 @@ func StopSandboxRuntime(ctx context.Context, deps StopSandboxRuntimeDeps, sandbo
 	if sandbox == nil || store == nil {
 		return StopRuntimeResult{}, fmt.Errorf("stopped runtime lifecycle is not configured")
 	}
+	if _, err := NextVMStatus(sandbox.Summary.VMStatus, EventStop); err != nil {
+		return StopRuntimeResult{}, err
+	}
 	stopRequired, err := sandboxRuntimeStopRequired(store, sandbox)
 	if err != nil {
 		return StopRuntimeResult{}, err
@@ -92,7 +95,9 @@ func StopSandboxRuntime(ctx context.Context, deps StopSandboxRuntimeDeps, sandbo
 		result.Stopped = true
 	}
 	if sandbox.Summary.VMStatus != domain.VMStatusStopped || result.Stopped {
-		sandbox.Summary.VMStatus = domain.VMStatusStopped
+		if err := TransitionVMStatus(sandbox, EventStop); err != nil {
+			return result, err
+		}
 		if err := store.UpdateSandbox(ctx, sandbox); err != nil {
 			return result, fmt.Errorf("persist stopped sandbox: %w", err)
 		}

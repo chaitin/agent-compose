@@ -170,7 +170,7 @@ func TestLifecycleResumeRunningShortCircuitSkipsSideEffects(t *testing.T) {
 }
 
 func TestLifecycleStartCreatedDeferAccessIndex(t *testing.T) {
-	session := lifecycleTestSession("session-defer-index", driverpkg.RuntimeDriverDocker, domain.VMStatusStopped)
+	session := lifecycleTestSession("session-defer-index", driverpkg.RuntimeDriverDocker, domain.VMStatusPending)
 	store := &fakeLifecycleStore{session: session}
 	indexer := &fakeSandboxAccessIndexer{}
 	prepareCalled := false

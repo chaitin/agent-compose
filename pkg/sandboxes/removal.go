@@ -251,12 +251,17 @@ func (c *RemovalCoordinator) remove(ctx context.Context, sandboxID string, force
 		if status := strings.ToUpper(strings.TrimSpace(sandbox.Summary.VMStatus)); status != "" && status != domain.VMStatusDeleting {
 			record.PreviousVMStatus = status
 		}
+		if _, err := NextVMStatus(sandbox.Summary.VMStatus, EventDelete); err != nil {
+			return RemovalResult{}, err
+		}
 		record.LifecycleState = "deleting"
 		record.Complete(DeletionStageIntent)
 		if err := WriteOwnershipRecord(c.SandboxRoot, record); err != nil {
 			return RemovalResult{}, err
 		}
-		sandbox.Summary.VMStatus = domain.VMStatusDeleting
+		if err := TransitionVMStatus(sandbox, EventDelete); err != nil {
+			return RemovalResult{}, c.rollbackDeletionIntent(ctx, sandbox, record, fmt.Errorf("transition sandbox to deleting: %w", err))
+		}
 		if err := c.Store.UpdateSandbox(ctx, sandbox); err != nil {
 			// The intent is not durable until the metadata carries it. Withdraw
 			// the journal write so a failed metadata write does not leave a
@@ -473,10 +478,12 @@ func (c *RemovalCoordinator) rollbackDeletionIntent(ctx context.Context, sandbox
 	if err := WriteOwnershipRecord(c.SandboxRoot, record); err != nil {
 		return errors.Join(cause, fmt.Errorf("roll back sandbox deletion journal: %w", err))
 	}
-	if sandbox == nil {
+	if sandbox == nil || sandbox.Summary.VMStatus != domain.VMStatusDeleting {
 		return cause
 	}
-	sandbox.Summary.VMStatus = previousStatus
+	if err := RollbackDeletingVMStatus(sandbox, previousStatus); err != nil {
+		return errors.Join(cause, fmt.Errorf("roll back sandbox deletion status: %w", err))
+	}
 	if err := c.Store.UpdateSandbox(ctx, sandbox); err != nil {
 		return errors.Join(cause, fmt.Errorf("roll back sandbox deletion status: %w", err))
 	}

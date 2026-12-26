@@ -182,7 +182,10 @@ func (r *DeletionRecovery) appendUnfinishedSandboxes(ctx context.Context, pendin
 					// write never landed. Finish the rollback instead of
 					// deleting a sandbox whose deletion was abandoned.
 					restored := r.restoredStatus(record, sandbox)
-					sandbox.Summary.VMStatus = restored
+					if rollbackErr := RollbackDeletingVMStatus(sandbox, restored); rollbackErr != nil {
+						warnings = append(warnings, fmt.Sprintf("restore rolled-back sandbox %s: %v", sandbox.Summary.ID, rollbackErr))
+						continue
+					}
 					if updateErr := r.coordinator.Store.UpdateSandbox(ctx, sandbox); updateErr != nil {
 						warnings = append(warnings, fmt.Sprintf("restore rolled-back sandbox %s: %v", sandbox.Summary.ID, updateErr))
 						continue

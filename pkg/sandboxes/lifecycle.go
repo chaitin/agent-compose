@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -137,6 +138,75 @@ func (l Lifecycle) validateSandboxRuntime(session *domain.Sandbox) error {
 	return validator.ValidateSandboxRuntime(session)
 }
 
+const StalePendingSandboxLastError = "sandbox startup interrupted before runtime reached running state"
+
+func (l Lifecycle) ReconcilePendingSandbox(ctx context.Context, session *domain.Sandbox, startedAt time.Time) (*domain.Sandbox, error) {
+	if session == nil || session.Summary.VMStatus != domain.VMStatusPending {
+		return session, nil
+	}
+	if !session.Summary.CreatedAt.Before(startedAt) {
+		return session, nil
+	}
+	if l.Store == nil {
+		return nil, fmt.Errorf("sandbox store is required")
+	}
+	if l.Locks != nil {
+		unlock := l.Locks.Lock(session.Summary.ID)
+		defer unlock()
+		current, err := l.Store.GetSandbox(ctx, session.Summary.ID)
+		if err != nil {
+			return nil, err
+		}
+		if current.Summary.VMStatus != domain.VMStatusPending || !current.Summary.CreatedAt.Before(startedAt) {
+			return current, nil
+		}
+		session = current
+	}
+	sandboxRoot := ""
+	if l.Config != nil {
+		sandboxRoot = l.Config.SandboxRoot
+	}
+	if DeletionPending(sandboxRoot, session.Summary.ID) {
+		return session, nil
+	}
+	vmState, err := l.Store.GetVMState(session.Summary.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !vmState.StartedAt.IsZero() {
+		return session, nil
+	}
+	if _, err := NextVMStatus(session.Summary.VMStatus, EventFail); err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	vmState.StoppedAt = now
+	vmState.BoxID = ""
+	if strings.TrimSpace(vmState.LastError) == "" {
+		vmState.LastError = StalePendingSandboxLastError
+	}
+	if err := l.Store.SaveVMState(session.Summary.ID, vmState); err != nil {
+		return nil, err
+	}
+	if err := TransitionVMStatus(session, EventFail); err != nil {
+		return nil, err
+	}
+	if err := l.Store.UpdateSandbox(ctx, session); err != nil {
+		return nil, err
+	}
+	l.publishSandboxUpdated(&session.Summary)
+	event := domain.SandboxEvent{
+		ID:        uuid.NewString(),
+		Type:      "sandbox.startup_interrupted",
+		Level:     "warn",
+		Message:   "sandbox marked failed after a previous startup was interrupted before the VM became ready",
+		CreatedAt: now,
+	}
+	_ = l.Store.AddEvent(ctx, session.Summary.ID, event)
+	l.publishEventAdded(session.Summary.ID, event)
+	return l.Store.GetSandbox(ctx, session.Summary.ID)
+}
+
 func (l Lifecycle) ReconcileRuntimeState(ctx context.Context, session *domain.Sandbox) (*domain.Sandbox, error) {
 	if session == nil || session.Summary.VMStatus != domain.VMStatusRunning {
 		return session, nil
@@ -168,6 +238,9 @@ func (l Lifecycle) ReconcileRuntimeState(ctx context.Context, session *domain.Sa
 	if !ok || alive {
 		return session, nil
 	}
+	if _, err := NextVMStatus(session.Summary.VMStatus, EventRuntimeLost); err != nil {
+		return nil, err
+	}
 	now := time.Now().UTC()
 	vmState.StoppedAt = now
 	vmState.LastError = ""
@@ -175,7 +248,9 @@ func (l Lifecycle) ReconcileRuntimeState(ctx context.Context, session *domain.Sa
 	if err := l.Store.SaveVMState(session.Summary.ID, vmState); err != nil {
 		return nil, err
 	}
-	session.Summary.VMStatus = domain.VMStatusStopped
+	if err := TransitionVMStatus(session, EventRuntimeLost); err != nil {
+		return nil, err
+	}
 	if err := l.Store.UpdateSandbox(ctx, session); err != nil {
 		return nil, err
 	}

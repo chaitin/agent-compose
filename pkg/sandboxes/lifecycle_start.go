@@ -243,6 +243,13 @@ func (l Lifecycle) EnsureProxyReady(ctx context.Context, sessionID string) (*dom
 }
 
 func (l Lifecycle) provisionAndStart(ctx context.Context, sandbox *domain.Sandbox, params provisionParams) (*domain.Sandbox, error) {
+	transitionEvent := EventResume
+	if params.freshCreate {
+		transitionEvent = EventStart
+	}
+	if _, err := NextVMStatus(sandbox.Summary.VMStatus, transitionEvent); err != nil {
+		return nil, err
+	}
 	if domain.SandboxWorkspaceUnavailable(sandbox) {
 		return nil, domain.ClassifyError(domain.ErrFailedPrecondition, "sandbox workspace was reclaimed and cannot be resumed", nil)
 	}
@@ -276,8 +283,10 @@ func (l Lifecycle) provisionAndStart(ctx context.Context, sandbox *domain.Sandbo
 		}
 	}
 
+	if err := TransitionVMStatus(sandbox, transitionEvent); err != nil {
+		return nil, err
+	}
 	sandbox.StoppedRuntime = nil
-	sandbox.Summary.VMStatus = domain.VMStatusRunning
 	if err := l.Store.UpdateSandbox(ctx, sandbox); err != nil {
 		return nil, err
 	}
@@ -329,7 +338,9 @@ func (l Lifecycle) markSandboxFailed(ctx context.Context, sandbox *domain.Sandbo
 	if sandbox == nil {
 		return
 	}
-	sandbox.Summary.VMStatus = domain.VMStatusFailed
+	if err := TransitionVMStatus(sandbox, EventFail); err != nil {
+		return
+	}
 	if l.Store == nil {
 		return
 	}
