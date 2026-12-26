@@ -276,17 +276,26 @@ func egressProxyBypass(config *appconfig.Config, session *domain.Sandbox) []stri
 	if config == nil {
 		return hosts
 	}
-	address := egressProxyAddress(config, session)
-	host, port, _ := net.SplitHostPort(address)
-	_, controlPort, _ := net.SplitHostPort(config.HttpListen)
+	controlPort := 0
+	if _, rawPort, err := net.SplitHostPort(strings.TrimSpace(config.HttpListen)); err == nil {
+		controlPort, _ = net.LookupPort("tcp", rawPort)
+	}
+	var runtimeEndpoint egress.Endpoint
+	hasRuntimeEndpoint := false
+	if base := strings.TrimSpace(llms.GuestRuntimeBaseURL(config, session)); base != "" {
+		if endpoint, err := egress.EndpointFromURL(base); err == nil && !egressProxyHostIsGuestLocal(endpoint.Host) {
+			runtimeEndpoint = endpoint
+			hasRuntimeEndpoint = true
+		}
+	}
 	// A host-only NO_PROXY entry would also exempt the management port.
 	// Keep the existing host form for deployments that share a listener.
-	split := config.RuntimeListenAddr != "" || (controlPort != "" && port != "" && port != controlPort)
-	if host != "" {
+	split := config.RuntimeListenAddr != "" || (controlPort > 0 && hasRuntimeEndpoint && runtimeEndpoint.Port != controlPort)
+	if hasRuntimeEndpoint {
 		if split {
-			hosts = append(hosts, address)
+			hosts = append(hosts, net.JoinHostPort(runtimeEndpoint.Host, strconv.Itoa(runtimeEndpoint.Port)))
 		} else {
-			hosts = append(hosts, host)
+			hosts = append(hosts, runtimeEndpoint.Host)
 		}
 	}
 	if telemetry := strings.TrimSpace(config.AgentTelemetry.Endpoint); telemetry != "" {

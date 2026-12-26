@@ -355,12 +355,17 @@ func (a *DaemonApp) listen() (*daemonServers, error) {
 		name, address string
 		handler       http.Handler
 		workloads     bool
+		enableH2C     bool
 	}{
-		{"HTTP_LISTEN", a.Config.HttpListen, a.Echo, a.Config.RuntimeListenAddr == ""},
-		{config.RuntimeListenAddrEnvName, a.Config.RuntimeListenAddr, a.runtimeEcho, true},
+		{"HTTP_LISTEN", a.Config.HttpListen, a.Echo, a.Config.RuntimeListenAddr == "", true},
+		{config.RuntimeListenAddrEnvName, a.Config.RuntimeListenAddr, a.runtimeEcho, true, false},
 	} {
 		if tcp.address == "" {
 			continue
+		}
+		if tcp.handler == nil {
+			shutdownErr := servers.shutdown(context.Background())
+			return nil, errors.Join(fmt.Errorf("listen %s %q: handler is nil", tcp.name, tcp.address), shutdownErr)
 		}
 		listener, err := net.Listen("tcp", tcp.address)
 		if err != nil {
@@ -368,14 +373,22 @@ func (a *DaemonApp) listen() (*daemonServers, error) {
 			return nil, errors.Join(fmt.Errorf("listen %s %q: %w", tcp.name, tcp.address, err), shutdownErr)
 		}
 		if !isLoopbackListenAddress(tcp.address) {
-			a.Logger.Warn(tcp.name+" exposes unencrypted h2c traffic; use a TLS-terminating reverse proxy before exposing this listener", "address", tcp.address)
+			if tcp.enableH2C {
+				a.Logger.Warn("HTTP_LISTEN exposes unencrypted h2c traffic; use a TLS-terminating reverse proxy before exposing this listener", "address", tcp.address)
+			} else {
+				a.Logger.Warn(tcp.name+" serves unencrypted workload HTTP and forward-proxy traffic; restrict access to the sandbox network", "address", tcp.address)
+			}
 		}
 		// Only the workload listener accepts forward-proxy traffic. The proxy
 		// authenticates its own clients before making an egress decision.
 		if tcp.workloads && a.EgressProxy != nil {
 			tcp.handler = proxy.EgressDispatchHandler(tcp.handler, a.EgressProxy)
 		}
-		servers.add(tcp.name, tcp.address, listener, tcp.handler, nil)
+		if tcp.enableH2C {
+			servers.add(tcp.name, tcp.address, listener, tcp.handler, nil)
+		} else {
+			servers.addHTTP(tcp.name, tcp.address, listener, tcp.handler, nil)
+		}
 	}
 
 	return servers, nil
@@ -395,7 +408,11 @@ func isLoopbackListenAddress(address string) bool {
 }
 
 func (s *daemonServers) add(name, value string, listener net.Listener, handler http.Handler, cleanup func() error) {
-	server := &http.Server{Handler: h2c.NewHandler(handler, &http2.Server{})} //nolint:staticcheck // h2c is required for unencrypted HTTP/2 compatibility with Connect bidi streams.
+	s.addHTTP(name, value, listener, h2c.NewHandler(handler, &http2.Server{}), cleanup) //nolint:staticcheck // h2c is required for unencrypted HTTP/2 compatibility with Connect bidi streams.
+}
+
+func (s *daemonServers) addHTTP(name, value string, listener net.Listener, handler http.Handler, cleanup func() error) {
+	server := &http.Server{Handler: handler}
 	if listener.Addr().Network() == "unix" {
 		server.ConnContext = func(ctx context.Context, conn net.Conn) context.Context {
 			if isTrustedUnixSocketConn(conn) {

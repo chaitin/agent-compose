@@ -84,9 +84,11 @@ AGENT_COMPOSE_RUNTIME_LISTEN_ADDR=0.0.0.0:7411
 AGENT_COMPOSE_RUNTIME_BASE_URL=http://agent-compose:7411
 ```
 
-请使用与 `HTTP_LISTEN` 不同的固定端口。沙箱访问地址必须使用该端口。
-未设置访问地址时，daemon 可以从具体的监听地址推导 URL。监听所有网卡时，
-必须显式填写沙箱可达的 URL。单独设置 URL 不会启动新的监听端口。
+请使用与 `HTTP_LISTEN` 不同的固定端口。沙箱访问地址必须是该端口上的纯
+`http://` 源地址（不含路径、查询参数、片段或凭据）。未设置访问地址时，
+daemon 可以从具体的监听地址推导 URL。监听所有网卡时，必须显式填写沙箱可达的
+URL。单独设置 URL 不会启动新的监听端口。Kubernetes 部署若通过
+`K8S_RUNTIME_BASE_URL` 覆盖 Pod 回调地址，也应将其指向同一工作负载端口。
 
 工作负载端口只提供需要认证的 LLM 接口和出站代理，不注册管理 API、Webhook
 和 UI 代理路由。能力代理 gRPC 和 OTLP 仍使用各自的端点。请通过网络访问控制

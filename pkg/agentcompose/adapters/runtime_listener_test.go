@@ -64,3 +64,23 @@ func TestIntegrationRuntimeListenerEngineEndpoints(t *testing.T) {
 		})
 	}
 }
+
+func TestEgressProxyBypassDefaultPortAndNamedControlPort(t *testing.T) {
+	session := networkPolicyTestSession()
+
+	externalDefaultPort := egressProxyBypass(&appconfig.Config{
+		HttpListen:     "127.0.0.1:7410",
+		RuntimeBaseURL: "http://engine.example",
+	}, session)
+	if slices.Contains(externalDefaultPort, "engine.example") || !slices.Contains(externalDefaultPort, "engine.example:80") {
+		t.Fatalf("external default-port bypass = %v, want port-specific engine.example:80", externalDefaultPort)
+	}
+
+	sharedNamedControlPort := egressProxyBypass(&appconfig.Config{
+		HttpListen:     "0.0.0.0:http",
+		RuntimeBaseURL: "http://engine.example:80",
+	}, session)
+	if !slices.Contains(sharedNamedControlPort, "engine.example") || slices.Contains(sharedNamedControlPort, "engine.example:80") {
+		t.Fatalf("shared named-port bypass = %v, want host-only engine.example", sharedNamedControlPort)
+	}
+}

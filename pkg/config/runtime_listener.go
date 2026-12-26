@@ -40,8 +40,8 @@ func splitRuntimeBaseURL(management, listen, base string) (string, error) {
 		base = "http://" + net.JoinHostPort(host, strconv.Itoa(number))
 	}
 	u, err := url.Parse(base)
-	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Contains(u.Hostname(), "*") {
-		return "", errors.New("AGENT_COMPOSE_RUNTIME_BASE_URL must be a concrete HTTP(S) URL without credentials, query or fragment")
+	if err != nil || !strings.EqualFold(u.Scheme, "http") || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || strings.Contains(u.Hostname(), "*") {
+		return "", errors.New("AGENT_COMPOSE_RUNTIME_BASE_URL must be a concrete HTTP URL without credentials, path, query or fragment")
 	}
 	endpoint, err := egress.EndpointFromURL(base)
 	if err != nil || endpoint.Port != number || net.ParseIP(endpoint.Host).IsUnspecified() {
@@ -49,7 +49,7 @@ func splitRuntimeBaseURL(management, listen, base string) (string, error) {
 	}
 	if u.Port() == "" {
 		u.Host = net.JoinHostPort(u.Hostname(), strconv.Itoa(number))
-		base = u.String()
 	}
-	return base, nil
+	u.Scheme = "http"
+	return u.String(), nil
 }
