@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -212,4 +213,16 @@ func (f *fakeSupervisorCommand) Kill() error {
 	defer f.mu.Unlock()
 	f.killed = true
 	return nil
+}
+
+func TestSandboxSupervisorDirectEndpointsKeepRuntimePort(t *testing.T) {
+	direct, err := buildSandboxSupervisorEndpoints("http://engine.example:7411", "", func(string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("192.0.2.17")}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"192.0.2.17:7411", "engine.example:7411"}; !slices.Equal(direct, want) {
+		t.Fatalf("direct endpoints = %v, want %v", direct, want)
+	}
 }

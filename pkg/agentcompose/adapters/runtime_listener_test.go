@@ -1,0 +1,66 @@
+package adapters
+
+import (
+	"log/slog"
+	"slices"
+	"testing"
+
+	"github.com/samber/do/v2"
+
+	appconfig "github.com/chaitin/agent-compose/pkg/config"
+	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
+	"github.com/chaitin/agent-compose/pkg/egress"
+	domain "github.com/chaitin/agent-compose/pkg/model"
+)
+
+func TestIntegrationRuntimeListenerEngineEndpoints(t *testing.T) {
+	for _, tc := range []struct{ name, listen, base string }{
+		{"derived address", "engine.example:7411", ""},
+		{"explicit URL", ":7411", "http://engine.example:7411"},
+		{"external endpoint", "", "http://engine.example:7411"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DATA_ROOT", t.TempDir())
+			t.Setenv("HTTP_LISTEN", "127.0.0.1:7410")
+			t.Setenv("AGENT_COMPOSE_RUNTIME_LISTEN_ADDR", tc.listen)
+			t.Setenv("AGENT_COMPOSE_RUNTIME_BASE_URL", tc.base)
+			t.Setenv("AGENT_TELEMETRY_OTLP_ENDPOINT", "http://engine.example:4318")
+			di := do.New()
+			do.ProvideValue(di, slog.Default())
+			cfg, err := appconfig.NewConfig(di)
+			if err != nil {
+				t.Fatal(err)
+			}
+			session := networkPolicyTestSession()
+			session.EnvItems = []domain.SandboxEnvVar{{Name: "AGENT_COMPOSE_RUNTIME_BASE_URL", Value: "http://engine.example:7410"}}
+			if got := egressProxyAddress(cfg, session); got != "engine.example:7411" {
+				t.Fatalf("proxy address = %q", got)
+			}
+			bypass := egressProxyBypass(cfg, session)
+			if slices.Contains(bypass, "engine.example") || !slices.Contains(bypass, "engine.example:7411") || !slices.Contains(bypass, "engine.example:4318") {
+				t.Errorf("expected port-specific proxy bypass, got %v", bypass)
+			}
+			policies := driverSandboxNetworkPolicy{config: cfg, declarations: stubNetworkDeclarationResolver{
+				declaration: &egress.NetworkDeclaration{Default: egress.Deny},
+			}}
+			driver, policy, err := policies.resolve(t.Context(), session)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, endpoint := range []egress.Endpoint{
+				{Host: "engine.example", Port: 7410, Protocol: egress.ProtocolHTTP},
+				{Host: "engine.example", Port: 7410, Protocol: egress.ProtocolTCP},
+				{Host: "engine.example", Port: 7411, Protocol: egress.ProtocolHTTP},
+				{Host: "engine.example", Port: 4318, Protocol: egress.ProtocolHTTP},
+			} {
+				want := endpoint.Port != 7410
+				if got := egress.Decide(policy, egress.NetworkRequest(session.Summary.ID, endpoint)); got.Allowed() != want {
+					t.Errorf("proxy decision for %s = %v, want allowed=%t", endpoint.Name(), got.Action, want)
+				}
+				if got, err := driverpkg.DecideSandboxNetworkEgress(*driver, endpoint); err != nil || got.Allowed() != want {
+					t.Errorf("driver decision for %s = %v, %v, want allowed=%t", endpoint.Name(), got.Action, err, want)
+				}
+			}
+		})
+	}
+}

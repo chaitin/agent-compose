@@ -232,7 +232,9 @@ func RegisterRoutes(di do.Injector) {
 
 	registerProxyRoutes(app, di)
 	registerWorkspaceRoutes(app, di)
-	registerRuntimeLLMFacadeRoutes(app, di)
+	if do.MustInvoke[*appconfig.Config](di).RuntimeListenAddr == "" {
+		RegisterRuntimeRoutes(app, di)
+	}
 	registerWebhookRoutes(app, di)
 }
 
@@ -847,7 +849,9 @@ func registerWorkspaceRoutes(app *echo.Echo, di do.Injector) {
 	})
 }
 
-func registerRuntimeLLMFacadeRoutes(app *echo.Echo, di do.Injector) {
+// RegisterRuntimeRoutes installs only the HTTP callbacks used by workloads.
+// The capability proxy has its own gRPC server and guests export OTLP directly.
+func RegisterRuntimeRoutes(app *echo.Echo, di do.Injector) {
 	config := do.MustInvoke[*appconfig.Config](di)
 	configDB := do.MustInvoke[*configstore.ConfigStore](di)
 	proxy.RegisterRuntimeLLMFacadeRoutes(app, proxy.RuntimeLLMOptions{

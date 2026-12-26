@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -272,16 +273,29 @@ func egressProxyHostIsGuestLocal(host string) bool {
 // them through the proxy would add a hop and a failure mode for no decision.
 func egressProxyBypass(config *appconfig.Config, session *domain.Sandbox) []string {
 	hosts := []string{"127.0.0.1", "localhost"}
-	if address := egressProxyAddress(config, session); address != "" {
-		if host, _, err := net.SplitHostPort(address); err == nil {
+	if config == nil {
+		return hosts
+	}
+	address := egressProxyAddress(config, session)
+	host, port, _ := net.SplitHostPort(address)
+	_, controlPort, _ := net.SplitHostPort(config.HttpListen)
+	// A host-only NO_PROXY entry would also exempt the management port.
+	// Keep the existing host form for deployments that share a listener.
+	split := config.RuntimeListenAddr != "" || (controlPort != "" && port != "" && port != controlPort)
+	if host != "" {
+		if split {
+			hosts = append(hosts, address)
+		} else {
 			hosts = append(hosts, host)
 		}
 	}
-	if config != nil {
-		if telemetry := strings.TrimSpace(config.AgentTelemetry.Endpoint); telemetry != "" {
-			if parsed, err := url.Parse(telemetry); err == nil && parsed.Hostname() != "" {
-				hosts = append(hosts, parsed.Hostname())
+	if telemetry := strings.TrimSpace(config.AgentTelemetry.Endpoint); telemetry != "" {
+		if split {
+			if endpoint, err := egress.EndpointFromURL(telemetry); err == nil {
+				hosts = append(hosts, net.JoinHostPort(endpoint.Host, strconv.Itoa(endpoint.Port)))
 			}
+		} else if parsed, err := url.Parse(telemetry); err == nil && parsed.Hostname() != "" {
+			hosts = append(hosts, parsed.Hostname())
 		}
 	}
 	return hosts
