@@ -138,6 +138,23 @@ func NormalizeDispatchReason(reason string) string {
 	}
 }
 
+// EffectiveDispatchReason returns the display-safe closed dispatch reason for
+// an event, falling back for pre-v29 rows whose stored dispatch_reason is
+// empty without ever inspecting last_error or payload_json.
+func EffectiveDispatchReason(status, storedReason string) string {
+	if normalized := NormalizeDispatchReason(storedReason); normalized != "" {
+		return normalized
+	}
+	switch NormalizeDispatchStatus(status) {
+	case domain.TopicEventDispatchNoSubscriber:
+		return domain.EventDispatchReasonNoSubscriber
+	case domain.TopicEventDispatchCanceled:
+		return domain.EventDispatchReasonCanceledByCaller
+	default:
+		return ""
+	}
+}
+
 func NormalizeDeliveryStatus(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case domain.EventDeliveryStatusMatched:

@@ -844,17 +844,23 @@ func TestCorrelationIDPreservedAcrossKeyedReplayAndRecovery(t *testing.T) {
 	waitForSchedulerRunTerminal(t, ctx, store, scheduler.Summary.ID, other.ID)
 
 	// Grouping is independent of the idempotency key. Replaying with a different
-	// group must not move the original run.
+	// valid group must not move the original run, while a malformed group is
+	// rejected even on replay.
 	request := schedulers.SchedulerRunRequest{SchedulerID: scheduler.Summary.ID, TriggerID: "trig-1", ClientRequestID: "idem-key-3", CorrelationID: first.CorrelationID, PayloadJSON: `{}`}
 	grouped, err := controller.SchedulerRuns().StartSchedulerRun(ctx, request)
 	if err != nil || grouped.ID == first.ID || grouped.CorrelationID != first.CorrelationID {
 		t.Fatalf("shared group run = %+v, err = %v", grouped, err)
 	}
 	waitForSchedulerRunTerminal(t, ctx, store, scheduler.Summary.ID, grouped.ID)
-	request.CorrelationID = "invalid replay group"
+	request.CorrelationID = "other-group"
 	replay, err := controller.SchedulerRuns().StartSchedulerRun(ctx, request)
 	if err != nil || replay.ID != grouped.ID || replay.CorrelationID != first.CorrelationID {
 		t.Fatalf("replayed run = %+v, err = %v", replay, err)
+	}
+
+	request.CorrelationID = "invalid replay group"
+	if _, err := controller.SchedulerRuns().StartSchedulerRun(ctx, request); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("replay with invalid group: %v", err)
 	}
 
 	request.ClientRequestID = "new-key"
@@ -862,7 +868,7 @@ func TestCorrelationIDPreservedAcrossKeyedReplayAndRecovery(t *testing.T) {
 		t.Fatalf("new request with invalid group: %v", err)
 	}
 
-	// Pre-v27 interrupted run recovery: preserves existing correlation_id, updates
+	// Pre-v29 interrupted run recovery: preserves existing correlation_id, updates
 	// its own real event_delivery via MarkEventDeliveryFailedByRun, and ignores
 	// hostile eventId in PayloadJSON.
 	preEvent, err := store.CreateEvent(ctx, domain.TopicEventRecord{
@@ -885,12 +891,12 @@ func TestCorrelationIDPreservedAcrossKeyedReplayAndRecovery(t *testing.T) {
 		TriggerKind:   domain.SchedulerTriggerKindEvent,
 		TriggerSource: "runtime.idem",
 		CorrelationID: "corr-pre",
-		// Empty TriggerEventID simulates a pre-v27 row; PayloadJSON is hostile.
+		// Empty TriggerEventID simulates a pre-v29 row; PayloadJSON is hostile.
 		Status:      domain.SchedulerRunStatusRunning,
 		StartedAt:   time.Now().UTC().Add(-2 * time.Minute),
 		PayloadJSON: `{"eventId":"evt-forged-recovery"}`,
 	}); err != nil {
-		t.Fatalf("create pre-v27 interrupted run: %v", err)
+		t.Fatalf("create pre-v29 interrupted run: %v", err)
 	}
 	if err := store.UpsertEventDelivery(ctx, domain.EventDelivery{
 		EventID:     preEvent.ID,
@@ -899,7 +905,7 @@ func TestCorrelationIDPreservedAcrossKeyedReplayAndRecovery(t *testing.T) {
 		RunID:       "run-pre-interrupted",
 		Status:      domain.EventDeliveryStatusRunStarted,
 	}); err != nil {
-		t.Fatalf("upsert pre-v27 delivery: %v", err)
+		t.Fatalf("upsert pre-v29 delivery: %v", err)
 	}
 
 	if err := controller.RecoverInterruptedRuns(ctx, time.Now().UTC()); err != nil {

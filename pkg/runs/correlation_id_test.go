@@ -104,12 +104,16 @@ func TestStartProjectRunCorrelationID(t *testing.T) {
 	if err != nil || first.Run.CorrelationID != "task-123" {
 		t.Fatalf("first group=%q err=%v", first.Run.CorrelationID, err)
 	}
-	for _, group := range []string{"other", "invalid replay group"} {
-		req.CorrelationID = group
-		replay, err := f.controller.StartProjectRun(f.ctx, req)
-		if err != nil || replay.Run.RunID != first.Run.RunID || replay.Run.CorrelationID != "task-123" || replay.AdmittedRequest.CorrelationID != "task-123" {
-			t.Fatalf("replay run=%q group=%q admitted=%q err=%v", replay.Run.RunID, replay.Run.CorrelationID, replay.AdmittedRequest.CorrelationID, err)
-		}
+	// Valid replay with a different group keeps the original run's group.
+	req.CorrelationID = "other"
+	replay, err := f.controller.StartProjectRun(f.ctx, req)
+	if err != nil || replay.Run.RunID != first.Run.RunID || replay.Run.CorrelationID != "task-123" || replay.AdmittedRequest.CorrelationID != "task-123" {
+		t.Fatalf("replay run=%q group=%q admitted=%q err=%v", replay.Run.RunID, replay.Run.CorrelationID, replay.AdmittedRequest.CorrelationID, err)
+	}
+	// Malformed correlation_id is rejected consistently even on idempotent replay.
+	req.CorrelationID = "invalid replay group"
+	if _, err := f.controller.StartProjectRun(f.ctx, req); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("invalid replay group error = %v, want ErrInvalidRequest", err)
 	}
 }
 

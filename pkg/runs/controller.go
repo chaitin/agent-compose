@@ -326,6 +326,15 @@ func (c *Controller) StartProjectRun(ctx context.Context, req RunAgentRequest) (
 		RunLogRoot:      c.runLogRoot(),
 		AgentProvider:   domain.NormalizeAgentKind(req.Provider),
 	}
+	// Validate caller-supplied correlation_id up front so malformed requests
+	// fail consistently even on idempotent replays. Scheduler children may
+	// inherit legacy IDs that predate input validation.
+	if req.SchedulerRunID == "" {
+		req.CorrelationID, err = events.ValidateCorrelationID(req.CorrelationID)
+		if err != nil {
+			return StartedProjectRun{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+		}
+	}
 	// Idempotency comes before admission: a retry must return the run the first
 	// attempt created even when its input (a staged upload, for example) can no
 	// longer be resolved. A PENDING run still needs its input admitted before it
@@ -336,15 +345,9 @@ func (c *Controller) StartProjectRun(ctx context.Context, req RunAgentRequest) (
 		// run, so returning a retryable failure would hide it.
 		return StartedProjectRun{}, err
 	}
-	// Replays (including pending runs) keep the accepted group. Scheduler
-	// children may inherit legacy IDs that predate input validation.
+	// Replays (including pending runs) keep the accepted group.
 	if existingFound {
 		req.CorrelationID = existingRun.CorrelationID
-	} else if req.SchedulerRunID == "" {
-		req.CorrelationID, err = events.ValidateCorrelationID(req.CorrelationID)
-		if err != nil {
-			return StartedProjectRun{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
-		}
 	}
 	startRequest.CorrelationID = req.CorrelationID
 	if existingFound && existingRun.Status != domain.ProjectRunStatusPending {

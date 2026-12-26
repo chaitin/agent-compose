@@ -179,11 +179,11 @@ func eventSummaryFromEntity(entity *dao.Event) domain.EventSummary {
 // ListCorrelationEvents returns bounded, metadata-only persistent topic events
 // for correlationID in ascending sequence order using idx_event_correlation.
 // It excludes payload_json and last_error, maps parent_event_id strictly from
-// runtime_parent_event_id, and applies EffectiveDispatchReason for pre-v27 rows.
+// runtime_parent_event_id, and applies EffectiveDispatchReason for pre-v29 rows.
 func (s *eventStore) ListCorrelationEvents(ctx context.Context, correlationID string, limit int) ([]domain.ExecutionEvent, bool, error) {
 	correlationID = strings.TrimSpace(correlationID)
 	if correlationID == "" {
-		return nil, false, fmt.Errorf("correlation id is required")
+		return nil, false, domain.ClassifyError(domain.ErrInvalidArgument, "correlation id is required", nil)
 	}
 	if limit <= 0 || limit > domain.MaxEventScopeEvents {
 		limit = domain.MaxEventScopeEvents

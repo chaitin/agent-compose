@@ -54,14 +54,14 @@ func (c *Controller) RecoverInterruptedRuns(ctx context.Context, startedAt time.
 		// The delivery row is written by Prepare/Execute/Abort. Recovery is a
 		// fourth terminal writer, so it must also project the outcome: without
 		// this, an interrupted event-triggered run leaves its delivery at
-		// run_started forever and event tracing reports a live run. Pre-v27
+		// run_started forever and event tracing reports a live run. Pre-v29
 		// runs have an empty trigger_event_id; update any existing delivery row
 		// by (scheduler_id, run_id) instead of parsing untrusted payload_json.
 		if strings.TrimSpace(run.TriggerEventID) != "" {
 			c.UpdateTriggerEventDelivery(ctx, run)
 		} else if deliveryStore, ok := c.deps.Store.(eventDeliveryFailureByRunStore); ok {
 			if err := deliveryStore.MarkEventDeliveryFailedByRun(ctx, run.SchedulerID, run.ID, run.Error); err != nil {
-				slog.Warn("failed to mark interrupted event delivery failed by run", "scheduler_id", run.SchedulerID, "run_id", run.ID, "error", err)
+				slog.WarnContext(ctx, "failed to mark interrupted event delivery failed by run", "scheduler_id", run.SchedulerID, "run_id", run.ID, "error", err)
 			}
 		}
 		if _, err := c.AddSchedulerEventRecord(ctx, SchedulerEventInput{

@@ -29,7 +29,7 @@ func (s *eventStore) GetEventDelivery(ctx context.Context, eventID, schedulerID,
 }
 
 // MarkEventDeliveryFailedByRun marks non-succeeded deliveries recorded for a
-// scheduler run as run_failed. Startup recovery uses this for pre-v27
+// scheduler run as run_failed. Startup recovery uses this for pre-v29
 // interrupted runs whose scheduler_run.trigger_event_id is empty, avoiding any
 // fallback parsing of untrusted payload_json.
 func (s *eventStore) MarkEventDeliveryFailedByRun(ctx context.Context, schedulerID, runID, errText string) error {

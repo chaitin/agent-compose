@@ -298,7 +298,7 @@ func TestEventHTTPDTOsExposePublisherProjectAndDispatchReasonNeverLastError(t *t
 		Source:             domain.TopicEventSourceScheduler,
 		CorrelationID:      "corr-dto",
 		DispatchStatus:     domain.TopicEventDispatchNoSubscriber,
-		DispatchReason:     "", // legacy pre-v27 row; EffectiveDispatchReason derives no_subscriber
+		DispatchReason:     "", // legacy pre-v29 row; EffectiveDispatchReason derives no_subscriber
 		PublisherType:      domain.TopicEventSourceScheduler,
 		PublisherProjectID: "proj-beta",
 		PayloadJSON:        `{}`,

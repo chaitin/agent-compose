@@ -189,7 +189,8 @@ func (b *Broker) Subscribe(filter Filter, cursorToken string) (*Subscription, Su
 	if len(b.subs) >= b.cfg.MaxSubscribers {
 		return nil, SubscribeResult{}, ErrTooManySubscribers
 	}
-	if !b.active.Load() {
+	activatedNow := !b.active.Load()
+	if activatedNow {
 		b.activateLocked()
 	}
 	sub := &Subscription{
@@ -200,11 +201,26 @@ func (b *Broker) Subscribe(filter Filter, cursorToken string) (*Subscription, Su
 	result := b.subscribeResultLocked(cursor, hasCursor, filter)
 	b.subs[sub] = struct{}{}
 	if b.cfg.ReplayEvents > 0 {
+		var newlyTracked []string
 		for _, typ := range eventTypes {
 			if !IsLogType(typ) && filter.MatchesType(typ) {
 				if _, exists := b.replayTypes[typ]; !exists {
-					b.replayTypes[typ] = b.seq
+					newlyTracked = append(newlyTracked, typ)
 				}
+			}
+		}
+		if len(newlyTracked) > 0 {
+			// A mid-epoch subscription enabling a previously untracked type
+			// advances b.seq as a watermark barrier so earlier cursors at the
+			// same sequence (which may have missed skipped events) cannot
+			// bypass replay_incomplete when widening their filter.
+			if !activatedNow {
+				b.seq++
+				result.HeadCursor = EncodeCursor(b.epoch, b.seq)
+				result.ReplayFloor = EncodeCursor(b.epoch, b.replayFloorLocked())
+			}
+			for _, typ := range newlyTracked {
+				b.replayTypes[typ] = b.seq
 			}
 		}
 	}
@@ -496,9 +512,10 @@ func (s *Subscription) recordDrop(event *Event) {
 
 // ringBuffer is a fixed-capacity circular buffer of replayable events.
 type ringBuffer struct {
-	items []*Event
-	start int
-	size  int
+	items      []*Event
+	start      int
+	size       int
+	evictedSeq uint64
 }
 
 func newRingBuffer(capacity int) *ringBuffer {
@@ -517,6 +534,9 @@ func (r *ringBuffer) add(event *Event) {
 		r.size++
 		return
 	}
+	if evicted := r.items[r.start]; evicted != nil && evicted.Sequence > r.evictedSeq {
+		r.evictedSeq = evicted.Sequence
+	}
 	r.items[r.start] = event
 	r.start = (r.start + 1) % len(r.items)
 }
@@ -528,18 +548,21 @@ func (r *ringBuffer) oldestSequence() (uint64, bool) {
 	return r.items[r.start].Sequence, true
 }
 
-// canReplay reports whether a cursor is new enough that every control event it
-// has not seen is still in the ring. A cursor equal to head is always valid;
-// with an empty ring only the head is valid.
+// canReplay reports whether a cursor is new enough that every replayable event
+// after it is still in the ring. A cursor equal to head is always valid, and
+// before any eviction occurs every sequence since epoch start remains valid even
+// if b.seq advanced for a mid-epoch tracking watermark barrier.
 func (r *ringBuffer) canReplay(sequence, head uint64) bool {
 	if sequence == head {
 		return true
 	}
-	oldest, ok := r.oldestSequence()
-	if !ok {
+	if r == nil {
 		return false
 	}
-	return sequence+1 >= oldest
+	if r.evictedSeq > 0 {
+		return sequence >= r.evictedSeq
+	}
+	return true
 }
 
 func (r *ringBuffer) since(sequence uint64, filter Filter) []*Event {

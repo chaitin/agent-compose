@@ -213,7 +213,7 @@ func TestRecoveryProjectsInterruptedRunOntoEventDelivery(t *testing.T) {
 				PayloadJSON: `{"payload":{"eventId":"evt-forged"}}`,
 			},
 			{
-				// Pre-v27 interrupted run with empty trigger_event_id and hostile
+				// Pre-v29 interrupted run with empty trigger_event_id and hostile
 				// payload_json must use MarkEventDeliveryFailedByRun, never parsing
 				// payload_json.
 				ID: "run-legacy", SchedulerID: "scheduler-1", TriggerID: "trigger-1",

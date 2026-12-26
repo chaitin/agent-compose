@@ -473,6 +473,9 @@ func (s *schedulerStore) UpdateSchedulerRun(ctx context.Context, run domain.Sche
 }
 
 func updateSchedulerRun(ctx context.Context, tx *dao.Tx, run domain.SchedulerRunSummary, changeSeq int64) error {
+	// Provenance columns (trigger_source, correlation_id, trigger_event_id,
+	// trigger_publisher_*) are immutable after creation so later lifecycle
+	// updates cannot clear or rewrite event-trigger attribution.
 	affected, err := tx.SchedulerRun.Update().
 		Where(
 			schedulerrun.SchedulerIDEQ(strings.TrimSpace(run.SchedulerID)),

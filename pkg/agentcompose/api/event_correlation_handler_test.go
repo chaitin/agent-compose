@@ -94,7 +94,7 @@ func TestSchedulerRunToProtoExecutionTraceFields(t *testing.T) {
 			wantTopic:       "",
 		},
 		{
-			name: "historical pre-v27 run leaves all trace fields empty",
+			name: "historical pre-v29 run leaves all trace fields empty",
 			run: domain.SchedulerRunSummary{
 				ID:          "srun-legacy",
 				SchedulerID: "sched-1",
@@ -169,7 +169,7 @@ func TestListCorrelationEventsWorksWhenEventStreamDisabled(t *testing.T) {
 				Topic:          "webhook.github.push",
 				OccurredAt:     occurredAt.Add(time.Second),
 				DispatchStatus: domain.TopicEventDispatchNoSubscriber,
-				// Empty stored reason tests pre-v27 fallback at the API boundary.
+				// Empty stored reason tests pre-v29 fallback at the API boundary.
 				DispatchReason: "",
 			},
 		},

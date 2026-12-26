@@ -560,8 +560,12 @@ func TestBrokerWidenedFilterCursorResumeRequiresSync(t *testing.T) {
 		if !broker.Publish(testEvent(TypeRunStatus, "p1", SeverityInfo)) {
 			t.Fatal("run.status event was not delivered")
 		}
+		ev1 := receive(t, sub1.Events())
 		sub1.Close()
 
+		// A topic event skipped while execution.event.changed is untracked does
+		// not advance b.seq, so client 2 subscribing mid-epoch must establish a
+		// watermark barrier above ev1.Cursor.
 		sub2, initial2, err := broker.Subscribe(mustFilter(t, nil, []string{TypeExecutionEventChanged}, SeverityInfo, false), "")
 		if err != nil {
 			t.Fatalf("Subscribe client 2: %v", err)
@@ -571,20 +575,39 @@ func TestBrokerWidenedFilterCursorResumeRequiresSync(t *testing.T) {
 		}
 		sub2.Close()
 
-		// Client 1's cursor (seq=0) predates execution.event.changed tracking (seq=1).
-		resumed1, resume1, err := broker.Subscribe(
-			mustFilter(t, nil, []string{TypeRunStatus, TypeExecutionEventChanged}, SeverityInfo, false),
-			initial1.HeadCursor,
-		)
-		if err != nil {
-			t.Fatalf("Subscribe client 1 widened: %v", err)
-		}
-		defer resumed1.Close()
-		if !resume1.SyncRequired || resume1.Reason != "replay_incomplete" || len(resume1.Replay) != 0 {
-			t.Fatalf("client 1 widened resume = %+v, want SyncRequired reason=replay_incomplete", resume1)
+		// Client 1's cursors (both initial seq=0 and ev1 seq=1) predate
+		// execution.event.changed tracking and must require sync when widening.
+		for name, cursor := range map[string]string{
+			"initial cursor": initial1.HeadCursor,
+			"last event":     ev1.Cursor,
+		} {
+			resumed1, resume1, err := broker.Subscribe(
+				mustFilter(t, nil, []string{TypeRunStatus, TypeExecutionEventChanged}, SeverityInfo, false),
+				cursor,
+			)
+			if err != nil {
+				t.Fatalf("Subscribe client 1 widened (%s): %v", name, err)
+			}
+			resumed1.Close()
+			if !resume1.SyncRequired || resume1.Reason != "replay_incomplete" || len(resume1.Replay) != 0 {
+				t.Fatalf("client 1 widened (%s) resume = %+v, want SyncRequired reason=replay_incomplete", name, resume1)
+			}
 		}
 
-		// Client 2's cursor (seq=1) matches execution.event.changed tracking (seq=1) and replays normally.
+		// Client 1 keeping its narrow run.status filter replays normally without sync.
+		narrow1, narrowResume1, err := broker.Subscribe(
+			mustFilter(t, nil, []string{TypeRunStatus}, SeverityInfo, false),
+			ev1.Cursor,
+		)
+		if err != nil {
+			t.Fatalf("Subscribe client 1 narrow: %v", err)
+		}
+		narrow1.Close()
+		if narrowResume1.SyncRequired || len(narrowResume1.Replay) != 0 {
+			t.Fatalf("client 1 narrow resume = %+v, want SyncRequired=false", narrowResume1)
+		}
+
+		// Client 2's cursor matches execution.event.changed tracking and replays normally.
 		resumed2, resume2, err := broker.Subscribe(
 			mustFilter(t, nil, []string{TypeExecutionEventChanged}, SeverityInfo, false),
 			initial2.HeadCursor,
@@ -595,6 +618,62 @@ func TestBrokerWidenedFilterCursorResumeRequiresSync(t *testing.T) {
 		defer resumed2.Close()
 		if resume2.SyncRequired || len(resume2.Replay) != 1 || resume2.Replay[0].Type != TypeExecutionEventChanged {
 			t.Fatalf("client 2 replay = %+v, want 1 replayed execution.event.changed", resume2)
+		}
+	})
+
+	t.Run("mid-epoch tracking on empty ring still guards seq 0 widening", func(t *testing.T) {
+		broker := NewBroker(testConfig())
+		defer broker.Close()
+
+		sub1, initial1, err := broker.Subscribe(mustFilter(t, nil, []string{TypeRunStatus}, SeverityInfo, false), "")
+		if err != nil {
+			t.Fatalf("Subscribe client 1: %v", err)
+		}
+		sub1.Close()
+
+		sub2, initial2, err := broker.Subscribe(mustFilter(t, nil, []string{TypeExecutionEventChanged}, SeverityInfo, false), "")
+		if err != nil {
+			t.Fatalf("Subscribe client 2: %v", err)
+		}
+		sub2.Close()
+
+		// Client 1 widening from seq=0 must require sync because events could
+		// have been skipped before client 2 activated execution.event.changed.
+		widened, widenedResume, err := broker.Subscribe(
+			mustFilter(t, nil, []string{TypeRunStatus, TypeExecutionEventChanged}, SeverityInfo, false),
+			initial1.HeadCursor,
+		)
+		if err != nil {
+			t.Fatalf("Subscribe widened: %v", err)
+		}
+		widened.Close()
+		if !widenedResume.SyncRequired || widenedResume.Reason != "replay_incomplete" {
+			t.Fatalf("widened resume = %+v, want SyncRequired reason=replay_incomplete", widenedResume)
+		}
+
+		// Client 1 keeping run.status and client 2 keeping execution.event.changed
+		// both resume cleanly without spurious SyncRequired.
+		narrow1, narrowResume1, err := broker.Subscribe(
+			mustFilter(t, nil, []string{TypeRunStatus}, SeverityInfo, false),
+			initial1.HeadCursor,
+		)
+		if err != nil {
+			t.Fatalf("Subscribe narrow1: %v", err)
+		}
+		narrow1.Close()
+		if narrowResume1.SyncRequired {
+			t.Fatalf("narrow1 resume = %+v, want SyncRequired=false", narrowResume1)
+		}
+		same2, sameResume2, err := broker.Subscribe(
+			mustFilter(t, nil, []string{TypeExecutionEventChanged}, SeverityInfo, false),
+			initial2.HeadCursor,
+		)
+		if err != nil {
+			t.Fatalf("Subscribe same2: %v", err)
+		}
+		same2.Close()
+		if sameResume2.SyncRequired {
+			t.Fatalf("same2 resume = %+v, want SyncRequired=false", sameResume2)
 		}
 	})
 

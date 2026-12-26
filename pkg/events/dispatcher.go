@@ -14,6 +14,10 @@ import (
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
+// DefaultEventMaxHopDepth is the default maximum vertical event-trigger hop
+// depth before the dispatcher rejects further chaining as dead_letter.
+const DefaultEventMaxHopDepth = 32
+
 // ReleaseEventClaimRequest describes how to release a previously claimed
 // topic event: the outcome status and an optional error message. A retryable
 // outcome leaves the next attempt to the store, which derives the delay from

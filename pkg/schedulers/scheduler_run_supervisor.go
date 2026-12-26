@@ -181,6 +181,11 @@ func normalizeSchedulerRunRequest(request SchedulerRunRequest) (SchedulerRunRequ
 	if request.TriggerID == "" {
 		return request, domain.ClassifyError(domain.ErrRequired, "scheduler trigger id is required", nil)
 	}
+	correlationID, err := events.ValidateCorrelationID(request.CorrelationID)
+	if err != nil {
+		return request, apierror.NotApplied(domain.ClassifyError(domain.ErrInvalidArgument, err.Error(), err))
+	}
+	request.CorrelationID = correlationID
 	return request, nil
 }
 
@@ -203,17 +208,13 @@ func (s *SchedulerRunSupervisor) start(ctx context.Context, request SchedulerRun
 			return domain.SchedulerRunSummary{}, nil, err
 		}
 	}
-	correlationID, err := events.ValidateCorrelationID(request.CorrelationID)
-	if err != nil {
-		return domain.SchedulerRunSummary{}, nil, apierror.NotApplied(domain.ClassifyError(domain.ErrInvalidArgument, err.Error(), err))
-	}
 	scheduler, trigger, err := s.deps.LoadSchedulerForRun(ctx, request.SchedulerID, request.TriggerID)
 	if err != nil {
 		return domain.SchedulerRunSummary{}, nil, err
 	}
 	prepared, err := s.deps.Prepare(ctx, RunTriggerRequest{
 		Scheduler: scheduler, Trigger: trigger, PayloadJSON: request.PayloadJSON, Source: "manual", RunID: runID, ClientRequestID: request.ClientRequestID,
-		CorrelationID: correlationID,
+		CorrelationID: request.CorrelationID,
 	})
 	if err != nil {
 		return domain.SchedulerRunSummary{}, nil, err

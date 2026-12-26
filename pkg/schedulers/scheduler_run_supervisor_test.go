@@ -644,3 +644,65 @@ func TestStartSchedulerRunCallerCancellationDoesNotCancelSharedStart(t *testing.
 		}
 	})
 }
+
+func TestStartSchedulerRunValidatesCorrelationIDBeforeSingleflight(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		root, shutdown := context.WithCancel(t.Context())
+		defer shutdown()
+		store := newSupervisorRunStore()
+		preparing, finish := make(chan struct{}), make(chan struct{})
+		supervisor := newSchedulerRunSupervisor(schedulerRunSupervisorDependencies{
+			RootCtx: root,
+			Store:   store,
+			LoadSchedulerForRun: func(_ context.Context, id, trigger string) (domain.Scheduler, *domain.SchedulerTrigger, error) {
+				return domain.Scheduler{Summary: domain.SchedulerSummary{ID: id}}, &domain.SchedulerTrigger{ID: trigger}, nil
+			},
+			Prepare: func(ctx context.Context, req RunTriggerRequest) (PreparedRun, error) {
+				close(preparing)
+				select {
+				case <-ctx.Done():
+					return PreparedRun{}, ctx.Err()
+				case <-finish:
+				}
+				run := domain.SchedulerRunSummary{
+					ID:              req.RunID,
+					SchedulerID:     req.Scheduler.Summary.ID,
+					TriggerID:       req.Trigger.ID,
+					ClientRequestID: req.ClientRequestID,
+					CorrelationID:   req.CorrelationID,
+					Status:          domain.SchedulerRunStatusSucceeded,
+				}
+				store.set(run)
+				return PreparedRun{Run: run}, nil
+			},
+		})
+		validReq := SchedulerRunRequest{
+			SchedulerID:     "scheduler",
+			TriggerID:       "trigger",
+			ClientRequestID: "request:sf",
+			CorrelationID:   "group-ok",
+		}
+		validResult := make(chan domain.SchedulerRunSummary, 1)
+		validErr := make(chan error, 1)
+		go func() {
+			run, err := supervisor.StartSchedulerRun(t.Context(), validReq)
+			validResult <- run
+			validErr <- err
+		}()
+		<-preparing
+		// A concurrent caller with a malformed correlation_id and the same
+		// ClientRequestID must fail immediately without joining singleflight.
+		invalidReq := validReq
+		invalidReq.CorrelationID = "bad group"
+		if _, err := supervisor.StartSchedulerRun(t.Context(), invalidReq); !errors.Is(err, domain.ErrInvalidArgument) {
+			t.Fatalf("concurrent invalid correlation_id error = %v, want ErrInvalidArgument", err)
+		}
+		close(finish)
+		if err := <-validErr; err != nil {
+			t.Fatalf("valid caller error = %v", err)
+		}
+		if run := <-validResult; run.CorrelationID != "group-ok" {
+			t.Fatalf("valid caller run = %+v, want group-ok", run)
+		}
+	})
+}
