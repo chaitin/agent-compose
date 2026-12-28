@@ -351,6 +351,7 @@ func (a *DaemonApp) listen() (*daemonServers, error) {
 		return os.Remove(a.Config.AgentComposeSocket)
 	})
 
+	forward := a.EgressProxy
 	for _, tcp := range []struct {
 		name, address string
 		handler       http.Handler
@@ -381,8 +382,13 @@ func (a *DaemonApp) listen() (*daemonServers, error) {
 		}
 		// Only the workload listener accepts forward-proxy traffic. The proxy
 		// authenticates its own clients before making an egress decision.
-		if tcp.workloads && a.EgressProxy != nil {
-			tcp.handler = proxy.EgressDispatchHandler(tcp.handler, a.EgressProxy)
+		if forward != nil {
+			if tcp.workloads {
+				tcp.handler = proxy.EgressDispatchHandler(tcp.handler, forward)
+			} else {
+				// Management binds first. Use the assigned port even for HTTP_LISTEN=:0.
+				forward = forward.WithManagementPort(listener.Addr().(*net.TCPAddr).Port)
+			}
 		}
 		if tcp.enableH2C {
 			servers.add(tcp.name, tcp.address, listener, tcp.handler, nil)

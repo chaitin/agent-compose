@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/chaitin/agent-compose/pkg/egress"
+	"github.com/chaitin/agent-compose/pkg/llms"
 	"golang.org/x/net/http2"
 )
 
@@ -279,7 +280,9 @@ func (p *EgressProxy) relayL7HTTP2(w http.ResponseWriter, request *http.Request,
 		}
 	}
 	w.WriteHeader(response.StatusCode)
-	_, _ = io.Copy(w, response.Body)
+	// The status has already been sent, so a downstream disconnect cannot be
+	// reported as another HTTP response.
+	_ = llms.CopyRuntimeResponseBody(w, response)
 	return nil
 }
 
