@@ -46,8 +46,9 @@ func TestWebhookHelpersAndQueueCoverageWorkflows(t *testing.T) {
 	if ProviderFromTopic("webhook.github.push") != "github" || IntentFromBody(body) != "push" {
 		t.Fatalf("provider/intent helpers failed")
 	}
-	if ExtractCorrelationID(req, body) != "corr-header" || ExtractIdempotencyKey(req) != "delivery-1" || ExtractDeliveryID(req) != "delivery-1" {
-		t.Fatalf("request id helpers failed")
+	correlationID, err := ExtractCorrelationID(req, body)
+	if err != nil || correlationID != "corr-header" || ExtractIdempotencyKey(req) != "delivery-1" || ExtractDeliveryID(req) != "delivery-1" {
+		t.Fatalf("request id helpers failed: correlation=%q err=%v", correlationID, err)
 	}
 	payload := BuildPayload(req, WebhookPayloadRequest{
 		EventID:        "event-1",
@@ -315,9 +316,11 @@ func (s *webhookRouteStore) ListEventSummaries(_ context.Context, filter domain.
 			ID: event.ID, Sequence: event.Sequence, Topic: event.Topic, Source: event.Source,
 			Provider: event.Provider, Intent: event.Intent, CorrelationID: event.CorrelationID,
 			DeliveryID: event.DeliveryID, DispatchStatus: event.DispatchStatus,
-			ParentEventID: event.ParentEventID, PublisherType: event.PublisherType,
+			DispatchReason: event.DispatchReason,
+			ParentEventID:  event.ParentEventID, PublisherType: event.PublisherType,
 			PublisherID: event.PublisherID, PublisherRunID: event.PublisherRunID,
-			CreatedAt: event.CreatedAt, DispatchedAt: event.DispatchedAt,
+			PublisherProjectID: event.PublisherProjectID,
+			CreatedAt:          event.CreatedAt, DispatchedAt: event.DispatchedAt,
 		})
 	}
 	return items, len(items), nil
@@ -338,6 +341,7 @@ func (s *webhookRouteStore) GetEventTrace(_ context.Context, eventID string, _ i
 			ID: event.ID, Sequence: event.Sequence, Topic: event.Topic, Source: event.Source,
 			Provider: event.Provider, Intent: event.Intent, CorrelationID: event.CorrelationID,
 			DeliveryID: event.DeliveryID, DispatchStatus: event.DispatchStatus,
+			DispatchReason: event.DispatchReason, PublisherProjectID: event.PublisherProjectID,
 			CreatedAt: event.CreatedAt, DispatchedAt: event.DispatchedAt,
 		},
 		Runs: []domain.EventRunTrace{{

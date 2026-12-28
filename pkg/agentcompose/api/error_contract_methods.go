@@ -58,6 +58,7 @@ var rpcKinds = map[string]rpcKind{
 	// EventService
 	agentcomposev2connect.EventServiceGetEventStreamCapabilitiesProcedure: rpcRead,
 	agentcomposev2connect.EventServiceWatchEventsProcedure:                rpcRead, // read-only observation stream
+	agentcomposev2connect.EventServiceListCorrelationEventsProcedure:      rpcRead,
 
 	// ExecService
 	agentcomposev2connect.ExecServiceExecProcedure:       rpcWrite, // executes a command that may mutate the sandbox

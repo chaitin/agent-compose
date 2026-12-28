@@ -44,21 +44,23 @@ type EventTopicJSON struct {
 }
 
 type EventSummaryJSON struct {
-	EventID        string `json:"event_id"`
-	Sequence       int64  `json:"sequence"`
-	Topic          string `json:"topic"`
-	Source         string `json:"source"`
-	Provider       string `json:"provider,omitempty"`
-	Intent         string `json:"intent,omitempty"`
-	CorrelationID  string `json:"correlation_id"`
-	DeliveryID     string `json:"delivery_id,omitempty"`
-	DispatchStatus string `json:"dispatch_status"`
-	ParentEventID  string `json:"parent_event_id,omitempty"`
-	PublisherType  string `json:"publisher_type,omitempty"`
-	PublisherID    string `json:"publisher_id,omitempty"`
-	PublisherRunID string `json:"publisher_run_id,omitempty"`
-	CreatedAt      string `json:"created_at"`
-	DispatchedAt   string `json:"dispatched_at,omitempty"`
+	EventID            string `json:"event_id"`
+	Sequence           int64  `json:"sequence"`
+	Topic              string `json:"topic"`
+	Source             string `json:"source"`
+	Provider           string `json:"provider,omitempty"`
+	Intent             string `json:"intent,omitempty"`
+	CorrelationID      string `json:"correlation_id"`
+	DeliveryID         string `json:"delivery_id,omitempty"`
+	DispatchStatus     string `json:"dispatch_status"`
+	DispatchReason     string `json:"dispatch_reason,omitempty"`
+	ParentEventID      string `json:"parent_event_id,omitempty"`
+	PublisherType      string `json:"publisher_type,omitempty"`
+	PublisherID        string `json:"publisher_id,omitempty"`
+	PublisherRunID     string `json:"publisher_run_id,omitempty"`
+	PublisherProjectID string `json:"publisher_project_id,omitempty"`
+	CreatedAt          string `json:"created_at"`
+	DispatchedAt       string `json:"dispatched_at,omitempty"`
 }
 
 type EventTraceResponse struct {
@@ -189,21 +191,23 @@ type SourceResponse struct {
 }
 
 type TopicEventJSON struct {
-	EventID        string         `json:"event_id"`
-	Sequence       int64          `json:"sequence"`
-	Topic          string         `json:"topic"`
-	Source         string         `json:"source"`
-	Provider       string         `json:"provider,omitempty"`
-	Intent         string         `json:"intent,omitempty"`
-	CorrelationID  string         `json:"correlation_id"`
-	IdempotencyKey string         `json:"idempotency_key,omitempty"`
-	DeliveryID     string         `json:"delivery_id,omitempty"`
-	DispatchStatus string         `json:"dispatch_status"`
-	ParentEventID  string         `json:"parent_event_id,omitempty"`
-	PublisherType  string         `json:"publisher_type,omitempty"`
-	PublisherID    string         `json:"publisher_id,omitempty"`
-	PublisherRunID string         `json:"publisher_run_id,omitempty"`
-	CreatedAt      string         `json:"created_at"`
-	DispatchedAt   string         `json:"dispatched_at,omitempty"`
-	Payload        map[string]any `json:"payload"`
+	EventID            string         `json:"event_id"`
+	Sequence           int64          `json:"sequence"`
+	Topic              string         `json:"topic"`
+	Source             string         `json:"source"`
+	Provider           string         `json:"provider,omitempty"`
+	Intent             string         `json:"intent,omitempty"`
+	CorrelationID      string         `json:"correlation_id"`
+	IdempotencyKey     string         `json:"idempotency_key,omitempty"`
+	DeliveryID         string         `json:"delivery_id,omitempty"`
+	DispatchStatus     string         `json:"dispatch_status"`
+	DispatchReason     string         `json:"dispatch_reason,omitempty"`
+	ParentEventID      string         `json:"parent_event_id,omitempty"`
+	PublisherType      string         `json:"publisher_type,omitempty"`
+	PublisherID        string         `json:"publisher_id,omitempty"`
+	PublisherRunID     string         `json:"publisher_run_id,omitempty"`
+	PublisherProjectID string         `json:"publisher_project_id,omitempty"`
+	CreatedAt          string         `json:"created_at"`
+	DispatchedAt       string         `json:"dispatched_at,omitempty"`
+	Payload            map[string]any `json:"payload"`
 }

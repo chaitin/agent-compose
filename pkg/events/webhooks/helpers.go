@@ -93,17 +93,43 @@ func IntentFromBody(body map[string]any) string {
 	return "notification"
 }
 
-func ExtractCorrelationID(r *http.Request, body map[string]any) string {
-	if value := strings.TrimSpace(r.Header.Get("X-Correlation-ID")); value != "" {
-		return value
+// ExtractCorrelationID resolves an inbound webhook's correlation ID.
+//
+// X-Correlation-ID takes priority and is validated strictly: multiple non-empty
+// header values or a value failing events.ValidateCorrelationID returns an
+// error. Only when X-Correlation-ID is absent or blank does it fall back to the
+// top-level JSON body's correlation_id then correlationId fields, silently
+// ignoring non-string or invalid body values so business payloads never cause
+// HTTP 400 rejections.
+func ExtractCorrelationID(r *http.Request, body map[string]any) (string, error) {
+	if r != nil {
+		var headerValues []string
+		for _, raw := range r.Header.Values("X-Correlation-ID") {
+			if trimmed := strings.TrimSpace(raw); trimmed != "" {
+				headerValues = append(headerValues, trimmed)
+			}
+		}
+		if len(headerValues) > 1 {
+			return "", fmt.Errorf("multiple X-Correlation-ID headers are not allowed")
+		}
+		if len(headerValues) == 1 {
+			validated, err := events.ValidateCorrelationID(headerValues[0])
+			if err != nil {
+				return "", fmt.Errorf("X-Correlation-ID: %w", err)
+			}
+			return validated, nil
+		}
 	}
-	if value, ok := body["correlation_id"].(string); ok && strings.TrimSpace(value) != "" {
-		return strings.TrimSpace(value)
+	for _, key := range []string{"correlation_id", "correlationId"} {
+		value, ok := body[key].(string)
+		if !ok {
+			continue
+		}
+		if validated, err := events.ValidateCorrelationID(value); err == nil && validated != "" {
+			return validated, nil
+		}
 	}
-	if value, ok := body["correlationId"].(string); ok && strings.TrimSpace(value) != "" {
-		return strings.TrimSpace(value)
-	}
-	return ""
+	return "", nil
 }
 
 func ExtractIdempotencyKey(r *http.Request) string {

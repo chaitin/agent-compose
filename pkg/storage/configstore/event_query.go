@@ -132,10 +132,12 @@ func (s *eventStore) ListEventSummaries(ctx context.Context, filter domain.Topic
 			event.FieldCorrelationID,
 			event.FieldDeliveryID,
 			event.FieldDispatchStatus,
+			event.FieldDispatchReason,
 			event.FieldParentEventID,
 			event.FieldPublisherType,
 			event.FieldPublisherID,
 			event.FieldPublisherRunID,
+			event.FieldPublisherProjectID,
 			event.FieldCreatedAt,
 			event.FieldDispatchedAt,
 		).
@@ -154,22 +156,80 @@ func (s *eventStore) ListEventSummaries(ctx context.Context, filter domain.Topic
 // scanEventSummary.
 func eventSummaryFromEntity(entity *dao.Event) domain.EventSummary {
 	return domain.EventSummary{
-		ID:             entity.EventID,
-		Sequence:       entity.ID,
-		Topic:          entity.Topic,
-		Source:         entity.Source,
-		Provider:       entity.Provider,
-		Intent:         entity.Intent,
-		CorrelationID:  entity.CorrelationID,
-		DeliveryID:     entity.DeliveryID,
-		DispatchStatus: entity.DispatchStatus,
-		ParentEventID:  entity.ParentEventID,
-		PublisherType:  entity.PublisherType,
-		PublisherID:    entity.PublisherID,
-		PublisherRunID: entity.PublisherRunID,
-		CreatedAt:      storedtime.ParseStoredTime(entity.CreatedAt),
-		DispatchedAt:   storedtime.ParseStoredTime(entity.DispatchedAt),
+		ID:                 entity.EventID,
+		Sequence:           entity.ID,
+		Topic:              entity.Topic,
+		Source:             entity.Source,
+		Provider:           entity.Provider,
+		Intent:             entity.Intent,
+		CorrelationID:      entity.CorrelationID,
+		DeliveryID:         entity.DeliveryID,
+		DispatchStatus:     entity.DispatchStatus,
+		DispatchReason:     events.EffectiveDispatchReason(entity.DispatchStatus, entity.DispatchReason),
+		ParentEventID:      entity.ParentEventID,
+		PublisherType:      entity.PublisherType,
+		PublisherID:        entity.PublisherID,
+		PublisherRunID:     entity.PublisherRunID,
+		PublisherProjectID: entity.PublisherProjectID,
+		CreatedAt:          storedtime.ParseStoredTime(entity.CreatedAt),
+		DispatchedAt:       storedtime.ParseStoredTime(entity.DispatchedAt),
 	}
+}
+
+// ListCorrelationEvents returns bounded, metadata-only persistent topic events
+// for correlationID in ascending sequence order using idx_event_correlation.
+// It excludes payload_json and last_error, maps parent_event_id strictly from
+// runtime_parent_event_id, and applies EffectiveDispatchReason for pre-v29 rows.
+func (s *eventStore) ListCorrelationEvents(ctx context.Context, correlationID string, limit int) ([]domain.ExecutionEvent, bool, error) {
+	correlationID = strings.TrimSpace(correlationID)
+	if correlationID == "" {
+		return nil, false, domain.ClassifyError(domain.ErrInvalidArgument, "correlation id is required", nil)
+	}
+	if limit <= 0 || limit > domain.MaxEventScopeEvents {
+		limit = domain.MaxEventScopeEvents
+	}
+	entities, err := s.client.Event.Query().
+		Where(event.CorrelationIDEQ(correlationID)).
+		Order(event.ByID()).
+		Limit(limit+1).
+		Select(
+			event.FieldID,
+			event.FieldEventID,
+			event.FieldCorrelationID,
+			event.FieldRuntimeParentEventID,
+			event.FieldPublisherType,
+			event.FieldPublisherProjectID,
+			event.FieldPublisherRunID,
+			event.FieldTopic,
+			event.FieldCreatedAt,
+			event.FieldDispatchStatus,
+			event.FieldDispatchReason,
+		).
+		All(ctx)
+	if err != nil {
+		return nil, false, fmt.Errorf("query correlation events: %w", err)
+	}
+	truncated := len(entities) > limit
+	if truncated {
+		entities = entities[:limit]
+	}
+	items := make([]domain.ExecutionEvent, 0, len(entities))
+	for _, entity := range entities {
+		items = append(items, domain.ExecutionEvent{
+			EventID:            entity.EventID,
+			Sequence:           entity.ID,
+			CorrelationID:      entity.CorrelationID,
+			ParentEventID:      entity.RuntimeParentEventID,
+			PublisherType:      entity.PublisherType,
+			PublisherProjectID: entity.PublisherProjectID,
+			PublisherRunID:     entity.PublisherRunID,
+			Topic:              entity.Topic,
+			OccurredAt:         storedtime.ParseStoredUnixTimeAuto(entity.CreatedAt),
+			DispatchStatus:     entity.DispatchStatus,
+			DispatchReason:     events.EffectiveDispatchReason(entity.DispatchStatus, entity.DispatchReason),
+		})
+	}
+	return items, truncated, nil
 }
 
 // eventSummaryByID loads one event by exact id. Unknown or blank ids return
@@ -190,10 +250,12 @@ func eventSummaryByID(ctx context.Context, client *dao.Client, eventID string) (
 			event.FieldCorrelationID,
 			event.FieldDeliveryID,
 			event.FieldDispatchStatus,
+			event.FieldDispatchReason,
 			event.FieldParentEventID,
 			event.FieldPublisherType,
 			event.FieldPublisherID,
 			event.FieldPublisherRunID,
+			event.FieldPublisherProjectID,
 			event.FieldCreatedAt,
 			event.FieldDispatchedAt,
 		).

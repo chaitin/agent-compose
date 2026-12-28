@@ -2,8 +2,10 @@ package schedulers_test
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 )
 
 type schedulerObserverFake struct {
+	mu         sync.Mutex
 	statuses   []string
 	previous   []string
 	projectIDs []string
@@ -27,6 +30,8 @@ func (o *schedulerObserverFake) SchedulerUpdated(_ context.Context, _ domain.Sch
 }
 
 func (o *schedulerObserverFake) SchedulerRunStatusChanged(_ context.Context, previousStatus string, run domain.SchedulerRunSummary, projectID, agentName string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	o.statuses = append(o.statuses, run.Status)
 	o.previous = append(o.previous, previousStatus)
 	o.projectIDs = append(o.projectIDs, projectID)
@@ -74,13 +79,67 @@ func TestRunExecutorReportsSchedulerRunStatusChanges(t *testing.T) {
 	}
 }
 
+func TestAdmittedRunOutsideBatchNotifiesOnPrepare(t *testing.T) {
+	observer := &schedulerObserverFake{}
+	dir := t.TempDir()
+	executor := schedulers.NewRunExecutor(schedulers.RunExecutorDependencies{
+		Store: &runStoreFake{}, Observer: observer,
+		ArtifactsDir: func(string, string) string { return dir },
+	})
+	_, err := executor.Prepare(t.Context(), schedulers.RunTriggerRequest{
+		Scheduler: domain.Scheduler{Summary: domain.SchedulerSummary{ID: "s"}},
+		Options:   schedulers.RunOptions{AlreadyEntered: true}, PayloadJSON: `{}`,
+	})
+	if err != nil || len(observer.statuses) != 1 || observer.statuses[0] != domain.SchedulerRunStatusRunning {
+		t.Fatalf("prepare outside event batch: statuses=%v err=%v", observer.statuses, err)
+	}
+}
+
+func TestAbortDeferredStartReportsEmptyPreviousStatus(t *testing.T) {
+	ctx := context.Background()
+	scheduler := domain.Scheduler{Summary: domain.SchedulerSummary{
+		ID: "scheduler-1", Runtime: domain.SchedulerRuntimeScheduler, ProjectID: "project-1", AgentName: "worker",
+	}}
+	trigger := domain.SchedulerTrigger{ID: "trigger-1", Kind: domain.SchedulerTriggerKindEvent, Topic: "runtime.demo", Enabled: true}
+	observer := &schedulerObserverFake{}
+	dir := t.TempDir()
+	executor := schedulers.NewRunExecutor(schedulers.RunExecutorDependencies{
+		Store:        &runStoreFake{},
+		Observer:     observer,
+		ArtifactsDir: func(schedulerID, runID string) string { return filepath.Join(dir, schedulerID, runID) },
+	})
+	dispatcher := schedulers.NewEventDispatcher(schedulers.EventDispatcherDependencies{
+		RootCtx: ctx,
+		Targets: func(domain.SchedulerTopicEvent) []schedulers.EventTarget {
+			return []schedulers.EventTarget{{Scheduler: scheduler, Trigger: trigger}}
+		},
+		EnterRun: func(domain.Scheduler) bool { return true },
+		LeaveRun: func(string) {},
+		Prepare:  executor.Prepare,
+		Execute:  executor.Execute,
+		Abort:    executor.Abort,
+	})
+	dispatcher.Dispatch(domain.SchedulerTopicEvent{
+		EventID: "evt-abort-deferred", Topic: "runtime.demo", Source: domain.TopicEventSourceScheduler,
+		CreatedAt: time.Now().UTC(), Payload: map[string]any{},
+		Ack: func(context.Context) error { return errors.New("ack failed") },
+	})
+	if len(observer.statuses) != 1 || observer.statuses[0] != domain.SchedulerRunStatusFailed {
+		t.Fatalf("observed statuses = %#v, want [%q]", observer.statuses, domain.SchedulerRunStatusFailed)
+	}
+	if len(observer.previous) != 1 || observer.previous[0] != "" {
+		t.Fatalf("observed previous = %#v, want [\"\"]", observer.previous)
+	}
+}
+
 type recoveryStoreFake struct {
 	schedulers.ControllerStore
-	runs       []domain.SchedulerRunSummary
-	updated    []domain.SchedulerRunSummary
-	events     []domain.SchedulerEvent
-	deliveries []domain.EventDelivery
-	scheduler  domain.Scheduler
+	runs            []domain.SchedulerRunSummary
+	updated         []domain.SchedulerRunSummary
+	events          []domain.SchedulerEvent
+	deliveries      []domain.EventDelivery
+	failedByRunArgs []string
+	scheduler       domain.Scheduler
 }
 
 func (s *recoveryStoreFake) ListInterruptedSchedulerRuns(context.Context, time.Time) ([]domain.SchedulerRunSummary, error) {
@@ -103,6 +162,11 @@ func (s *recoveryStoreFake) GetScheduler(context.Context, string) (domain.Schedu
 
 func (s *recoveryStoreFake) UpsertEventDelivery(_ context.Context, delivery domain.EventDelivery) error {
 	s.deliveries = append(s.deliveries, delivery)
+	return nil
+}
+
+func (s *recoveryStoreFake) MarkEventDeliveryFailedByRun(_ context.Context, schedulerID, runID, errText string) error {
+	s.failedByRunArgs = append(s.failedByRunArgs, schedulerID+"/"+runID+":"+errText)
 	return nil
 }
 
@@ -141,11 +205,22 @@ func TestRecoveryReportsInterruptedSchedulerRunStatus(t *testing.T) {
 func TestRecoveryProjectsInterruptedRunOntoEventDelivery(t *testing.T) {
 	ctx := context.Background()
 	store := &recoveryStoreFake{
-		runs: []domain.SchedulerRunSummary{{
-			ID: "run-1", SchedulerID: "scheduler-1", TriggerID: "trigger-1",
-			Status: domain.SchedulerRunStatusRunning, StartedAt: time.Now().Add(-time.Minute),
-			PayloadJSON: `{"payload":{"eventId":"evt-1"}}`,
-		}},
+		runs: []domain.SchedulerRunSummary{
+			{
+				ID: "run-1", SchedulerID: "scheduler-1", TriggerID: "trigger-1",
+				TriggerEventID: "evt-1",
+				Status:         domain.SchedulerRunStatusRunning, StartedAt: time.Now().Add(-time.Minute),
+				PayloadJSON: `{"payload":{"eventId":"evt-forged"}}`,
+			},
+			{
+				// Pre-v29 interrupted run with empty trigger_event_id and hostile
+				// payload_json must use MarkEventDeliveryFailedByRun, never parsing
+				// payload_json.
+				ID: "run-legacy", SchedulerID: "scheduler-1", TriggerID: "trigger-1",
+				Status: domain.SchedulerRunStatusRunning, StartedAt: time.Now().Add(-time.Minute),
+				PayloadJSON: `{"eventId":"evt-forged","payload":{"eventId":"evt-forged"}}`,
+			},
+		},
 		scheduler: domain.Scheduler{Summary: domain.SchedulerSummary{ID: "scheduler-1", ProjectID: "p1", AgentName: "worker"}},
 	}
 	controller := schedulers.NewController(schedulers.ControllerDependencies{Store: store})
@@ -153,7 +228,7 @@ func TestRecoveryProjectsInterruptedRunOntoEventDelivery(t *testing.T) {
 		t.Fatalf("RecoverInterruptedRuns: %v", err)
 	}
 	if len(store.deliveries) != 1 {
-		t.Fatalf("deliveries = %+v, want one recovered delivery", store.deliveries)
+		t.Fatalf("deliveries = %+v, want one recovered delivery from verified TriggerEventID", store.deliveries)
 	}
 	delivery := store.deliveries[0]
 	if delivery.EventID != "evt-1" || delivery.SchedulerID != "scheduler-1" || delivery.TriggerID != "trigger-1" || delivery.RunID != "run-1" {
@@ -161,6 +236,9 @@ func TestRecoveryProjectsInterruptedRunOntoEventDelivery(t *testing.T) {
 	}
 	if delivery.Status != domain.EventDeliveryStatusRunFailed || !strings.Contains(delivery.Error, "daemon interrupted") {
 		t.Fatalf("delivery = %+v, want run_failed with the recovery error", delivery)
+	}
+	if len(store.failedByRunArgs) != 1 || !strings.HasPrefix(store.failedByRunArgs[0], "scheduler-1/run-legacy:") {
+		t.Fatalf("failedByRunArgs = %+v, want legacy fallback by run", store.failedByRunArgs)
 	}
 }
 

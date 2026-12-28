@@ -91,8 +91,17 @@ func (f Filter) Matches(event *Event) bool {
 			return false
 		}
 	}
-	if IsLogType(event.Type) && !f.includeLogs {
-		if _, explicit := f.explicitLogs[event.Type]; !explicit {
+	return f.MatchesType(event.Type)
+}
+
+// MatchesType reports whether this subscription's event-type filter admits
+// eventType, ignoring project and severity filters.
+func (f Filter) MatchesType(eventType string) bool {
+	if eventType == "" {
+		return false
+	}
+	if IsLogType(eventType) && !f.includeLogs {
+		if _, explicit := f.explicitLogs[eventType]; !explicit {
 			return false
 		}
 	}
@@ -101,12 +110,12 @@ func (f Filter) Matches(event *Event) bool {
 	}
 	for _, pattern := range f.patterns {
 		if prefix, ok := strings.CutSuffix(pattern, ".*"); ok {
-			if strings.HasPrefix(event.Type, prefix+".") {
+			if strings.HasPrefix(eventType, prefix+".") {
 				return true
 			}
 			continue
 		}
-		if event.Type == pattern {
+		if eventType == pattern {
 			return true
 		}
 	}

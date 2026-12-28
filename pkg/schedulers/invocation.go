@@ -62,7 +62,11 @@ func (e *InvocationExecutor) Invoke(ctx context.Context, scheduler domain.Schedu
 		}
 	}
 	ctx = events.WithPublisherProject(ctx, scheduler.Summary.ProjectID)
-	host := e.deps.HostFactory(scheduler, RuntimeExecutionContext{ID: correlationID, Kind: ExecutionKindInvocation}, TriggerEventMetadata{})
+	host := e.deps.HostFactory(scheduler, RuntimeExecutionContext{
+		ID:            correlationID,
+		Kind:          ExecutionKindInvocation,
+		CorrelationID: correlationID,
+	}, TriggerEventMetadata{})
 	startedAt := time.Now().UTC()
 	maxAsyncLLM, maxAsyncAgent := AsyncConcurrencyFromSchedulerEnv(scheduler.EnvItems)
 	execution, execErr := e.deps.Engine.Execute(ctx, SchedulerExecutionRequest{

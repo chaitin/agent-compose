@@ -110,6 +110,7 @@ type resolvedWebhookEvent struct {
 	Body           map[string]any
 	CompactBody    string
 	IdempotencyKey string
+	CorrelationID  string
 }
 
 // resolveWebhookEvent validates, authorizes, and decodes the inbound webhook
@@ -168,6 +169,10 @@ func (h routeHandler) resolveWebhookEvent(c echo.Context) (resolvedWebhookEvent,
 	if err != nil {
 		return resolvedWebhookEvent{}, true, c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 	}
+	correlationID, err := ExtractCorrelationID(c.Request(), body)
+	if err != nil {
+		return resolvedWebhookEvent{}, true, c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+	}
 	idempotencyKey := ExtractIdempotencyKey(c.Request())
 	if existing, ok, err := h.store().FindEventByIdempotencyKey(c.Request().Context(), topic, idempotencyKey); err != nil {
 		return resolvedWebhookEvent{}, true, c.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to load webhook event"})
@@ -183,6 +188,7 @@ func (h routeHandler) resolveWebhookEvent(c echo.Context) (resolvedWebhookEvent,
 		Body:           body,
 		CompactBody:    compactBody,
 		IdempotencyKey: idempotencyKey,
+		CorrelationID:  correlationID,
 	}, false, nil
 }
 
@@ -190,7 +196,7 @@ func (h routeHandler) resolveWebhookEvent(c echo.Context) (resolvedWebhookEvent,
 // persists it, and writes the HTTP response.
 func (h routeHandler) storeWebhookEvent(c echo.Context, resolved resolvedWebhookEvent) error {
 	eventID := h.newEventID()
-	correlationID := ExtractCorrelationID(c.Request(), resolved.Body)
+	correlationID := resolved.CorrelationID
 	if correlationID == "" {
 		correlationID = eventID
 	}

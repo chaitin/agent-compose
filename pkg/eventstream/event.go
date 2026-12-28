@@ -14,16 +14,17 @@ import (
 // Event type names are part of the public API. Add new values only when the
 // daemon can actually emit them; clients use them for filtering.
 const (
-	TypeRunStatus          = "run.status"
-	TypeRunEvent           = "run.event"
-	TypeRunLog             = "run.log"
-	TypeSchedulerRunStatus = "scheduler.run.status"
-	TypeSchedulerEvent     = "scheduler.event"
-	TypeSchedulerUpdate    = "scheduler.updated"
-	TypeSandboxStatus      = "sandbox.status"
-	TypeSandboxEvent       = "sandbox.event"
-	TypeSandboxCellOutput  = "sandbox.cell.output"
-	TypeSandboxRemoved     = "sandbox.removed"
+	TypeRunStatus             = "run.status"
+	TypeRunEvent              = "run.event"
+	TypeRunLog                = "run.log"
+	TypeSchedulerRunStatus    = "scheduler.run.status"
+	TypeSchedulerEvent        = "scheduler.event"
+	TypeSchedulerUpdate       = "scheduler.updated"
+	TypeSandboxStatus         = "sandbox.status"
+	TypeSandboxEvent          = "sandbox.event"
+	TypeSandboxCellOutput     = "sandbox.cell.output"
+	TypeSandboxRemoved        = "sandbox.removed"
+	TypeExecutionEventChanged = "execution.event.changed"
 )
 
 // eventTypes is the stable order reported by GetEventStreamCapabilities.
@@ -38,6 +39,7 @@ var eventTypes = []string{
 	TypeSandboxEvent,
 	TypeSandboxCellOutput,
 	TypeSandboxRemoved,
+	TypeExecutionEventChanged,
 }
 
 // EventTypes returns the stable list of event types this daemon can emit.
@@ -97,16 +99,17 @@ type Event struct {
 	ProjectID  string
 	Severity   Severity
 
-	RunStatus          *RunStatusEvent
-	RunEvent           *RunEvent
-	RunLog             *RunLogEvent
-	SchedulerRunStatus *SchedulerRunStatusEvent
-	SchedulerEvent     *SchedulerEvent
-	SchedulerUpdate    *SchedulerUpdateEvent
-	SandboxStatus      *SandboxStatusEvent
-	SandboxEvent       *SandboxEvent
-	SandboxCellOutput  *SandboxCellOutputEvent
-	SandboxRemoved     *SandboxRemovedEvent
+	RunStatus             *RunStatusEvent
+	RunEvent              *RunEvent
+	RunLog                *RunLogEvent
+	SchedulerRunStatus    *SchedulerRunStatusEvent
+	SchedulerEvent        *SchedulerEvent
+	SchedulerUpdate       *SchedulerUpdateEvent
+	SandboxStatus         *SandboxStatusEvent
+	SandboxEvent          *SandboxEvent
+	SandboxCellOutput     *SandboxCellOutputEvent
+	SandboxRemoved        *SandboxRemovedEvent
+	ExecutionEventChanged *ExecutionEventChangedEvent
 }
 
 // RunStatusEvent carries the current run snapshot so a consumer can apply it
@@ -200,4 +203,14 @@ type SandboxCellOutputEvent struct {
 	CellID    string
 	Stream    string
 	Data      string
+}
+
+// ExecutionEventChangedEvent is a staleness hint emitted after a persistent
+// topic event is created or its dispatch status/reason changes. Consumers fetch
+// authoritative event details via ListCorrelationEvents.
+type ExecutionEventChangedEvent struct {
+	EventID            string
+	PublisherType      string
+	PublisherProjectID string
+	PublisherRunID     string
 }

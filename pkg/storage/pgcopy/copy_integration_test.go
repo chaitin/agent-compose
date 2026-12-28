@@ -43,7 +43,7 @@ func TestPostgresCopyIntegration(t *testing.T) {
 	for _, table := range result.Tables {
 		counts[table.Table] = table.Rows
 	}
-	for table, want := range map[string]int64{"project": 1, "project_agent": 1, "project_run": 1, "project_run_event": 2, "event": 1, "volumes": 1} {
+	for table, want := range map[string]int64{"project": 1, "project_agent": 1, "project_scheduler": 1, "scheduler_run": 1, "project_run": 1, "project_run_event": 2, "event": 1, "volumes": 1} {
 		if counts[table] != want {
 			t.Fatalf("table %s copied %d rows, want %d (%v)", table, counts[table], want, counts)
 		}
@@ -65,8 +65,23 @@ func TestPostgresCopyIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read copied run: %v", err)
 	}
-	if run.Output != "out\uFFFDput" {
-		t.Fatalf("copied run output = %q, want NUL replaced by U+FFFD", run.Output)
+	if run.Output != "out\uFFFDput" || run.CorrelationID != "corr-copy" {
+		t.Fatalf("copied run = (%q, corr=%q), want NUL replaced by U+FFFD and corr-copy", run.Output, run.CorrelationID)
+	}
+	schedRun, err := store.GetSchedulerRun(ctx, "scheduler-copy", "sched-run-copy")
+	if err != nil {
+		t.Fatalf("read copied scheduler run: %v", err)
+	}
+	if schedRun.CorrelationID != "corr-copy" || schedRun.TriggerEventID != "event-copy" ||
+		schedRun.TriggerPublisherRunID != "pub-run-copy" || schedRun.TriggerPublisherType != domain.TopicEventSourceScheduler {
+		t.Fatalf("copied scheduler run trace fields = %+v", schedRun)
+	}
+	copiedEvent, err := store.GetEvent(ctx, "event-copy")
+	if err != nil {
+		t.Fatalf("read copied event: %v", err)
+	}
+	if copiedEvent.HopDepth != 2 || copiedEvent.RuntimeParentEventID != "event-parent-copy" || copiedEvent.DispatchReason != domain.EventDispatchReasonMaxHopDepthExceeded {
+		t.Fatalf("copied event trace fields = %+v", copiedEvent)
 	}
 	events, err := store.ListProjectRunEvents(ctx, "run-copy", 0, 10)
 	if err != nil {
@@ -114,12 +129,26 @@ func seedSQLiteSource(t *testing.T, ctx context.Context) string {
 	}
 	run, err := store.CreateProjectRun(ctx, domain.ProjectRunRecord{
 		RunID: "run-copy", ProjectID: project.ID, AgentName: "worker", AgentID: agent.ID,
-		Status: domain.ProjectRunStatusSucceeded,
+		CorrelationID: "corr-copy",
+		Status:        domain.ProjectRunStatusSucceeded,
 		// A shell tool printing a binary file puts NUL into the run output.
 		Output: "out\x00put",
 	})
 	if err != nil {
 		t.Fatalf("seed run: %v", err)
+	}
+	if _, err := store.UpsertProjectScheduler(ctx, domain.ProjectSchedulerRecord{
+		ID: "scheduler-copy", ProjectID: project.ID, SchedulerID: "scheduler-copy", AgentName: "worker", Revision: 1, Enabled: true, SpecJSON: `{}`,
+	}); err != nil {
+		t.Fatalf("seed scheduler: %v", err)
+	}
+	if err := store.CreateSchedulerRun(ctx, domain.SchedulerRunSummary{
+		ID: "sched-run-copy", SchedulerID: "scheduler-copy", TriggerID: "trigger-1", TriggerKind: domain.SchedulerTriggerKindEvent,
+		TriggerSource: "copy.test", CorrelationID: "corr-copy", TriggerEventID: "event-copy",
+		TriggerPublisherRunID: "pub-run-copy", TriggerPublisherType: domain.TopicEventSourceScheduler,
+		Status: domain.SchedulerRunStatusSucceeded, StartedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("seed scheduler run: %v", err)
 	}
 	for index, text := range []string{"hello", "done"} {
 		kind := domain.ProjectRunEventKindUserMessage
@@ -135,7 +164,9 @@ func seedSQLiteSource(t *testing.T, ctx context.Context) string {
 	if _, err := store.CreateEvent(ctx, domain.TopicEventRecord{
 		ID: "event-copy", Topic: "copy.test", Source: domain.TopicEventSourceWebhook,
 		CorrelationID: "corr-copy", PayloadHash: "hash", PayloadJSON: `{}`,
-		DispatchStatus: domain.TopicEventDispatchPending,
+		DispatchStatus: domain.TopicEventDispatchDeadLetter,
+		DispatchReason: domain.EventDispatchReasonMaxHopDepthExceeded,
+		HopDepth:       2, RuntimeParentEventID: "event-parent-copy",
 	}); err != nil {
 		t.Fatalf("seed event: %v", err)
 	}

@@ -125,8 +125,13 @@ func TestControllerCoverageWorkflow(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "output.txt")); err != nil {
 		t.Fatalf("artifact not written: %v", err)
 	}
-	controller.UpdateTriggerEventDelivery(ctx, domain.SchedulerRunSummary{ID: "run-1", SchedulerID: created.Summary.ID, TriggerID: "trigger-1", Status: domain.SchedulerRunStatusSucceeded, PayloadJSON: `{"payload":{"eventId":"event-1"}}`})
-	if len(store.deliveries) != 1 || store.deliveries[0].Status != domain.EventDeliveryStatusRunSucceeded {
+	// Manual run with untrusted eventId in PayloadJSON must not forge an event_delivery row.
+	controller.UpdateTriggerEventDelivery(ctx, domain.SchedulerRunSummary{ID: "run-forged", SchedulerID: created.Summary.ID, TriggerID: "trigger-1", Status: domain.SchedulerRunStatusSucceeded, PayloadJSON: `{"payload":{"eventId":"event-forged"}}`})
+	if len(store.deliveries) != 0 {
+		t.Fatalf("forged deliveries = %#v, want empty", store.deliveries)
+	}
+	controller.UpdateTriggerEventDelivery(ctx, domain.SchedulerRunSummary{ID: "run-1", SchedulerID: created.Summary.ID, TriggerID: "trigger-1", TriggerEventID: "event-1", Status: domain.SchedulerRunStatusSucceeded})
+	if len(store.deliveries) != 1 || store.deliveries[0].EventID != "event-1" || store.deliveries[0].Status != domain.EventDeliveryStatusRunSucceeded {
 		t.Fatalf("deliveries = %#v", store.deliveries)
 	}
 	controller.WakeScheduler()
@@ -265,6 +270,16 @@ func (s *controllerTestStore) SetSchedulerTriggerNextFireAt(_ context.Context, s
 func (s *controllerTestStore) AddSchedulerEvent(_ context.Context, event domain.SchedulerEvent) error {
 	s.events = append(s.events, event)
 	return nil
+}
+
+func (s *controllerTestStore) GetSchedulerRun(_ context.Context, schedulerID, runID string) (domain.SchedulerRunSummary, error) {
+	for i := len(s.runs) - 1; i >= 0; i-- {
+		run := s.runs[i]
+		if run.SchedulerID == schedulerID && run.ID == runID {
+			return run, nil
+		}
+	}
+	return domain.SchedulerRunSummary{}, domain.ErrNotFound
 }
 
 func (s *controllerTestStore) CreateSchedulerRun(_ context.Context, run domain.SchedulerRunSummary) error {

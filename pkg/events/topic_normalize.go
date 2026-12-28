@@ -15,7 +15,25 @@ import (
 const legacySourceLoader = "loader"
 
 var topicEventNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+var correlationIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:@/-]{1,128}$`)
 var httpHeaderNamePattern = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
+
+// ValidateCorrelationID trims surrounding whitespace and validates a
+// correlation identifier. An empty value returns "", nil so callers can apply
+// their default fallback.
+func ValidateCorrelationID(raw string) (string, error) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return "", nil
+	}
+	if len(value) > 128 {
+		return "", fmt.Errorf("correlation id is too long")
+	}
+	if !correlationIDPattern.MatchString(value) {
+		return "", fmt.Errorf("correlation id contains invalid characters")
+	}
+	return value, nil
+}
 
 func ValidateTopicName(topic string) error {
 	topic = strings.TrimSpace(topic)
@@ -87,6 +105,51 @@ func NormalizeDispatchStatus(status string) string {
 		return domain.TopicEventDispatchDeadLetter
 	case domain.TopicEventDispatchCanceled:
 		return domain.TopicEventDispatchCanceled
+	default:
+		return ""
+	}
+}
+
+// NormalizeDispatchReason maps a dispatch reason to a known closed reason code,
+// returning empty for empty or unrecognized inputs so arbitrary error text is
+// never stored or surfaced as a display reason.
+func NormalizeDispatchReason(reason string) string {
+	switch strings.ToLower(strings.TrimSpace(reason)) {
+	case domain.EventDispatchReasonNoSubscriber:
+		return domain.EventDispatchReasonNoSubscriber
+	case domain.EventDispatchReasonInvalidPayload:
+		return domain.EventDispatchReasonInvalidPayload
+	case domain.EventDispatchReasonTargetUnavailable:
+		return domain.EventDispatchReasonTargetUnavailable
+	case domain.EventDispatchReasonAttemptsExhausted:
+		return domain.EventDispatchReasonAttemptsExhausted
+	case domain.EventDispatchReasonMaxHopDepthExceeded:
+		return domain.EventDispatchReasonMaxHopDepthExceeded
+	case domain.EventDispatchReasonCanceledByCaller:
+		return domain.EventDispatchReasonCanceledByCaller
+	case domain.EventDispatchReasonSchedulerBusy:
+		return domain.EventDispatchReasonSchedulerBusy
+	case domain.EventDispatchReasonQueueFull:
+		return domain.EventDispatchReasonQueueFull
+	case domain.EventDispatchReasonDeliveryError:
+		return domain.EventDispatchReasonDeliveryError
+	default:
+		return ""
+	}
+}
+
+// EffectiveDispatchReason returns the display-safe closed dispatch reason for
+// an event, falling back for pre-v29 rows whose stored dispatch_reason is
+// empty without ever inspecting last_error or payload_json.
+func EffectiveDispatchReason(status, storedReason string) string {
+	if normalized := NormalizeDispatchReason(storedReason); normalized != "" {
+		return normalized
+	}
+	switch NormalizeDispatchStatus(status) {
+	case domain.TopicEventDispatchNoSubscriber:
+		return domain.EventDispatchReasonNoSubscriber
+	case domain.TopicEventDispatchCanceled:
+		return domain.EventDispatchReasonCanceledByCaller
 	default:
 		return ""
 	}

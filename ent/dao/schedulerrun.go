@@ -45,8 +45,16 @@ type SchedulerRun struct {
 	// ArtifactsDir holds the value of the "artifacts_dir" field.
 	ArtifactsDir string `json:"artifacts_dir,omitempty"`
 	// ChangeSeq holds the value of the "change_seq" field.
-	ChangeSeq    int64 `json:"change_seq,omitempty"`
-	selectValues sql.SelectValues
+	ChangeSeq int64 `json:"change_seq,omitempty"`
+	// CorrelationID holds the value of the "correlation_id" field.
+	CorrelationID string `json:"correlation_id,omitempty"`
+	// TriggerEventID holds the value of the "trigger_event_id" field.
+	TriggerEventID string `json:"trigger_event_id,omitempty"`
+	// TriggerPublisherRunID holds the value of the "trigger_publisher_run_id" field.
+	TriggerPublisherRunID string `json:"trigger_publisher_run_id,omitempty"`
+	// TriggerPublisherType holds the value of the "trigger_publisher_type" field.
+	TriggerPublisherType string `json:"trigger_publisher_type,omitempty"`
+	selectValues         sql.SelectValues
 }
 
 // scanValues returns the types for scanning values from sql.Rows.
@@ -56,7 +64,7 @@ func (*SchedulerRun) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case schedulerrun.FieldStartedAt, schedulerrun.FieldCompletedAt, schedulerrun.FieldDurationMs, schedulerrun.FieldChangeSeq:
 			values[i] = new(sql.NullInt64)
-		case schedulerrun.FieldID, schedulerrun.FieldSchedulerID, schedulerrun.FieldClientRequestID, schedulerrun.FieldTriggerID, schedulerrun.FieldTriggerKind, schedulerrun.FieldTriggerSource, schedulerrun.FieldStatus, schedulerrun.FieldError, schedulerrun.FieldResultJSON, schedulerrun.FieldPayloadJSON, schedulerrun.FieldSourceScriptSha256, schedulerrun.FieldArtifactsDir:
+		case schedulerrun.FieldID, schedulerrun.FieldSchedulerID, schedulerrun.FieldClientRequestID, schedulerrun.FieldTriggerID, schedulerrun.FieldTriggerKind, schedulerrun.FieldTriggerSource, schedulerrun.FieldStatus, schedulerrun.FieldError, schedulerrun.FieldResultJSON, schedulerrun.FieldPayloadJSON, schedulerrun.FieldSourceScriptSha256, schedulerrun.FieldArtifactsDir, schedulerrun.FieldCorrelationID, schedulerrun.FieldTriggerEventID, schedulerrun.FieldTriggerPublisherRunID, schedulerrun.FieldTriggerPublisherType:
 			values[i] = new(sql.NullString)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -169,6 +177,30 @@ func (_m *SchedulerRun) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.ChangeSeq = value.Int64
 			}
+		case schedulerrun.FieldCorrelationID:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field correlation_id", values[i])
+			} else if value.Valid {
+				_m.CorrelationID = value.String
+			}
+		case schedulerrun.FieldTriggerEventID:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field trigger_event_id", values[i])
+			} else if value.Valid {
+				_m.TriggerEventID = value.String
+			}
+		case schedulerrun.FieldTriggerPublisherRunID:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field trigger_publisher_run_id", values[i])
+			} else if value.Valid {
+				_m.TriggerPublisherRunID = value.String
+			}
+		case schedulerrun.FieldTriggerPublisherType:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field trigger_publisher_type", values[i])
+			} else if value.Valid {
+				_m.TriggerPublisherType = value.String
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -249,6 +281,18 @@ func (_m *SchedulerRun) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("change_seq=")
 	builder.WriteString(fmt.Sprintf("%v", _m.ChangeSeq))
+	builder.WriteString(", ")
+	builder.WriteString("correlation_id=")
+	builder.WriteString(_m.CorrelationID)
+	builder.WriteString(", ")
+	builder.WriteString("trigger_event_id=")
+	builder.WriteString(_m.TriggerEventID)
+	builder.WriteString(", ")
+	builder.WriteString("trigger_publisher_run_id=")
+	builder.WriteString(_m.TriggerPublisherRunID)
+	builder.WriteString(", ")
+	builder.WriteString("trigger_publisher_type=")
+	builder.WriteString(_m.TriggerPublisherType)
 	builder.WriteByte(')')
 	return builder.String()
 }

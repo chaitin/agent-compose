@@ -48,6 +48,7 @@ func NewSchedulerController(di do.Injector) (*schedulers.Controller, error) {
 		},
 		Store:              configDB,
 		EventDeliveryScope: config.EventDeliveryScope,
+		MaxEventHopDepth:   config.EventMaxHopDepth,
 		Engine:             do.MustInvoke[schedulers.SchedulerEngine](di),
 		Publisher:          bus,
 		Notifier:           notifier,

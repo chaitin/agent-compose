@@ -41,16 +41,22 @@ func TestCommandAndEventHelperWorkflows(t *testing.T) {
 	}
 
 	published, err := NewPublishedTopicEvent(PublishTopicEventRequest{
-		Topic:       "runtime.demo",
-		PayloadJSON: `{"correlation_id":"corr","parentEventId":"parent","provider":"test","ok":true}`,
-		Trigger:     TriggerEventMetadata{EventID: "trigger-event"},
-		SchedulerID: "scheduler-1",
-		RunID:       "run-1",
+		Topic:         "runtime.demo",
+		PayloadJSON:   `{"correlation_id":"corr-payload","parentEventId":"parent-payload","provider":"test","ok":true}`,
+		CorrelationID: "corr-runtime",
+		Trigger:       TriggerEventMetadata{EventID: "trigger-event", CorrelationID: "corr-trigger", HopDepth: 2},
+		SchedulerID:   "scheduler-1",
+		RunID:         "run-1",
 	})
 	if err != nil {
 		t.Fatalf("NewPublishedTopicEvent returned error: %v", err)
 	}
-	if published.Record.Topic != "runtime.demo" || published.Record.CorrelationID != "corr" || published.Record.ParentEventID != "parent" || published.Record.PublisherRunID != "run-1" {
+	if published.Record.Topic != "runtime.demo" ||
+		published.Record.CorrelationID != "corr-runtime" ||
+		published.Record.ParentEventID != "trigger-event" ||
+		published.Record.RuntimeParentEventID != "trigger-event" ||
+		published.Record.HopDepth != 3 ||
+		published.Record.PublisherRunID != "run-1" {
 		t.Fatalf("published record = %#v", published.Record)
 	}
 	updated, err := UpdatePublishedTopicEventSequence(published, 42)
@@ -79,12 +85,7 @@ func TestCommandAndEventHelperWorkflows(t *testing.T) {
 	if err := ValidatePublishTopic("external.ready"); err != nil {
 		t.Fatalf("external topic should be valid: %v", err)
 	}
-	metaPayload, _ := json.Marshal(map[string]any{"payload": map[string]any{"eventId": "evt", "correlationId": "corr", "sequence": json.Number("12")}})
-	meta := ParseTriggerEventMetadata(string(metaPayload))
-	if meta.EventID != "evt" || meta.CorrelationID != "corr" || meta.Sequence != 12 {
-		t.Fatalf("metadata = %#v", meta)
-	}
-	if ParseTriggerEventMetadata("{bad").EventID != "" || Int64FromMap(map[string]any{"n": int64(5)}, "n") != 5 {
+	if Int64FromMap(map[string]any{"n": json.Number("12")}, "n") != 12 || Int64FromMap(map[string]any{"n": int64(5)}, "n") != 5 {
 		t.Fatalf("metadata helpers failed")
 	}
 

@@ -29,9 +29,9 @@ func TestEventDispatcherBusyReleasesWithoutSpendingAttemptBudget(t *testing.T) {
 	event := domain.SchedulerTopicEvent{
 		Topic: "topic.one", Source: domain.TopicEventSourceScheduler,
 		Payload: map[string]any{}, CreatedAt: time.Now().UTC(),
-		Retry: func(context.Context, string) error { outcome <- "retry"; return nil },
-		RetryCapacity: func(_ context.Context, reason string) error {
-			outcome <- "capacity:" + reason
+		Retry: func(context.Context, string, string) error { outcome <- "retry"; return nil },
+		RetryCapacity: func(_ context.Context, dispatchReason, reason string) error {
+			outcome <- "capacity:" + dispatchReason + ":" + reason
 			return nil
 		},
 		Release: func() { outcome <- "release" },
@@ -51,7 +51,7 @@ func TestEventDispatcherBusyReleasesWithoutSpendingAttemptBudget(t *testing.T) {
 
 	select {
 	case got := <-outcome:
-		if got != "capacity:scheduler is already running" {
+		if got != "capacity:"+domain.EventDispatchReasonSchedulerBusy+":scheduler is already running" {
 			t.Fatalf("outcome = %q, want a capacity release", got)
 		}
 	case <-time.After(2 * time.Second):
@@ -77,50 +77,51 @@ func TestEventDispatcherDeadLettersPermanentFailures(t *testing.T) {
 	missingScheduler := domain.ResourceError(domain.ErrNotFound, "scheduler", "scheduler-1", "scheduler not found", nil)
 
 	for _, test := range []struct {
-		name       string
-		source     string
-		payload    map[string]any
-		prepareErr error
-		busy       bool
-		want       string
-		wantReason string
+		name               string
+		source             string
+		payload            map[string]any
+		prepareErr         error
+		busy               bool
+		want               string
+		wantDispatchReason string
+		wantReason         string
 	}{
 		{
 			name: "unencodable payload", source: domain.TopicEventSourceScheduler,
 			payload: map[string]any{"bad": make(chan int)},
-			want:    "dead-letter", wantReason: "encode topic event payload",
+			want:    "dead-letter", wantDispatchReason: domain.EventDispatchReasonInvalidPayload, wantReason: "encode topic event payload",
 		},
 		{
 			name: "trigger no longer exists", source: domain.TopicEventSourceScheduler,
-			prepareErr: missingTrigger, want: "dead-letter", wantReason: "scheduler trigger not found",
+			prepareErr: missingTrigger, want: "dead-letter", wantDispatchReason: domain.EventDispatchReasonTargetUnavailable, wantReason: "scheduler trigger not found",
 		},
 		{
 			name: "scheduler no longer exists", source: domain.TopicEventSourceScheduler,
-			prepareErr: missingScheduler, want: "dead-letter", wantReason: "scheduler not found",
+			prepareErr: missingScheduler, want: "dead-letter", wantDispatchReason: domain.EventDispatchReasonTargetUnavailable, wantReason: "scheduler not found",
 		},
 		{
 			name: "webhook prepare finds no trigger", source: domain.TopicEventSourceWebhook,
-			prepareErr: missingTrigger, want: "dead-letter", wantReason: "scheduler trigger not found",
+			prepareErr: missingTrigger, want: "dead-letter", wantDispatchReason: domain.EventDispatchReasonTargetUnavailable, wantReason: "scheduler trigger not found",
 		},
 		{
 			name: "busy scheduler retries", source: domain.TopicEventSourceScheduler,
-			busy: true, want: "retry", wantReason: "scheduler is already running",
+			busy: true, want: "retry", wantDispatchReason: domain.EventDispatchReasonSchedulerBusy, wantReason: "scheduler is already running",
 		},
 		{
 			name: "transient failure retries", source: domain.TopicEventSourceScheduler,
-			prepareErr: errors.New("engine exploded"), want: "retry", wantReason: "engine exploded",
+			prepareErr: errors.New("engine exploded"), want: "retry", wantDispatchReason: domain.EventDispatchReasonDeliveryError, wantReason: "engine exploded",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			outcome := make(chan string, 1)
 			event := domain.SchedulerTopicEvent{
 				Topic: "topic.one", Source: test.source, Payload: test.payload, CreatedAt: time.Now().UTC(),
-				Retry: func(_ context.Context, reason string) error {
-					outcome <- "retry:" + reason
+				Retry: func(_ context.Context, dispatchReason, reason string) error {
+					outcome <- "retry:" + dispatchReason + ":" + reason
 					return nil
 				},
-				DeadLetter: func(_ context.Context, reason string) error {
-					outcome <- "dead-letter:" + reason
+				DeadLetter: func(_ context.Context, dispatchReason, reason string) error {
+					outcome <- "dead-letter:" + dispatchReason + ":" + reason
 					return nil
 				},
 				Release: func() { outcome <- "release" },
@@ -146,8 +147,9 @@ func TestEventDispatcherDeadLettersPermanentFailures(t *testing.T) {
 
 			select {
 			case got := <-outcome:
-				if !strings.HasPrefix(got, test.want+":") || !strings.Contains(got, test.wantReason) {
-					t.Fatalf("outcome = %q, want %q containing %q", got, test.want, test.wantReason)
+				wantPrefix := test.want + ":" + test.wantDispatchReason + ":"
+				if !strings.HasPrefix(got, wantPrefix) || !strings.Contains(got, test.wantReason) {
+					t.Fatalf("outcome = %q, want prefix %q containing %q", got, wantPrefix, test.wantReason)
 				}
 			case <-time.After(2 * time.Second):
 				t.Fatalf("no delivery outcome; want %q", test.want)
@@ -177,8 +179,8 @@ func TestEventDispatcherDispatchCapacityReleasesWithoutSpendingAttemptBudget(t *
 		reserveSlotFails bool
 		want             string
 	}{
-		{name: "busy scheduler", isBusy: true, want: "capacity:scheduler is already running"},
-		{name: "webhook queue full", reserveSlotFails: true, want: "capacity:webhook queue is full"},
+		{name: "busy scheduler", isBusy: true, want: "capacity:" + domain.EventDispatchReasonSchedulerBusy + ":scheduler is already running"},
+		{name: "webhook queue full", reserveSlotFails: true, want: "capacity:" + domain.EventDispatchReasonQueueFull + ":webhook queue is full"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			outcome := make(chan string, 4)
@@ -206,9 +208,9 @@ func TestEventDispatcherDispatchCapacityReleasesWithoutSpendingAttemptBudget(t *
 			dispatcher.Dispatch(domain.SchedulerTopicEvent{
 				Topic: "topic.one", Source: domain.TopicEventSourceWebhook,
 				Payload: map[string]any{}, CreatedAt: time.Now().UTC(),
-				Retry: func(context.Context, string) error { outcome <- "retry"; return nil },
-				RetryCapacity: func(_ context.Context, reason string) error {
-					outcome <- "capacity:" + reason
+				Retry: func(context.Context, string, string) error { outcome <- "retry"; return nil },
+				RetryCapacity: func(_ context.Context, dispatchReason, reason string) error {
+					outcome <- "capacity:" + dispatchReason + ":" + reason
 					return nil
 				},
 				Release: func() { outcome <- "release" },

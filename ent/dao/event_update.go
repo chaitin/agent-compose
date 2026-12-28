@@ -522,6 +522,73 @@ func (_u *EventUpdate) ClearPublisherProjectID() *EventUpdate {
 	return _u
 }
 
+// SetHopDepth sets the "hop_depth" field.
+func (_u *EventUpdate) SetHopDepth(v int) *EventUpdate {
+	_u.mutation.ResetHopDepth()
+	_u.mutation.SetHopDepth(v)
+	return _u
+}
+
+// SetNillableHopDepth sets the "hop_depth" field if the given value is not nil.
+func (_u *EventUpdate) SetNillableHopDepth(v *int) *EventUpdate {
+	if v != nil {
+		_u.SetHopDepth(*v)
+	}
+	return _u
+}
+
+// AddHopDepth adds value to the "hop_depth" field.
+func (_u *EventUpdate) AddHopDepth(v int) *EventUpdate {
+	_u.mutation.AddHopDepth(v)
+	return _u
+}
+
+// ClearHopDepth clears the value of the "hop_depth" field.
+func (_u *EventUpdate) ClearHopDepth() *EventUpdate {
+	_u.mutation.ClearHopDepth()
+	return _u
+}
+
+// SetRuntimeParentEventID sets the "runtime_parent_event_id" field.
+func (_u *EventUpdate) SetRuntimeParentEventID(v string) *EventUpdate {
+	_u.mutation.SetRuntimeParentEventID(v)
+	return _u
+}
+
+// SetNillableRuntimeParentEventID sets the "runtime_parent_event_id" field if the given value is not nil.
+func (_u *EventUpdate) SetNillableRuntimeParentEventID(v *string) *EventUpdate {
+	if v != nil {
+		_u.SetRuntimeParentEventID(*v)
+	}
+	return _u
+}
+
+// ClearRuntimeParentEventID clears the value of the "runtime_parent_event_id" field.
+func (_u *EventUpdate) ClearRuntimeParentEventID() *EventUpdate {
+	_u.mutation.ClearRuntimeParentEventID()
+	return _u
+}
+
+// SetDispatchReason sets the "dispatch_reason" field.
+func (_u *EventUpdate) SetDispatchReason(v string) *EventUpdate {
+	_u.mutation.SetDispatchReason(v)
+	return _u
+}
+
+// SetNillableDispatchReason sets the "dispatch_reason" field if the given value is not nil.
+func (_u *EventUpdate) SetNillableDispatchReason(v *string) *EventUpdate {
+	if v != nil {
+		_u.SetDispatchReason(*v)
+	}
+	return _u
+}
+
+// ClearDispatchReason clears the value of the "dispatch_reason" field.
+func (_u *EventUpdate) ClearDispatchReason() *EventUpdate {
+	_u.mutation.ClearDispatchReason()
+	return _u
+}
+
 // Mutation returns the EventMutation object of the builder.
 func (_u *EventUpdate) Mutation() *EventMutation {
 	return _u.mutation
@@ -712,6 +779,27 @@ func (_u *EventUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.PublisherProjectIDCleared() {
 		_spec.ClearField(event.FieldPublisherProjectID, field.TypeString)
+	}
+	if value, ok := _u.mutation.HopDepth(); ok {
+		_spec.SetField(event.FieldHopDepth, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedHopDepth(); ok {
+		_spec.AddField(event.FieldHopDepth, field.TypeInt, value)
+	}
+	if _u.mutation.HopDepthCleared() {
+		_spec.ClearField(event.FieldHopDepth, field.TypeInt)
+	}
+	if value, ok := _u.mutation.RuntimeParentEventID(); ok {
+		_spec.SetField(event.FieldRuntimeParentEventID, field.TypeString, value)
+	}
+	if _u.mutation.RuntimeParentEventIDCleared() {
+		_spec.ClearField(event.FieldRuntimeParentEventID, field.TypeString)
+	}
+	if value, ok := _u.mutation.DispatchReason(); ok {
+		_spec.SetField(event.FieldDispatchReason, field.TypeString, value)
+	}
+	if _u.mutation.DispatchReasonCleared() {
+		_spec.ClearField(event.FieldDispatchReason, field.TypeString)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
@@ -1229,6 +1317,73 @@ func (_u *EventUpdateOne) ClearPublisherProjectID() *EventUpdateOne {
 	return _u
 }
 
+// SetHopDepth sets the "hop_depth" field.
+func (_u *EventUpdateOne) SetHopDepth(v int) *EventUpdateOne {
+	_u.mutation.ResetHopDepth()
+	_u.mutation.SetHopDepth(v)
+	return _u
+}
+
+// SetNillableHopDepth sets the "hop_depth" field if the given value is not nil.
+func (_u *EventUpdateOne) SetNillableHopDepth(v *int) *EventUpdateOne {
+	if v != nil {
+		_u.SetHopDepth(*v)
+	}
+	return _u
+}
+
+// AddHopDepth adds value to the "hop_depth" field.
+func (_u *EventUpdateOne) AddHopDepth(v int) *EventUpdateOne {
+	_u.mutation.AddHopDepth(v)
+	return _u
+}
+
+// ClearHopDepth clears the value of the "hop_depth" field.
+func (_u *EventUpdateOne) ClearHopDepth() *EventUpdateOne {
+	_u.mutation.ClearHopDepth()
+	return _u
+}
+
+// SetRuntimeParentEventID sets the "runtime_parent_event_id" field.
+func (_u *EventUpdateOne) SetRuntimeParentEventID(v string) *EventUpdateOne {
+	_u.mutation.SetRuntimeParentEventID(v)
+	return _u
+}
+
+// SetNillableRuntimeParentEventID sets the "runtime_parent_event_id" field if the given value is not nil.
+func (_u *EventUpdateOne) SetNillableRuntimeParentEventID(v *string) *EventUpdateOne {
+	if v != nil {
+		_u.SetRuntimeParentEventID(*v)
+	}
+	return _u
+}
+
+// ClearRuntimeParentEventID clears the value of the "runtime_parent_event_id" field.
+func (_u *EventUpdateOne) ClearRuntimeParentEventID() *EventUpdateOne {
+	_u.mutation.ClearRuntimeParentEventID()
+	return _u
+}
+
+// SetDispatchReason sets the "dispatch_reason" field.
+func (_u *EventUpdateOne) SetDispatchReason(v string) *EventUpdateOne {
+	_u.mutation.SetDispatchReason(v)
+	return _u
+}
+
+// SetNillableDispatchReason sets the "dispatch_reason" field if the given value is not nil.
+func (_u *EventUpdateOne) SetNillableDispatchReason(v *string) *EventUpdateOne {
+	if v != nil {
+		_u.SetDispatchReason(*v)
+	}
+	return _u
+}
+
+// ClearDispatchReason clears the value of the "dispatch_reason" field.
+func (_u *EventUpdateOne) ClearDispatchReason() *EventUpdateOne {
+	_u.mutation.ClearDispatchReason()
+	return _u
+}
+
 // Mutation returns the EventMutation object of the builder.
 func (_u *EventUpdateOne) Mutation() *EventMutation {
 	return _u.mutation
@@ -1449,6 +1604,27 @@ func (_u *EventUpdateOne) sqlSave(ctx context.Context) (_node *Event, err error)
 	}
 	if _u.mutation.PublisherProjectIDCleared() {
 		_spec.ClearField(event.FieldPublisherProjectID, field.TypeString)
+	}
+	if value, ok := _u.mutation.HopDepth(); ok {
+		_spec.SetField(event.FieldHopDepth, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedHopDepth(); ok {
+		_spec.AddField(event.FieldHopDepth, field.TypeInt, value)
+	}
+	if _u.mutation.HopDepthCleared() {
+		_spec.ClearField(event.FieldHopDepth, field.TypeInt)
+	}
+	if value, ok := _u.mutation.RuntimeParentEventID(); ok {
+		_spec.SetField(event.FieldRuntimeParentEventID, field.TypeString, value)
+	}
+	if _u.mutation.RuntimeParentEventIDCleared() {
+		_spec.ClearField(event.FieldRuntimeParentEventID, field.TypeString)
+	}
+	if value, ok := _u.mutation.DispatchReason(); ok {
+		_spec.SetField(event.FieldDispatchReason, field.TypeString, value)
+	}
+	if _u.mutation.DispatchReasonCleared() {
+		_spec.ClearField(event.FieldDispatchReason, field.TypeString)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	_node = &Event{config: _u.config}

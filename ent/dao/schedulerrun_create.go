@@ -216,6 +216,62 @@ func (_c *SchedulerRunCreate) SetNillableChangeSeq(v *int64) *SchedulerRunCreate
 	return _c
 }
 
+// SetCorrelationID sets the "correlation_id" field.
+func (_c *SchedulerRunCreate) SetCorrelationID(v string) *SchedulerRunCreate {
+	_c.mutation.SetCorrelationID(v)
+	return _c
+}
+
+// SetNillableCorrelationID sets the "correlation_id" field if the given value is not nil.
+func (_c *SchedulerRunCreate) SetNillableCorrelationID(v *string) *SchedulerRunCreate {
+	if v != nil {
+		_c.SetCorrelationID(*v)
+	}
+	return _c
+}
+
+// SetTriggerEventID sets the "trigger_event_id" field.
+func (_c *SchedulerRunCreate) SetTriggerEventID(v string) *SchedulerRunCreate {
+	_c.mutation.SetTriggerEventID(v)
+	return _c
+}
+
+// SetNillableTriggerEventID sets the "trigger_event_id" field if the given value is not nil.
+func (_c *SchedulerRunCreate) SetNillableTriggerEventID(v *string) *SchedulerRunCreate {
+	if v != nil {
+		_c.SetTriggerEventID(*v)
+	}
+	return _c
+}
+
+// SetTriggerPublisherRunID sets the "trigger_publisher_run_id" field.
+func (_c *SchedulerRunCreate) SetTriggerPublisherRunID(v string) *SchedulerRunCreate {
+	_c.mutation.SetTriggerPublisherRunID(v)
+	return _c
+}
+
+// SetNillableTriggerPublisherRunID sets the "trigger_publisher_run_id" field if the given value is not nil.
+func (_c *SchedulerRunCreate) SetNillableTriggerPublisherRunID(v *string) *SchedulerRunCreate {
+	if v != nil {
+		_c.SetTriggerPublisherRunID(*v)
+	}
+	return _c
+}
+
+// SetTriggerPublisherType sets the "trigger_publisher_type" field.
+func (_c *SchedulerRunCreate) SetTriggerPublisherType(v string) *SchedulerRunCreate {
+	_c.mutation.SetTriggerPublisherType(v)
+	return _c
+}
+
+// SetNillableTriggerPublisherType sets the "trigger_publisher_type" field if the given value is not nil.
+func (_c *SchedulerRunCreate) SetNillableTriggerPublisherType(v *string) *SchedulerRunCreate {
+	if v != nil {
+		_c.SetTriggerPublisherType(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *SchedulerRunCreate) SetID(v string) *SchedulerRunCreate {
 	_c.mutation.SetID(v)
@@ -357,6 +413,22 @@ func (_c *SchedulerRunCreate) createSpec() (*SchedulerRun, *sqlgraph.CreateSpec)
 	if value, ok := _c.mutation.ChangeSeq(); ok {
 		_spec.SetField(schedulerrun.FieldChangeSeq, field.TypeInt64, value)
 		_node.ChangeSeq = value
+	}
+	if value, ok := _c.mutation.CorrelationID(); ok {
+		_spec.SetField(schedulerrun.FieldCorrelationID, field.TypeString, value)
+		_node.CorrelationID = value
+	}
+	if value, ok := _c.mutation.TriggerEventID(); ok {
+		_spec.SetField(schedulerrun.FieldTriggerEventID, field.TypeString, value)
+		_node.TriggerEventID = value
+	}
+	if value, ok := _c.mutation.TriggerPublisherRunID(); ok {
+		_spec.SetField(schedulerrun.FieldTriggerPublisherRunID, field.TypeString, value)
+		_node.TriggerPublisherRunID = value
+	}
+	if value, ok := _c.mutation.TriggerPublisherType(); ok {
+		_spec.SetField(schedulerrun.FieldTriggerPublisherType, field.TypeString, value)
+		_node.TriggerPublisherType = value
 	}
 	return _node, _spec
 }
@@ -689,6 +761,78 @@ func (u *SchedulerRunUpsert) AddChangeSeq(v int64) *SchedulerRunUpsert {
 // ClearChangeSeq clears the value of the "change_seq" field.
 func (u *SchedulerRunUpsert) ClearChangeSeq() *SchedulerRunUpsert {
 	u.SetNull(schedulerrun.FieldChangeSeq)
+	return u
+}
+
+// SetCorrelationID sets the "correlation_id" field.
+func (u *SchedulerRunUpsert) SetCorrelationID(v string) *SchedulerRunUpsert {
+	u.Set(schedulerrun.FieldCorrelationID, v)
+	return u
+}
+
+// UpdateCorrelationID sets the "correlation_id" field to the value that was provided on create.
+func (u *SchedulerRunUpsert) UpdateCorrelationID() *SchedulerRunUpsert {
+	u.SetExcluded(schedulerrun.FieldCorrelationID)
+	return u
+}
+
+// ClearCorrelationID clears the value of the "correlation_id" field.
+func (u *SchedulerRunUpsert) ClearCorrelationID() *SchedulerRunUpsert {
+	u.SetNull(schedulerrun.FieldCorrelationID)
+	return u
+}
+
+// SetTriggerEventID sets the "trigger_event_id" field.
+func (u *SchedulerRunUpsert) SetTriggerEventID(v string) *SchedulerRunUpsert {
+	u.Set(schedulerrun.FieldTriggerEventID, v)
+	return u
+}
+
+// UpdateTriggerEventID sets the "trigger_event_id" field to the value that was provided on create.
+func (u *SchedulerRunUpsert) UpdateTriggerEventID() *SchedulerRunUpsert {
+	u.SetExcluded(schedulerrun.FieldTriggerEventID)
+	return u
+}
+
+// ClearTriggerEventID clears the value of the "trigger_event_id" field.
+func (u *SchedulerRunUpsert) ClearTriggerEventID() *SchedulerRunUpsert {
+	u.SetNull(schedulerrun.FieldTriggerEventID)
+	return u
+}
+
+// SetTriggerPublisherRunID sets the "trigger_publisher_run_id" field.
+func (u *SchedulerRunUpsert) SetTriggerPublisherRunID(v string) *SchedulerRunUpsert {
+	u.Set(schedulerrun.FieldTriggerPublisherRunID, v)
+	return u
+}
+
+// UpdateTriggerPublisherRunID sets the "trigger_publisher_run_id" field to the value that was provided on create.
+func (u *SchedulerRunUpsert) UpdateTriggerPublisherRunID() *SchedulerRunUpsert {
+	u.SetExcluded(schedulerrun.FieldTriggerPublisherRunID)
+	return u
+}
+
+// ClearTriggerPublisherRunID clears the value of the "trigger_publisher_run_id" field.
+func (u *SchedulerRunUpsert) ClearTriggerPublisherRunID() *SchedulerRunUpsert {
+	u.SetNull(schedulerrun.FieldTriggerPublisherRunID)
+	return u
+}
+
+// SetTriggerPublisherType sets the "trigger_publisher_type" field.
+func (u *SchedulerRunUpsert) SetTriggerPublisherType(v string) *SchedulerRunUpsert {
+	u.Set(schedulerrun.FieldTriggerPublisherType, v)
+	return u
+}
+
+// UpdateTriggerPublisherType sets the "trigger_publisher_type" field to the value that was provided on create.
+func (u *SchedulerRunUpsert) UpdateTriggerPublisherType() *SchedulerRunUpsert {
+	u.SetExcluded(schedulerrun.FieldTriggerPublisherType)
+	return u
+}
+
+// ClearTriggerPublisherType clears the value of the "trigger_publisher_type" field.
+func (u *SchedulerRunUpsert) ClearTriggerPublisherType() *SchedulerRunUpsert {
+	u.SetNull(schedulerrun.FieldTriggerPublisherType)
 	return u
 }
 
@@ -1066,6 +1210,90 @@ func (u *SchedulerRunUpsertOne) UpdateChangeSeq() *SchedulerRunUpsertOne {
 func (u *SchedulerRunUpsertOne) ClearChangeSeq() *SchedulerRunUpsertOne {
 	return u.Update(func(s *SchedulerRunUpsert) {
 		s.ClearChangeSeq()
+	})
+}
+
+// SetCorrelationID sets the "correlation_id" field.
+func (u *SchedulerRunUpsertOne) SetCorrelationID(v string) *SchedulerRunUpsertOne {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.SetCorrelationID(v)
+	})
+}
+
+// UpdateCorrelationID sets the "correlation_id" field to the value that was provided on create.
+func (u *SchedulerRunUpsertOne) UpdateCorrelationID() *SchedulerRunUpsertOne {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.UpdateCorrelationID()
+	})
+}
+
+// ClearCorrelationID clears the value of the "correlation_id" field.
+func (u *SchedulerRunUpsertOne) ClearCorrelationID() *SchedulerRunUpsertOne {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.ClearCorrelationID()
+	})
+}
+
+// SetTriggerEventID sets the "trigger_event_id" field.
+func (u *SchedulerRunUpsertOne) SetTriggerEventID(v string) *SchedulerRunUpsertOne {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.SetTriggerEventID(v)
+	})
+}
+
+// UpdateTriggerEventID sets the "trigger_event_id" field to the value that was provided on create.
+func (u *SchedulerRunUpsertOne) UpdateTriggerEventID() *SchedulerRunUpsertOne {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.UpdateTriggerEventID()
+	})
+}
+
+// ClearTriggerEventID clears the value of the "trigger_event_id" field.
+func (u *SchedulerRunUpsertOne) ClearTriggerEventID() *SchedulerRunUpsertOne {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.ClearTriggerEventID()
+	})
+}
+
+// SetTriggerPublisherRunID sets the "trigger_publisher_run_id" field.
+func (u *SchedulerRunUpsertOne) SetTriggerPublisherRunID(v string) *SchedulerRunUpsertOne {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.SetTriggerPublisherRunID(v)
+	})
+}
+
+// UpdateTriggerPublisherRunID sets the "trigger_publisher_run_id" field to the value that was provided on create.
+func (u *SchedulerRunUpsertOne) UpdateTriggerPublisherRunID() *SchedulerRunUpsertOne {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.UpdateTriggerPublisherRunID()
+	})
+}
+
+// ClearTriggerPublisherRunID clears the value of the "trigger_publisher_run_id" field.
+func (u *SchedulerRunUpsertOne) ClearTriggerPublisherRunID() *SchedulerRunUpsertOne {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.ClearTriggerPublisherRunID()
+	})
+}
+
+// SetTriggerPublisherType sets the "trigger_publisher_type" field.
+func (u *SchedulerRunUpsertOne) SetTriggerPublisherType(v string) *SchedulerRunUpsertOne {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.SetTriggerPublisherType(v)
+	})
+}
+
+// UpdateTriggerPublisherType sets the "trigger_publisher_type" field to the value that was provided on create.
+func (u *SchedulerRunUpsertOne) UpdateTriggerPublisherType() *SchedulerRunUpsertOne {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.UpdateTriggerPublisherType()
+	})
+}
+
+// ClearTriggerPublisherType clears the value of the "trigger_publisher_type" field.
+func (u *SchedulerRunUpsertOne) ClearTriggerPublisherType() *SchedulerRunUpsertOne {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.ClearTriggerPublisherType()
 	})
 }
 
@@ -1609,6 +1837,90 @@ func (u *SchedulerRunUpsertBulk) UpdateChangeSeq() *SchedulerRunUpsertBulk {
 func (u *SchedulerRunUpsertBulk) ClearChangeSeq() *SchedulerRunUpsertBulk {
 	return u.Update(func(s *SchedulerRunUpsert) {
 		s.ClearChangeSeq()
+	})
+}
+
+// SetCorrelationID sets the "correlation_id" field.
+func (u *SchedulerRunUpsertBulk) SetCorrelationID(v string) *SchedulerRunUpsertBulk {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.SetCorrelationID(v)
+	})
+}
+
+// UpdateCorrelationID sets the "correlation_id" field to the value that was provided on create.
+func (u *SchedulerRunUpsertBulk) UpdateCorrelationID() *SchedulerRunUpsertBulk {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.UpdateCorrelationID()
+	})
+}
+
+// ClearCorrelationID clears the value of the "correlation_id" field.
+func (u *SchedulerRunUpsertBulk) ClearCorrelationID() *SchedulerRunUpsertBulk {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.ClearCorrelationID()
+	})
+}
+
+// SetTriggerEventID sets the "trigger_event_id" field.
+func (u *SchedulerRunUpsertBulk) SetTriggerEventID(v string) *SchedulerRunUpsertBulk {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.SetTriggerEventID(v)
+	})
+}
+
+// UpdateTriggerEventID sets the "trigger_event_id" field to the value that was provided on create.
+func (u *SchedulerRunUpsertBulk) UpdateTriggerEventID() *SchedulerRunUpsertBulk {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.UpdateTriggerEventID()
+	})
+}
+
+// ClearTriggerEventID clears the value of the "trigger_event_id" field.
+func (u *SchedulerRunUpsertBulk) ClearTriggerEventID() *SchedulerRunUpsertBulk {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.ClearTriggerEventID()
+	})
+}
+
+// SetTriggerPublisherRunID sets the "trigger_publisher_run_id" field.
+func (u *SchedulerRunUpsertBulk) SetTriggerPublisherRunID(v string) *SchedulerRunUpsertBulk {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.SetTriggerPublisherRunID(v)
+	})
+}
+
+// UpdateTriggerPublisherRunID sets the "trigger_publisher_run_id" field to the value that was provided on create.
+func (u *SchedulerRunUpsertBulk) UpdateTriggerPublisherRunID() *SchedulerRunUpsertBulk {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.UpdateTriggerPublisherRunID()
+	})
+}
+
+// ClearTriggerPublisherRunID clears the value of the "trigger_publisher_run_id" field.
+func (u *SchedulerRunUpsertBulk) ClearTriggerPublisherRunID() *SchedulerRunUpsertBulk {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.ClearTriggerPublisherRunID()
+	})
+}
+
+// SetTriggerPublisherType sets the "trigger_publisher_type" field.
+func (u *SchedulerRunUpsertBulk) SetTriggerPublisherType(v string) *SchedulerRunUpsertBulk {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.SetTriggerPublisherType(v)
+	})
+}
+
+// UpdateTriggerPublisherType sets the "trigger_publisher_type" field to the value that was provided on create.
+func (u *SchedulerRunUpsertBulk) UpdateTriggerPublisherType() *SchedulerRunUpsertBulk {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.UpdateTriggerPublisherType()
+	})
+}
+
+// ClearTriggerPublisherType clears the value of the "trigger_publisher_type" field.
+func (u *SchedulerRunUpsertBulk) ClearTriggerPublisherType() *SchedulerRunUpsertBulk {
+	return u.Update(func(s *SchedulerRunUpsert) {
+		s.ClearTriggerPublisherType()
 	})
 }
 

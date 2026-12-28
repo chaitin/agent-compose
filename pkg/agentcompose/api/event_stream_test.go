@@ -293,6 +293,7 @@ func TestStreamEventToProtoCoversEveryPayload(t *testing.T) {
 		{Type: eventstream.TypeSandboxEvent, SandboxEvent: &eventstream.SandboxEvent{SandboxID: "sandbox-1", Event: domain.SandboxEvent{ID: "be-1"}}},
 		{Type: eventstream.TypeSandboxCellOutput, SandboxCellOutput: &eventstream.SandboxCellOutputEvent{SandboxID: "sandbox-1", Data: "out"}},
 		{Type: eventstream.TypeSandboxRemoved, SandboxRemoved: &eventstream.SandboxRemovedEvent{SandboxID: "sandbox-1", ProjectID: "p1"}},
+		{Type: eventstream.TypeExecutionEventChanged, ProjectID: "p1", ExecutionEventChanged: &eventstream.ExecutionEventChangedEvent{EventID: "evt-1", PublisherType: "scheduler", PublisherProjectID: "p1", PublisherRunID: "srun-1"}},
 	}
 	for _, event := range events {
 		mapped := streamEventToProto(event)
@@ -588,5 +589,88 @@ func TestSendGapCarriesSafeCursor(t *testing.T) {
 	}
 	if frame.GetControl().GetDroppedEvents() != 1 {
 		t.Fatalf("dropped events = %d, want 1", frame.GetControl().GetDroppedEvents())
+	}
+}
+
+func TestEventStreamWatchEventsExecutionEventChangedAndCapabilities(t *testing.T) {
+	broker := eventstream.NewBroker(eventStreamTestConfig())
+	defer broker.Close()
+	client, closeServer := newEventStreamTestClient(t, NewEventStreamHandler(broker))
+	defer closeServer()
+
+	caps, err := client.GetEventStreamCapabilities(context.Background(), connect.NewRequest(&agentcomposev2.GetEventStreamCapabilitiesRequest{}))
+	if err != nil {
+		t.Fatalf("GetEventStreamCapabilities: %v", err)
+	}
+	found := false
+	for _, eventType := range caps.Msg.GetEventTypes() {
+		if eventType == eventstream.TypeExecutionEventChanged {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("capabilities event_types %v missing %q", caps.Msg.GetEventTypes(), eventstream.TypeExecutionEventChanged)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stream, err := client.WatchEvents(ctx, connect.NewRequest(&agentcomposev2.WatchEventsRequest{
+		ProjectIds: []string{"p1"},
+		EventTypes: []string{eventstream.TypeExecutionEventChanged},
+	}))
+	if err != nil {
+		t.Fatalf("WatchEvents: %v", err)
+	}
+	if !stream.Receive() || stream.Msg().GetControl().GetKind() != agentcomposev2.StreamControl_KIND_HELLO {
+		t.Fatalf("missing HELLO: %v", stream.Err())
+	}
+
+	// Publish two transitions for the same event_id and ensure distinct StreamEvent.id.
+	broker.Publish(&eventstream.Event{
+		Type:      eventstream.TypeExecutionEventChanged,
+		ProjectID: "p1",
+		Severity:  eventstream.SeverityInfo,
+		ExecutionEventChanged: &eventstream.ExecutionEventChangedEvent{
+			EventID:            "evt_same",
+			PublisherType:      domain.TopicEventSourceScheduler,
+			PublisherProjectID: "p1",
+			PublisherRunID:     "srun_1",
+		},
+	})
+	if !stream.Receive() {
+		t.Fatalf("missing first event: %v", stream.Err())
+	}
+	first := stream.Msg().GetEvents()[0]
+	if first.GetType() != eventstream.TypeExecutionEventChanged || first.GetProjectId() != "p1" {
+		t.Fatalf("first event = %+v", first)
+	}
+	firstPayload := first.GetExecutionEventChanged()
+	if firstPayload.GetEventId() != "evt_same" || firstPayload.GetPublisherType() != "scheduler" ||
+		firstPayload.GetPublisherProjectId() != "p1" || firstPayload.GetPublisherRunId() != "srun_1" {
+		t.Fatalf("first payload = %+v", firstPayload)
+	}
+
+	broker.Publish(&eventstream.Event{
+		Type:      eventstream.TypeExecutionEventChanged,
+		ProjectID: "p1",
+		Severity:  eventstream.SeverityError,
+		ExecutionEventChanged: &eventstream.ExecutionEventChangedEvent{
+			EventID:            "evt_same",
+			PublisherType:      domain.TopicEventSourceScheduler,
+			PublisherProjectID: "p1",
+			PublisherRunID:     "srun_1",
+		},
+	})
+	if !stream.Receive() {
+		t.Fatalf("missing second event: %v", stream.Err())
+	}
+	second := stream.Msg().GetEvents()[0]
+	if second.GetId() == first.GetId() || second.GetCursor() == first.GetCursor() {
+		t.Fatalf("repeated transition reused id/cursor: first=%q/%q second=%q/%q",
+			first.GetId(), first.GetCursor(), second.GetId(), second.GetCursor())
+	}
+	if second.GetSeverity() != agentcomposev2.EventSeverity_EVENT_SEVERITY_ERROR {
+		t.Fatalf("second severity = %v, want ERROR", second.GetSeverity())
 	}
 }

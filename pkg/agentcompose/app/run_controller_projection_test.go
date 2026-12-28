@@ -48,6 +48,15 @@ func TestRunAttachInputFromProtoPreservesLegacyRequestVolumeBehavior(t *testing.
 	}
 }
 
+func TestRunAttachInputPreservesOpeningCorrelationID(t *testing.T) {
+	input := runAttachInputFromProto(&agentcomposev2.AttachAgentRunRequest{Frame: &agentcomposev2.AttachAgentRunRequest_Start{Start: &agentcomposev2.AttachAgentRunStart{
+		Request: &agentcomposev2.RunAgentRequest{ClientRequestId: "key", CorrelationId: "group"},
+	}}})
+	if input.Request.ClientRequestID != "key" || input.Request.CorrelationID != "group" {
+		t.Fatalf("opening request = %+v", input.Request)
+	}
+}
+
 func TestRunAttachInputFromProtoPreservesResumeOptions(t *testing.T) {
 	input := runAttachInputFromProto(&agentcomposev2.AttachAgentRunRequest{Frame: &agentcomposev2.AttachAgentRunRequest_Start{Start: &agentcomposev2.AttachAgentRunStart{
 		RunId: " run-1 ", DisconnectPolicy: agentcomposev2.AttachDisconnectPolicy_ATTACH_DISCONNECT_POLICY_DETACH,

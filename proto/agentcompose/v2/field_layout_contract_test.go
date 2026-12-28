@@ -26,10 +26,28 @@ func TestV2FreezeFieldLayout(t *testing.T) {
 		"agentcompose.v2.ProjectScheduler":         {"enabled": 4, "description": 7},
 		"agentcompose.v2.GetSchedulerRequest":      {"project": 1, "agent_name": 2, "scheduler_id": 3},
 		"agentcompose.v2.ProjectSpec":              {"agents": 3, "octobus_servers": 7},
-		"agentcompose.v2.RunAgentRequest":          {"env": 5, "payload_json": 16},
+		"agentcompose.v2.RunAgentRequest":          {"env": 5, "payload_json": 16, "correlation_id": 19},
+		"agentcompose.v2.StartSchedulerRunRequest": {"client_request_id": 5, "correlation_id": 6},
 		"agentcompose.v2.StartAgentRunRequest":     {"run": 1, "interactive": 2},
 		"agentcompose.v2.ListRunsRequest":          {"scheduler_id": 3, "sandbox_id": 10, "scheduler_run_id": 11},
-		"agentcompose.v2.RunSummary":               {"exit_code": 11, "sandbox_short_id": 21, "scheduler_run_id": 22},
+		"agentcompose.v2.RunSummary":               {"exit_code": 11, "sandbox_short_id": 21, "scheduler_run_id": 22, "correlation_id": 25},
+		"agentcompose.v2.SchedulerRun": {
+			"client_request_id": 19, "correlation_id": 20, "trigger_event_id": 21,
+			"trigger_topic": 22, "trigger_publisher_run_id": 23, "trigger_publisher_type": 24,
+		},
+		"agentcompose.v2.StreamEvent": {
+			"sandbox_removed": 19, "execution_event_changed": 20,
+		},
+		"agentcompose.v2.ListCorrelationEventsRequest":  {"correlation_id": 1, "limit": 2},
+		"agentcompose.v2.ListCorrelationEventsResponse": {"events": 1, "truncated": 2},
+		"agentcompose.v2.ExecutionEvent": {
+			"event_id": 1, "correlation_id": 2, "parent_event_id": 3,
+			"publisher_type": 4, "publisher_project_id": 5, "publisher_run_id": 6,
+			"topic": 7, "occurred_at": 8, "dispatch_status": 9, "dispatch_reason": 10,
+		},
+		"agentcompose.v2.StreamExecutionEventChanged": {
+			"event_id": 1, "publisher_type": 2, "publisher_project_id": 3, "publisher_run_id": 4,
+		},
 		"agentcompose.v2.TranscriptEvent":          {"name": 3, "created_at": 5},
 		"agentcompose.v2.ListImagesResponse":       {"store_status": 3},
 		"agentcompose.v2.PruneCachesRequest":       {"force": 2},
@@ -84,6 +102,48 @@ func TestV2FreezeFieldLayout(t *testing.T) {
 	value := File_agentcompose_v2_agentcompose_proto.Enums().ByName("CacheDomain").Values().ByName("CACHE_DOMAIN_SKILL_ARTIFACT_CACHE")
 	if value.Number() != 4 {
 		t.Errorf("CACHE_DOMAIN_SKILL_ARTIFACT_CACHE number = %d, want 4", value.Number())
+	}
+
+	wantEnums := map[protoreflect.Name]map[protoreflect.Name]protoreflect.EnumNumber{
+		"ExecutionEventDispatchStatus": {
+			"EXECUTION_EVENT_DISPATCH_STATUS_UNSPECIFIED":       0,
+			"EXECUTION_EVENT_DISPATCH_STATUS_PENDING":           1,
+			"EXECUTION_EVENT_DISPATCH_STATUS_PUBLISHING_TO_BUS": 2,
+			"EXECUTION_EVENT_DISPATCH_STATUS_RETRYING":          3,
+			"EXECUTION_EVENT_DISPATCH_STATUS_PUBLISHED_TO_BUS":  4,
+			"EXECUTION_EVENT_DISPATCH_STATUS_NO_SUBSCRIBER":     5,
+			"EXECUTION_EVENT_DISPATCH_STATUS_DEAD_LETTER":       6,
+			"EXECUTION_EVENT_DISPATCH_STATUS_CANCELED":          7,
+		},
+		"ExecutionEventDispatchReason": {
+			"EXECUTION_EVENT_DISPATCH_REASON_UNSPECIFIED":            0,
+			"EXECUTION_EVENT_DISPATCH_REASON_NO_SUBSCRIBER":          1,
+			"EXECUTION_EVENT_DISPATCH_REASON_INVALID_PAYLOAD":        2,
+			"EXECUTION_EVENT_DISPATCH_REASON_TARGET_UNAVAILABLE":     3,
+			"EXECUTION_EVENT_DISPATCH_REASON_ATTEMPTS_EXHAUSTED":     4,
+			"EXECUTION_EVENT_DISPATCH_REASON_MAX_HOP_DEPTH_EXCEEDED": 5,
+			"EXECUTION_EVENT_DISPATCH_REASON_CANCELED_BY_CALLER":     6,
+			"EXECUTION_EVENT_DISPATCH_REASON_SCHEDULER_BUSY":         7,
+			"EXECUTION_EVENT_DISPATCH_REASON_QUEUE_FULL":             8,
+			"EXECUTION_EVENT_DISPATCH_REASON_DELIVERY_ERROR":         9,
+		},
+	}
+	enums := File_agentcompose_v2_agentcompose_proto.Enums()
+	for enumName, values := range wantEnums {
+		enum := enums.ByName(enumName)
+		if enum == nil {
+			t.Fatalf("enum %s not found", enumName)
+		}
+		for valueName, number := range values {
+			ev := enum.Values().ByName(valueName)
+			if ev == nil {
+				t.Errorf("%s.%s not found", enumName, valueName)
+				continue
+			}
+			if ev.Number() != number {
+				t.Errorf("%s.%s number = %d, want %d", enumName, valueName, ev.Number(), number)
+			}
+		}
 	}
 }
 

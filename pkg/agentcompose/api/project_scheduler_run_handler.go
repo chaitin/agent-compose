@@ -107,6 +107,7 @@ func (h *ProjectHandler) StartSchedulerRun(ctx context.Context, req *connect.Req
 		return nil, ConnectErrorForDomainWrite(err, ResourceScheduler)
 	}
 	run, err := runtime.StartSchedulerRun(ctx, schedulers.SchedulerRunRequest{
+		CorrelationID:   req.Msg.GetCorrelationId(),
 		SchedulerID:     scheduler.ID,
 		TriggerID:       req.Msg.GetTriggerId(),
 		PayloadJSON:     payloadJSON,

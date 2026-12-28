@@ -13,6 +13,7 @@ import (
 	"github.com/chaitin/agent-compose/pkg/capabilities"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
+	"github.com/chaitin/agent-compose/pkg/events"
 	"github.com/chaitin/agent-compose/pkg/execution"
 	"github.com/chaitin/agent-compose/pkg/images"
 	"github.com/chaitin/agent-compose/pkg/llms"
@@ -245,6 +246,7 @@ type RunAgentRequest struct {
 	SchedulerID              string
 	SchedulerRunID           string
 	TriggerID                string
+	CorrelationID            string
 	PayloadJSON              string
 	ClientRequestID          string
 	Env                      []*agentcomposev2.EnvVarSpec
@@ -324,6 +326,15 @@ func (c *Controller) StartProjectRun(ctx context.Context, req RunAgentRequest) (
 		RunLogRoot:      c.runLogRoot(),
 		AgentProvider:   domain.NormalizeAgentKind(req.Provider),
 	}
+	// Validate caller-supplied correlation_id up front so malformed requests
+	// fail consistently even on idempotent replays. Scheduler children may
+	// inherit legacy IDs that predate input validation.
+	if req.SchedulerRunID == "" {
+		req.CorrelationID, err = events.ValidateCorrelationID(req.CorrelationID)
+		if err != nil {
+			return StartedProjectRun{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+		}
+	}
 	// Idempotency comes before admission: a retry must return the run the first
 	// attempt created even when its input (a staged upload, for example) can no
 	// longer be resolved. A PENDING run still needs its input admitted before it
@@ -334,6 +345,11 @@ func (c *Controller) StartProjectRun(ctx context.Context, req RunAgentRequest) (
 		// run, so returning a retryable failure would hide it.
 		return StartedProjectRun{}, err
 	}
+	// Replays (including pending runs) keep the accepted group.
+	if existingFound {
+		req.CorrelationID = existingRun.CorrelationID
+	}
+	startRequest.CorrelationID = req.CorrelationID
 	if existingFound && existingRun.Status != domain.ProjectRunStatusPending {
 		run := withRunWarnings(existingRun, warnings)
 		return c.startedProjectRun(coordinator, run, req, warnings, requestMetadata), nil
@@ -358,6 +374,7 @@ func (c *Controller) StartProjectRun(ctx context.Context, req RunAgentRequest) (
 	if err != nil {
 		return StartedProjectRun{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
+	req.CorrelationID = run.CorrelationID
 	run = withRunWarnings(run, warnings)
 	return c.startedProjectRun(coordinator, run, req, warnings, requestMetadata), nil
 }

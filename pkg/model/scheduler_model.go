@@ -85,21 +85,25 @@ type SchedulerTrigger struct {
 }
 
 type SchedulerRunSummary struct {
-	ID               string    `json:"id"`
-	ClientRequestID  string    `json:"client_request_id,omitempty"`
-	SchedulerID      string    `json:"scheduler_id"`
-	TriggerID        string    `json:"trigger_id,omitempty"`
-	TriggerKind      string    `json:"trigger_kind,omitempty"`
-	TriggerSource    string    `json:"trigger_source,omitempty"`
-	Status           string    `json:"status"`
-	StartedAt        time.Time `json:"started_at"`
-	CompletedAt      time.Time `json:"completed_at,omitempty"`
-	DurationMs       int64     `json:"duration_ms,omitempty"`
-	Error            string    `json:"error,omitempty"`
-	ResultJSON       string    `json:"result_json,omitempty"`
-	PayloadJSON      string    `json:"payload_json,omitempty"`
-	SourceScriptHash string    `json:"source_script_sha256,omitempty"`
-	ArtifactsDir     string    `json:"artifacts_dir,omitempty"`
+	ID                    string    `json:"id"`
+	ClientRequestID       string    `json:"client_request_id,omitempty"`
+	SchedulerID           string    `json:"scheduler_id"`
+	TriggerID             string    `json:"trigger_id,omitempty"`
+	TriggerKind           string    `json:"trigger_kind,omitempty"`
+	TriggerSource         string    `json:"trigger_source,omitempty"`
+	CorrelationID         string    `json:"correlation_id,omitempty"`
+	TriggerEventID        string    `json:"trigger_event_id,omitempty"`
+	TriggerPublisherRunID string    `json:"trigger_publisher_run_id,omitempty"`
+	TriggerPublisherType  string    `json:"trigger_publisher_type,omitempty"`
+	Status                string    `json:"status"`
+	StartedAt             time.Time `json:"started_at"`
+	CompletedAt           time.Time `json:"completed_at,omitempty"`
+	DurationMs            int64     `json:"duration_ms,omitempty"`
+	Error                 string    `json:"error,omitempty"`
+	ResultJSON            string    `json:"result_json,omitempty"`
+	PayloadJSON           string    `json:"payload_json,omitempty"`
+	SourceScriptHash      string    `json:"source_script_sha256,omitempty"`
+	ArtifactsDir          string    `json:"artifacts_dir,omitempty"`
 	// ChangeSeq orders runs by their last change for incremental reads. It is
 	// assigned by the store and never serialized.
 	ChangeSeq int64 `json:"-"`
@@ -223,29 +227,34 @@ type SchedulerLLMResult struct {
 }
 
 type SchedulerTopicEvent struct {
-	EventID  string `json:"event_id,omitempty"`
-	Topic    string `json:"topic"`
-	Source   string `json:"source,omitempty"`
-	Provider string `json:"provider,omitempty"`
+	EventID       string `json:"event_id,omitempty"`
+	Sequence      int64  `json:"sequence,omitempty"`
+	Topic         string `json:"topic"`
+	Source        string `json:"source,omitempty"`
+	Provider      string `json:"provider,omitempty"`
+	CorrelationID string `json:"correlation_id,omitempty"`
 	// PublisherProjectID is the Engine Project that published the event, or
 	// empty for daemon-level publishers. Delivery scope is decided against it.
 	PublisherProjectID string                      `json:"publisher_project_id,omitempty"`
+	PublisherRunID     string                      `json:"publisher_run_id,omitempty"`
+	PublisherType      string                      `json:"publisher_type,omitempty"`
+	HopDepth           int                         `json:"hop_depth,omitempty"`
 	Payload            map[string]any              `json:"payload,omitempty"`
 	CreatedAt          time.Time                   `json:"created_at"`
 	Ack                func(context.Context) error `json:"-"`
 	NoSubscriberAck    func(context.Context) error `json:"-"`
-	// Retry releases the claim as retryable. The store schedules the next
-	// attempt from the persisted attempt count, so the delay is not the
-	// dispatcher's to choose.
-	Retry func(context.Context, string) error `json:"-"`
+	// Retry releases the claim as retryable with a closed dispatch reason and
+	// diagnostic error. The store schedules the next attempt from the persisted
+	// attempt count, so the delay is not the dispatcher's to choose.
+	Retry func(ctx context.Context, dispatchReason, lastError string) error `json:"-"`
 	// RetryCapacity releases the claim as retryable without spending the
 	// delivery attempt budget: the event was never delivered because the bus
 	// or the scheduler had no capacity. A nil callback falls back to Retry.
-	RetryCapacity func(context.Context, string) error `json:"-"`
+	RetryCapacity func(ctx context.Context, dispatchReason, lastError string) error `json:"-"`
 	// DeadLetter releases the claim as permanently failed without retrying. It
 	// is used when another attempt cannot succeed.
-	DeadLetter func(context.Context, string) error `json:"-"`
-	Release    func()                              `json:"-"`
+	DeadLetter func(ctx context.Context, dispatchReason, lastError string) error `json:"-"`
+	Release    func()                                                            `json:"-"`
 }
 
 func TimeIsSet(value time.Time) bool {

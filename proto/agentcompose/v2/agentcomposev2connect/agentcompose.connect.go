@@ -322,6 +322,9 @@ const (
 	// EventServiceWatchEventsProcedure is the fully-qualified name of the EventService's WatchEvents
 	// RPC.
 	EventServiceWatchEventsProcedure = "/agentcompose.v2.EventService/WatchEvents"
+	// EventServiceListCorrelationEventsProcedure is the fully-qualified name of the EventService's
+	// ListCorrelationEvents RPC.
+	EventServiceListCorrelationEventsProcedure = "/agentcompose.v2.EventService/ListCorrelationEvents"
 )
 
 // ProjectServiceClient is a client for the agentcompose.v2.ProjectService service.
@@ -3391,13 +3394,17 @@ func (UnimplementedEngineServiceHandler) GetCapabilities(context.Context, *conne
 
 // EventServiceClient is a client for the agentcompose.v2.EventService service.
 type EventServiceClient interface {
-	// Capabilities reports whether the feature is enabled and the limits the
-	// daemon applies to WatchEvents.
+	// Capabilities reports whether WatchEvents is enabled and the limits the
+	// daemon applies to it.
 	GetEventStreamCapabilities(context.Context, *connect.Request[v2.GetEventStreamCapabilitiesRequest]) (*connect.Response[v2.GetEventStreamCapabilitiesResponse], error)
 	// WatchEvents streams daemon observation events. The daemon pushes events
 	// on this connection; the client does not poll. Log events require
 	// include_logs=true.
 	WatchEvents(context.Context, *connect.Request[v2.WatchEventsRequest]) (*connect.ServerStreamForClient[v2.WatchEventsResponse], error)
+	// Lists persistent topic events sharing correlation_id, ordered by sequence
+	// ASC and bounded to at most 1000 events. Available even when
+	// EVENT_STREAM_ENABLED is false.
+	ListCorrelationEvents(context.Context, *connect.Request[v2.ListCorrelationEventsRequest]) (*connect.Response[v2.ListCorrelationEventsResponse], error)
 }
 
 // NewEventServiceClient constructs a client for the agentcompose.v2.EventService service. By
@@ -3423,6 +3430,12 @@ func NewEventServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(eventServiceMethods.ByName("WatchEvents")),
 			connect.WithClientOptions(opts...),
 		),
+		listCorrelationEvents: connect.NewClient[v2.ListCorrelationEventsRequest, v2.ListCorrelationEventsResponse](
+			httpClient,
+			baseURL+EventServiceListCorrelationEventsProcedure,
+			connect.WithSchema(eventServiceMethods.ByName("ListCorrelationEvents")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -3430,6 +3443,7 @@ func NewEventServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 type eventServiceClient struct {
 	getEventStreamCapabilities *connect.Client[v2.GetEventStreamCapabilitiesRequest, v2.GetEventStreamCapabilitiesResponse]
 	watchEvents                *connect.Client[v2.WatchEventsRequest, v2.WatchEventsResponse]
+	listCorrelationEvents      *connect.Client[v2.ListCorrelationEventsRequest, v2.ListCorrelationEventsResponse]
 }
 
 // GetEventStreamCapabilities calls agentcompose.v2.EventService.GetEventStreamCapabilities.
@@ -3442,15 +3456,24 @@ func (c *eventServiceClient) WatchEvents(ctx context.Context, req *connect.Reque
 	return c.watchEvents.CallServerStream(ctx, req)
 }
 
+// ListCorrelationEvents calls agentcompose.v2.EventService.ListCorrelationEvents.
+func (c *eventServiceClient) ListCorrelationEvents(ctx context.Context, req *connect.Request[v2.ListCorrelationEventsRequest]) (*connect.Response[v2.ListCorrelationEventsResponse], error) {
+	return c.listCorrelationEvents.CallUnary(ctx, req)
+}
+
 // EventServiceHandler is an implementation of the agentcompose.v2.EventService service.
 type EventServiceHandler interface {
-	// Capabilities reports whether the feature is enabled and the limits the
-	// daemon applies to WatchEvents.
+	// Capabilities reports whether WatchEvents is enabled and the limits the
+	// daemon applies to it.
 	GetEventStreamCapabilities(context.Context, *connect.Request[v2.GetEventStreamCapabilitiesRequest]) (*connect.Response[v2.GetEventStreamCapabilitiesResponse], error)
 	// WatchEvents streams daemon observation events. The daemon pushes events
 	// on this connection; the client does not poll. Log events require
 	// include_logs=true.
 	WatchEvents(context.Context, *connect.Request[v2.WatchEventsRequest], *connect.ServerStream[v2.WatchEventsResponse]) error
+	// Lists persistent topic events sharing correlation_id, ordered by sequence
+	// ASC and bounded to at most 1000 events. Available even when
+	// EVENT_STREAM_ENABLED is false.
+	ListCorrelationEvents(context.Context, *connect.Request[v2.ListCorrelationEventsRequest]) (*connect.Response[v2.ListCorrelationEventsResponse], error)
 }
 
 // NewEventServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -3472,12 +3495,20 @@ func NewEventServiceHandler(svc EventServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(eventServiceMethods.ByName("WatchEvents")),
 		connect.WithHandlerOptions(opts...),
 	)
+	eventServiceListCorrelationEventsHandler := connect.NewUnaryHandler(
+		EventServiceListCorrelationEventsProcedure,
+		svc.ListCorrelationEvents,
+		connect.WithSchema(eventServiceMethods.ByName("ListCorrelationEvents")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/agentcompose.v2.EventService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case EventServiceGetEventStreamCapabilitiesProcedure:
 			eventServiceGetEventStreamCapabilitiesHandler.ServeHTTP(w, r)
 		case EventServiceWatchEventsProcedure:
 			eventServiceWatchEventsHandler.ServeHTTP(w, r)
+		case EventServiceListCorrelationEventsProcedure:
+			eventServiceListCorrelationEventsHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -3493,4 +3524,8 @@ func (UnimplementedEventServiceHandler) GetEventStreamCapabilities(context.Conte
 
 func (UnimplementedEventServiceHandler) WatchEvents(context.Context, *connect.Request[v2.WatchEventsRequest], *connect.ServerStream[v2.WatchEventsResponse]) error {
 	return connect.NewError(connect.CodeUnimplemented, errors.New("agentcompose.v2.EventService.WatchEvents is not implemented"))
+}
+
+func (UnimplementedEventServiceHandler) ListCorrelationEvents(context.Context, *connect.Request[v2.ListCorrelationEventsRequest]) (*connect.Response[v2.ListCorrelationEventsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("agentcompose.v2.EventService.ListCorrelationEvents is not implemented"))
 }

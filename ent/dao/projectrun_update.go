@@ -861,6 +861,26 @@ func (_u *ProjectRunUpdate) ClearDetachedCapabilityJSON() *ProjectRunUpdate {
 	return _u
 }
 
+// SetCorrelationID sets the "correlation_id" field.
+func (_u *ProjectRunUpdate) SetCorrelationID(v string) *ProjectRunUpdate {
+	_u.mutation.SetCorrelationID(v)
+	return _u
+}
+
+// SetNillableCorrelationID sets the "correlation_id" field if the given value is not nil.
+func (_u *ProjectRunUpdate) SetNillableCorrelationID(v *string) *ProjectRunUpdate {
+	if v != nil {
+		_u.SetCorrelationID(*v)
+	}
+	return _u
+}
+
+// ClearCorrelationID clears the value of the "correlation_id" field.
+func (_u *ProjectRunUpdate) ClearCorrelationID() *ProjectRunUpdate {
+	_u.mutation.ClearCorrelationID()
+	return _u
+}
+
 // Mutation returns the ProjectRunMutation object of the builder.
 func (_u *ProjectRunUpdate) Mutation() *ProjectRunMutation {
 	return _u.mutation
@@ -1165,6 +1185,12 @@ func (_u *ProjectRunUpdate) sqlSave(ctx context.Context) (_node int, err error) 
 	}
 	if _u.mutation.DetachedCapabilityJSONCleared() {
 		_spec.ClearField(projectrun.FieldDetachedCapabilityJSON, field.TypeString)
+	}
+	if value, ok := _u.mutation.CorrelationID(); ok {
+		_spec.SetField(projectrun.FieldCorrelationID, field.TypeString, value)
+	}
+	if _u.mutation.CorrelationIDCleared() {
+		_spec.ClearField(projectrun.FieldCorrelationID, field.TypeString)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
@@ -2021,6 +2047,26 @@ func (_u *ProjectRunUpdateOne) ClearDetachedCapabilityJSON() *ProjectRunUpdateOn
 	return _u
 }
 
+// SetCorrelationID sets the "correlation_id" field.
+func (_u *ProjectRunUpdateOne) SetCorrelationID(v string) *ProjectRunUpdateOne {
+	_u.mutation.SetCorrelationID(v)
+	return _u
+}
+
+// SetNillableCorrelationID sets the "correlation_id" field if the given value is not nil.
+func (_u *ProjectRunUpdateOne) SetNillableCorrelationID(v *string) *ProjectRunUpdateOne {
+	if v != nil {
+		_u.SetCorrelationID(*v)
+	}
+	return _u
+}
+
+// ClearCorrelationID clears the value of the "correlation_id" field.
+func (_u *ProjectRunUpdateOne) ClearCorrelationID() *ProjectRunUpdateOne {
+	_u.mutation.ClearCorrelationID()
+	return _u
+}
+
 // Mutation returns the ProjectRunMutation object of the builder.
 func (_u *ProjectRunUpdateOne) Mutation() *ProjectRunMutation {
 	return _u.mutation
@@ -2355,6 +2401,12 @@ func (_u *ProjectRunUpdateOne) sqlSave(ctx context.Context) (_node *ProjectRun, 
 	}
 	if _u.mutation.DetachedCapabilityJSONCleared() {
 		_spec.ClearField(projectrun.FieldDetachedCapabilityJSON, field.TypeString)
+	}
+	if value, ok := _u.mutation.CorrelationID(); ok {
+		_spec.SetField(projectrun.FieldCorrelationID, field.TypeString, value)
+	}
+	if _u.mutation.CorrelationIDCleared() {
+		_spec.ClearField(projectrun.FieldCorrelationID, field.TypeString)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	_node = &ProjectRun{config: _u.config}

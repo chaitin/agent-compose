@@ -2131,6 +2131,140 @@ func (EventSeverity) EnumDescriptor() ([]byte, []int) {
 	return file_agentcompose_v2_agentcompose_proto_rawDescGZIP(), []int{39}
 }
 
+type ExecutionEventDispatchStatus int32
+
+const (
+	ExecutionEventDispatchStatus_EXECUTION_EVENT_DISPATCH_STATUS_UNSPECIFIED       ExecutionEventDispatchStatus = 0
+	ExecutionEventDispatchStatus_EXECUTION_EVENT_DISPATCH_STATUS_PENDING           ExecutionEventDispatchStatus = 1
+	ExecutionEventDispatchStatus_EXECUTION_EVENT_DISPATCH_STATUS_PUBLISHING_TO_BUS ExecutionEventDispatchStatus = 2
+	ExecutionEventDispatchStatus_EXECUTION_EVENT_DISPATCH_STATUS_RETRYING          ExecutionEventDispatchStatus = 3
+	ExecutionEventDispatchStatus_EXECUTION_EVENT_DISPATCH_STATUS_PUBLISHED_TO_BUS  ExecutionEventDispatchStatus = 4
+	ExecutionEventDispatchStatus_EXECUTION_EVENT_DISPATCH_STATUS_NO_SUBSCRIBER     ExecutionEventDispatchStatus = 5
+	ExecutionEventDispatchStatus_EXECUTION_EVENT_DISPATCH_STATUS_DEAD_LETTER       ExecutionEventDispatchStatus = 6
+	ExecutionEventDispatchStatus_EXECUTION_EVENT_DISPATCH_STATUS_CANCELED          ExecutionEventDispatchStatus = 7
+)
+
+// Enum value maps for ExecutionEventDispatchStatus.
+var (
+	ExecutionEventDispatchStatus_name = map[int32]string{
+		0: "EXECUTION_EVENT_DISPATCH_STATUS_UNSPECIFIED",
+		1: "EXECUTION_EVENT_DISPATCH_STATUS_PENDING",
+		2: "EXECUTION_EVENT_DISPATCH_STATUS_PUBLISHING_TO_BUS",
+		3: "EXECUTION_EVENT_DISPATCH_STATUS_RETRYING",
+		4: "EXECUTION_EVENT_DISPATCH_STATUS_PUBLISHED_TO_BUS",
+		5: "EXECUTION_EVENT_DISPATCH_STATUS_NO_SUBSCRIBER",
+		6: "EXECUTION_EVENT_DISPATCH_STATUS_DEAD_LETTER",
+		7: "EXECUTION_EVENT_DISPATCH_STATUS_CANCELED",
+	}
+	ExecutionEventDispatchStatus_value = map[string]int32{
+		"EXECUTION_EVENT_DISPATCH_STATUS_UNSPECIFIED":       0,
+		"EXECUTION_EVENT_DISPATCH_STATUS_PENDING":           1,
+		"EXECUTION_EVENT_DISPATCH_STATUS_PUBLISHING_TO_BUS": 2,
+		"EXECUTION_EVENT_DISPATCH_STATUS_RETRYING":          3,
+		"EXECUTION_EVENT_DISPATCH_STATUS_PUBLISHED_TO_BUS":  4,
+		"EXECUTION_EVENT_DISPATCH_STATUS_NO_SUBSCRIBER":     5,
+		"EXECUTION_EVENT_DISPATCH_STATUS_DEAD_LETTER":       6,
+		"EXECUTION_EVENT_DISPATCH_STATUS_CANCELED":          7,
+	}
+)
+
+func (x ExecutionEventDispatchStatus) Enum() *ExecutionEventDispatchStatus {
+	p := new(ExecutionEventDispatchStatus)
+	*p = x
+	return p
+}
+
+func (x ExecutionEventDispatchStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ExecutionEventDispatchStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_agentcompose_v2_agentcompose_proto_enumTypes[40].Descriptor()
+}
+
+func (ExecutionEventDispatchStatus) Type() protoreflect.EnumType {
+	return &file_agentcompose_v2_agentcompose_proto_enumTypes[40]
+}
+
+func (x ExecutionEventDispatchStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ExecutionEventDispatchStatus.Descriptor instead.
+func (ExecutionEventDispatchStatus) EnumDescriptor() ([]byte, []int) {
+	return file_agentcompose_v2_agentcompose_proto_rawDescGZIP(), []int{40}
+}
+
+type ExecutionEventDispatchReason int32
+
+const (
+	ExecutionEventDispatchReason_EXECUTION_EVENT_DISPATCH_REASON_UNSPECIFIED            ExecutionEventDispatchReason = 0
+	ExecutionEventDispatchReason_EXECUTION_EVENT_DISPATCH_REASON_NO_SUBSCRIBER          ExecutionEventDispatchReason = 1
+	ExecutionEventDispatchReason_EXECUTION_EVENT_DISPATCH_REASON_INVALID_PAYLOAD        ExecutionEventDispatchReason = 2
+	ExecutionEventDispatchReason_EXECUTION_EVENT_DISPATCH_REASON_TARGET_UNAVAILABLE     ExecutionEventDispatchReason = 3
+	ExecutionEventDispatchReason_EXECUTION_EVENT_DISPATCH_REASON_ATTEMPTS_EXHAUSTED     ExecutionEventDispatchReason = 4
+	ExecutionEventDispatchReason_EXECUTION_EVENT_DISPATCH_REASON_MAX_HOP_DEPTH_EXCEEDED ExecutionEventDispatchReason = 5
+	ExecutionEventDispatchReason_EXECUTION_EVENT_DISPATCH_REASON_CANCELED_BY_CALLER     ExecutionEventDispatchReason = 6
+	ExecutionEventDispatchReason_EXECUTION_EVENT_DISPATCH_REASON_SCHEDULER_BUSY         ExecutionEventDispatchReason = 7
+	ExecutionEventDispatchReason_EXECUTION_EVENT_DISPATCH_REASON_QUEUE_FULL             ExecutionEventDispatchReason = 8
+	ExecutionEventDispatchReason_EXECUTION_EVENT_DISPATCH_REASON_DELIVERY_ERROR         ExecutionEventDispatchReason = 9
+)
+
+// Enum value maps for ExecutionEventDispatchReason.
+var (
+	ExecutionEventDispatchReason_name = map[int32]string{
+		0: "EXECUTION_EVENT_DISPATCH_REASON_UNSPECIFIED",
+		1: "EXECUTION_EVENT_DISPATCH_REASON_NO_SUBSCRIBER",
+		2: "EXECUTION_EVENT_DISPATCH_REASON_INVALID_PAYLOAD",
+		3: "EXECUTION_EVENT_DISPATCH_REASON_TARGET_UNAVAILABLE",
+		4: "EXECUTION_EVENT_DISPATCH_REASON_ATTEMPTS_EXHAUSTED",
+		5: "EXECUTION_EVENT_DISPATCH_REASON_MAX_HOP_DEPTH_EXCEEDED",
+		6: "EXECUTION_EVENT_DISPATCH_REASON_CANCELED_BY_CALLER",
+		7: "EXECUTION_EVENT_DISPATCH_REASON_SCHEDULER_BUSY",
+		8: "EXECUTION_EVENT_DISPATCH_REASON_QUEUE_FULL",
+		9: "EXECUTION_EVENT_DISPATCH_REASON_DELIVERY_ERROR",
+	}
+	ExecutionEventDispatchReason_value = map[string]int32{
+		"EXECUTION_EVENT_DISPATCH_REASON_UNSPECIFIED":            0,
+		"EXECUTION_EVENT_DISPATCH_REASON_NO_SUBSCRIBER":          1,
+		"EXECUTION_EVENT_DISPATCH_REASON_INVALID_PAYLOAD":        2,
+		"EXECUTION_EVENT_DISPATCH_REASON_TARGET_UNAVAILABLE":     3,
+		"EXECUTION_EVENT_DISPATCH_REASON_ATTEMPTS_EXHAUSTED":     4,
+		"EXECUTION_EVENT_DISPATCH_REASON_MAX_HOP_DEPTH_EXCEEDED": 5,
+		"EXECUTION_EVENT_DISPATCH_REASON_CANCELED_BY_CALLER":     6,
+		"EXECUTION_EVENT_DISPATCH_REASON_SCHEDULER_BUSY":         7,
+		"EXECUTION_EVENT_DISPATCH_REASON_QUEUE_FULL":             8,
+		"EXECUTION_EVENT_DISPATCH_REASON_DELIVERY_ERROR":         9,
+	}
+)
+
+func (x ExecutionEventDispatchReason) Enum() *ExecutionEventDispatchReason {
+	p := new(ExecutionEventDispatchReason)
+	*p = x
+	return p
+}
+
+func (x ExecutionEventDispatchReason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ExecutionEventDispatchReason) Descriptor() protoreflect.EnumDescriptor {
+	return file_agentcompose_v2_agentcompose_proto_enumTypes[41].Descriptor()
+}
+
+func (ExecutionEventDispatchReason) Type() protoreflect.EnumType {
+	return &file_agentcompose_v2_agentcompose_proto_enumTypes[41]
+}
+
+func (x ExecutionEventDispatchReason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ExecutionEventDispatchReason.Descriptor instead.
+func (ExecutionEventDispatchReason) EnumDescriptor() ([]byte, []int) {
+	return file_agentcompose_v2_agentcompose_proto_rawDescGZIP(), []int{41}
+}
+
 type StreamControl_Kind int32
 
 const (
@@ -2170,11 +2304,11 @@ func (x StreamControl_Kind) String() string {
 }
 
 func (StreamControl_Kind) Descriptor() protoreflect.EnumDescriptor {
-	return file_agentcompose_v2_agentcompose_proto_enumTypes[40].Descriptor()
+	return file_agentcompose_v2_agentcompose_proto_enumTypes[42].Descriptor()
 }
 
 func (StreamControl_Kind) Type() protoreflect.EnumType {
-	return &file_agentcompose_v2_agentcompose_proto_enumTypes[40]
+	return &file_agentcompose_v2_agentcompose_proto_enumTypes[42]
 }
 
 func (x StreamControl_Kind) Number() protoreflect.EnumNumber {
@@ -5389,8 +5523,12 @@ type StartSchedulerRunRequest struct {
 	// the original Run without replacing its payload or executing it again.
 	// Reusing a stored key for another target or Run type returns ALREADY_EXISTS.
 	ClientRequestId string `protobuf:"bytes,5,opt,name=client_request_id,json=clientRequestId,proto3" json:"client_request_id,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Optional execution group, independent of client_request_id. After trimming,
+	// use 1..128 characters from [A-Za-z0-9._:@/-]. Empty creates a new group.
+	// An idempotent replay retains the original run's group.
+	CorrelationId string `protobuf:"bytes,6,opt,name=correlation_id,json=correlationId,proto3" json:"correlation_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StartSchedulerRunRequest) Reset() {
@@ -5454,6 +5592,13 @@ func (x *StartSchedulerRunRequest) GetPayloadJson() string {
 func (x *StartSchedulerRunRequest) GetClientRequestId() string {
 	if x != nil {
 		return x.ClientRequestId
+	}
+	return ""
+}
+
+func (x *StartSchedulerRunRequest) GetCorrelationId() string {
+	if x != nil {
+		return x.CorrelationId
 	}
 	return ""
 }
@@ -6197,8 +6342,23 @@ type SchedulerRun struct {
 	TriggerName string `protobuf:"bytes,18,opt,name=trigger_name,json=triggerName,proto3" json:"trigger_name,omitempty"`
 	// Key from StartSchedulerRun, preserved in reads and status events.
 	ClientRequestId string `protobuf:"bytes,19,opt,name=client_request_id,json=clientRequestId,proto3" json:"client_request_id,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Correlation group shared across causally related runs and topic events
+	// within one Engine. Empty for historical runs created before tracking.
+	CorrelationId string `protobuf:"bytes,20,opt,name=correlation_id,json=correlationId,proto3" json:"correlation_id,omitempty"`
+	// Persistent topic event ID that triggered this run. Set only for real
+	// event-dispatched runs; empty for manual, cron, interval, and timeout runs.
+	TriggerEventId string `protobuf:"bytes,21,opt,name=trigger_event_id,json=triggerEventId,proto3" json:"trigger_event_id,omitempty"`
+	// Topic of trigger_event_id (projected from trigger_source when
+	// trigger_event_id is non-empty). Empty for non-event runs.
+	TriggerTopic string `protobuf:"bytes,22,opt,name=trigger_topic,json=triggerTopic,proto3" json:"trigger_topic,omitempty"`
+	// Direct publisher run ID of trigger_event_id when published by a
+	// SchedulerRun. Empty for webhook, InvokeScheduler, or non-event runs.
+	TriggerPublisherRunId string `protobuf:"bytes,23,opt,name=trigger_publisher_run_id,json=triggerPublisherRunId,proto3" json:"trigger_publisher_run_id,omitempty"`
+	// Direct publisher type of trigger_event_id (for example "scheduler" or
+	// "webhook"). Empty for non-event runs.
+	TriggerPublisherType string `protobuf:"bytes,24,opt,name=trigger_publisher_type,json=triggerPublisherType,proto3" json:"trigger_publisher_type,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *SchedulerRun) Reset() {
@@ -6360,6 +6520,41 @@ func (x *SchedulerRun) GetTriggerName() string {
 func (x *SchedulerRun) GetClientRequestId() string {
 	if x != nil {
 		return x.ClientRequestId
+	}
+	return ""
+}
+
+func (x *SchedulerRun) GetCorrelationId() string {
+	if x != nil {
+		return x.CorrelationId
+	}
+	return ""
+}
+
+func (x *SchedulerRun) GetTriggerEventId() string {
+	if x != nil {
+		return x.TriggerEventId
+	}
+	return ""
+}
+
+func (x *SchedulerRun) GetTriggerTopic() string {
+	if x != nil {
+		return x.TriggerTopic
+	}
+	return ""
+}
+
+func (x *SchedulerRun) GetTriggerPublisherRunId() string {
+	if x != nil {
+		return x.TriggerPublisherRunId
+	}
+	return ""
+}
+
+func (x *SchedulerRun) GetTriggerPublisherType() string {
+	if x != nil {
+		return x.TriggerPublisherType
 	}
 	return ""
 }
@@ -8809,7 +9004,11 @@ type RunAgentRequest struct {
 	// The start frame of interactive prompt attach (AttachAgentRun, or
 	// StartAgentRun with interactive=true) accepts the same parts and applies the
 	// same prompt merge; later human turns use AttachHumanMessage.input.
-	Input         []*AgentInputPart `protobuf:"bytes,18,rep,name=input,proto3" json:"input,omitempty"`
+	Input []*AgentInputPart `protobuf:"bytes,18,rep,name=input,proto3" json:"input,omitempty"`
+	// Optional execution group, independent of client_request_id. After trimming,
+	// use 1..128 characters from [A-Za-z0-9._:@/-]. Empty creates a new group.
+	// An idempotent replay retains the original run's group.
+	CorrelationId string `protobuf:"bytes,19,opt,name=correlation_id,json=correlationId,proto3" json:"correlation_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8968,6 +9167,13 @@ func (x *RunAgentRequest) GetInput() []*AgentInputPart {
 		return x.Input
 	}
 	return nil
+}
+
+func (x *RunAgentRequest) GetCorrelationId() string {
+	if x != nil {
+		return x.CorrelationId
+	}
+	return ""
 }
 
 type RunAgentResponse struct {
@@ -14272,6 +14478,9 @@ type RunSummary struct {
 	LogSummary *RunLogSummary `protobuf:"bytes,23,opt,name=log_summary,json=logSummary,proto3" json:"log_summary,omitempty"`
 	// True when log persistence failed or the guest journal lost retained output.
 	LogIncomplete bool `protobuf:"varint,24,opt,name=log_incomplete,json=logIncomplete,proto3" json:"log_incomplete,omitempty"`
+	// Correlation group this Agent Run belongs to within this Engine. Empty for
+	// historical runs created before tracking.
+	CorrelationId string `protobuf:"bytes,25,opt,name=correlation_id,json=correlationId,proto3" json:"correlation_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -14472,6 +14681,13 @@ func (x *RunSummary) GetLogIncomplete() bool {
 		return x.LogIncomplete
 	}
 	return false
+}
+
+func (x *RunSummary) GetCorrelationId() string {
+	if x != nil {
+		return x.CorrelationId
+	}
+	return ""
 }
 
 type RunDetail struct {
@@ -25694,7 +25910,7 @@ type StreamEvent struct {
 	OccurredAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=occurred_at,json=occurredAt,proto3" json:"occurred_at,omitempty"`
 	// One of run.status, run.event, run.log, scheduler.run.status,
 	// scheduler.event, scheduler.updated, sandbox.status, sandbox.event,
-	// sandbox.cell.output, or sandbox.removed.
+	// sandbox.cell.output, sandbox.removed, or execution.event.changed.
 	Type string `protobuf:"bytes,5,opt,name=type,proto3" json:"type,omitempty"`
 	// Empty when the source cannot attribute the event to a project.
 	ProjectId string        `protobuf:"bytes,6,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
@@ -25711,6 +25927,7 @@ type StreamEvent struct {
 	//	*StreamEvent_SandboxEvent
 	//	*StreamEvent_SandboxCellOutput
 	//	*StreamEvent_SandboxRemoved
+	//	*StreamEvent_ExecutionEventChanged
 	Payload       isStreamEvent_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -25892,6 +26109,15 @@ func (x *StreamEvent) GetSandboxRemoved() *StreamSandboxRemoved {
 	return nil
 }
 
+func (x *StreamEvent) GetExecutionEventChanged() *StreamExecutionEventChanged {
+	if x != nil {
+		if x, ok := x.Payload.(*StreamEvent_ExecutionEventChanged); ok {
+			return x.ExecutionEventChanged
+		}
+	}
+	return nil
+}
+
 type isStreamEvent_Payload interface {
 	isStreamEvent_Payload()
 }
@@ -25936,6 +26162,10 @@ type StreamEvent_SandboxRemoved struct {
 	SandboxRemoved *StreamSandboxRemoved `protobuf:"bytes,19,opt,name=sandbox_removed,json=sandboxRemoved,proto3,oneof"`
 }
 
+type StreamEvent_ExecutionEventChanged struct {
+	ExecutionEventChanged *StreamExecutionEventChanged `protobuf:"bytes,20,opt,name=execution_event_changed,json=executionEventChanged,proto3,oneof"`
+}
+
 func (*StreamEvent_RunStatus) isStreamEvent_Payload() {}
 
 func (*StreamEvent_RunLog) isStreamEvent_Payload() {}
@@ -25955,6 +26185,8 @@ func (*StreamEvent_SandboxEvent) isStreamEvent_Payload() {}
 func (*StreamEvent_SandboxCellOutput) isStreamEvent_Payload() {}
 
 func (*StreamEvent_SandboxRemoved) isStreamEvent_Payload() {}
+
+func (*StreamEvent_ExecutionEventChanged) isStreamEvent_Payload() {}
 
 type StreamRunStatus struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
@@ -26595,6 +26827,304 @@ func (x *StreamSandboxCellOutput) GetData() string {
 	return ""
 }
 
+type ListCorrelationEventsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Required non-empty correlation_id within this Engine.
+	CorrelationId string `protobuf:"bytes,1,opt,name=correlation_id,json=correlationId,proto3" json:"correlation_id,omitempty"`
+	// Maximum events to return. Zero defaults to 1000; values above 1000 are
+	// rejected with INVALID_ARGUMENT.
+	Limit         uint32 `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListCorrelationEventsRequest) Reset() {
+	*x = ListCorrelationEventsRequest{}
+	mi := &file_agentcompose_v2_agentcompose_proto_msgTypes[322]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListCorrelationEventsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListCorrelationEventsRequest) ProtoMessage() {}
+
+func (x *ListCorrelationEventsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_agentcompose_v2_agentcompose_proto_msgTypes[322]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListCorrelationEventsRequest.ProtoReflect.Descriptor instead.
+func (*ListCorrelationEventsRequest) Descriptor() ([]byte, []int) {
+	return file_agentcompose_v2_agentcompose_proto_rawDescGZIP(), []int{322}
+}
+
+func (x *ListCorrelationEventsRequest) GetCorrelationId() string {
+	if x != nil {
+		return x.CorrelationId
+	}
+	return ""
+}
+
+func (x *ListCorrelationEventsRequest) GetLimit() uint32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type ListCorrelationEventsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Events        []*ExecutionEvent      `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
+	Truncated     bool                   `protobuf:"varint,2,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListCorrelationEventsResponse) Reset() {
+	*x = ListCorrelationEventsResponse{}
+	mi := &file_agentcompose_v2_agentcompose_proto_msgTypes[323]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListCorrelationEventsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListCorrelationEventsResponse) ProtoMessage() {}
+
+func (x *ListCorrelationEventsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_agentcompose_v2_agentcompose_proto_msgTypes[323]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListCorrelationEventsResponse.ProtoReflect.Descriptor instead.
+func (*ListCorrelationEventsResponse) Descriptor() ([]byte, []int) {
+	return file_agentcompose_v2_agentcompose_proto_rawDescGZIP(), []int{323}
+}
+
+func (x *ListCorrelationEventsResponse) GetEvents() []*ExecutionEvent {
+	if x != nil {
+		return x.Events
+	}
+	return nil
+}
+
+func (x *ListCorrelationEventsResponse) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+type ExecutionEvent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EventId       string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	CorrelationId string                 `protobuf:"bytes,2,opt,name=correlation_id,json=correlationId,proto3" json:"correlation_id,omitempty"`
+	// Runtime-confirmed direct upstream event ID only; empty for root events or
+	// historical rows without runtime confirmation.
+	ParentEventId      string `protobuf:"bytes,3,opt,name=parent_event_id,json=parentEventId,proto3" json:"parent_event_id,omitempty"`
+	PublisherType      string `protobuf:"bytes,4,opt,name=publisher_type,json=publisherType,proto3" json:"publisher_type,omitempty"`
+	PublisherProjectId string `protobuf:"bytes,5,opt,name=publisher_project_id,json=publisherProjectId,proto3" json:"publisher_project_id,omitempty"`
+	PublisherRunId     string `protobuf:"bytes,6,opt,name=publisher_run_id,json=publisherRunId,proto3" json:"publisher_run_id,omitempty"`
+	Topic              string `protobuf:"bytes,7,opt,name=topic,proto3" json:"topic,omitempty"`
+	// First occurrence timestamp (mapped from event.created_at).
+	OccurredAt     *timestamppb.Timestamp       `protobuf:"bytes,8,opt,name=occurred_at,json=occurredAt,proto3" json:"occurred_at,omitempty"`
+	DispatchStatus ExecutionEventDispatchStatus `protobuf:"varint,9,opt,name=dispatch_status,json=dispatchStatus,proto3,enum=agentcompose.v2.ExecutionEventDispatchStatus" json:"dispatch_status,omitempty"`
+	// Closed, display-safe reason code. Never exposes raw last_error or payload.
+	DispatchReason ExecutionEventDispatchReason `protobuf:"varint,10,opt,name=dispatch_reason,json=dispatchReason,proto3,enum=agentcompose.v2.ExecutionEventDispatchReason" json:"dispatch_reason,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ExecutionEvent) Reset() {
+	*x = ExecutionEvent{}
+	mi := &file_agentcompose_v2_agentcompose_proto_msgTypes[324]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExecutionEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExecutionEvent) ProtoMessage() {}
+
+func (x *ExecutionEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_agentcompose_v2_agentcompose_proto_msgTypes[324]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExecutionEvent.ProtoReflect.Descriptor instead.
+func (*ExecutionEvent) Descriptor() ([]byte, []int) {
+	return file_agentcompose_v2_agentcompose_proto_rawDescGZIP(), []int{324}
+}
+
+func (x *ExecutionEvent) GetEventId() string {
+	if x != nil {
+		return x.EventId
+	}
+	return ""
+}
+
+func (x *ExecutionEvent) GetCorrelationId() string {
+	if x != nil {
+		return x.CorrelationId
+	}
+	return ""
+}
+
+func (x *ExecutionEvent) GetParentEventId() string {
+	if x != nil {
+		return x.ParentEventId
+	}
+	return ""
+}
+
+func (x *ExecutionEvent) GetPublisherType() string {
+	if x != nil {
+		return x.PublisherType
+	}
+	return ""
+}
+
+func (x *ExecutionEvent) GetPublisherProjectId() string {
+	if x != nil {
+		return x.PublisherProjectId
+	}
+	return ""
+}
+
+func (x *ExecutionEvent) GetPublisherRunId() string {
+	if x != nil {
+		return x.PublisherRunId
+	}
+	return ""
+}
+
+func (x *ExecutionEvent) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
+}
+
+func (x *ExecutionEvent) GetOccurredAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.OccurredAt
+	}
+	return nil
+}
+
+func (x *ExecutionEvent) GetDispatchStatus() ExecutionEventDispatchStatus {
+	if x != nil {
+		return x.DispatchStatus
+	}
+	return ExecutionEventDispatchStatus_EXECUTION_EVENT_DISPATCH_STATUS_UNSPECIFIED
+}
+
+func (x *ExecutionEvent) GetDispatchReason() ExecutionEventDispatchReason {
+	if x != nil {
+		return x.DispatchReason
+	}
+	return ExecutionEventDispatchReason_EXECUTION_EVENT_DISPATCH_REASON_UNSPECIFIED
+}
+
+// StreamExecutionEventChanged is a staleness hint emitted after a persistent
+// topic event is created or its dispatch status/reason changes. Consumers fetch
+// authoritative event details via ListCorrelationEvents.
+type StreamExecutionEventChanged struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	EventId            string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	PublisherType      string                 `protobuf:"bytes,2,opt,name=publisher_type,json=publisherType,proto3" json:"publisher_type,omitempty"`
+	PublisherProjectId string                 `protobuf:"bytes,3,opt,name=publisher_project_id,json=publisherProjectId,proto3" json:"publisher_project_id,omitempty"`
+	PublisherRunId     string                 `protobuf:"bytes,4,opt,name=publisher_run_id,json=publisherRunId,proto3" json:"publisher_run_id,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *StreamExecutionEventChanged) Reset() {
+	*x = StreamExecutionEventChanged{}
+	mi := &file_agentcompose_v2_agentcompose_proto_msgTypes[325]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StreamExecutionEventChanged) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StreamExecutionEventChanged) ProtoMessage() {}
+
+func (x *StreamExecutionEventChanged) ProtoReflect() protoreflect.Message {
+	mi := &file_agentcompose_v2_agentcompose_proto_msgTypes[325]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StreamExecutionEventChanged.ProtoReflect.Descriptor instead.
+func (*StreamExecutionEventChanged) Descriptor() ([]byte, []int) {
+	return file_agentcompose_v2_agentcompose_proto_rawDescGZIP(), []int{325}
+}
+
+func (x *StreamExecutionEventChanged) GetEventId() string {
+	if x != nil {
+		return x.EventId
+	}
+	return ""
+}
+
+func (x *StreamExecutionEventChanged) GetPublisherType() string {
+	if x != nil {
+		return x.PublisherType
+	}
+	return ""
+}
+
+func (x *StreamExecutionEventChanged) GetPublisherProjectId() string {
+	if x != nil {
+		return x.PublisherProjectId
+	}
+	return ""
+}
+
+func (x *StreamExecutionEventChanged) GetPublisherRunId() string {
+	if x != nil {
+		return x.PublisherRunId
+	}
+	return ""
+}
+
 var File_agentcompose_v2_agentcompose_proto protoreflect.FileDescriptor
 
 const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
@@ -26893,7 +27423,7 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"trigger_id\x18\x03 \x01(\tR\ttriggerId\x12!\n" +
 	"\fpayload_json\x18\x04 \x01(\tR\vpayloadJson\"G\n" +
 	"\x14RunSchedulerResponse\x12/\n" +
-	"\x03run\x18\x01 \x01(\v2\x1d.agentcompose.v2.SchedulerRunR\x03run\"\xde\x01\n" +
+	"\x03run\x18\x01 \x01(\v2\x1d.agentcompose.v2.SchedulerRunR\x03run\"\x85\x02\n" +
 	"\x18StartSchedulerRunRequest\x125\n" +
 	"\aproject\x18\x01 \x01(\v2\x1b.agentcompose.v2.ProjectRefR\aproject\x12\x1d\n" +
 	"\n" +
@@ -26901,7 +27431,8 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\n" +
 	"trigger_id\x18\x03 \x01(\tR\ttriggerId\x12!\n" +
 	"\fpayload_json\x18\x04 \x01(\tR\vpayloadJson\x12*\n" +
-	"\x11client_request_id\x18\x05 \x01(\tR\x0fclientRequestId\"L\n" +
+	"\x11client_request_id\x18\x05 \x01(\tR\x0fclientRequestId\x12%\n" +
+	"\x0ecorrelation_id\x18\x06 \x01(\tR\rcorrelationId\"L\n" +
 	"\x19StartSchedulerRunResponse\x12/\n" +
 	"\x03run\x18\x01 \x01(\v2\x1d.agentcompose.v2.SchedulerRunR\x03run\"f\n" +
 	"\x16GetSchedulerRunRequest\x125\n" +
@@ -26955,7 +27486,7 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\"r\n" +
 	"\x18StopSchedulerRunResponse\x12/\n" +
 	"\x03run\x18\x01 \x01(\v2\x1d.agentcompose.v2.SchedulerRunR\x03run\x12%\n" +
-	"\x0estop_requested\x18\x02 \x01(\bR\rstopRequested\"\x86\x06\n" +
+	"\x0estop_requested\x18\x02 \x01(\bR\rstopRequested\"\xeb\a\n" +
 	"\fSchedulerRun\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1d\n" +
 	"\n" +
@@ -26983,7 +27514,12 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\vsandbox_ids\x18\x11 \x03(\tR\n" +
 	"sandboxIds\x12!\n" +
 	"\ftrigger_name\x18\x12 \x01(\tR\vtriggerName\x12*\n" +
-	"\x11client_request_id\x18\x13 \x01(\tR\x0fclientRequestId\"\x8c\x01\n" +
+	"\x11client_request_id\x18\x13 \x01(\tR\x0fclientRequestId\x12%\n" +
+	"\x0ecorrelation_id\x18\x14 \x01(\tR\rcorrelationId\x12(\n" +
+	"\x10trigger_event_id\x18\x15 \x01(\tR\x0etriggerEventId\x12#\n" +
+	"\rtrigger_topic\x18\x16 \x01(\tR\ftriggerTopic\x127\n" +
+	"\x18trigger_publisher_run_id\x18\x17 \x01(\tR\x15triggerPublisherRunId\x124\n" +
+	"\x16trigger_publisher_type\x18\x18 \x01(\tR\x14triggerPublisherType\"\x8c\x01\n" +
 	"\x1aSetSchedulerEnabledRequest\x125\n" +
 	"\aproject\x18\x01 \x01(\v2\x1b.agentcompose.v2.ProjectRefR\aproject\x12\x1d\n" +
 	"\n" +
@@ -27200,7 +27736,7 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"G\n" +
 	"\rK8sDriverSpec\x12\x18\n" +
 	"\acontext\x18\x01 \x01(\tR\acontext\x12\x1c\n" +
-	"\tnamespace\x18\x02 \x01(\tR\tnamespace\"\xda\x06\n" +
+	"\tnamespace\x18\x02 \x01(\tR\tnamespace\"\x81\a\n" +
 	"\x0fRunAgentRequest\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x1d\n" +
@@ -27224,7 +27760,8 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\avolumes\x18\x0f \x03(\v2 .agentcompose.v2.VolumeMountSpecR\avolumes\x12!\n" +
 	"\fpayload_json\x18\x10 \x01(\tR\vpayloadJson\x12D\n" +
 	"\x06labels\x18\x11 \x03(\v2,.agentcompose.v2.RunAgentRequest.LabelsEntryR\x06labels\x125\n" +
-	"\x05input\x18\x12 \x03(\v2\x1f.agentcompose.v2.AgentInputPartR\x05input\x1a9\n" +
+	"\x05input\x18\x12 \x03(\v2\x1f.agentcompose.v2.AgentInputPartR\x05input\x12%\n" +
+	"\x0ecorrelation_id\x18\x13 \x01(\tR\rcorrelationId\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\\\n" +
@@ -27704,7 +28241,7 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\x10block_read_bytes\x18\n" +
 	" \x01(\v2\x1c.agentcompose.v2.MetricValueR\x0eblockReadBytes\x12H\n" +
 	"\x11block_write_bytes\x18\v \x01(\v2\x1c.agentcompose.v2.MetricValueR\x0fblockWriteBytes\x12C\n" +
-	"\x0euptime_seconds\x18\f \x01(\v2\x1c.agentcompose.v2.MetricValueR\ruptimeSeconds\"\xd1\a\n" +
+	"\x0euptime_seconds\x18\f \x01(\v2\x1c.agentcompose.v2.MetricValueR\ruptimeSeconds\"\xf8\a\n" +
 	"\n" +
 	"RunSummary\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1d\n" +
@@ -27741,7 +28278,8 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\x10scheduler_run_id\x18\x16 \x01(\tR\x0eschedulerRunId\x12?\n" +
 	"\vlog_summary\x18\x17 \x01(\v2\x1e.agentcompose.v2.RunLogSummaryR\n" +
 	"logSummary\x12%\n" +
-	"\x0elog_incomplete\x18\x18 \x01(\bR\rlogIncomplete\"\xe7\x03\n" +
+	"\x0elog_incomplete\x18\x18 \x01(\bR\rlogIncomplete\x12%\n" +
+	"\x0ecorrelation_id\x18\x19 \x01(\tR\rcorrelationId\"\xe7\x03\n" +
 	"\tRunDetail\x125\n" +
 	"\asummary\x18\x01 \x01(\v2\x1b.agentcompose.v2.RunSummaryR\asummary\x12\x16\n" +
 	"\x06prompt\x18\x02 \x01(\tR\x06prompt\x12\x16\n" +
@@ -28647,7 +29185,7 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"KIND_HELLO\x10\x01\x12\x12\n" +
 	"\x0eKIND_HEARTBEAT\x10\x02\x12\x16\n" +
 	"\x12KIND_SYNC_REQUIRED\x10\x03\x12\f\n" +
-	"\bKIND_GAP\x10\x04\"\x88\b\n" +
+	"\bKIND_GAP\x10\x04\"\xf0\b\n" +
 	"\vStreamEvent\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06cursor\x18\x02 \x01(\tR\x06cursor\x12\x1a\n" +
@@ -28669,7 +29207,8 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\x0esandbox_status\x18\x0e \x01(\v2$.agentcompose.v2.StreamSandboxStatusH\x00R\rsandboxStatus\x12J\n" +
 	"\rsandbox_event\x18\x0f \x01(\v2#.agentcompose.v2.StreamSandboxEventH\x00R\fsandboxEvent\x12Z\n" +
 	"\x13sandbox_cell_output\x18\x10 \x01(\v2(.agentcompose.v2.StreamSandboxCellOutputH\x00R\x11sandboxCellOutput\x12P\n" +
-	"\x0fsandbox_removed\x18\x13 \x01(\v2%.agentcompose.v2.StreamSandboxRemovedH\x00R\x0esandboxRemovedB\t\n" +
+	"\x0fsandbox_removed\x18\x13 \x01(\v2%.agentcompose.v2.StreamSandboxRemovedH\x00R\x0esandboxRemoved\x12f\n" +
+	"\x17execution_event_changed\x18\x14 \x01(\v2,.agentcompose.v2.StreamExecutionEventChangedH\x00R\x15executionEventChangedB\t\n" +
 	"\apayload\"\xcb\x01\n" +
 	"\x0fStreamRunStatus\x12-\n" +
 	"\x03run\x18\x01 \x01(\v2\x1b.agentcompose.v2.RunSummaryR\x03run\x12C\n" +
@@ -28735,7 +29274,31 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"project_id\x18\x02 \x01(\tR\tprojectId\x12\x17\n" +
 	"\acell_id\x18\x03 \x01(\tR\x06cellId\x12\x16\n" +
 	"\x06stream\x18\x04 \x01(\tR\x06stream\x12\x12\n" +
-	"\x04data\x18\x05 \x01(\tR\x04data*\x98\x01\n" +
+	"\x04data\x18\x05 \x01(\tR\x04data\"[\n" +
+	"\x1cListCorrelationEventsRequest\x12%\n" +
+	"\x0ecorrelation_id\x18\x01 \x01(\tR\rcorrelationId\x12\x14\n" +
+	"\x05limit\x18\x02 \x01(\rR\x05limit\"v\n" +
+	"\x1dListCorrelationEventsResponse\x127\n" +
+	"\x06events\x18\x01 \x03(\v2\x1f.agentcompose.v2.ExecutionEventR\x06events\x12\x1c\n" +
+	"\ttruncated\x18\x02 \x01(\bR\ttruncated\"\x80\x04\n" +
+	"\x0eExecutionEvent\x12\x19\n" +
+	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12%\n" +
+	"\x0ecorrelation_id\x18\x02 \x01(\tR\rcorrelationId\x12&\n" +
+	"\x0fparent_event_id\x18\x03 \x01(\tR\rparentEventId\x12%\n" +
+	"\x0epublisher_type\x18\x04 \x01(\tR\rpublisherType\x120\n" +
+	"\x14publisher_project_id\x18\x05 \x01(\tR\x12publisherProjectId\x12(\n" +
+	"\x10publisher_run_id\x18\x06 \x01(\tR\x0epublisherRunId\x12\x14\n" +
+	"\x05topic\x18\a \x01(\tR\x05topic\x12;\n" +
+	"\voccurred_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"occurredAt\x12V\n" +
+	"\x0fdispatch_status\x18\t \x01(\x0e2-.agentcompose.v2.ExecutionEventDispatchStatusR\x0edispatchStatus\x12V\n" +
+	"\x0fdispatch_reason\x18\n" +
+	" \x01(\x0e2-.agentcompose.v2.ExecutionEventDispatchReasonR\x0edispatchReason\"\xbb\x01\n" +
+	"\x1bStreamExecutionEventChanged\x12\x19\n" +
+	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12%\n" +
+	"\x0epublisher_type\x18\x02 \x01(\tR\rpublisherType\x120\n" +
+	"\x14publisher_project_id\x18\x03 \x01(\tR\x12publisherProjectId\x12(\n" +
+	"\x10publisher_run_id\x18\x04 \x01(\tR\x0epublisherRunId*\x98\x01\n" +
 	"\x19ProjectValidationSeverity\x12+\n" +
 	"'PROJECT_VALIDATION_SEVERITY_UNSPECIFIED\x10\x00\x12'\n" +
 	"#PROJECT_VALIDATION_SEVERITY_WARNING\x10\x01\x12%\n" +
@@ -28940,7 +29503,27 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\x1aEVENT_SEVERITY_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13EVENT_SEVERITY_INFO\x10\x01\x12\x1a\n" +
 	"\x16EVENT_SEVERITY_WARNING\x10\x02\x12\x18\n" +
-	"\x14EVENT_SEVERITY_ERROR\x10\x032\xa8\x14\n" +
+	"\x14EVENT_SEVERITY_ERROR\x10\x03*\xa9\x03\n" +
+	"\x1cExecutionEventDispatchStatus\x12/\n" +
+	"+EXECUTION_EVENT_DISPATCH_STATUS_UNSPECIFIED\x10\x00\x12+\n" +
+	"'EXECUTION_EVENT_DISPATCH_STATUS_PENDING\x10\x01\x125\n" +
+	"1EXECUTION_EVENT_DISPATCH_STATUS_PUBLISHING_TO_BUS\x10\x02\x12,\n" +
+	"(EXECUTION_EVENT_DISPATCH_STATUS_RETRYING\x10\x03\x124\n" +
+	"0EXECUTION_EVENT_DISPATCH_STATUS_PUBLISHED_TO_BUS\x10\x04\x121\n" +
+	"-EXECUTION_EVENT_DISPATCH_STATUS_NO_SUBSCRIBER\x10\x05\x12/\n" +
+	"+EXECUTION_EVENT_DISPATCH_STATUS_DEAD_LETTER\x10\x06\x12,\n" +
+	"(EXECUTION_EVENT_DISPATCH_STATUS_CANCELED\x10\a*\xb3\x04\n" +
+	"\x1cExecutionEventDispatchReason\x12/\n" +
+	"+EXECUTION_EVENT_DISPATCH_REASON_UNSPECIFIED\x10\x00\x121\n" +
+	"-EXECUTION_EVENT_DISPATCH_REASON_NO_SUBSCRIBER\x10\x01\x123\n" +
+	"/EXECUTION_EVENT_DISPATCH_REASON_INVALID_PAYLOAD\x10\x02\x126\n" +
+	"2EXECUTION_EVENT_DISPATCH_REASON_TARGET_UNAVAILABLE\x10\x03\x126\n" +
+	"2EXECUTION_EVENT_DISPATCH_REASON_ATTEMPTS_EXHAUSTED\x10\x04\x12:\n" +
+	"6EXECUTION_EVENT_DISPATCH_REASON_MAX_HOP_DEPTH_EXCEEDED\x10\x05\x126\n" +
+	"2EXECUTION_EVENT_DISPATCH_REASON_CANCELED_BY_CALLER\x10\x06\x122\n" +
+	".EXECUTION_EVENT_DISPATCH_REASON_SCHEDULER_BUSY\x10\a\x12.\n" +
+	"*EXECUTION_EVENT_DISPATCH_REASON_QUEUE_FULL\x10\b\x122\n" +
+	".EXECUTION_EVENT_DISPATCH_REASON_DELIVERY_ERROR\x10\t2\xa8\x14\n" +
 	"\x0eProjectService\x12d\n" +
 	"\x0fValidateProject\x12'.agentcompose.v2.ValidateProjectRequest\x1a(.agentcompose.v2.ValidateProjectResponse\x12[\n" +
 	"\fApplyProject\x12$.agentcompose.v2.ApplyProjectRequest\x1a%.agentcompose.v2.ApplyProjectResponse\x12[\n" +
@@ -29052,10 +29635,11 @@ const file_agentcompose_v2_agentcompose_proto_rawDesc = "" +
 	"\x0fResourceService\x12b\n" +
 	"\tResolveID\x12).agentcompose.v2.ResolveResourceIDRequest\x1a*.agentcompose.v2.ResolveResourceIDResponse2\x81\x01\n" +
 	"\rEngineService\x12p\n" +
-	"\x0fGetCapabilities\x12-.agentcompose.v2.GetEngineCapabilitiesRequest\x1a..agentcompose.v2.GetEngineCapabilitiesResponse2\xf2\x01\n" +
+	"\x0fGetCapabilities\x12-.agentcompose.v2.GetEngineCapabilitiesRequest\x1a..agentcompose.v2.GetEngineCapabilitiesResponse2\xea\x02\n" +
 	"\fEventService\x12\x85\x01\n" +
 	"\x1aGetEventStreamCapabilities\x122.agentcompose.v2.GetEventStreamCapabilitiesRequest\x1a3.agentcompose.v2.GetEventStreamCapabilitiesResponse\x12Z\n" +
-	"\vWatchEvents\x12#.agentcompose.v2.WatchEventsRequest\x1a$.agentcompose.v2.WatchEventsResponse0\x01BGZEgithub.com/chaitin/agent-compose/proto/agentcompose/v2;agentcomposev2b\x06proto3"
+	"\vWatchEvents\x12#.agentcompose.v2.WatchEventsRequest\x1a$.agentcompose.v2.WatchEventsResponse0\x01\x12v\n" +
+	"\x15ListCorrelationEvents\x12-.agentcompose.v2.ListCorrelationEventsRequest\x1a..agentcompose.v2.ListCorrelationEventsResponseBGZEgithub.com/chaitin/agent-compose/proto/agentcompose/v2;agentcomposev2b\x06proto3"
 
 var (
 	file_agentcompose_v2_agentcompose_proto_rawDescOnce sync.Once
@@ -29069,8 +29653,8 @@ func file_agentcompose_v2_agentcompose_proto_rawDescGZIP() []byte {
 	return file_agentcompose_v2_agentcompose_proto_rawDescData
 }
 
-var file_agentcompose_v2_agentcompose_proto_enumTypes = make([]protoimpl.EnumInfo, 41)
-var file_agentcompose_v2_agentcompose_proto_msgTypes = make([]protoimpl.MessageInfo, 339)
+var file_agentcompose_v2_agentcompose_proto_enumTypes = make([]protoimpl.EnumInfo, 43)
+var file_agentcompose_v2_agentcompose_proto_msgTypes = make([]protoimpl.MessageInfo, 343)
 var file_agentcompose_v2_agentcompose_proto_goTypes = []any{
 	(ProjectValidationSeverity)(0),                // 0: agentcompose.v2.ProjectValidationSeverity
 	(ProjectChangeAction)(0),                      // 1: agentcompose.v2.ProjectChangeAction
@@ -29112,976 +29696,989 @@ var file_agentcompose_v2_agentcompose_proto_goTypes = []any{
 	(LLMProviderAuth)(0),                          // 37: agentcompose.v2.LLMProviderAuth
 	(RunHistoryKind)(0),                           // 38: agentcompose.v2.RunHistoryKind
 	(EventSeverity)(0),                            // 39: agentcompose.v2.EventSeverity
-	(StreamControl_Kind)(0),                       // 40: agentcompose.v2.StreamControl.Kind
-	(*ValidateProjectRequest)(nil),                // 41: agentcompose.v2.ValidateProjectRequest
-	(*ValidateProjectResponse)(nil),               // 42: agentcompose.v2.ValidateProjectResponse
-	(*ApplyProjectRequest)(nil),                   // 43: agentcompose.v2.ApplyProjectRequest
-	(*ApplyProjectResponse)(nil),                  // 44: agentcompose.v2.ApplyProjectResponse
-	(*AgentNetworkPolicyReport)(nil),              // 45: agentcompose.v2.AgentNetworkPolicyReport
-	(*DeclaredNetworkAllowance)(nil),              // 46: agentcompose.v2.DeclaredNetworkAllowance
-	(*DeclaredNetworkDenial)(nil),                 // 47: agentcompose.v2.DeclaredNetworkDenial
-	(*PatchProjectRequest)(nil),                   // 48: agentcompose.v2.PatchProjectRequest
-	(*GetProjectRequest)(nil),                     // 49: agentcompose.v2.GetProjectRequest
-	(*GetProjectResponse)(nil),                    // 50: agentcompose.v2.GetProjectResponse
-	(*ListProjectsRequest)(nil),                   // 51: agentcompose.v2.ListProjectsRequest
-	(*ListProjectsResponse)(nil),                  // 52: agentcompose.v2.ListProjectsResponse
-	(*RemoveProjectRequest)(nil),                  // 53: agentcompose.v2.RemoveProjectRequest
-	(*RemoveProjectResponse)(nil),                 // 54: agentcompose.v2.RemoveProjectResponse
-	(*WatchProjectRequest)(nil),                   // 55: agentcompose.v2.WatchProjectRequest
-	(*WatchProjectResponse)(nil),                  // 56: agentcompose.v2.WatchProjectResponse
-	(*ProjectRef)(nil),                            // 57: agentcompose.v2.ProjectRef
-	(*ProjectSource)(nil),                         // 58: agentcompose.v2.ProjectSource
-	(*Project)(nil),                               // 59: agentcompose.v2.Project
-	(*ProjectSummary)(nil),                        // 60: agentcompose.v2.ProjectSummary
-	(*ProjectRevision)(nil),                       // 61: agentcompose.v2.ProjectRevision
-	(*ProjectAgent)(nil),                          // 62: agentcompose.v2.ProjectAgent
-	(*ProjectAgentCurrentRun)(nil),                // 63: agentcompose.v2.ProjectAgentCurrentRun
-	(*ProjectAgentLatestRun)(nil),                 // 64: agentcompose.v2.ProjectAgentLatestRun
-	(*ProjectScheduler)(nil),                      // 65: agentcompose.v2.ProjectScheduler
-	(*GetSchedulerRequest)(nil),                   // 66: agentcompose.v2.GetSchedulerRequest
-	(*GetSchedulerResponse)(nil),                  // 67: agentcompose.v2.GetSchedulerResponse
-	(*ResolvedTrigger)(nil),                       // 68: agentcompose.v2.ResolvedTrigger
-	(*ListSchedulersRequest)(nil),                 // 69: agentcompose.v2.ListSchedulersRequest
-	(*SchedulerSummary)(nil),                      // 70: agentcompose.v2.SchedulerSummary
-	(*ListSchedulersResponse)(nil),                // 71: agentcompose.v2.ListSchedulersResponse
-	(*ListSchedulerEventsRequest)(nil),            // 72: agentcompose.v2.ListSchedulerEventsRequest
-	(*SchedulerEvent)(nil),                        // 73: agentcompose.v2.SchedulerEvent
-	(*ListSchedulerEventsResponse)(nil),           // 74: agentcompose.v2.ListSchedulerEventsResponse
-	(*ListProjectSchedulerEventsRequest)(nil),     // 75: agentcompose.v2.ListProjectSchedulerEventsRequest
-	(*ListProjectSchedulerEventsResponse)(nil),    // 76: agentcompose.v2.ListProjectSchedulerEventsResponse
-	(*InvokeSchedulerRequest)(nil),                // 77: agentcompose.v2.InvokeSchedulerRequest
-	(*InvokeSchedulerResponse)(nil),               // 78: agentcompose.v2.InvokeSchedulerResponse
-	(*RunSchedulerRequest)(nil),                   // 79: agentcompose.v2.RunSchedulerRequest
-	(*RunSchedulerResponse)(nil),                  // 80: agentcompose.v2.RunSchedulerResponse
-	(*StartSchedulerRunRequest)(nil),              // 81: agentcompose.v2.StartSchedulerRunRequest
-	(*StartSchedulerRunResponse)(nil),             // 82: agentcompose.v2.StartSchedulerRunResponse
-	(*GetSchedulerRunRequest)(nil),                // 83: agentcompose.v2.GetSchedulerRunRequest
-	(*GetSchedulerRunResponse)(nil),               // 84: agentcompose.v2.GetSchedulerRunResponse
-	(*ListSchedulerRunsRequest)(nil),              // 85: agentcompose.v2.ListSchedulerRunsRequest
-	(*ListSchedulerRunsResponse)(nil),             // 86: agentcompose.v2.ListSchedulerRunsResponse
-	(*PruneSchedulerRunsRequest)(nil),             // 87: agentcompose.v2.PruneSchedulerRunsRequest
-	(*SchedulerRunPruneStats)(nil),                // 88: agentcompose.v2.SchedulerRunPruneStats
-	(*SchedulerRunPruneResidue)(nil),              // 89: agentcompose.v2.SchedulerRunPruneResidue
-	(*PruneSchedulerRunsResponse)(nil),            // 90: agentcompose.v2.PruneSchedulerRunsResponse
-	(*StopSchedulerRunRequest)(nil),               // 91: agentcompose.v2.StopSchedulerRunRequest
-	(*StopSchedulerRunResponse)(nil),              // 92: agentcompose.v2.StopSchedulerRunResponse
-	(*SchedulerRun)(nil),                          // 93: agentcompose.v2.SchedulerRun
-	(*SetSchedulerEnabledRequest)(nil),            // 94: agentcompose.v2.SetSchedulerEnabledRequest
-	(*SetSchedulerEnabledResponse)(nil),           // 95: agentcompose.v2.SetSchedulerEnabledResponse
-	(*SetSchedulerTriggerEnabledRequest)(nil),     // 96: agentcompose.v2.SetSchedulerTriggerEnabledRequest
-	(*SetSchedulerTriggerEnabledResponse)(nil),    // 97: agentcompose.v2.SetSchedulerTriggerEnabledResponse
-	(*ProjectValidationIssue)(nil),                // 98: agentcompose.v2.ProjectValidationIssue
-	(*ProjectChange)(nil),                         // 99: agentcompose.v2.ProjectChange
-	(*ProjectSpec)(nil),                           // 100: agentcompose.v2.ProjectSpec
-	(*NamedWorkspaceSpec)(nil),                    // 101: agentcompose.v2.NamedWorkspaceSpec
-	(*AgentSpec)(nil),                             // 102: agentcompose.v2.AgentSpec
-	(*SandboxSpec)(nil),                           // 103: agentcompose.v2.SandboxSpec
-	(*SandboxResourcesSpec)(nil),                  // 104: agentcompose.v2.SandboxResourcesSpec
-	(*SandboxNetworkSpec)(nil),                    // 105: agentcompose.v2.SandboxNetworkSpec
-	(*SandboxNetworkAllowSpec)(nil),               // 106: agentcompose.v2.SandboxNetworkAllowSpec
-	(*SandboxNetworkDenySpec)(nil),                // 107: agentcompose.v2.SandboxNetworkDenySpec
-	(*MCPServerSpec)(nil),                         // 108: agentcompose.v2.MCPServerSpec
-	(*OctoBusServerSpec)(nil),                     // 109: agentcompose.v2.OctoBusServerSpec
-	(*ProjectVolumeSpec)(nil),                     // 110: agentcompose.v2.ProjectVolumeSpec
-	(*VolumeMountSpec)(nil),                       // 111: agentcompose.v2.VolumeMountSpec
-	(*BuildSpec)(nil),                             // 112: agentcompose.v2.BuildSpec
-	(*EnvVarSpec)(nil),                            // 113: agentcompose.v2.EnvVarSpec
-	(*EnvVarUpdateSpec)(nil),                      // 114: agentcompose.v2.EnvVarUpdateSpec
-	(*WorkspaceSpec)(nil),                         // 115: agentcompose.v2.WorkspaceSpec
-	(*SchedulerSpec)(nil),                         // 116: agentcompose.v2.SchedulerSpec
-	(*TriggerSpec)(nil),                           // 117: agentcompose.v2.TriggerSpec
-	(*EventTriggerSpec)(nil),                      // 118: agentcompose.v2.EventTriggerSpec
-	(*DriverSpec)(nil),                            // 119: agentcompose.v2.DriverSpec
-	(*BoxliteDriverSpec)(nil),                     // 120: agentcompose.v2.BoxliteDriverSpec
-	(*DockerDriverSpec)(nil),                      // 121: agentcompose.v2.DockerDriverSpec
-	(*MicrosandboxDriverSpec)(nil),                // 122: agentcompose.v2.MicrosandboxDriverSpec
-	(*K8SDriverSpec)(nil),                         // 123: agentcompose.v2.K8sDriverSpec
-	(*RunAgentRequest)(nil),                       // 124: agentcompose.v2.RunAgentRequest
-	(*RunAgentResponse)(nil),                      // 125: agentcompose.v2.RunAgentResponse
-	(*StreamAgentRunResponse)(nil),                // 126: agentcompose.v2.StreamAgentRunResponse
-	(*AttachAgentRunRequest)(nil),                 // 127: agentcompose.v2.AttachAgentRunRequest
-	(*AttachAgentRunResponse)(nil),                // 128: agentcompose.v2.AttachAgentRunResponse
-	(*AttachAgentRunStart)(nil),                   // 129: agentcompose.v2.AttachAgentRunStart
-	(*TranscriptEvent)(nil),                       // 130: agentcompose.v2.TranscriptEvent
-	(*GetRunRequest)(nil),                         // 131: agentcompose.v2.GetRunRequest
-	(*GetRunResponse)(nil),                        // 132: agentcompose.v2.GetRunResponse
-	(*ListRunsRequest)(nil),                       // 133: agentcompose.v2.ListRunsRequest
-	(*ListRunsResponse)(nil),                      // 134: agentcompose.v2.ListRunsResponse
-	(*FollowRunLogsRequest)(nil),                  // 135: agentcompose.v2.FollowRunLogsRequest
-	(*RunLogChunk)(nil),                           // 136: agentcompose.v2.RunLogChunk
-	(*RunLogEntry)(nil),                           // 137: agentcompose.v2.RunLogEntry
-	(*RunLogUserInput)(nil),                       // 138: agentcompose.v2.RunLogUserInput
-	(*RunLogText)(nil),                            // 139: agentcompose.v2.RunLogText
-	(*RunLogReasoning)(nil),                       // 140: agentcompose.v2.RunLogReasoning
-	(*RunLogToolCall)(nil),                        // 141: agentcompose.v2.RunLogToolCall
-	(*RunLogFileChange)(nil),                      // 142: agentcompose.v2.RunLogFileChange
-	(*RunLogToolResult)(nil),                      // 143: agentcompose.v2.RunLogToolResult
-	(*RunLogUsage)(nil),                           // 144: agentcompose.v2.RunLogUsage
-	(*RunLogError)(nil),                           // 145: agentcompose.v2.RunLogError
-	(*RunLogTodo)(nil),                            // 146: agentcompose.v2.RunLogTodo
-	(*RunLogTodoItem)(nil),                        // 147: agentcompose.v2.RunLogTodoItem
-	(*RunLogRetry)(nil),                           // 148: agentcompose.v2.RunLogRetry
-	(*RunLogCompaction)(nil),                      // 149: agentcompose.v2.RunLogCompaction
-	(*RunLogRawEvent)(nil),                        // 150: agentcompose.v2.RunLogRawEvent
-	(*RunLogOutput)(nil),                          // 151: agentcompose.v2.RunLogOutput
-	(*RunLogTurnEnd)(nil),                         // 152: agentcompose.v2.RunLogTurnEnd
-	(*RunLogTruncated)(nil),                       // 153: agentcompose.v2.RunLogTruncated
-	(*RunLogSummary)(nil),                         // 154: agentcompose.v2.RunLogSummary
-	(*RunTokenUsage)(nil),                         // 155: agentcompose.v2.RunTokenUsage
-	(*StopRunRequest)(nil),                        // 156: agentcompose.v2.StopRunRequest
-	(*StopRunResponse)(nil),                       // 157: agentcompose.v2.StopRunResponse
-	(*AbandonRunCompletionRequest)(nil),           // 158: agentcompose.v2.AbandonRunCompletionRequest
-	(*AbandonRunCompletionResponse)(nil),          // 159: agentcompose.v2.AbandonRunCompletionResponse
-	(*ListRunEventsRequest)(nil),                  // 160: agentcompose.v2.ListRunEventsRequest
-	(*RunEvent)(nil),                              // 161: agentcompose.v2.RunEvent
-	(*ListRunEventsResponse)(nil),                 // 162: agentcompose.v2.ListRunEventsResponse
-	(*ListSandboxRunEventsRequest)(nil),           // 163: agentcompose.v2.ListSandboxRunEventsRequest
-	(*ListSandboxRunEventsResponse)(nil),          // 164: agentcompose.v2.ListSandboxRunEventsResponse
-	(*ListRunMessagesRequest)(nil),                // 165: agentcompose.v2.ListRunMessagesRequest
-	(*RunMessage)(nil),                            // 166: agentcompose.v2.RunMessage
-	(*ListRunMessagesResponse)(nil),               // 167: agentcompose.v2.ListRunMessagesResponse
-	(*RemoveSandboxRequest)(nil),                  // 168: agentcompose.v2.RemoveSandboxRequest
-	(*RemoveSandboxResponse)(nil),                 // 169: agentcompose.v2.RemoveSandboxResponse
-	(*PruneSandboxesRequest)(nil),                 // 170: agentcompose.v2.PruneSandboxesRequest
-	(*SandboxPruneCandidate)(nil),                 // 171: agentcompose.v2.SandboxPruneCandidate
-	(*PruneSandboxesResponse)(nil),                // 172: agentcompose.v2.PruneSandboxesResponse
-	(*GetSandboxStatsRequest)(nil),                // 173: agentcompose.v2.GetSandboxStatsRequest
-	(*GetSandboxStatsResponse)(nil),               // 174: agentcompose.v2.GetSandboxStatsResponse
-	(*GetSandboxRequest)(nil),                     // 175: agentcompose.v2.GetSandboxRequest
-	(*Sandbox)(nil),                               // 176: agentcompose.v2.Sandbox
-	(*SandboxEgressPolicy)(nil),                   // 177: agentcompose.v2.SandboxEgressPolicy
-	(*SandboxWorkspaceDelivery)(nil),              // 178: agentcompose.v2.SandboxWorkspaceDelivery
-	(*SandboxTag)(nil),                            // 179: agentcompose.v2.SandboxTag
-	(*ListSandboxesRequest)(nil),                  // 180: agentcompose.v2.ListSandboxesRequest
-	(*ListSandboxesResponse)(nil),                 // 181: agentcompose.v2.ListSandboxesResponse
-	(*GetSandboxResponse)(nil),                    // 182: agentcompose.v2.GetSandboxResponse
-	(*StopSandboxRequest)(nil),                    // 183: agentcompose.v2.StopSandboxRequest
-	(*StopSandboxResponse)(nil),                   // 184: agentcompose.v2.StopSandboxResponse
-	(*ResumeSandboxRequest)(nil),                  // 185: agentcompose.v2.ResumeSandboxRequest
-	(*ResumeSandboxResponse)(nil),                 // 186: agentcompose.v2.ResumeSandboxResponse
-	(*MetricValue)(nil),                           // 187: agentcompose.v2.MetricValue
-	(*SandboxStats)(nil),                          // 188: agentcompose.v2.SandboxStats
-	(*RunSummary)(nil),                            // 189: agentcompose.v2.RunSummary
-	(*RunDetail)(nil),                             // 190: agentcompose.v2.RunDetail
-	(*ExecRequest)(nil),                           // 191: agentcompose.v2.ExecRequest
-	(*ExecSandboxSelector)(nil),                   // 192: agentcompose.v2.ExecSandboxSelector
-	(*ExecCommand)(nil),                           // 193: agentcompose.v2.ExecCommand
-	(*ExecResponse)(nil),                          // 194: agentcompose.v2.ExecResponse
-	(*StreamExecResponse)(nil),                    // 195: agentcompose.v2.StreamExecResponse
-	(*AttachExecRequest)(nil),                     // 196: agentcompose.v2.AttachExecRequest
-	(*AttachExecResponse)(nil),                    // 197: agentcompose.v2.AttachExecResponse
-	(*AttachExecStart)(nil),                       // 198: agentcompose.v2.AttachExecStart
-	(*AttachTerminalSize)(nil),                    // 199: agentcompose.v2.AttachTerminalSize
-	(*AttachStdin)(nil),                           // 200: agentcompose.v2.AttachStdin
-	(*AttachStdinEOF)(nil),                        // 201: agentcompose.v2.AttachStdinEOF
-	(*AttachResize)(nil),                          // 202: agentcompose.v2.AttachResize
-	(*AttachSignal)(nil),                          // 203: agentcompose.v2.AttachSignal
-	(*AttachHumanMessage)(nil),                    // 204: agentcompose.v2.AttachHumanMessage
-	(*AttachCancel)(nil),                          // 205: agentcompose.v2.AttachCancel
-	(*AttachStarted)(nil),                         // 206: agentcompose.v2.AttachStarted
-	(*AttachOutput)(nil),                          // 207: agentcompose.v2.AttachOutput
-	(*AttachAgentEvent)(nil),                      // 208: agentcompose.v2.AttachAgentEvent
-	(*AttachAgentTurnCompleted)(nil),              // 209: agentcompose.v2.AttachAgentTurnCompleted
-	(*AttachResult)(nil),                          // 210: agentcompose.v2.AttachResult
-	(*AttachError)(nil),                           // 211: agentcompose.v2.AttachError
-	(*ExecResult)(nil),                            // 212: agentcompose.v2.ExecResult
-	(*ListImagesRequest)(nil),                     // 213: agentcompose.v2.ListImagesRequest
-	(*ListImagesResponse)(nil),                    // 214: agentcompose.v2.ListImagesResponse
-	(*PullImageRequest)(nil),                      // 215: agentcompose.v2.PullImageRequest
-	(*PullImageResponse)(nil),                     // 216: agentcompose.v2.PullImageResponse
-	(*InspectImageRequest)(nil),                   // 217: agentcompose.v2.InspectImageRequest
-	(*InspectImageResponse)(nil),                  // 218: agentcompose.v2.InspectImageResponse
-	(*RemoveImageRequest)(nil),                    // 219: agentcompose.v2.RemoveImageRequest
-	(*RemoveImageResponse)(nil),                   // 220: agentcompose.v2.RemoveImageResponse
-	(*BuildImageRequest)(nil),                     // 221: agentcompose.v2.BuildImageRequest
-	(*BuildImageEvent)(nil),                       // 222: agentcompose.v2.BuildImageEvent
-	(*CacheFilter)(nil),                           // 223: agentcompose.v2.CacheFilter
-	(*ListCachesRequest)(nil),                     // 224: agentcompose.v2.ListCachesRequest
-	(*ListCachesResponse)(nil),                    // 225: agentcompose.v2.ListCachesResponse
-	(*InspectCacheRequest)(nil),                   // 226: agentcompose.v2.InspectCacheRequest
-	(*InspectCacheResponse)(nil),                  // 227: agentcompose.v2.InspectCacheResponse
-	(*PruneCachesRequest)(nil),                    // 228: agentcompose.v2.PruneCachesRequest
-	(*PruneCachesResponse)(nil),                   // 229: agentcompose.v2.PruneCachesResponse
-	(*RemoveCacheRequest)(nil),                    // 230: agentcompose.v2.RemoveCacheRequest
-	(*RemoveCacheResponse)(nil),                   // 231: agentcompose.v2.RemoveCacheResponse
-	(*CacheItem)(nil),                             // 232: agentcompose.v2.CacheItem
-	(*CacheReference)(nil),                        // 233: agentcompose.v2.CacheReference
-	(*ListVolumesRequest)(nil),                    // 234: agentcompose.v2.ListVolumesRequest
-	(*ListVolumesResponse)(nil),                   // 235: agentcompose.v2.ListVolumesResponse
-	(*CreateVolumeRequest)(nil),                   // 236: agentcompose.v2.CreateVolumeRequest
-	(*CreateVolumeResponse)(nil),                  // 237: agentcompose.v2.CreateVolumeResponse
-	(*InspectVolumeRequest)(nil),                  // 238: agentcompose.v2.InspectVolumeRequest
-	(*InspectVolumeResponse)(nil),                 // 239: agentcompose.v2.InspectVolumeResponse
-	(*RemoveVolumeRequest)(nil),                   // 240: agentcompose.v2.RemoveVolumeRequest
-	(*RemoveVolumeResponse)(nil),                  // 241: agentcompose.v2.RemoveVolumeResponse
-	(*PruneVolumesRequest)(nil),                   // 242: agentcompose.v2.PruneVolumesRequest
-	(*PruneVolumesResponse)(nil),                  // 243: agentcompose.v2.PruneVolumesResponse
-	(*Volume)(nil),                                // 244: agentcompose.v2.Volume
-	(*Image)(nil),                                 // 245: agentcompose.v2.Image
-	(*ImagePlatform)(nil),                         // 246: agentcompose.v2.ImagePlatform
-	(*ImageStoreStatus)(nil),                      // 247: agentcompose.v2.ImageStoreStatus
-	(*DockerImageStatus)(nil),                     // 248: agentcompose.v2.DockerImageStatus
-	(*OCIImageStatus)(nil),                        // 249: agentcompose.v2.OCIImageStatus
-	(*ImagePullProgress)(nil),                     // 250: agentcompose.v2.ImagePullProgress
-	(*JupyterSpec)(nil),                           // 251: agentcompose.v2.JupyterSpec
-	(*RunJupyterSpec)(nil),                        // 252: agentcompose.v2.RunJupyterSpec
-	(*StartAgentRunRequest)(nil),                  // 253: agentcompose.v2.StartAgentRunRequest
-	(*StartAgentRunResponse)(nil),                 // 254: agentcompose.v2.StartAgentRunResponse
-	(*SkillSpec)(nil),                             // 255: agentcompose.v2.SkillSpec
-	(*ResolveResourceIDRequest)(nil),              // 256: agentcompose.v2.ResolveResourceIDRequest
-	(*ResolveResourceIDResponse)(nil),             // 257: agentcompose.v2.ResolveResourceIDResponse
-	(*ResourceTarget)(nil),                        // 258: agentcompose.v2.ResourceTarget
-	(*GetDashboardOverviewRequest)(nil),           // 259: agentcompose.v2.GetDashboardOverviewRequest
-	(*WatchDashboardOverviewRequest)(nil),         // 260: agentcompose.v2.WatchDashboardOverviewRequest
-	(*RunOverview)(nil),                           // 261: agentcompose.v2.RunOverview
-	(*DashboardOverview)(nil),                     // 262: agentcompose.v2.DashboardOverview
-	(*GetDashboardOverviewResponse)(nil),          // 263: agentcompose.v2.GetDashboardOverviewResponse
-	(*WatchDashboardOverviewResponse)(nil),        // 264: agentcompose.v2.WatchDashboardOverviewResponse
-	(*GetGlobalEnvRequest)(nil),                   // 265: agentcompose.v2.GetGlobalEnvRequest
-	(*GetGlobalEnvResponse)(nil),                  // 266: agentcompose.v2.GetGlobalEnvResponse
-	(*UpdateGlobalEnvRequest)(nil),                // 267: agentcompose.v2.UpdateGlobalEnvRequest
-	(*UpdateGlobalEnvResponse)(nil),               // 268: agentcompose.v2.UpdateGlobalEnvResponse
-	(*GetCapabilityGatewayConfigRequest)(nil),     // 269: agentcompose.v2.GetCapabilityGatewayConfigRequest
-	(*CapabilityGatewayConfig)(nil),               // 270: agentcompose.v2.CapabilityGatewayConfig
-	(*GetCapabilityGatewayConfigResponse)(nil),    // 271: agentcompose.v2.GetCapabilityGatewayConfigResponse
-	(*UpdateCapabilityGatewayConfigRequest)(nil),  // 272: agentcompose.v2.UpdateCapabilityGatewayConfigRequest
-	(*UpdateCapabilityGatewayConfigResponse)(nil), // 273: agentcompose.v2.UpdateCapabilityGatewayConfigResponse
-	(*GetEventDeliveryScopeRequest)(nil),          // 274: agentcompose.v2.GetEventDeliveryScopeRequest
-	(*GetEventDeliveryScopeResponse)(nil),         // 275: agentcompose.v2.GetEventDeliveryScopeResponse
-	(*WorkspacePreset)(nil),                       // 276: agentcompose.v2.WorkspacePreset
-	(*ListWorkspacePresetsRequest)(nil),           // 277: agentcompose.v2.ListWorkspacePresetsRequest
-	(*ListWorkspacePresetsResponse)(nil),          // 278: agentcompose.v2.ListWorkspacePresetsResponse
-	(*CreateWorkspacePresetRequest)(nil),          // 279: agentcompose.v2.CreateWorkspacePresetRequest
-	(*UpdateWorkspacePresetRequest)(nil),          // 280: agentcompose.v2.UpdateWorkspacePresetRequest
-	(*DeleteWorkspacePresetRequest)(nil),          // 281: agentcompose.v2.DeleteWorkspacePresetRequest
-	(*DeleteWorkspacePresetResponse)(nil),         // 282: agentcompose.v2.DeleteWorkspacePresetResponse
-	(*WorkspacePresetResponse)(nil),               // 283: agentcompose.v2.WorkspacePresetResponse
-	(*GetCapabilityStatusRequest)(nil),            // 284: agentcompose.v2.GetCapabilityStatusRequest
-	(*CapabilityStatusResponse)(nil),              // 285: agentcompose.v2.CapabilityStatusResponse
-	(*ListCapabilitySetsRequest)(nil),             // 286: agentcompose.v2.ListCapabilitySetsRequest
-	(*CapabilitySet)(nil),                         // 287: agentcompose.v2.CapabilitySet
-	(*ListCapabilitySetsResponse)(nil),            // 288: agentcompose.v2.ListCapabilitySetsResponse
-	(*GetCapabilityCatalogRequest)(nil),           // 289: agentcompose.v2.GetCapabilityCatalogRequest
-	(*CapabilityEndpoint)(nil),                    // 290: agentcompose.v2.CapabilityEndpoint
-	(*CapabilityMethod)(nil),                      // 291: agentcompose.v2.CapabilityMethod
-	(*GetCapabilityCatalogResponse)(nil),          // 292: agentcompose.v2.GetCapabilityCatalogResponse
-	(*ListSandboxHistoryRequest)(nil),             // 293: agentcompose.v2.ListSandboxHistoryRequest
-	(*SandboxHistoryCell)(nil),                    // 294: agentcompose.v2.SandboxHistoryCell
-	(*SandboxHistoryEvent)(nil),                   // 295: agentcompose.v2.SandboxHistoryEvent
-	(*ListSandboxHistoryResponse)(nil),            // 296: agentcompose.v2.ListSandboxHistoryResponse
-	(*WatchSandboxRequest)(nil),                   // 297: agentcompose.v2.WatchSandboxRequest
-	(*WatchSandboxResponse)(nil),                  // 298: agentcompose.v2.WatchSandboxResponse
-	(*GenerateLLMRequest)(nil),                    // 299: agentcompose.v2.GenerateLLMRequest
-	(*GenerateLLMResponse)(nil),                   // 300: agentcompose.v2.GenerateLLMResponse
-	(*StreamProjectSchedulerEventsRequest)(nil),   // 301: agentcompose.v2.StreamProjectSchedulerEventsRequest
-	(*StreamProjectSchedulerEventsResponse)(nil),  // 302: agentcompose.v2.StreamProjectSchedulerEventsResponse
-	(*StreamSchedulerRunsRequest)(nil),            // 303: agentcompose.v2.StreamSchedulerRunsRequest
-	(*StreamSchedulerRunsResponse)(nil),           // 304: agentcompose.v2.StreamSchedulerRunsResponse
-	(*BatchGetLatestSchedulerRunsRequest)(nil),    // 305: agentcompose.v2.BatchGetLatestSchedulerRunsRequest
-	(*SandboxSchedulerRun)(nil),                   // 306: agentcompose.v2.SandboxSchedulerRun
-	(*BatchGetLatestSchedulerRunsResponse)(nil),   // 307: agentcompose.v2.BatchGetLatestSchedulerRunsResponse
-	(*LLMProvider)(nil),                           // 308: agentcompose.v2.LLMProvider
-	(*LLMProviderSpec)(nil),                       // 309: agentcompose.v2.LLMProviderSpec
-	(*CreateProviderRequest)(nil),                 // 310: agentcompose.v2.CreateProviderRequest
-	(*CreateProviderResponse)(nil),                // 311: agentcompose.v2.CreateProviderResponse
-	(*GetProviderRequest)(nil),                    // 312: agentcompose.v2.GetProviderRequest
-	(*GetProviderResponse)(nil),                   // 313: agentcompose.v2.GetProviderResponse
-	(*ListProvidersRequest)(nil),                  // 314: agentcompose.v2.ListProvidersRequest
-	(*ListProvidersResponse)(nil),                 // 315: agentcompose.v2.ListProvidersResponse
-	(*UpdateProviderRequest)(nil),                 // 316: agentcompose.v2.UpdateProviderRequest
-	(*UpdateProviderResponse)(nil),                // 317: agentcompose.v2.UpdateProviderResponse
-	(*DeleteProviderRequest)(nil),                 // 318: agentcompose.v2.DeleteProviderRequest
-	(*DeleteProviderResponse)(nil),                // 319: agentcompose.v2.DeleteProviderResponse
-	(*LLMModelSpec)(nil),                          // 320: agentcompose.v2.LLMModelSpec
-	(*LLMProviderModels)(nil),                     // 321: agentcompose.v2.LLMProviderModels
-	(*LLMProtocolProbe)(nil),                      // 322: agentcompose.v2.LLMProtocolProbe
-	(*LLMProviderCapabilities)(nil),               // 323: agentcompose.v2.LLMProviderCapabilities
-	(*LLMModelReference)(nil),                     // 324: agentcompose.v2.LLMModelReference
-	(*GetDefaultModelRequest)(nil),                // 325: agentcompose.v2.GetDefaultModelRequest
-	(*GetDefaultModelResponse)(nil),               // 326: agentcompose.v2.GetDefaultModelResponse
-	(*SetDefaultModelRequest)(nil),                // 327: agentcompose.v2.SetDefaultModelRequest
-	(*SetDefaultModelResponse)(nil),               // 328: agentcompose.v2.SetDefaultModelResponse
-	(*ClearDefaultModelRequest)(nil),              // 329: agentcompose.v2.ClearDefaultModelRequest
-	(*ClearDefaultModelResponse)(nil),             // 330: agentcompose.v2.ClearDefaultModelResponse
-	(*GetEngineCapabilitiesRequest)(nil),          // 331: agentcompose.v2.GetEngineCapabilitiesRequest
-	(*EngineCapability)(nil),                      // 332: agentcompose.v2.EngineCapability
-	(*EngineObservedCapability)(nil),              // 333: agentcompose.v2.EngineObservedCapability
-	(*EngineDriverCapabilities)(nil),              // 334: agentcompose.v2.EngineDriverCapabilities
-	(*EngineProviderCapabilities)(nil),            // 335: agentcompose.v2.EngineProviderCapabilities
-	(*EngineProviderFeature)(nil),                 // 336: agentcompose.v2.EngineProviderFeature
-	(*GetEngineCapabilitiesResponse)(nil),         // 337: agentcompose.v2.GetEngineCapabilitiesResponse
-	(*AgentInputPart)(nil),                        // 338: agentcompose.v2.AgentInputPart
-	(*AgentInputFile)(nil),                        // 339: agentcompose.v2.AgentInputFile
-	(*AgentInputFileUpload)(nil),                  // 340: agentcompose.v2.AgentInputFileUpload
-	(*AgentInputFileBytes)(nil),                   // 341: agentcompose.v2.AgentInputFileBytes
-	(*AgentInputFileWorkspacePath)(nil),           // 342: agentcompose.v2.AgentInputFileWorkspacePath
-	(*UploadRunInputRequest)(nil),                 // 343: agentcompose.v2.UploadRunInputRequest
-	(*RunInputUploadInfo)(nil),                    // 344: agentcompose.v2.RunInputUploadInfo
-	(*UploadRunInputResponse)(nil),                // 345: agentcompose.v2.UploadRunInputResponse
-	(*EngineInputLimits)(nil),                     // 346: agentcompose.v2.EngineInputLimits
-	(*RemoveRunHistoryRequest)(nil),               // 347: agentcompose.v2.RemoveRunHistoryRequest
-	(*RemoveRunHistoryResponse)(nil),              // 348: agentcompose.v2.RemoveRunHistoryResponse
-	(*GetEventStreamCapabilitiesRequest)(nil),     // 349: agentcompose.v2.GetEventStreamCapabilitiesRequest
-	(*GetEventStreamCapabilitiesResponse)(nil),    // 350: agentcompose.v2.GetEventStreamCapabilitiesResponse
-	(*WatchEventsRequest)(nil),                    // 351: agentcompose.v2.WatchEventsRequest
-	(*WatchEventsResponse)(nil),                   // 352: agentcompose.v2.WatchEventsResponse
-	(*StreamControl)(nil),                         // 353: agentcompose.v2.StreamControl
-	(*StreamEvent)(nil),                           // 354: agentcompose.v2.StreamEvent
-	(*StreamRunStatus)(nil),                       // 355: agentcompose.v2.StreamRunStatus
-	(*StreamRunLog)(nil),                          // 356: agentcompose.v2.StreamRunLog
-	(*StreamSchedulerRunStatus)(nil),              // 357: agentcompose.v2.StreamSchedulerRunStatus
-	(*StreamSchedulerUpdate)(nil),                 // 358: agentcompose.v2.StreamSchedulerUpdate
-	(*StreamSandboxStatus)(nil),                   // 359: agentcompose.v2.StreamSandboxStatus
-	(*StreamSandboxEvent)(nil),                    // 360: agentcompose.v2.StreamSandboxEvent
-	(*StreamSandboxRemoved)(nil),                  // 361: agentcompose.v2.StreamSandboxRemoved
-	(*StreamSandboxCellOutput)(nil),               // 362: agentcompose.v2.StreamSandboxCellOutput
-	nil,                                           // 363: agentcompose.v2.SandboxNetworkAllowSpec.InjectHeadersEntry
-	nil,                                           // 364: agentcompose.v2.ProjectVolumeSpec.LabelsEntry
-	nil,                                           // 365: agentcompose.v2.ProjectVolumeSpec.OptionsEntry
-	nil,                                           // 366: agentcompose.v2.BuildSpec.ArgsEntry
-	nil,                                           // 367: agentcompose.v2.RunAgentRequest.LabelsEntry
-	nil,                                           // 368: agentcompose.v2.ListRunsRequest.LabelsEntry
-	nil,                                           // 369: agentcompose.v2.RunDetail.LabelsEntry
-	nil,                                           // 370: agentcompose.v2.AttachHumanMessage.MetadataEntry
-	nil,                                           // 371: agentcompose.v2.AttachError.DetailsEntry
-	nil,                                           // 372: agentcompose.v2.BuildImageRequest.BuildArgsEntry
-	nil,                                           // 373: agentcompose.v2.CreateVolumeRequest.LabelsEntry
-	nil,                                           // 374: agentcompose.v2.CreateVolumeRequest.OptionsEntry
-	nil,                                           // 375: agentcompose.v2.Volume.LabelsEntry
-	nil,                                           // 376: agentcompose.v2.Volume.OptionsEntry
-	nil,                                           // 377: agentcompose.v2.Image.LabelsEntry
-	nil,                                           // 378: agentcompose.v2.CapabilityEndpoint.MetadataEntry
-	nil,                                           // 379: agentcompose.v2.LLMModelSpec.HeadersEntry
-	(OperationEffect)(0),                          // 380: agentcompose.v2.OperationEffect
-	(OperationErrorReason)(0),                     // 381: agentcompose.v2.OperationErrorReason
-	(*timestamppb.Timestamp)(nil),                 // 382: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),                   // 383: google.protobuf.Duration
-	(*ListSandboxWorkspaceRequest)(nil),           // 384: agentcompose.v2.ListSandboxWorkspaceRequest
-	(*DownloadSandboxWorkspaceFileRequest)(nil),   // 385: agentcompose.v2.DownloadSandboxWorkspaceFileRequest
-	(*ListSandboxWorkspaceResponse)(nil),          // 386: agentcompose.v2.ListSandboxWorkspaceResponse
-	(*DownloadSandboxWorkspaceFileResponse)(nil),  // 387: agentcompose.v2.DownloadSandboxWorkspaceFileResponse
+	(ExecutionEventDispatchStatus)(0),             // 40: agentcompose.v2.ExecutionEventDispatchStatus
+	(ExecutionEventDispatchReason)(0),             // 41: agentcompose.v2.ExecutionEventDispatchReason
+	(StreamControl_Kind)(0),                       // 42: agentcompose.v2.StreamControl.Kind
+	(*ValidateProjectRequest)(nil),                // 43: agentcompose.v2.ValidateProjectRequest
+	(*ValidateProjectResponse)(nil),               // 44: agentcompose.v2.ValidateProjectResponse
+	(*ApplyProjectRequest)(nil),                   // 45: agentcompose.v2.ApplyProjectRequest
+	(*ApplyProjectResponse)(nil),                  // 46: agentcompose.v2.ApplyProjectResponse
+	(*AgentNetworkPolicyReport)(nil),              // 47: agentcompose.v2.AgentNetworkPolicyReport
+	(*DeclaredNetworkAllowance)(nil),              // 48: agentcompose.v2.DeclaredNetworkAllowance
+	(*DeclaredNetworkDenial)(nil),                 // 49: agentcompose.v2.DeclaredNetworkDenial
+	(*PatchProjectRequest)(nil),                   // 50: agentcompose.v2.PatchProjectRequest
+	(*GetProjectRequest)(nil),                     // 51: agentcompose.v2.GetProjectRequest
+	(*GetProjectResponse)(nil),                    // 52: agentcompose.v2.GetProjectResponse
+	(*ListProjectsRequest)(nil),                   // 53: agentcompose.v2.ListProjectsRequest
+	(*ListProjectsResponse)(nil),                  // 54: agentcompose.v2.ListProjectsResponse
+	(*RemoveProjectRequest)(nil),                  // 55: agentcompose.v2.RemoveProjectRequest
+	(*RemoveProjectResponse)(nil),                 // 56: agentcompose.v2.RemoveProjectResponse
+	(*WatchProjectRequest)(nil),                   // 57: agentcompose.v2.WatchProjectRequest
+	(*WatchProjectResponse)(nil),                  // 58: agentcompose.v2.WatchProjectResponse
+	(*ProjectRef)(nil),                            // 59: agentcompose.v2.ProjectRef
+	(*ProjectSource)(nil),                         // 60: agentcompose.v2.ProjectSource
+	(*Project)(nil),                               // 61: agentcompose.v2.Project
+	(*ProjectSummary)(nil),                        // 62: agentcompose.v2.ProjectSummary
+	(*ProjectRevision)(nil),                       // 63: agentcompose.v2.ProjectRevision
+	(*ProjectAgent)(nil),                          // 64: agentcompose.v2.ProjectAgent
+	(*ProjectAgentCurrentRun)(nil),                // 65: agentcompose.v2.ProjectAgentCurrentRun
+	(*ProjectAgentLatestRun)(nil),                 // 66: agentcompose.v2.ProjectAgentLatestRun
+	(*ProjectScheduler)(nil),                      // 67: agentcompose.v2.ProjectScheduler
+	(*GetSchedulerRequest)(nil),                   // 68: agentcompose.v2.GetSchedulerRequest
+	(*GetSchedulerResponse)(nil),                  // 69: agentcompose.v2.GetSchedulerResponse
+	(*ResolvedTrigger)(nil),                       // 70: agentcompose.v2.ResolvedTrigger
+	(*ListSchedulersRequest)(nil),                 // 71: agentcompose.v2.ListSchedulersRequest
+	(*SchedulerSummary)(nil),                      // 72: agentcompose.v2.SchedulerSummary
+	(*ListSchedulersResponse)(nil),                // 73: agentcompose.v2.ListSchedulersResponse
+	(*ListSchedulerEventsRequest)(nil),            // 74: agentcompose.v2.ListSchedulerEventsRequest
+	(*SchedulerEvent)(nil),                        // 75: agentcompose.v2.SchedulerEvent
+	(*ListSchedulerEventsResponse)(nil),           // 76: agentcompose.v2.ListSchedulerEventsResponse
+	(*ListProjectSchedulerEventsRequest)(nil),     // 77: agentcompose.v2.ListProjectSchedulerEventsRequest
+	(*ListProjectSchedulerEventsResponse)(nil),    // 78: agentcompose.v2.ListProjectSchedulerEventsResponse
+	(*InvokeSchedulerRequest)(nil),                // 79: agentcompose.v2.InvokeSchedulerRequest
+	(*InvokeSchedulerResponse)(nil),               // 80: agentcompose.v2.InvokeSchedulerResponse
+	(*RunSchedulerRequest)(nil),                   // 81: agentcompose.v2.RunSchedulerRequest
+	(*RunSchedulerResponse)(nil),                  // 82: agentcompose.v2.RunSchedulerResponse
+	(*StartSchedulerRunRequest)(nil),              // 83: agentcompose.v2.StartSchedulerRunRequest
+	(*StartSchedulerRunResponse)(nil),             // 84: agentcompose.v2.StartSchedulerRunResponse
+	(*GetSchedulerRunRequest)(nil),                // 85: agentcompose.v2.GetSchedulerRunRequest
+	(*GetSchedulerRunResponse)(nil),               // 86: agentcompose.v2.GetSchedulerRunResponse
+	(*ListSchedulerRunsRequest)(nil),              // 87: agentcompose.v2.ListSchedulerRunsRequest
+	(*ListSchedulerRunsResponse)(nil),             // 88: agentcompose.v2.ListSchedulerRunsResponse
+	(*PruneSchedulerRunsRequest)(nil),             // 89: agentcompose.v2.PruneSchedulerRunsRequest
+	(*SchedulerRunPruneStats)(nil),                // 90: agentcompose.v2.SchedulerRunPruneStats
+	(*SchedulerRunPruneResidue)(nil),              // 91: agentcompose.v2.SchedulerRunPruneResidue
+	(*PruneSchedulerRunsResponse)(nil),            // 92: agentcompose.v2.PruneSchedulerRunsResponse
+	(*StopSchedulerRunRequest)(nil),               // 93: agentcompose.v2.StopSchedulerRunRequest
+	(*StopSchedulerRunResponse)(nil),              // 94: agentcompose.v2.StopSchedulerRunResponse
+	(*SchedulerRun)(nil),                          // 95: agentcompose.v2.SchedulerRun
+	(*SetSchedulerEnabledRequest)(nil),            // 96: agentcompose.v2.SetSchedulerEnabledRequest
+	(*SetSchedulerEnabledResponse)(nil),           // 97: agentcompose.v2.SetSchedulerEnabledResponse
+	(*SetSchedulerTriggerEnabledRequest)(nil),     // 98: agentcompose.v2.SetSchedulerTriggerEnabledRequest
+	(*SetSchedulerTriggerEnabledResponse)(nil),    // 99: agentcompose.v2.SetSchedulerTriggerEnabledResponse
+	(*ProjectValidationIssue)(nil),                // 100: agentcompose.v2.ProjectValidationIssue
+	(*ProjectChange)(nil),                         // 101: agentcompose.v2.ProjectChange
+	(*ProjectSpec)(nil),                           // 102: agentcompose.v2.ProjectSpec
+	(*NamedWorkspaceSpec)(nil),                    // 103: agentcompose.v2.NamedWorkspaceSpec
+	(*AgentSpec)(nil),                             // 104: agentcompose.v2.AgentSpec
+	(*SandboxSpec)(nil),                           // 105: agentcompose.v2.SandboxSpec
+	(*SandboxResourcesSpec)(nil),                  // 106: agentcompose.v2.SandboxResourcesSpec
+	(*SandboxNetworkSpec)(nil),                    // 107: agentcompose.v2.SandboxNetworkSpec
+	(*SandboxNetworkAllowSpec)(nil),               // 108: agentcompose.v2.SandboxNetworkAllowSpec
+	(*SandboxNetworkDenySpec)(nil),                // 109: agentcompose.v2.SandboxNetworkDenySpec
+	(*MCPServerSpec)(nil),                         // 110: agentcompose.v2.MCPServerSpec
+	(*OctoBusServerSpec)(nil),                     // 111: agentcompose.v2.OctoBusServerSpec
+	(*ProjectVolumeSpec)(nil),                     // 112: agentcompose.v2.ProjectVolumeSpec
+	(*VolumeMountSpec)(nil),                       // 113: agentcompose.v2.VolumeMountSpec
+	(*BuildSpec)(nil),                             // 114: agentcompose.v2.BuildSpec
+	(*EnvVarSpec)(nil),                            // 115: agentcompose.v2.EnvVarSpec
+	(*EnvVarUpdateSpec)(nil),                      // 116: agentcompose.v2.EnvVarUpdateSpec
+	(*WorkspaceSpec)(nil),                         // 117: agentcompose.v2.WorkspaceSpec
+	(*SchedulerSpec)(nil),                         // 118: agentcompose.v2.SchedulerSpec
+	(*TriggerSpec)(nil),                           // 119: agentcompose.v2.TriggerSpec
+	(*EventTriggerSpec)(nil),                      // 120: agentcompose.v2.EventTriggerSpec
+	(*DriverSpec)(nil),                            // 121: agentcompose.v2.DriverSpec
+	(*BoxliteDriverSpec)(nil),                     // 122: agentcompose.v2.BoxliteDriverSpec
+	(*DockerDriverSpec)(nil),                      // 123: agentcompose.v2.DockerDriverSpec
+	(*MicrosandboxDriverSpec)(nil),                // 124: agentcompose.v2.MicrosandboxDriverSpec
+	(*K8SDriverSpec)(nil),                         // 125: agentcompose.v2.K8sDriverSpec
+	(*RunAgentRequest)(nil),                       // 126: agentcompose.v2.RunAgentRequest
+	(*RunAgentResponse)(nil),                      // 127: agentcompose.v2.RunAgentResponse
+	(*StreamAgentRunResponse)(nil),                // 128: agentcompose.v2.StreamAgentRunResponse
+	(*AttachAgentRunRequest)(nil),                 // 129: agentcompose.v2.AttachAgentRunRequest
+	(*AttachAgentRunResponse)(nil),                // 130: agentcompose.v2.AttachAgentRunResponse
+	(*AttachAgentRunStart)(nil),                   // 131: agentcompose.v2.AttachAgentRunStart
+	(*TranscriptEvent)(nil),                       // 132: agentcompose.v2.TranscriptEvent
+	(*GetRunRequest)(nil),                         // 133: agentcompose.v2.GetRunRequest
+	(*GetRunResponse)(nil),                        // 134: agentcompose.v2.GetRunResponse
+	(*ListRunsRequest)(nil),                       // 135: agentcompose.v2.ListRunsRequest
+	(*ListRunsResponse)(nil),                      // 136: agentcompose.v2.ListRunsResponse
+	(*FollowRunLogsRequest)(nil),                  // 137: agentcompose.v2.FollowRunLogsRequest
+	(*RunLogChunk)(nil),                           // 138: agentcompose.v2.RunLogChunk
+	(*RunLogEntry)(nil),                           // 139: agentcompose.v2.RunLogEntry
+	(*RunLogUserInput)(nil),                       // 140: agentcompose.v2.RunLogUserInput
+	(*RunLogText)(nil),                            // 141: agentcompose.v2.RunLogText
+	(*RunLogReasoning)(nil),                       // 142: agentcompose.v2.RunLogReasoning
+	(*RunLogToolCall)(nil),                        // 143: agentcompose.v2.RunLogToolCall
+	(*RunLogFileChange)(nil),                      // 144: agentcompose.v2.RunLogFileChange
+	(*RunLogToolResult)(nil),                      // 145: agentcompose.v2.RunLogToolResult
+	(*RunLogUsage)(nil),                           // 146: agentcompose.v2.RunLogUsage
+	(*RunLogError)(nil),                           // 147: agentcompose.v2.RunLogError
+	(*RunLogTodo)(nil),                            // 148: agentcompose.v2.RunLogTodo
+	(*RunLogTodoItem)(nil),                        // 149: agentcompose.v2.RunLogTodoItem
+	(*RunLogRetry)(nil),                           // 150: agentcompose.v2.RunLogRetry
+	(*RunLogCompaction)(nil),                      // 151: agentcompose.v2.RunLogCompaction
+	(*RunLogRawEvent)(nil),                        // 152: agentcompose.v2.RunLogRawEvent
+	(*RunLogOutput)(nil),                          // 153: agentcompose.v2.RunLogOutput
+	(*RunLogTurnEnd)(nil),                         // 154: agentcompose.v2.RunLogTurnEnd
+	(*RunLogTruncated)(nil),                       // 155: agentcompose.v2.RunLogTruncated
+	(*RunLogSummary)(nil),                         // 156: agentcompose.v2.RunLogSummary
+	(*RunTokenUsage)(nil),                         // 157: agentcompose.v2.RunTokenUsage
+	(*StopRunRequest)(nil),                        // 158: agentcompose.v2.StopRunRequest
+	(*StopRunResponse)(nil),                       // 159: agentcompose.v2.StopRunResponse
+	(*AbandonRunCompletionRequest)(nil),           // 160: agentcompose.v2.AbandonRunCompletionRequest
+	(*AbandonRunCompletionResponse)(nil),          // 161: agentcompose.v2.AbandonRunCompletionResponse
+	(*ListRunEventsRequest)(nil),                  // 162: agentcompose.v2.ListRunEventsRequest
+	(*RunEvent)(nil),                              // 163: agentcompose.v2.RunEvent
+	(*ListRunEventsResponse)(nil),                 // 164: agentcompose.v2.ListRunEventsResponse
+	(*ListSandboxRunEventsRequest)(nil),           // 165: agentcompose.v2.ListSandboxRunEventsRequest
+	(*ListSandboxRunEventsResponse)(nil),          // 166: agentcompose.v2.ListSandboxRunEventsResponse
+	(*ListRunMessagesRequest)(nil),                // 167: agentcompose.v2.ListRunMessagesRequest
+	(*RunMessage)(nil),                            // 168: agentcompose.v2.RunMessage
+	(*ListRunMessagesResponse)(nil),               // 169: agentcompose.v2.ListRunMessagesResponse
+	(*RemoveSandboxRequest)(nil),                  // 170: agentcompose.v2.RemoveSandboxRequest
+	(*RemoveSandboxResponse)(nil),                 // 171: agentcompose.v2.RemoveSandboxResponse
+	(*PruneSandboxesRequest)(nil),                 // 172: agentcompose.v2.PruneSandboxesRequest
+	(*SandboxPruneCandidate)(nil),                 // 173: agentcompose.v2.SandboxPruneCandidate
+	(*PruneSandboxesResponse)(nil),                // 174: agentcompose.v2.PruneSandboxesResponse
+	(*GetSandboxStatsRequest)(nil),                // 175: agentcompose.v2.GetSandboxStatsRequest
+	(*GetSandboxStatsResponse)(nil),               // 176: agentcompose.v2.GetSandboxStatsResponse
+	(*GetSandboxRequest)(nil),                     // 177: agentcompose.v2.GetSandboxRequest
+	(*Sandbox)(nil),                               // 178: agentcompose.v2.Sandbox
+	(*SandboxEgressPolicy)(nil),                   // 179: agentcompose.v2.SandboxEgressPolicy
+	(*SandboxWorkspaceDelivery)(nil),              // 180: agentcompose.v2.SandboxWorkspaceDelivery
+	(*SandboxTag)(nil),                            // 181: agentcompose.v2.SandboxTag
+	(*ListSandboxesRequest)(nil),                  // 182: agentcompose.v2.ListSandboxesRequest
+	(*ListSandboxesResponse)(nil),                 // 183: agentcompose.v2.ListSandboxesResponse
+	(*GetSandboxResponse)(nil),                    // 184: agentcompose.v2.GetSandboxResponse
+	(*StopSandboxRequest)(nil),                    // 185: agentcompose.v2.StopSandboxRequest
+	(*StopSandboxResponse)(nil),                   // 186: agentcompose.v2.StopSandboxResponse
+	(*ResumeSandboxRequest)(nil),                  // 187: agentcompose.v2.ResumeSandboxRequest
+	(*ResumeSandboxResponse)(nil),                 // 188: agentcompose.v2.ResumeSandboxResponse
+	(*MetricValue)(nil),                           // 189: agentcompose.v2.MetricValue
+	(*SandboxStats)(nil),                          // 190: agentcompose.v2.SandboxStats
+	(*RunSummary)(nil),                            // 191: agentcompose.v2.RunSummary
+	(*RunDetail)(nil),                             // 192: agentcompose.v2.RunDetail
+	(*ExecRequest)(nil),                           // 193: agentcompose.v2.ExecRequest
+	(*ExecSandboxSelector)(nil),                   // 194: agentcompose.v2.ExecSandboxSelector
+	(*ExecCommand)(nil),                           // 195: agentcompose.v2.ExecCommand
+	(*ExecResponse)(nil),                          // 196: agentcompose.v2.ExecResponse
+	(*StreamExecResponse)(nil),                    // 197: agentcompose.v2.StreamExecResponse
+	(*AttachExecRequest)(nil),                     // 198: agentcompose.v2.AttachExecRequest
+	(*AttachExecResponse)(nil),                    // 199: agentcompose.v2.AttachExecResponse
+	(*AttachExecStart)(nil),                       // 200: agentcompose.v2.AttachExecStart
+	(*AttachTerminalSize)(nil),                    // 201: agentcompose.v2.AttachTerminalSize
+	(*AttachStdin)(nil),                           // 202: agentcompose.v2.AttachStdin
+	(*AttachStdinEOF)(nil),                        // 203: agentcompose.v2.AttachStdinEOF
+	(*AttachResize)(nil),                          // 204: agentcompose.v2.AttachResize
+	(*AttachSignal)(nil),                          // 205: agentcompose.v2.AttachSignal
+	(*AttachHumanMessage)(nil),                    // 206: agentcompose.v2.AttachHumanMessage
+	(*AttachCancel)(nil),                          // 207: agentcompose.v2.AttachCancel
+	(*AttachStarted)(nil),                         // 208: agentcompose.v2.AttachStarted
+	(*AttachOutput)(nil),                          // 209: agentcompose.v2.AttachOutput
+	(*AttachAgentEvent)(nil),                      // 210: agentcompose.v2.AttachAgentEvent
+	(*AttachAgentTurnCompleted)(nil),              // 211: agentcompose.v2.AttachAgentTurnCompleted
+	(*AttachResult)(nil),                          // 212: agentcompose.v2.AttachResult
+	(*AttachError)(nil),                           // 213: agentcompose.v2.AttachError
+	(*ExecResult)(nil),                            // 214: agentcompose.v2.ExecResult
+	(*ListImagesRequest)(nil),                     // 215: agentcompose.v2.ListImagesRequest
+	(*ListImagesResponse)(nil),                    // 216: agentcompose.v2.ListImagesResponse
+	(*PullImageRequest)(nil),                      // 217: agentcompose.v2.PullImageRequest
+	(*PullImageResponse)(nil),                     // 218: agentcompose.v2.PullImageResponse
+	(*InspectImageRequest)(nil),                   // 219: agentcompose.v2.InspectImageRequest
+	(*InspectImageResponse)(nil),                  // 220: agentcompose.v2.InspectImageResponse
+	(*RemoveImageRequest)(nil),                    // 221: agentcompose.v2.RemoveImageRequest
+	(*RemoveImageResponse)(nil),                   // 222: agentcompose.v2.RemoveImageResponse
+	(*BuildImageRequest)(nil),                     // 223: agentcompose.v2.BuildImageRequest
+	(*BuildImageEvent)(nil),                       // 224: agentcompose.v2.BuildImageEvent
+	(*CacheFilter)(nil),                           // 225: agentcompose.v2.CacheFilter
+	(*ListCachesRequest)(nil),                     // 226: agentcompose.v2.ListCachesRequest
+	(*ListCachesResponse)(nil),                    // 227: agentcompose.v2.ListCachesResponse
+	(*InspectCacheRequest)(nil),                   // 228: agentcompose.v2.InspectCacheRequest
+	(*InspectCacheResponse)(nil),                  // 229: agentcompose.v2.InspectCacheResponse
+	(*PruneCachesRequest)(nil),                    // 230: agentcompose.v2.PruneCachesRequest
+	(*PruneCachesResponse)(nil),                   // 231: agentcompose.v2.PruneCachesResponse
+	(*RemoveCacheRequest)(nil),                    // 232: agentcompose.v2.RemoveCacheRequest
+	(*RemoveCacheResponse)(nil),                   // 233: agentcompose.v2.RemoveCacheResponse
+	(*CacheItem)(nil),                             // 234: agentcompose.v2.CacheItem
+	(*CacheReference)(nil),                        // 235: agentcompose.v2.CacheReference
+	(*ListVolumesRequest)(nil),                    // 236: agentcompose.v2.ListVolumesRequest
+	(*ListVolumesResponse)(nil),                   // 237: agentcompose.v2.ListVolumesResponse
+	(*CreateVolumeRequest)(nil),                   // 238: agentcompose.v2.CreateVolumeRequest
+	(*CreateVolumeResponse)(nil),                  // 239: agentcompose.v2.CreateVolumeResponse
+	(*InspectVolumeRequest)(nil),                  // 240: agentcompose.v2.InspectVolumeRequest
+	(*InspectVolumeResponse)(nil),                 // 241: agentcompose.v2.InspectVolumeResponse
+	(*RemoveVolumeRequest)(nil),                   // 242: agentcompose.v2.RemoveVolumeRequest
+	(*RemoveVolumeResponse)(nil),                  // 243: agentcompose.v2.RemoveVolumeResponse
+	(*PruneVolumesRequest)(nil),                   // 244: agentcompose.v2.PruneVolumesRequest
+	(*PruneVolumesResponse)(nil),                  // 245: agentcompose.v2.PruneVolumesResponse
+	(*Volume)(nil),                                // 246: agentcompose.v2.Volume
+	(*Image)(nil),                                 // 247: agentcompose.v2.Image
+	(*ImagePlatform)(nil),                         // 248: agentcompose.v2.ImagePlatform
+	(*ImageStoreStatus)(nil),                      // 249: agentcompose.v2.ImageStoreStatus
+	(*DockerImageStatus)(nil),                     // 250: agentcompose.v2.DockerImageStatus
+	(*OCIImageStatus)(nil),                        // 251: agentcompose.v2.OCIImageStatus
+	(*ImagePullProgress)(nil),                     // 252: agentcompose.v2.ImagePullProgress
+	(*JupyterSpec)(nil),                           // 253: agentcompose.v2.JupyterSpec
+	(*RunJupyterSpec)(nil),                        // 254: agentcompose.v2.RunJupyterSpec
+	(*StartAgentRunRequest)(nil),                  // 255: agentcompose.v2.StartAgentRunRequest
+	(*StartAgentRunResponse)(nil),                 // 256: agentcompose.v2.StartAgentRunResponse
+	(*SkillSpec)(nil),                             // 257: agentcompose.v2.SkillSpec
+	(*ResolveResourceIDRequest)(nil),              // 258: agentcompose.v2.ResolveResourceIDRequest
+	(*ResolveResourceIDResponse)(nil),             // 259: agentcompose.v2.ResolveResourceIDResponse
+	(*ResourceTarget)(nil),                        // 260: agentcompose.v2.ResourceTarget
+	(*GetDashboardOverviewRequest)(nil),           // 261: agentcompose.v2.GetDashboardOverviewRequest
+	(*WatchDashboardOverviewRequest)(nil),         // 262: agentcompose.v2.WatchDashboardOverviewRequest
+	(*RunOverview)(nil),                           // 263: agentcompose.v2.RunOverview
+	(*DashboardOverview)(nil),                     // 264: agentcompose.v2.DashboardOverview
+	(*GetDashboardOverviewResponse)(nil),          // 265: agentcompose.v2.GetDashboardOverviewResponse
+	(*WatchDashboardOverviewResponse)(nil),        // 266: agentcompose.v2.WatchDashboardOverviewResponse
+	(*GetGlobalEnvRequest)(nil),                   // 267: agentcompose.v2.GetGlobalEnvRequest
+	(*GetGlobalEnvResponse)(nil),                  // 268: agentcompose.v2.GetGlobalEnvResponse
+	(*UpdateGlobalEnvRequest)(nil),                // 269: agentcompose.v2.UpdateGlobalEnvRequest
+	(*UpdateGlobalEnvResponse)(nil),               // 270: agentcompose.v2.UpdateGlobalEnvResponse
+	(*GetCapabilityGatewayConfigRequest)(nil),     // 271: agentcompose.v2.GetCapabilityGatewayConfigRequest
+	(*CapabilityGatewayConfig)(nil),               // 272: agentcompose.v2.CapabilityGatewayConfig
+	(*GetCapabilityGatewayConfigResponse)(nil),    // 273: agentcompose.v2.GetCapabilityGatewayConfigResponse
+	(*UpdateCapabilityGatewayConfigRequest)(nil),  // 274: agentcompose.v2.UpdateCapabilityGatewayConfigRequest
+	(*UpdateCapabilityGatewayConfigResponse)(nil), // 275: agentcompose.v2.UpdateCapabilityGatewayConfigResponse
+	(*GetEventDeliveryScopeRequest)(nil),          // 276: agentcompose.v2.GetEventDeliveryScopeRequest
+	(*GetEventDeliveryScopeResponse)(nil),         // 277: agentcompose.v2.GetEventDeliveryScopeResponse
+	(*WorkspacePreset)(nil),                       // 278: agentcompose.v2.WorkspacePreset
+	(*ListWorkspacePresetsRequest)(nil),           // 279: agentcompose.v2.ListWorkspacePresetsRequest
+	(*ListWorkspacePresetsResponse)(nil),          // 280: agentcompose.v2.ListWorkspacePresetsResponse
+	(*CreateWorkspacePresetRequest)(nil),          // 281: agentcompose.v2.CreateWorkspacePresetRequest
+	(*UpdateWorkspacePresetRequest)(nil),          // 282: agentcompose.v2.UpdateWorkspacePresetRequest
+	(*DeleteWorkspacePresetRequest)(nil),          // 283: agentcompose.v2.DeleteWorkspacePresetRequest
+	(*DeleteWorkspacePresetResponse)(nil),         // 284: agentcompose.v2.DeleteWorkspacePresetResponse
+	(*WorkspacePresetResponse)(nil),               // 285: agentcompose.v2.WorkspacePresetResponse
+	(*GetCapabilityStatusRequest)(nil),            // 286: agentcompose.v2.GetCapabilityStatusRequest
+	(*CapabilityStatusResponse)(nil),              // 287: agentcompose.v2.CapabilityStatusResponse
+	(*ListCapabilitySetsRequest)(nil),             // 288: agentcompose.v2.ListCapabilitySetsRequest
+	(*CapabilitySet)(nil),                         // 289: agentcompose.v2.CapabilitySet
+	(*ListCapabilitySetsResponse)(nil),            // 290: agentcompose.v2.ListCapabilitySetsResponse
+	(*GetCapabilityCatalogRequest)(nil),           // 291: agentcompose.v2.GetCapabilityCatalogRequest
+	(*CapabilityEndpoint)(nil),                    // 292: agentcompose.v2.CapabilityEndpoint
+	(*CapabilityMethod)(nil),                      // 293: agentcompose.v2.CapabilityMethod
+	(*GetCapabilityCatalogResponse)(nil),          // 294: agentcompose.v2.GetCapabilityCatalogResponse
+	(*ListSandboxHistoryRequest)(nil),             // 295: agentcompose.v2.ListSandboxHistoryRequest
+	(*SandboxHistoryCell)(nil),                    // 296: agentcompose.v2.SandboxHistoryCell
+	(*SandboxHistoryEvent)(nil),                   // 297: agentcompose.v2.SandboxHistoryEvent
+	(*ListSandboxHistoryResponse)(nil),            // 298: agentcompose.v2.ListSandboxHistoryResponse
+	(*WatchSandboxRequest)(nil),                   // 299: agentcompose.v2.WatchSandboxRequest
+	(*WatchSandboxResponse)(nil),                  // 300: agentcompose.v2.WatchSandboxResponse
+	(*GenerateLLMRequest)(nil),                    // 301: agentcompose.v2.GenerateLLMRequest
+	(*GenerateLLMResponse)(nil),                   // 302: agentcompose.v2.GenerateLLMResponse
+	(*StreamProjectSchedulerEventsRequest)(nil),   // 303: agentcompose.v2.StreamProjectSchedulerEventsRequest
+	(*StreamProjectSchedulerEventsResponse)(nil),  // 304: agentcompose.v2.StreamProjectSchedulerEventsResponse
+	(*StreamSchedulerRunsRequest)(nil),            // 305: agentcompose.v2.StreamSchedulerRunsRequest
+	(*StreamSchedulerRunsResponse)(nil),           // 306: agentcompose.v2.StreamSchedulerRunsResponse
+	(*BatchGetLatestSchedulerRunsRequest)(nil),    // 307: agentcompose.v2.BatchGetLatestSchedulerRunsRequest
+	(*SandboxSchedulerRun)(nil),                   // 308: agentcompose.v2.SandboxSchedulerRun
+	(*BatchGetLatestSchedulerRunsResponse)(nil),   // 309: agentcompose.v2.BatchGetLatestSchedulerRunsResponse
+	(*LLMProvider)(nil),                           // 310: agentcompose.v2.LLMProvider
+	(*LLMProviderSpec)(nil),                       // 311: agentcompose.v2.LLMProviderSpec
+	(*CreateProviderRequest)(nil),                 // 312: agentcompose.v2.CreateProviderRequest
+	(*CreateProviderResponse)(nil),                // 313: agentcompose.v2.CreateProviderResponse
+	(*GetProviderRequest)(nil),                    // 314: agentcompose.v2.GetProviderRequest
+	(*GetProviderResponse)(nil),                   // 315: agentcompose.v2.GetProviderResponse
+	(*ListProvidersRequest)(nil),                  // 316: agentcompose.v2.ListProvidersRequest
+	(*ListProvidersResponse)(nil),                 // 317: agentcompose.v2.ListProvidersResponse
+	(*UpdateProviderRequest)(nil),                 // 318: agentcompose.v2.UpdateProviderRequest
+	(*UpdateProviderResponse)(nil),                // 319: agentcompose.v2.UpdateProviderResponse
+	(*DeleteProviderRequest)(nil),                 // 320: agentcompose.v2.DeleteProviderRequest
+	(*DeleteProviderResponse)(nil),                // 321: agentcompose.v2.DeleteProviderResponse
+	(*LLMModelSpec)(nil),                          // 322: agentcompose.v2.LLMModelSpec
+	(*LLMProviderModels)(nil),                     // 323: agentcompose.v2.LLMProviderModels
+	(*LLMProtocolProbe)(nil),                      // 324: agentcompose.v2.LLMProtocolProbe
+	(*LLMProviderCapabilities)(nil),               // 325: agentcompose.v2.LLMProviderCapabilities
+	(*LLMModelReference)(nil),                     // 326: agentcompose.v2.LLMModelReference
+	(*GetDefaultModelRequest)(nil),                // 327: agentcompose.v2.GetDefaultModelRequest
+	(*GetDefaultModelResponse)(nil),               // 328: agentcompose.v2.GetDefaultModelResponse
+	(*SetDefaultModelRequest)(nil),                // 329: agentcompose.v2.SetDefaultModelRequest
+	(*SetDefaultModelResponse)(nil),               // 330: agentcompose.v2.SetDefaultModelResponse
+	(*ClearDefaultModelRequest)(nil),              // 331: agentcompose.v2.ClearDefaultModelRequest
+	(*ClearDefaultModelResponse)(nil),             // 332: agentcompose.v2.ClearDefaultModelResponse
+	(*GetEngineCapabilitiesRequest)(nil),          // 333: agentcompose.v2.GetEngineCapabilitiesRequest
+	(*EngineCapability)(nil),                      // 334: agentcompose.v2.EngineCapability
+	(*EngineObservedCapability)(nil),              // 335: agentcompose.v2.EngineObservedCapability
+	(*EngineDriverCapabilities)(nil),              // 336: agentcompose.v2.EngineDriverCapabilities
+	(*EngineProviderCapabilities)(nil),            // 337: agentcompose.v2.EngineProviderCapabilities
+	(*EngineProviderFeature)(nil),                 // 338: agentcompose.v2.EngineProviderFeature
+	(*GetEngineCapabilitiesResponse)(nil),         // 339: agentcompose.v2.GetEngineCapabilitiesResponse
+	(*AgentInputPart)(nil),                        // 340: agentcompose.v2.AgentInputPart
+	(*AgentInputFile)(nil),                        // 341: agentcompose.v2.AgentInputFile
+	(*AgentInputFileUpload)(nil),                  // 342: agentcompose.v2.AgentInputFileUpload
+	(*AgentInputFileBytes)(nil),                   // 343: agentcompose.v2.AgentInputFileBytes
+	(*AgentInputFileWorkspacePath)(nil),           // 344: agentcompose.v2.AgentInputFileWorkspacePath
+	(*UploadRunInputRequest)(nil),                 // 345: agentcompose.v2.UploadRunInputRequest
+	(*RunInputUploadInfo)(nil),                    // 346: agentcompose.v2.RunInputUploadInfo
+	(*UploadRunInputResponse)(nil),                // 347: agentcompose.v2.UploadRunInputResponse
+	(*EngineInputLimits)(nil),                     // 348: agentcompose.v2.EngineInputLimits
+	(*RemoveRunHistoryRequest)(nil),               // 349: agentcompose.v2.RemoveRunHistoryRequest
+	(*RemoveRunHistoryResponse)(nil),              // 350: agentcompose.v2.RemoveRunHistoryResponse
+	(*GetEventStreamCapabilitiesRequest)(nil),     // 351: agentcompose.v2.GetEventStreamCapabilitiesRequest
+	(*GetEventStreamCapabilitiesResponse)(nil),    // 352: agentcompose.v2.GetEventStreamCapabilitiesResponse
+	(*WatchEventsRequest)(nil),                    // 353: agentcompose.v2.WatchEventsRequest
+	(*WatchEventsResponse)(nil),                   // 354: agentcompose.v2.WatchEventsResponse
+	(*StreamControl)(nil),                         // 355: agentcompose.v2.StreamControl
+	(*StreamEvent)(nil),                           // 356: agentcompose.v2.StreamEvent
+	(*StreamRunStatus)(nil),                       // 357: agentcompose.v2.StreamRunStatus
+	(*StreamRunLog)(nil),                          // 358: agentcompose.v2.StreamRunLog
+	(*StreamSchedulerRunStatus)(nil),              // 359: agentcompose.v2.StreamSchedulerRunStatus
+	(*StreamSchedulerUpdate)(nil),                 // 360: agentcompose.v2.StreamSchedulerUpdate
+	(*StreamSandboxStatus)(nil),                   // 361: agentcompose.v2.StreamSandboxStatus
+	(*StreamSandboxEvent)(nil),                    // 362: agentcompose.v2.StreamSandboxEvent
+	(*StreamSandboxRemoved)(nil),                  // 363: agentcompose.v2.StreamSandboxRemoved
+	(*StreamSandboxCellOutput)(nil),               // 364: agentcompose.v2.StreamSandboxCellOutput
+	(*ListCorrelationEventsRequest)(nil),          // 365: agentcompose.v2.ListCorrelationEventsRequest
+	(*ListCorrelationEventsResponse)(nil),         // 366: agentcompose.v2.ListCorrelationEventsResponse
+	(*ExecutionEvent)(nil),                        // 367: agentcompose.v2.ExecutionEvent
+	(*StreamExecutionEventChanged)(nil),           // 368: agentcompose.v2.StreamExecutionEventChanged
+	nil,                                           // 369: agentcompose.v2.SandboxNetworkAllowSpec.InjectHeadersEntry
+	nil,                                           // 370: agentcompose.v2.ProjectVolumeSpec.LabelsEntry
+	nil,                                           // 371: agentcompose.v2.ProjectVolumeSpec.OptionsEntry
+	nil,                                           // 372: agentcompose.v2.BuildSpec.ArgsEntry
+	nil,                                           // 373: agentcompose.v2.RunAgentRequest.LabelsEntry
+	nil,                                           // 374: agentcompose.v2.ListRunsRequest.LabelsEntry
+	nil,                                           // 375: agentcompose.v2.RunDetail.LabelsEntry
+	nil,                                           // 376: agentcompose.v2.AttachHumanMessage.MetadataEntry
+	nil,                                           // 377: agentcompose.v2.AttachError.DetailsEntry
+	nil,                                           // 378: agentcompose.v2.BuildImageRequest.BuildArgsEntry
+	nil,                                           // 379: agentcompose.v2.CreateVolumeRequest.LabelsEntry
+	nil,                                           // 380: agentcompose.v2.CreateVolumeRequest.OptionsEntry
+	nil,                                           // 381: agentcompose.v2.Volume.LabelsEntry
+	nil,                                           // 382: agentcompose.v2.Volume.OptionsEntry
+	nil,                                           // 383: agentcompose.v2.Image.LabelsEntry
+	nil,                                           // 384: agentcompose.v2.CapabilityEndpoint.MetadataEntry
+	nil,                                           // 385: agentcompose.v2.LLMModelSpec.HeadersEntry
+	(OperationEffect)(0),                          // 386: agentcompose.v2.OperationEffect
+	(OperationErrorReason)(0),                     // 387: agentcompose.v2.OperationErrorReason
+	(*timestamppb.Timestamp)(nil),                 // 388: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),                   // 389: google.protobuf.Duration
+	(*ListSandboxWorkspaceRequest)(nil),           // 390: agentcompose.v2.ListSandboxWorkspaceRequest
+	(*DownloadSandboxWorkspaceFileRequest)(nil),   // 391: agentcompose.v2.DownloadSandboxWorkspaceFileRequest
+	(*ListSandboxWorkspaceResponse)(nil),          // 392: agentcompose.v2.ListSandboxWorkspaceResponse
+	(*DownloadSandboxWorkspaceFileResponse)(nil),  // 393: agentcompose.v2.DownloadSandboxWorkspaceFileResponse
 }
 var file_agentcompose_v2_agentcompose_proto_depIdxs = []int32{
-	100, // 0: agentcompose.v2.ValidateProjectRequest.spec:type_name -> agentcompose.v2.ProjectSpec
-	58,  // 1: agentcompose.v2.ValidateProjectRequest.source:type_name -> agentcompose.v2.ProjectSource
-	98,  // 2: agentcompose.v2.ValidateProjectResponse.issues:type_name -> agentcompose.v2.ProjectValidationIssue
-	45,  // 3: agentcompose.v2.ValidateProjectResponse.network_policies:type_name -> agentcompose.v2.AgentNetworkPolicyReport
-	100, // 4: agentcompose.v2.ApplyProjectRequest.spec:type_name -> agentcompose.v2.ProjectSpec
-	58,  // 5: agentcompose.v2.ApplyProjectRequest.source:type_name -> agentcompose.v2.ProjectSource
-	59,  // 6: agentcompose.v2.ApplyProjectResponse.project:type_name -> agentcompose.v2.Project
-	61,  // 7: agentcompose.v2.ApplyProjectResponse.revision:type_name -> agentcompose.v2.ProjectRevision
-	99,  // 8: agentcompose.v2.ApplyProjectResponse.changes:type_name -> agentcompose.v2.ProjectChange
-	98,  // 9: agentcompose.v2.ApplyProjectResponse.issues:type_name -> agentcompose.v2.ProjectValidationIssue
-	45,  // 10: agentcompose.v2.ApplyProjectResponse.network_policies:type_name -> agentcompose.v2.AgentNetworkPolicyReport
-	380, // 11: agentcompose.v2.ApplyProjectResponse.effect:type_name -> agentcompose.v2.OperationEffect
-	46,  // 12: agentcompose.v2.AgentNetworkPolicyReport.allow:type_name -> agentcompose.v2.DeclaredNetworkAllowance
-	47,  // 13: agentcompose.v2.AgentNetworkPolicyReport.deny:type_name -> agentcompose.v2.DeclaredNetworkDenial
-	57,  // 14: agentcompose.v2.PatchProjectRequest.project:type_name -> agentcompose.v2.ProjectRef
-	100, // 15: agentcompose.v2.PatchProjectRequest.spec:type_name -> agentcompose.v2.ProjectSpec
-	57,  // 16: agentcompose.v2.GetProjectRequest.project:type_name -> agentcompose.v2.ProjectRef
-	59,  // 17: agentcompose.v2.GetProjectResponse.project:type_name -> agentcompose.v2.Project
-	60,  // 18: agentcompose.v2.ListProjectsResponse.projects:type_name -> agentcompose.v2.ProjectSummary
-	57,  // 19: agentcompose.v2.RemoveProjectRequest.project:type_name -> agentcompose.v2.ProjectRef
-	59,  // 20: agentcompose.v2.RemoveProjectResponse.project:type_name -> agentcompose.v2.Project
-	99,  // 21: agentcompose.v2.RemoveProjectResponse.changes:type_name -> agentcompose.v2.ProjectChange
-	380, // 22: agentcompose.v2.RemoveProjectResponse.effect:type_name -> agentcompose.v2.OperationEffect
-	381, // 23: agentcompose.v2.RemoveProjectResponse.reason:type_name -> agentcompose.v2.OperationErrorReason
-	57,  // 24: agentcompose.v2.WatchProjectRequest.project:type_name -> agentcompose.v2.ProjectRef
+	102, // 0: agentcompose.v2.ValidateProjectRequest.spec:type_name -> agentcompose.v2.ProjectSpec
+	60,  // 1: agentcompose.v2.ValidateProjectRequest.source:type_name -> agentcompose.v2.ProjectSource
+	100, // 2: agentcompose.v2.ValidateProjectResponse.issues:type_name -> agentcompose.v2.ProjectValidationIssue
+	47,  // 3: agentcompose.v2.ValidateProjectResponse.network_policies:type_name -> agentcompose.v2.AgentNetworkPolicyReport
+	102, // 4: agentcompose.v2.ApplyProjectRequest.spec:type_name -> agentcompose.v2.ProjectSpec
+	60,  // 5: agentcompose.v2.ApplyProjectRequest.source:type_name -> agentcompose.v2.ProjectSource
+	61,  // 6: agentcompose.v2.ApplyProjectResponse.project:type_name -> agentcompose.v2.Project
+	63,  // 7: agentcompose.v2.ApplyProjectResponse.revision:type_name -> agentcompose.v2.ProjectRevision
+	101, // 8: agentcompose.v2.ApplyProjectResponse.changes:type_name -> agentcompose.v2.ProjectChange
+	100, // 9: agentcompose.v2.ApplyProjectResponse.issues:type_name -> agentcompose.v2.ProjectValidationIssue
+	47,  // 10: agentcompose.v2.ApplyProjectResponse.network_policies:type_name -> agentcompose.v2.AgentNetworkPolicyReport
+	386, // 11: agentcompose.v2.ApplyProjectResponse.effect:type_name -> agentcompose.v2.OperationEffect
+	48,  // 12: agentcompose.v2.AgentNetworkPolicyReport.allow:type_name -> agentcompose.v2.DeclaredNetworkAllowance
+	49,  // 13: agentcompose.v2.AgentNetworkPolicyReport.deny:type_name -> agentcompose.v2.DeclaredNetworkDenial
+	59,  // 14: agentcompose.v2.PatchProjectRequest.project:type_name -> agentcompose.v2.ProjectRef
+	102, // 15: agentcompose.v2.PatchProjectRequest.spec:type_name -> agentcompose.v2.ProjectSpec
+	59,  // 16: agentcompose.v2.GetProjectRequest.project:type_name -> agentcompose.v2.ProjectRef
+	61,  // 17: agentcompose.v2.GetProjectResponse.project:type_name -> agentcompose.v2.Project
+	62,  // 18: agentcompose.v2.ListProjectsResponse.projects:type_name -> agentcompose.v2.ProjectSummary
+	59,  // 19: agentcompose.v2.RemoveProjectRequest.project:type_name -> agentcompose.v2.ProjectRef
+	61,  // 20: agentcompose.v2.RemoveProjectResponse.project:type_name -> agentcompose.v2.Project
+	101, // 21: agentcompose.v2.RemoveProjectResponse.changes:type_name -> agentcompose.v2.ProjectChange
+	386, // 22: agentcompose.v2.RemoveProjectResponse.effect:type_name -> agentcompose.v2.OperationEffect
+	387, // 23: agentcompose.v2.RemoveProjectResponse.reason:type_name -> agentcompose.v2.OperationErrorReason
+	59,  // 24: agentcompose.v2.WatchProjectRequest.project:type_name -> agentcompose.v2.ProjectRef
 	2,   // 25: agentcompose.v2.WatchProjectResponse.type:type_name -> agentcompose.v2.ProjectWatchEventType
-	59,  // 26: agentcompose.v2.WatchProjectResponse.project:type_name -> agentcompose.v2.Project
-	61,  // 27: agentcompose.v2.WatchProjectResponse.revision:type_name -> agentcompose.v2.ProjectRevision
-	99,  // 28: agentcompose.v2.WatchProjectResponse.changes:type_name -> agentcompose.v2.ProjectChange
-	60,  // 29: agentcompose.v2.Project.summary:type_name -> agentcompose.v2.ProjectSummary
-	100, // 30: agentcompose.v2.Project.spec:type_name -> agentcompose.v2.ProjectSpec
-	62,  // 31: agentcompose.v2.Project.agents:type_name -> agentcompose.v2.ProjectAgent
-	65,  // 32: agentcompose.v2.Project.schedulers:type_name -> agentcompose.v2.ProjectScheduler
-	382, // 33: agentcompose.v2.ProjectSummary.created_at:type_name -> google.protobuf.Timestamp
-	382, // 34: agentcompose.v2.ProjectSummary.updated_at:type_name -> google.protobuf.Timestamp
-	382, // 35: agentcompose.v2.ProjectSummary.removed_at:type_name -> google.protobuf.Timestamp
-	100, // 36: agentcompose.v2.ProjectRevision.spec:type_name -> agentcompose.v2.ProjectSpec
-	382, // 37: agentcompose.v2.ProjectRevision.created_at:type_name -> google.protobuf.Timestamp
+	61,  // 26: agentcompose.v2.WatchProjectResponse.project:type_name -> agentcompose.v2.Project
+	63,  // 27: agentcompose.v2.WatchProjectResponse.revision:type_name -> agentcompose.v2.ProjectRevision
+	101, // 28: agentcompose.v2.WatchProjectResponse.changes:type_name -> agentcompose.v2.ProjectChange
+	62,  // 29: agentcompose.v2.Project.summary:type_name -> agentcompose.v2.ProjectSummary
+	102, // 30: agentcompose.v2.Project.spec:type_name -> agentcompose.v2.ProjectSpec
+	64,  // 31: agentcompose.v2.Project.agents:type_name -> agentcompose.v2.ProjectAgent
+	67,  // 32: agentcompose.v2.Project.schedulers:type_name -> agentcompose.v2.ProjectScheduler
+	388, // 33: agentcompose.v2.ProjectSummary.created_at:type_name -> google.protobuf.Timestamp
+	388, // 34: agentcompose.v2.ProjectSummary.updated_at:type_name -> google.protobuf.Timestamp
+	388, // 35: agentcompose.v2.ProjectSummary.removed_at:type_name -> google.protobuf.Timestamp
+	102, // 36: agentcompose.v2.ProjectRevision.spec:type_name -> agentcompose.v2.ProjectSpec
+	388, // 37: agentcompose.v2.ProjectRevision.created_at:type_name -> google.protobuf.Timestamp
 	14,  // 38: agentcompose.v2.ProjectAgent.availability:type_name -> agentcompose.v2.ProjectAgentAvailability
 	15,  // 39: agentcompose.v2.ProjectAgent.health:type_name -> agentcompose.v2.ProjectAgentHealth
-	63,  // 40: agentcompose.v2.ProjectAgent.current_run:type_name -> agentcompose.v2.ProjectAgentCurrentRun
-	64,  // 41: agentcompose.v2.ProjectAgent.latest_run:type_name -> agentcompose.v2.ProjectAgentLatestRun
+	65,  // 40: agentcompose.v2.ProjectAgent.current_run:type_name -> agentcompose.v2.ProjectAgentCurrentRun
+	66,  // 41: agentcompose.v2.ProjectAgent.latest_run:type_name -> agentcompose.v2.ProjectAgentLatestRun
 	33,  // 42: agentcompose.v2.ProjectAgent.model_source:type_name -> agentcompose.v2.AgentModelSource
 	3,   // 43: agentcompose.v2.ProjectAgentLatestRun.status:type_name -> agentcompose.v2.RunStatus
 	4,   // 44: agentcompose.v2.ProjectAgentLatestRun.source:type_name -> agentcompose.v2.RunSource
-	382, // 45: agentcompose.v2.ProjectAgentLatestRun.at:type_name -> google.protobuf.Timestamp
-	57,  // 46: agentcompose.v2.GetSchedulerRequest.project:type_name -> agentcompose.v2.ProjectRef
-	65,  // 47: agentcompose.v2.GetSchedulerResponse.scheduler:type_name -> agentcompose.v2.ProjectScheduler
-	116, // 48: agentcompose.v2.GetSchedulerResponse.spec:type_name -> agentcompose.v2.SchedulerSpec
-	68,  // 49: agentcompose.v2.GetSchedulerResponse.triggers:type_name -> agentcompose.v2.ResolvedTrigger
-	117, // 50: agentcompose.v2.ResolvedTrigger.spec:type_name -> agentcompose.v2.TriggerSpec
-	382, // 51: agentcompose.v2.ResolvedTrigger.next_fire_at:type_name -> google.protobuf.Timestamp
-	382, // 52: agentcompose.v2.ResolvedTrigger.last_fired_at:type_name -> google.protobuf.Timestamp
-	382, // 53: agentcompose.v2.SchedulerSummary.latest_run_at:type_name -> google.protobuf.Timestamp
-	70,  // 54: agentcompose.v2.ListSchedulersResponse.schedulers:type_name -> agentcompose.v2.SchedulerSummary
-	57,  // 55: agentcompose.v2.ListSchedulerEventsRequest.project:type_name -> agentcompose.v2.ProjectRef
-	382, // 56: agentcompose.v2.SchedulerEvent.created_at:type_name -> google.protobuf.Timestamp
-	73,  // 57: agentcompose.v2.ListSchedulerEventsResponse.events:type_name -> agentcompose.v2.SchedulerEvent
-	57,  // 58: agentcompose.v2.ListProjectSchedulerEventsRequest.project:type_name -> agentcompose.v2.ProjectRef
-	73,  // 59: agentcompose.v2.ListProjectSchedulerEventsResponse.events:type_name -> agentcompose.v2.SchedulerEvent
-	57,  // 60: agentcompose.v2.InvokeSchedulerRequest.project:type_name -> agentcompose.v2.ProjectRef
-	57,  // 61: agentcompose.v2.RunSchedulerRequest.project:type_name -> agentcompose.v2.ProjectRef
-	93,  // 62: agentcompose.v2.RunSchedulerResponse.run:type_name -> agentcompose.v2.SchedulerRun
-	57,  // 63: agentcompose.v2.StartSchedulerRunRequest.project:type_name -> agentcompose.v2.ProjectRef
-	93,  // 64: agentcompose.v2.StartSchedulerRunResponse.run:type_name -> agentcompose.v2.SchedulerRun
-	57,  // 65: agentcompose.v2.GetSchedulerRunRequest.project:type_name -> agentcompose.v2.ProjectRef
-	93,  // 66: agentcompose.v2.GetSchedulerRunResponse.run:type_name -> agentcompose.v2.SchedulerRun
-	57,  // 67: agentcompose.v2.ListSchedulerRunsRequest.project:type_name -> agentcompose.v2.ProjectRef
+	388, // 45: agentcompose.v2.ProjectAgentLatestRun.at:type_name -> google.protobuf.Timestamp
+	59,  // 46: agentcompose.v2.GetSchedulerRequest.project:type_name -> agentcompose.v2.ProjectRef
+	67,  // 47: agentcompose.v2.GetSchedulerResponse.scheduler:type_name -> agentcompose.v2.ProjectScheduler
+	118, // 48: agentcompose.v2.GetSchedulerResponse.spec:type_name -> agentcompose.v2.SchedulerSpec
+	70,  // 49: agentcompose.v2.GetSchedulerResponse.triggers:type_name -> agentcompose.v2.ResolvedTrigger
+	119, // 50: agentcompose.v2.ResolvedTrigger.spec:type_name -> agentcompose.v2.TriggerSpec
+	388, // 51: agentcompose.v2.ResolvedTrigger.next_fire_at:type_name -> google.protobuf.Timestamp
+	388, // 52: agentcompose.v2.ResolvedTrigger.last_fired_at:type_name -> google.protobuf.Timestamp
+	388, // 53: agentcompose.v2.SchedulerSummary.latest_run_at:type_name -> google.protobuf.Timestamp
+	72,  // 54: agentcompose.v2.ListSchedulersResponse.schedulers:type_name -> agentcompose.v2.SchedulerSummary
+	59,  // 55: agentcompose.v2.ListSchedulerEventsRequest.project:type_name -> agentcompose.v2.ProjectRef
+	388, // 56: agentcompose.v2.SchedulerEvent.created_at:type_name -> google.protobuf.Timestamp
+	75,  // 57: agentcompose.v2.ListSchedulerEventsResponse.events:type_name -> agentcompose.v2.SchedulerEvent
+	59,  // 58: agentcompose.v2.ListProjectSchedulerEventsRequest.project:type_name -> agentcompose.v2.ProjectRef
+	75,  // 59: agentcompose.v2.ListProjectSchedulerEventsResponse.events:type_name -> agentcompose.v2.SchedulerEvent
+	59,  // 60: agentcompose.v2.InvokeSchedulerRequest.project:type_name -> agentcompose.v2.ProjectRef
+	59,  // 61: agentcompose.v2.RunSchedulerRequest.project:type_name -> agentcompose.v2.ProjectRef
+	95,  // 62: agentcompose.v2.RunSchedulerResponse.run:type_name -> agentcompose.v2.SchedulerRun
+	59,  // 63: agentcompose.v2.StartSchedulerRunRequest.project:type_name -> agentcompose.v2.ProjectRef
+	95,  // 64: agentcompose.v2.StartSchedulerRunResponse.run:type_name -> agentcompose.v2.SchedulerRun
+	59,  // 65: agentcompose.v2.GetSchedulerRunRequest.project:type_name -> agentcompose.v2.ProjectRef
+	95,  // 66: agentcompose.v2.GetSchedulerRunResponse.run:type_name -> agentcompose.v2.SchedulerRun
+	59,  // 67: agentcompose.v2.ListSchedulerRunsRequest.project:type_name -> agentcompose.v2.ProjectRef
 	5,   // 68: agentcompose.v2.ListSchedulerRunsRequest.status:type_name -> agentcompose.v2.SchedulerRunStatus
-	93,  // 69: agentcompose.v2.ListSchedulerRunsResponse.runs:type_name -> agentcompose.v2.SchedulerRun
-	57,  // 70: agentcompose.v2.PruneSchedulerRunsRequest.project:type_name -> agentcompose.v2.ProjectRef
+	95,  // 69: agentcompose.v2.ListSchedulerRunsResponse.runs:type_name -> agentcompose.v2.SchedulerRun
+	59,  // 70: agentcompose.v2.PruneSchedulerRunsRequest.project:type_name -> agentcompose.v2.ProjectRef
 	5,   // 71: agentcompose.v2.PruneSchedulerRunsRequest.status:type_name -> agentcompose.v2.SchedulerRunStatus
-	88,  // 72: agentcompose.v2.PruneSchedulerRunsResponse.matched:type_name -> agentcompose.v2.SchedulerRunPruneStats
-	88,  // 73: agentcompose.v2.PruneSchedulerRunsResponse.removed:type_name -> agentcompose.v2.SchedulerRunPruneStats
-	89,  // 74: agentcompose.v2.PruneSchedulerRunsResponse.residues:type_name -> agentcompose.v2.SchedulerRunPruneResidue
-	57,  // 75: agentcompose.v2.StopSchedulerRunRequest.project:type_name -> agentcompose.v2.ProjectRef
-	93,  // 76: agentcompose.v2.StopSchedulerRunResponse.run:type_name -> agentcompose.v2.SchedulerRun
+	90,  // 72: agentcompose.v2.PruneSchedulerRunsResponse.matched:type_name -> agentcompose.v2.SchedulerRunPruneStats
+	90,  // 73: agentcompose.v2.PruneSchedulerRunsResponse.removed:type_name -> agentcompose.v2.SchedulerRunPruneStats
+	91,  // 74: agentcompose.v2.PruneSchedulerRunsResponse.residues:type_name -> agentcompose.v2.SchedulerRunPruneResidue
+	59,  // 75: agentcompose.v2.StopSchedulerRunRequest.project:type_name -> agentcompose.v2.ProjectRef
+	95,  // 76: agentcompose.v2.StopSchedulerRunResponse.run:type_name -> agentcompose.v2.SchedulerRun
 	12,  // 77: agentcompose.v2.SchedulerRun.trigger_kind:type_name -> agentcompose.v2.TriggerKind
 	5,   // 78: agentcompose.v2.SchedulerRun.status:type_name -> agentcompose.v2.SchedulerRunStatus
-	382, // 79: agentcompose.v2.SchedulerRun.started_at:type_name -> google.protobuf.Timestamp
-	382, // 80: agentcompose.v2.SchedulerRun.completed_at:type_name -> google.protobuf.Timestamp
-	57,  // 81: agentcompose.v2.SetSchedulerEnabledRequest.project:type_name -> agentcompose.v2.ProjectRef
-	65,  // 82: agentcompose.v2.SetSchedulerEnabledResponse.scheduler:type_name -> agentcompose.v2.ProjectScheduler
-	57,  // 83: agentcompose.v2.SetSchedulerTriggerEnabledRequest.project:type_name -> agentcompose.v2.ProjectRef
-	68,  // 84: agentcompose.v2.SetSchedulerTriggerEnabledResponse.trigger:type_name -> agentcompose.v2.ResolvedTrigger
+	388, // 79: agentcompose.v2.SchedulerRun.started_at:type_name -> google.protobuf.Timestamp
+	388, // 80: agentcompose.v2.SchedulerRun.completed_at:type_name -> google.protobuf.Timestamp
+	59,  // 81: agentcompose.v2.SetSchedulerEnabledRequest.project:type_name -> agentcompose.v2.ProjectRef
+	67,  // 82: agentcompose.v2.SetSchedulerEnabledResponse.scheduler:type_name -> agentcompose.v2.ProjectScheduler
+	59,  // 83: agentcompose.v2.SetSchedulerTriggerEnabledRequest.project:type_name -> agentcompose.v2.ProjectRef
+	70,  // 84: agentcompose.v2.SetSchedulerTriggerEnabledResponse.trigger:type_name -> agentcompose.v2.ResolvedTrigger
 	0,   // 85: agentcompose.v2.ProjectValidationIssue.severity:type_name -> agentcompose.v2.ProjectValidationSeverity
-	381, // 86: agentcompose.v2.ProjectValidationIssue.reason:type_name -> agentcompose.v2.OperationErrorReason
+	387, // 86: agentcompose.v2.ProjectValidationIssue.reason:type_name -> agentcompose.v2.OperationErrorReason
 	1,   // 87: agentcompose.v2.ProjectChange.action:type_name -> agentcompose.v2.ProjectChangeAction
-	113, // 88: agentcompose.v2.ProjectSpec.variables:type_name -> agentcompose.v2.EnvVarSpec
-	102, // 89: agentcompose.v2.ProjectSpec.agents:type_name -> agentcompose.v2.AgentSpec
-	110, // 90: agentcompose.v2.ProjectSpec.volumes:type_name -> agentcompose.v2.ProjectVolumeSpec
-	101, // 91: agentcompose.v2.ProjectSpec.workspaces:type_name -> agentcompose.v2.NamedWorkspaceSpec
-	108, // 92: agentcompose.v2.ProjectSpec.mcp_servers:type_name -> agentcompose.v2.MCPServerSpec
-	109, // 93: agentcompose.v2.ProjectSpec.octobus_servers:type_name -> agentcompose.v2.OctoBusServerSpec
-	115, // 94: agentcompose.v2.NamedWorkspaceSpec.workspace:type_name -> agentcompose.v2.WorkspaceSpec
-	119, // 95: agentcompose.v2.AgentSpec.driver:type_name -> agentcompose.v2.DriverSpec
-	113, // 96: agentcompose.v2.AgentSpec.env:type_name -> agentcompose.v2.EnvVarSpec
-	115, // 97: agentcompose.v2.AgentSpec.workspace:type_name -> agentcompose.v2.WorkspaceSpec
-	116, // 98: agentcompose.v2.AgentSpec.scheduler:type_name -> agentcompose.v2.SchedulerSpec
-	251, // 99: agentcompose.v2.AgentSpec.jupyter:type_name -> agentcompose.v2.JupyterSpec
-	112, // 100: agentcompose.v2.AgentSpec.build:type_name -> agentcompose.v2.BuildSpec
-	111, // 101: agentcompose.v2.AgentSpec.volumes:type_name -> agentcompose.v2.VolumeMountSpec
-	108, // 102: agentcompose.v2.AgentSpec.mcp_servers:type_name -> agentcompose.v2.MCPServerSpec
-	255, // 103: agentcompose.v2.AgentSpec.skills:type_name -> agentcompose.v2.SkillSpec
-	103, // 104: agentcompose.v2.AgentSpec.sandbox:type_name -> agentcompose.v2.SandboxSpec
-	105, // 105: agentcompose.v2.SandboxSpec.network:type_name -> agentcompose.v2.SandboxNetworkSpec
-	104, // 106: agentcompose.v2.SandboxSpec.resources:type_name -> agentcompose.v2.SandboxResourcesSpec
-	106, // 107: agentcompose.v2.SandboxNetworkSpec.allow:type_name -> agentcompose.v2.SandboxNetworkAllowSpec
-	107, // 108: agentcompose.v2.SandboxNetworkSpec.deny:type_name -> agentcompose.v2.SandboxNetworkDenySpec
-	363, // 109: agentcompose.v2.SandboxNetworkAllowSpec.inject_headers:type_name -> agentcompose.v2.SandboxNetworkAllowSpec.InjectHeadersEntry
-	113, // 110: agentcompose.v2.MCPServerSpec.env:type_name -> agentcompose.v2.EnvVarSpec
-	113, // 111: agentcompose.v2.MCPServerSpec.headers:type_name -> agentcompose.v2.EnvVarSpec
-	364, // 112: agentcompose.v2.ProjectVolumeSpec.labels:type_name -> agentcompose.v2.ProjectVolumeSpec.LabelsEntry
-	365, // 113: agentcompose.v2.ProjectVolumeSpec.options:type_name -> agentcompose.v2.ProjectVolumeSpec.OptionsEntry
+	115, // 88: agentcompose.v2.ProjectSpec.variables:type_name -> agentcompose.v2.EnvVarSpec
+	104, // 89: agentcompose.v2.ProjectSpec.agents:type_name -> agentcompose.v2.AgentSpec
+	112, // 90: agentcompose.v2.ProjectSpec.volumes:type_name -> agentcompose.v2.ProjectVolumeSpec
+	103, // 91: agentcompose.v2.ProjectSpec.workspaces:type_name -> agentcompose.v2.NamedWorkspaceSpec
+	110, // 92: agentcompose.v2.ProjectSpec.mcp_servers:type_name -> agentcompose.v2.MCPServerSpec
+	111, // 93: agentcompose.v2.ProjectSpec.octobus_servers:type_name -> agentcompose.v2.OctoBusServerSpec
+	117, // 94: agentcompose.v2.NamedWorkspaceSpec.workspace:type_name -> agentcompose.v2.WorkspaceSpec
+	121, // 95: agentcompose.v2.AgentSpec.driver:type_name -> agentcompose.v2.DriverSpec
+	115, // 96: agentcompose.v2.AgentSpec.env:type_name -> agentcompose.v2.EnvVarSpec
+	117, // 97: agentcompose.v2.AgentSpec.workspace:type_name -> agentcompose.v2.WorkspaceSpec
+	118, // 98: agentcompose.v2.AgentSpec.scheduler:type_name -> agentcompose.v2.SchedulerSpec
+	253, // 99: agentcompose.v2.AgentSpec.jupyter:type_name -> agentcompose.v2.JupyterSpec
+	114, // 100: agentcompose.v2.AgentSpec.build:type_name -> agentcompose.v2.BuildSpec
+	113, // 101: agentcompose.v2.AgentSpec.volumes:type_name -> agentcompose.v2.VolumeMountSpec
+	110, // 102: agentcompose.v2.AgentSpec.mcp_servers:type_name -> agentcompose.v2.MCPServerSpec
+	257, // 103: agentcompose.v2.AgentSpec.skills:type_name -> agentcompose.v2.SkillSpec
+	105, // 104: agentcompose.v2.AgentSpec.sandbox:type_name -> agentcompose.v2.SandboxSpec
+	107, // 105: agentcompose.v2.SandboxSpec.network:type_name -> agentcompose.v2.SandboxNetworkSpec
+	106, // 106: agentcompose.v2.SandboxSpec.resources:type_name -> agentcompose.v2.SandboxResourcesSpec
+	108, // 107: agentcompose.v2.SandboxNetworkSpec.allow:type_name -> agentcompose.v2.SandboxNetworkAllowSpec
+	109, // 108: agentcompose.v2.SandboxNetworkSpec.deny:type_name -> agentcompose.v2.SandboxNetworkDenySpec
+	369, // 109: agentcompose.v2.SandboxNetworkAllowSpec.inject_headers:type_name -> agentcompose.v2.SandboxNetworkAllowSpec.InjectHeadersEntry
+	115, // 110: agentcompose.v2.MCPServerSpec.env:type_name -> agentcompose.v2.EnvVarSpec
+	115, // 111: agentcompose.v2.MCPServerSpec.headers:type_name -> agentcompose.v2.EnvVarSpec
+	370, // 112: agentcompose.v2.ProjectVolumeSpec.labels:type_name -> agentcompose.v2.ProjectVolumeSpec.LabelsEntry
+	371, // 113: agentcompose.v2.ProjectVolumeSpec.options:type_name -> agentcompose.v2.ProjectVolumeSpec.OptionsEntry
 	13,  // 114: agentcompose.v2.VolumeMountSpec.type:type_name -> agentcompose.v2.VolumeMountType
-	366, // 115: agentcompose.v2.BuildSpec.args:type_name -> agentcompose.v2.BuildSpec.ArgsEntry
+	372, // 115: agentcompose.v2.BuildSpec.args:type_name -> agentcompose.v2.BuildSpec.ArgsEntry
 	34,  // 116: agentcompose.v2.WorkspaceSpec.mode:type_name -> agentcompose.v2.WorkspaceMode
-	117, // 117: agentcompose.v2.SchedulerSpec.triggers:type_name -> agentcompose.v2.TriggerSpec
+	119, // 117: agentcompose.v2.SchedulerSpec.triggers:type_name -> agentcompose.v2.TriggerSpec
 	11,  // 118: agentcompose.v2.SchedulerSpec.sandbox_policy:type_name -> agentcompose.v2.SchedulerSandboxPolicy
 	10,  // 119: agentcompose.v2.SchedulerSpec.concurrency_policy:type_name -> agentcompose.v2.SchedulerConcurrencyPolicy
 	12,  // 120: agentcompose.v2.TriggerSpec.kind:type_name -> agentcompose.v2.TriggerKind
-	118, // 121: agentcompose.v2.TriggerSpec.event:type_name -> agentcompose.v2.EventTriggerSpec
+	120, // 121: agentcompose.v2.TriggerSpec.event:type_name -> agentcompose.v2.EventTriggerSpec
 	11,  // 122: agentcompose.v2.TriggerSpec.sandbox_policy:type_name -> agentcompose.v2.SchedulerSandboxPolicy
-	120, // 123: agentcompose.v2.DriverSpec.boxlite:type_name -> agentcompose.v2.BoxliteDriverSpec
-	121, // 124: agentcompose.v2.DriverSpec.docker:type_name -> agentcompose.v2.DockerDriverSpec
-	122, // 125: agentcompose.v2.DriverSpec.microsandbox:type_name -> agentcompose.v2.MicrosandboxDriverSpec
-	123, // 126: agentcompose.v2.DriverSpec.k8s:type_name -> agentcompose.v2.K8sDriverSpec
+	122, // 123: agentcompose.v2.DriverSpec.boxlite:type_name -> agentcompose.v2.BoxliteDriverSpec
+	123, // 124: agentcompose.v2.DriverSpec.docker:type_name -> agentcompose.v2.DockerDriverSpec
+	124, // 125: agentcompose.v2.DriverSpec.microsandbox:type_name -> agentcompose.v2.MicrosandboxDriverSpec
+	125, // 126: agentcompose.v2.DriverSpec.k8s:type_name -> agentcompose.v2.K8sDriverSpec
 	4,   // 127: agentcompose.v2.RunAgentRequest.source:type_name -> agentcompose.v2.RunSource
-	113, // 128: agentcompose.v2.RunAgentRequest.env:type_name -> agentcompose.v2.EnvVarSpec
+	115, // 128: agentcompose.v2.RunAgentRequest.env:type_name -> agentcompose.v2.EnvVarSpec
 	19,  // 129: agentcompose.v2.RunAgentRequest.cleanup_policy:type_name -> agentcompose.v2.RunSandboxCleanupPolicy
-	252, // 130: agentcompose.v2.RunAgentRequest.jupyter:type_name -> agentcompose.v2.RunJupyterSpec
-	111, // 131: agentcompose.v2.RunAgentRequest.volumes:type_name -> agentcompose.v2.VolumeMountSpec
-	367, // 132: agentcompose.v2.RunAgentRequest.labels:type_name -> agentcompose.v2.RunAgentRequest.LabelsEntry
-	338, // 133: agentcompose.v2.RunAgentRequest.input:type_name -> agentcompose.v2.AgentInputPart
-	190, // 134: agentcompose.v2.RunAgentResponse.run:type_name -> agentcompose.v2.RunDetail
+	254, // 130: agentcompose.v2.RunAgentRequest.jupyter:type_name -> agentcompose.v2.RunJupyterSpec
+	113, // 131: agentcompose.v2.RunAgentRequest.volumes:type_name -> agentcompose.v2.VolumeMountSpec
+	373, // 132: agentcompose.v2.RunAgentRequest.labels:type_name -> agentcompose.v2.RunAgentRequest.LabelsEntry
+	340, // 133: agentcompose.v2.RunAgentRequest.input:type_name -> agentcompose.v2.AgentInputPart
+	192, // 134: agentcompose.v2.RunAgentResponse.run:type_name -> agentcompose.v2.RunDetail
 	18,  // 135: agentcompose.v2.StreamAgentRunResponse.event_type:type_name -> agentcompose.v2.StreamAgentRunEventType
-	189, // 136: agentcompose.v2.StreamAgentRunResponse.run:type_name -> agentcompose.v2.RunSummary
+	191, // 136: agentcompose.v2.StreamAgentRunResponse.run:type_name -> agentcompose.v2.RunSummary
 	23,  // 137: agentcompose.v2.StreamAgentRunResponse.stream:type_name -> agentcompose.v2.StdioStream
-	382, // 138: agentcompose.v2.StreamAgentRunResponse.created_at:type_name -> google.protobuf.Timestamp
-	130, // 139: agentcompose.v2.StreamAgentRunResponse.transcript:type_name -> agentcompose.v2.TranscriptEvent
-	129, // 140: agentcompose.v2.AttachAgentRunRequest.start:type_name -> agentcompose.v2.AttachAgentRunStart
-	200, // 141: agentcompose.v2.AttachAgentRunRequest.stdin:type_name -> agentcompose.v2.AttachStdin
-	201, // 142: agentcompose.v2.AttachAgentRunRequest.stdin_eof:type_name -> agentcompose.v2.AttachStdinEOF
-	202, // 143: agentcompose.v2.AttachAgentRunRequest.resize:type_name -> agentcompose.v2.AttachResize
-	203, // 144: agentcompose.v2.AttachAgentRunRequest.signal:type_name -> agentcompose.v2.AttachSignal
-	204, // 145: agentcompose.v2.AttachAgentRunRequest.human_message:type_name -> agentcompose.v2.AttachHumanMessage
-	205, // 146: agentcompose.v2.AttachAgentRunRequest.cancel:type_name -> agentcompose.v2.AttachCancel
-	382, // 147: agentcompose.v2.AttachAgentRunResponse.created_at:type_name -> google.protobuf.Timestamp
-	206, // 148: agentcompose.v2.AttachAgentRunResponse.started:type_name -> agentcompose.v2.AttachStarted
-	207, // 149: agentcompose.v2.AttachAgentRunResponse.output:type_name -> agentcompose.v2.AttachOutput
-	208, // 150: agentcompose.v2.AttachAgentRunResponse.agent_event:type_name -> agentcompose.v2.AttachAgentEvent
-	209, // 151: agentcompose.v2.AttachAgentRunResponse.agent_turn_completed:type_name -> agentcompose.v2.AttachAgentTurnCompleted
-	210, // 152: agentcompose.v2.AttachAgentRunResponse.result:type_name -> agentcompose.v2.AttachResult
-	211, // 153: agentcompose.v2.AttachAgentRunResponse.error:type_name -> agentcompose.v2.AttachError
-	124, // 154: agentcompose.v2.AttachAgentRunStart.request:type_name -> agentcompose.v2.RunAgentRequest
+	388, // 138: agentcompose.v2.StreamAgentRunResponse.created_at:type_name -> google.protobuf.Timestamp
+	132, // 139: agentcompose.v2.StreamAgentRunResponse.transcript:type_name -> agentcompose.v2.TranscriptEvent
+	131, // 140: agentcompose.v2.AttachAgentRunRequest.start:type_name -> agentcompose.v2.AttachAgentRunStart
+	202, // 141: agentcompose.v2.AttachAgentRunRequest.stdin:type_name -> agentcompose.v2.AttachStdin
+	203, // 142: agentcompose.v2.AttachAgentRunRequest.stdin_eof:type_name -> agentcompose.v2.AttachStdinEOF
+	204, // 143: agentcompose.v2.AttachAgentRunRequest.resize:type_name -> agentcompose.v2.AttachResize
+	205, // 144: agentcompose.v2.AttachAgentRunRequest.signal:type_name -> agentcompose.v2.AttachSignal
+	206, // 145: agentcompose.v2.AttachAgentRunRequest.human_message:type_name -> agentcompose.v2.AttachHumanMessage
+	207, // 146: agentcompose.v2.AttachAgentRunRequest.cancel:type_name -> agentcompose.v2.AttachCancel
+	388, // 147: agentcompose.v2.AttachAgentRunResponse.created_at:type_name -> google.protobuf.Timestamp
+	208, // 148: agentcompose.v2.AttachAgentRunResponse.started:type_name -> agentcompose.v2.AttachStarted
+	209, // 149: agentcompose.v2.AttachAgentRunResponse.output:type_name -> agentcompose.v2.AttachOutput
+	210, // 150: agentcompose.v2.AttachAgentRunResponse.agent_event:type_name -> agentcompose.v2.AttachAgentEvent
+	211, // 151: agentcompose.v2.AttachAgentRunResponse.agent_turn_completed:type_name -> agentcompose.v2.AttachAgentTurnCompleted
+	212, // 152: agentcompose.v2.AttachAgentRunResponse.result:type_name -> agentcompose.v2.AttachResult
+	213, // 153: agentcompose.v2.AttachAgentRunResponse.error:type_name -> agentcompose.v2.AttachError
+	126, // 154: agentcompose.v2.AttachAgentRunStart.request:type_name -> agentcompose.v2.RunAgentRequest
 	21,  // 155: agentcompose.v2.AttachAgentRunStart.mode:type_name -> agentcompose.v2.AttachRunMode
-	199, // 156: agentcompose.v2.AttachAgentRunStart.terminal_size:type_name -> agentcompose.v2.AttachTerminalSize
+	201, // 156: agentcompose.v2.AttachAgentRunStart.terminal_size:type_name -> agentcompose.v2.AttachTerminalSize
 	22,  // 157: agentcompose.v2.AttachAgentRunStart.disconnect_policy:type_name -> agentcompose.v2.AttachDisconnectPolicy
 	23,  // 158: agentcompose.v2.TranscriptEvent.stream:type_name -> agentcompose.v2.StdioStream
-	382, // 159: agentcompose.v2.TranscriptEvent.created_at:type_name -> google.protobuf.Timestamp
-	190, // 160: agentcompose.v2.GetRunResponse.run:type_name -> agentcompose.v2.RunDetail
+	388, // 159: agentcompose.v2.TranscriptEvent.created_at:type_name -> google.protobuf.Timestamp
+	192, // 160: agentcompose.v2.GetRunResponse.run:type_name -> agentcompose.v2.RunDetail
 	3,   // 161: agentcompose.v2.ListRunsRequest.status:type_name -> agentcompose.v2.RunStatus
 	4,   // 162: agentcompose.v2.ListRunsRequest.source:type_name -> agentcompose.v2.RunSource
-	382, // 163: agentcompose.v2.ListRunsRequest.started_from:type_name -> google.protobuf.Timestamp
-	382, // 164: agentcompose.v2.ListRunsRequest.started_to:type_name -> google.protobuf.Timestamp
-	368, // 165: agentcompose.v2.ListRunsRequest.labels:type_name -> agentcompose.v2.ListRunsRequest.LabelsEntry
-	189, // 166: agentcompose.v2.ListRunsResponse.runs:type_name -> agentcompose.v2.RunSummary
+	388, // 163: agentcompose.v2.ListRunsRequest.started_from:type_name -> google.protobuf.Timestamp
+	388, // 164: agentcompose.v2.ListRunsRequest.started_to:type_name -> google.protobuf.Timestamp
+	374, // 165: agentcompose.v2.ListRunsRequest.labels:type_name -> agentcompose.v2.ListRunsRequest.LabelsEntry
+	191, // 166: agentcompose.v2.ListRunsResponse.runs:type_name -> agentcompose.v2.RunSummary
 	3,   // 167: agentcompose.v2.RunLogChunk.run_status:type_name -> agentcompose.v2.RunStatus
-	382, // 168: agentcompose.v2.RunLogChunk.created_at:type_name -> google.protobuf.Timestamp
-	189, // 169: agentcompose.v2.RunLogChunk.run:type_name -> agentcompose.v2.RunSummary
-	137, // 170: agentcompose.v2.RunLogChunk.entries:type_name -> agentcompose.v2.RunLogEntry
-	382, // 171: agentcompose.v2.RunLogEntry.created_at:type_name -> google.protobuf.Timestamp
-	138, // 172: agentcompose.v2.RunLogEntry.user_input:type_name -> agentcompose.v2.RunLogUserInput
-	139, // 173: agentcompose.v2.RunLogEntry.text:type_name -> agentcompose.v2.RunLogText
-	141, // 174: agentcompose.v2.RunLogEntry.tool_call:type_name -> agentcompose.v2.RunLogToolCall
-	143, // 175: agentcompose.v2.RunLogEntry.tool_result:type_name -> agentcompose.v2.RunLogToolResult
-	144, // 176: agentcompose.v2.RunLogEntry.usage:type_name -> agentcompose.v2.RunLogUsage
-	145, // 177: agentcompose.v2.RunLogEntry.error:type_name -> agentcompose.v2.RunLogError
-	151, // 178: agentcompose.v2.RunLogEntry.output:type_name -> agentcompose.v2.RunLogOutput
-	152, // 179: agentcompose.v2.RunLogEntry.turn_end:type_name -> agentcompose.v2.RunLogTurnEnd
-	153, // 180: agentcompose.v2.RunLogEntry.truncated:type_name -> agentcompose.v2.RunLogTruncated
-	140, // 181: agentcompose.v2.RunLogEntry.reasoning:type_name -> agentcompose.v2.RunLogReasoning
-	146, // 182: agentcompose.v2.RunLogEntry.todo:type_name -> agentcompose.v2.RunLogTodo
-	148, // 183: agentcompose.v2.RunLogEntry.retry:type_name -> agentcompose.v2.RunLogRetry
-	149, // 184: agentcompose.v2.RunLogEntry.compaction:type_name -> agentcompose.v2.RunLogCompaction
-	150, // 185: agentcompose.v2.RunLogEntry.raw_event:type_name -> agentcompose.v2.RunLogRawEvent
-	142, // 186: agentcompose.v2.RunLogToolCall.changes:type_name -> agentcompose.v2.RunLogFileChange
-	155, // 187: agentcompose.v2.RunLogUsage.token_usage:type_name -> agentcompose.v2.RunTokenUsage
-	147, // 188: agentcompose.v2.RunLogTodo.items:type_name -> agentcompose.v2.RunLogTodoItem
-	155, // 189: agentcompose.v2.RunLogSummary.usage:type_name -> agentcompose.v2.RunTokenUsage
-	190, // 190: agentcompose.v2.StopRunResponse.run:type_name -> agentcompose.v2.RunDetail
-	190, // 191: agentcompose.v2.AbandonRunCompletionResponse.run:type_name -> agentcompose.v2.RunDetail
+	388, // 168: agentcompose.v2.RunLogChunk.created_at:type_name -> google.protobuf.Timestamp
+	191, // 169: agentcompose.v2.RunLogChunk.run:type_name -> agentcompose.v2.RunSummary
+	139, // 170: agentcompose.v2.RunLogChunk.entries:type_name -> agentcompose.v2.RunLogEntry
+	388, // 171: agentcompose.v2.RunLogEntry.created_at:type_name -> google.protobuf.Timestamp
+	140, // 172: agentcompose.v2.RunLogEntry.user_input:type_name -> agentcompose.v2.RunLogUserInput
+	141, // 173: agentcompose.v2.RunLogEntry.text:type_name -> agentcompose.v2.RunLogText
+	143, // 174: agentcompose.v2.RunLogEntry.tool_call:type_name -> agentcompose.v2.RunLogToolCall
+	145, // 175: agentcompose.v2.RunLogEntry.tool_result:type_name -> agentcompose.v2.RunLogToolResult
+	146, // 176: agentcompose.v2.RunLogEntry.usage:type_name -> agentcompose.v2.RunLogUsage
+	147, // 177: agentcompose.v2.RunLogEntry.error:type_name -> agentcompose.v2.RunLogError
+	153, // 178: agentcompose.v2.RunLogEntry.output:type_name -> agentcompose.v2.RunLogOutput
+	154, // 179: agentcompose.v2.RunLogEntry.turn_end:type_name -> agentcompose.v2.RunLogTurnEnd
+	155, // 180: agentcompose.v2.RunLogEntry.truncated:type_name -> agentcompose.v2.RunLogTruncated
+	142, // 181: agentcompose.v2.RunLogEntry.reasoning:type_name -> agentcompose.v2.RunLogReasoning
+	148, // 182: agentcompose.v2.RunLogEntry.todo:type_name -> agentcompose.v2.RunLogTodo
+	150, // 183: agentcompose.v2.RunLogEntry.retry:type_name -> agentcompose.v2.RunLogRetry
+	151, // 184: agentcompose.v2.RunLogEntry.compaction:type_name -> agentcompose.v2.RunLogCompaction
+	152, // 185: agentcompose.v2.RunLogEntry.raw_event:type_name -> agentcompose.v2.RunLogRawEvent
+	144, // 186: agentcompose.v2.RunLogToolCall.changes:type_name -> agentcompose.v2.RunLogFileChange
+	157, // 187: agentcompose.v2.RunLogUsage.token_usage:type_name -> agentcompose.v2.RunTokenUsage
+	149, // 188: agentcompose.v2.RunLogTodo.items:type_name -> agentcompose.v2.RunLogTodoItem
+	157, // 189: agentcompose.v2.RunLogSummary.usage:type_name -> agentcompose.v2.RunTokenUsage
+	192, // 190: agentcompose.v2.StopRunResponse.run:type_name -> agentcompose.v2.RunDetail
+	192, // 191: agentcompose.v2.AbandonRunCompletionResponse.run:type_name -> agentcompose.v2.RunDetail
 	17,  // 192: agentcompose.v2.RunEvent.kind:type_name -> agentcompose.v2.RunEventKind
-	382, // 193: agentcompose.v2.RunEvent.created_at:type_name -> google.protobuf.Timestamp
-	161, // 194: agentcompose.v2.ListRunEventsResponse.events:type_name -> agentcompose.v2.RunEvent
-	161, // 195: agentcompose.v2.ListSandboxRunEventsResponse.events:type_name -> agentcompose.v2.RunEvent
+	388, // 193: agentcompose.v2.RunEvent.created_at:type_name -> google.protobuf.Timestamp
+	163, // 194: agentcompose.v2.ListRunEventsResponse.events:type_name -> agentcompose.v2.RunEvent
+	163, // 195: agentcompose.v2.ListSandboxRunEventsResponse.events:type_name -> agentcompose.v2.RunEvent
 	16,  // 196: agentcompose.v2.RunMessage.role:type_name -> agentcompose.v2.RunMessageRole
-	382, // 197: agentcompose.v2.RunMessage.created_at:type_name -> google.protobuf.Timestamp
-	166, // 198: agentcompose.v2.ListRunMessagesResponse.messages:type_name -> agentcompose.v2.RunMessage
+	388, // 197: agentcompose.v2.RunMessage.created_at:type_name -> google.protobuf.Timestamp
+	168, // 198: agentcompose.v2.ListRunMessagesResponse.messages:type_name -> agentcompose.v2.RunMessage
 	6,   // 199: agentcompose.v2.PruneSandboxesRequest.status:type_name -> agentcompose.v2.SandboxStatus
 	30,  // 200: agentcompose.v2.SandboxPruneCandidate.kind:type_name -> agentcompose.v2.SandboxPruneCandidateKind
 	6,   // 201: agentcompose.v2.SandboxPruneCandidate.status:type_name -> agentcompose.v2.SandboxStatus
-	382, // 202: agentcompose.v2.SandboxPruneCandidate.updated_at:type_name -> google.protobuf.Timestamp
-	171, // 203: agentcompose.v2.PruneSandboxesResponse.matched:type_name -> agentcompose.v2.SandboxPruneCandidate
-	171, // 204: agentcompose.v2.PruneSandboxesResponse.skipped:type_name -> agentcompose.v2.SandboxPruneCandidate
-	188, // 205: agentcompose.v2.GetSandboxStatsResponse.stats:type_name -> agentcompose.v2.SandboxStats
+	388, // 202: agentcompose.v2.SandboxPruneCandidate.updated_at:type_name -> google.protobuf.Timestamp
+	173, // 203: agentcompose.v2.PruneSandboxesResponse.matched:type_name -> agentcompose.v2.SandboxPruneCandidate
+	173, // 204: agentcompose.v2.PruneSandboxesResponse.skipped:type_name -> agentcompose.v2.SandboxPruneCandidate
+	190, // 205: agentcompose.v2.GetSandboxStatsResponse.stats:type_name -> agentcompose.v2.SandboxStats
 	6,   // 206: agentcompose.v2.Sandbox.status:type_name -> agentcompose.v2.SandboxStatus
-	382, // 207: agentcompose.v2.Sandbox.created_at:type_name -> google.protobuf.Timestamp
-	382, // 208: agentcompose.v2.Sandbox.updated_at:type_name -> google.protobuf.Timestamp
-	179, // 209: agentcompose.v2.Sandbox.tags:type_name -> agentcompose.v2.SandboxTag
+	388, // 207: agentcompose.v2.Sandbox.created_at:type_name -> google.protobuf.Timestamp
+	388, // 208: agentcompose.v2.Sandbox.updated_at:type_name -> google.protobuf.Timestamp
+	181, // 209: agentcompose.v2.Sandbox.tags:type_name -> agentcompose.v2.SandboxTag
 	9,   // 210: agentcompose.v2.Sandbox.workspace_reclamation_state:type_name -> agentcompose.v2.WorkspaceReclamationState
-	382, // 211: agentcompose.v2.Sandbox.workspace_reclamation_started_at:type_name -> google.protobuf.Timestamp
-	382, // 212: agentcompose.v2.Sandbox.workspace_reclamation_completed_at:type_name -> google.protobuf.Timestamp
-	382, // 213: agentcompose.v2.Sandbox.stopped_runtime_released_at:type_name -> google.protobuf.Timestamp
-	178, // 214: agentcompose.v2.Sandbox.workspace_delivery:type_name -> agentcompose.v2.SandboxWorkspaceDelivery
-	177, // 215: agentcompose.v2.Sandbox.egress_policy:type_name -> agentcompose.v2.SandboxEgressPolicy
-	382, // 216: agentcompose.v2.SandboxEgressPolicy.applied_at:type_name -> google.protobuf.Timestamp
-	382, // 217: agentcompose.v2.SandboxEgressPolicy.acknowledged_at:type_name -> google.protobuf.Timestamp
+	388, // 211: agentcompose.v2.Sandbox.workspace_reclamation_started_at:type_name -> google.protobuf.Timestamp
+	388, // 212: agentcompose.v2.Sandbox.workspace_reclamation_completed_at:type_name -> google.protobuf.Timestamp
+	388, // 213: agentcompose.v2.Sandbox.stopped_runtime_released_at:type_name -> google.protobuf.Timestamp
+	180, // 214: agentcompose.v2.Sandbox.workspace_delivery:type_name -> agentcompose.v2.SandboxWorkspaceDelivery
+	179, // 215: agentcompose.v2.Sandbox.egress_policy:type_name -> agentcompose.v2.SandboxEgressPolicy
+	388, // 216: agentcompose.v2.SandboxEgressPolicy.applied_at:type_name -> google.protobuf.Timestamp
+	388, // 217: agentcompose.v2.SandboxEgressPolicy.acknowledged_at:type_name -> google.protobuf.Timestamp
 	34,  // 218: agentcompose.v2.SandboxWorkspaceDelivery.mode:type_name -> agentcompose.v2.WorkspaceMode
 	6,   // 219: agentcompose.v2.ListSandboxesRequest.status:type_name -> agentcompose.v2.SandboxStatus
-	176, // 220: agentcompose.v2.ListSandboxesResponse.sandboxes:type_name -> agentcompose.v2.Sandbox
-	176, // 221: agentcompose.v2.GetSandboxResponse.sandbox:type_name -> agentcompose.v2.Sandbox
+	178, // 220: agentcompose.v2.ListSandboxesResponse.sandboxes:type_name -> agentcompose.v2.Sandbox
+	178, // 221: agentcompose.v2.GetSandboxResponse.sandbox:type_name -> agentcompose.v2.Sandbox
 	7,   // 222: agentcompose.v2.StopSandboxRequest.mode:type_name -> agentcompose.v2.SandboxStopMode
-	383, // 223: agentcompose.v2.StopSandboxRequest.grace_period:type_name -> google.protobuf.Duration
-	176, // 224: agentcompose.v2.StopSandboxResponse.sandbox:type_name -> agentcompose.v2.Sandbox
+	389, // 223: agentcompose.v2.StopSandboxRequest.grace_period:type_name -> google.protobuf.Duration
+	178, // 224: agentcompose.v2.StopSandboxResponse.sandbox:type_name -> agentcompose.v2.Sandbox
 	8,   // 225: agentcompose.v2.StopSandboxResponse.outcome:type_name -> agentcompose.v2.SandboxStopOutcome
-	176, // 226: agentcompose.v2.ResumeSandboxResponse.sandbox:type_name -> agentcompose.v2.Sandbox
+	178, // 226: agentcompose.v2.ResumeSandboxResponse.sandbox:type_name -> agentcompose.v2.Sandbox
 	27,  // 227: agentcompose.v2.MetricValue.status:type_name -> agentcompose.v2.MetricStatus
-	382, // 228: agentcompose.v2.SandboxStats.sampled_at:type_name -> google.protobuf.Timestamp
-	187, // 229: agentcompose.v2.SandboxStats.cpu_percent:type_name -> agentcompose.v2.MetricValue
-	187, // 230: agentcompose.v2.SandboxStats.memory_usage_bytes:type_name -> agentcompose.v2.MetricValue
-	187, // 231: agentcompose.v2.SandboxStats.memory_limit_bytes:type_name -> agentcompose.v2.MetricValue
-	187, // 232: agentcompose.v2.SandboxStats.memory_percent:type_name -> agentcompose.v2.MetricValue
-	187, // 233: agentcompose.v2.SandboxStats.network_rx_bytes:type_name -> agentcompose.v2.MetricValue
-	187, // 234: agentcompose.v2.SandboxStats.network_tx_bytes:type_name -> agentcompose.v2.MetricValue
-	187, // 235: agentcompose.v2.SandboxStats.block_read_bytes:type_name -> agentcompose.v2.MetricValue
-	187, // 236: agentcompose.v2.SandboxStats.block_write_bytes:type_name -> agentcompose.v2.MetricValue
-	187, // 237: agentcompose.v2.SandboxStats.uptime_seconds:type_name -> agentcompose.v2.MetricValue
+	388, // 228: agentcompose.v2.SandboxStats.sampled_at:type_name -> google.protobuf.Timestamp
+	189, // 229: agentcompose.v2.SandboxStats.cpu_percent:type_name -> agentcompose.v2.MetricValue
+	189, // 230: agentcompose.v2.SandboxStats.memory_usage_bytes:type_name -> agentcompose.v2.MetricValue
+	189, // 231: agentcompose.v2.SandboxStats.memory_limit_bytes:type_name -> agentcompose.v2.MetricValue
+	189, // 232: agentcompose.v2.SandboxStats.memory_percent:type_name -> agentcompose.v2.MetricValue
+	189, // 233: agentcompose.v2.SandboxStats.network_rx_bytes:type_name -> agentcompose.v2.MetricValue
+	189, // 234: agentcompose.v2.SandboxStats.network_tx_bytes:type_name -> agentcompose.v2.MetricValue
+	189, // 235: agentcompose.v2.SandboxStats.block_read_bytes:type_name -> agentcompose.v2.MetricValue
+	189, // 236: agentcompose.v2.SandboxStats.block_write_bytes:type_name -> agentcompose.v2.MetricValue
+	189, // 237: agentcompose.v2.SandboxStats.uptime_seconds:type_name -> agentcompose.v2.MetricValue
 	4,   // 238: agentcompose.v2.RunSummary.source:type_name -> agentcompose.v2.RunSource
 	3,   // 239: agentcompose.v2.RunSummary.status:type_name -> agentcompose.v2.RunStatus
-	382, // 240: agentcompose.v2.RunSummary.started_at:type_name -> google.protobuf.Timestamp
-	382, // 241: agentcompose.v2.RunSummary.completed_at:type_name -> google.protobuf.Timestamp
-	382, // 242: agentcompose.v2.RunSummary.created_at:type_name -> google.protobuf.Timestamp
-	382, // 243: agentcompose.v2.RunSummary.updated_at:type_name -> google.protobuf.Timestamp
-	154, // 244: agentcompose.v2.RunSummary.log_summary:type_name -> agentcompose.v2.RunLogSummary
-	189, // 245: agentcompose.v2.RunDetail.summary:type_name -> agentcompose.v2.RunSummary
-	369, // 246: agentcompose.v2.RunDetail.labels:type_name -> agentcompose.v2.RunDetail.LabelsEntry
-	192, // 247: agentcompose.v2.ExecRequest.selector:type_name -> agentcompose.v2.ExecSandboxSelector
-	193, // 248: agentcompose.v2.ExecRequest.command:type_name -> agentcompose.v2.ExecCommand
-	113, // 249: agentcompose.v2.ExecRequest.env:type_name -> agentcompose.v2.EnvVarSpec
-	212, // 250: agentcompose.v2.ExecResponse.result:type_name -> agentcompose.v2.ExecResult
+	388, // 240: agentcompose.v2.RunSummary.started_at:type_name -> google.protobuf.Timestamp
+	388, // 241: agentcompose.v2.RunSummary.completed_at:type_name -> google.protobuf.Timestamp
+	388, // 242: agentcompose.v2.RunSummary.created_at:type_name -> google.protobuf.Timestamp
+	388, // 243: agentcompose.v2.RunSummary.updated_at:type_name -> google.protobuf.Timestamp
+	156, // 244: agentcompose.v2.RunSummary.log_summary:type_name -> agentcompose.v2.RunLogSummary
+	191, // 245: agentcompose.v2.RunDetail.summary:type_name -> agentcompose.v2.RunSummary
+	375, // 246: agentcompose.v2.RunDetail.labels:type_name -> agentcompose.v2.RunDetail.LabelsEntry
+	194, // 247: agentcompose.v2.ExecRequest.selector:type_name -> agentcompose.v2.ExecSandboxSelector
+	195, // 248: agentcompose.v2.ExecRequest.command:type_name -> agentcompose.v2.ExecCommand
+	115, // 249: agentcompose.v2.ExecRequest.env:type_name -> agentcompose.v2.EnvVarSpec
+	214, // 250: agentcompose.v2.ExecResponse.result:type_name -> agentcompose.v2.ExecResult
 	20,  // 251: agentcompose.v2.StreamExecResponse.event_type:type_name -> agentcompose.v2.StreamExecEventType
 	23,  // 252: agentcompose.v2.StreamExecResponse.stream:type_name -> agentcompose.v2.StdioStream
-	212, // 253: agentcompose.v2.StreamExecResponse.result:type_name -> agentcompose.v2.ExecResult
-	130, // 254: agentcompose.v2.StreamExecResponse.transcript:type_name -> agentcompose.v2.TranscriptEvent
-	198, // 255: agentcompose.v2.AttachExecRequest.start:type_name -> agentcompose.v2.AttachExecStart
-	200, // 256: agentcompose.v2.AttachExecRequest.stdin:type_name -> agentcompose.v2.AttachStdin
-	201, // 257: agentcompose.v2.AttachExecRequest.stdin_eof:type_name -> agentcompose.v2.AttachStdinEOF
-	202, // 258: agentcompose.v2.AttachExecRequest.resize:type_name -> agentcompose.v2.AttachResize
-	203, // 259: agentcompose.v2.AttachExecRequest.signal:type_name -> agentcompose.v2.AttachSignal
-	205, // 260: agentcompose.v2.AttachExecRequest.cancel:type_name -> agentcompose.v2.AttachCancel
-	204, // 261: agentcompose.v2.AttachExecRequest.human_message:type_name -> agentcompose.v2.AttachHumanMessage
-	382, // 262: agentcompose.v2.AttachExecResponse.created_at:type_name -> google.protobuf.Timestamp
-	206, // 263: agentcompose.v2.AttachExecResponse.started:type_name -> agentcompose.v2.AttachStarted
-	207, // 264: agentcompose.v2.AttachExecResponse.output:type_name -> agentcompose.v2.AttachOutput
-	210, // 265: agentcompose.v2.AttachExecResponse.result:type_name -> agentcompose.v2.AttachResult
-	211, // 266: agentcompose.v2.AttachExecResponse.error:type_name -> agentcompose.v2.AttachError
-	208, // 267: agentcompose.v2.AttachExecResponse.agent_event:type_name -> agentcompose.v2.AttachAgentEvent
-	209, // 268: agentcompose.v2.AttachExecResponse.agent_turn_completed:type_name -> agentcompose.v2.AttachAgentTurnCompleted
-	191, // 269: agentcompose.v2.AttachExecStart.request:type_name -> agentcompose.v2.ExecRequest
-	199, // 270: agentcompose.v2.AttachExecStart.terminal_size:type_name -> agentcompose.v2.AttachTerminalSize
+	214, // 253: agentcompose.v2.StreamExecResponse.result:type_name -> agentcompose.v2.ExecResult
+	132, // 254: agentcompose.v2.StreamExecResponse.transcript:type_name -> agentcompose.v2.TranscriptEvent
+	200, // 255: agentcompose.v2.AttachExecRequest.start:type_name -> agentcompose.v2.AttachExecStart
+	202, // 256: agentcompose.v2.AttachExecRequest.stdin:type_name -> agentcompose.v2.AttachStdin
+	203, // 257: agentcompose.v2.AttachExecRequest.stdin_eof:type_name -> agentcompose.v2.AttachStdinEOF
+	204, // 258: agentcompose.v2.AttachExecRequest.resize:type_name -> agentcompose.v2.AttachResize
+	205, // 259: agentcompose.v2.AttachExecRequest.signal:type_name -> agentcompose.v2.AttachSignal
+	207, // 260: agentcompose.v2.AttachExecRequest.cancel:type_name -> agentcompose.v2.AttachCancel
+	206, // 261: agentcompose.v2.AttachExecRequest.human_message:type_name -> agentcompose.v2.AttachHumanMessage
+	388, // 262: agentcompose.v2.AttachExecResponse.created_at:type_name -> google.protobuf.Timestamp
+	208, // 263: agentcompose.v2.AttachExecResponse.started:type_name -> agentcompose.v2.AttachStarted
+	209, // 264: agentcompose.v2.AttachExecResponse.output:type_name -> agentcompose.v2.AttachOutput
+	212, // 265: agentcompose.v2.AttachExecResponse.result:type_name -> agentcompose.v2.AttachResult
+	213, // 266: agentcompose.v2.AttachExecResponse.error:type_name -> agentcompose.v2.AttachError
+	210, // 267: agentcompose.v2.AttachExecResponse.agent_event:type_name -> agentcompose.v2.AttachAgentEvent
+	211, // 268: agentcompose.v2.AttachExecResponse.agent_turn_completed:type_name -> agentcompose.v2.AttachAgentTurnCompleted
+	193, // 269: agentcompose.v2.AttachExecStart.request:type_name -> agentcompose.v2.ExecRequest
+	201, // 270: agentcompose.v2.AttachExecStart.terminal_size:type_name -> agentcompose.v2.AttachTerminalSize
 	21,  // 271: agentcompose.v2.AttachExecStart.mode:type_name -> agentcompose.v2.AttachRunMode
-	199, // 272: agentcompose.v2.AttachResize.terminal_size:type_name -> agentcompose.v2.AttachTerminalSize
-	370, // 273: agentcompose.v2.AttachHumanMessage.metadata:type_name -> agentcompose.v2.AttachHumanMessage.MetadataEntry
-	338, // 274: agentcompose.v2.AttachHumanMessage.input:type_name -> agentcompose.v2.AgentInputPart
-	189, // 275: agentcompose.v2.AttachStarted.run:type_name -> agentcompose.v2.RunSummary
+	201, // 272: agentcompose.v2.AttachResize.terminal_size:type_name -> agentcompose.v2.AttachTerminalSize
+	376, // 273: agentcompose.v2.AttachHumanMessage.metadata:type_name -> agentcompose.v2.AttachHumanMessage.MetadataEntry
+	340, // 274: agentcompose.v2.AttachHumanMessage.input:type_name -> agentcompose.v2.AgentInputPart
+	191, // 275: agentcompose.v2.AttachStarted.run:type_name -> agentcompose.v2.RunSummary
 	23,  // 276: agentcompose.v2.AttachOutput.stream:type_name -> agentcompose.v2.StdioStream
-	130, // 277: agentcompose.v2.AttachOutput.transcript:type_name -> agentcompose.v2.TranscriptEvent
-	382, // 278: agentcompose.v2.AttachAgentEvent.created_at:type_name -> google.protobuf.Timestamp
-	212, // 279: agentcompose.v2.AttachResult.exec_result:type_name -> agentcompose.v2.ExecResult
-	189, // 280: agentcompose.v2.AttachResult.run:type_name -> agentcompose.v2.RunSummary
-	371, // 281: agentcompose.v2.AttachError.details:type_name -> agentcompose.v2.AttachError.DetailsEntry
-	193, // 282: agentcompose.v2.ExecResult.command:type_name -> agentcompose.v2.ExecCommand
+	132, // 277: agentcompose.v2.AttachOutput.transcript:type_name -> agentcompose.v2.TranscriptEvent
+	388, // 278: agentcompose.v2.AttachAgentEvent.created_at:type_name -> google.protobuf.Timestamp
+	214, // 279: agentcompose.v2.AttachResult.exec_result:type_name -> agentcompose.v2.ExecResult
+	191, // 280: agentcompose.v2.AttachResult.run:type_name -> agentcompose.v2.RunSummary
+	377, // 281: agentcompose.v2.AttachError.details:type_name -> agentcompose.v2.AttachError.DetailsEntry
+	195, // 282: agentcompose.v2.ExecResult.command:type_name -> agentcompose.v2.ExecCommand
 	24,  // 283: agentcompose.v2.ListImagesRequest.store:type_name -> agentcompose.v2.ImageStoreKind
-	245, // 284: agentcompose.v2.ListImagesResponse.images:type_name -> agentcompose.v2.Image
-	247, // 285: agentcompose.v2.ListImagesResponse.store_status:type_name -> agentcompose.v2.ImageStoreStatus
+	247, // 284: agentcompose.v2.ListImagesResponse.images:type_name -> agentcompose.v2.Image
+	249, // 285: agentcompose.v2.ListImagesResponse.store_status:type_name -> agentcompose.v2.ImageStoreStatus
 	24,  // 286: agentcompose.v2.PullImageRequest.store:type_name -> agentcompose.v2.ImageStoreKind
-	246, // 287: agentcompose.v2.PullImageRequest.platform:type_name -> agentcompose.v2.ImagePlatform
-	245, // 288: agentcompose.v2.PullImageResponse.image:type_name -> agentcompose.v2.Image
+	248, // 287: agentcompose.v2.PullImageRequest.platform:type_name -> agentcompose.v2.ImagePlatform
+	247, // 288: agentcompose.v2.PullImageResponse.image:type_name -> agentcompose.v2.Image
 	26,  // 289: agentcompose.v2.PullImageResponse.status:type_name -> agentcompose.v2.ImageOperationStatus
-	250, // 290: agentcompose.v2.PullImageResponse.progress:type_name -> agentcompose.v2.ImagePullProgress
+	252, // 290: agentcompose.v2.PullImageResponse.progress:type_name -> agentcompose.v2.ImagePullProgress
 	24,  // 291: agentcompose.v2.InspectImageRequest.store:type_name -> agentcompose.v2.ImageStoreKind
-	245, // 292: agentcompose.v2.InspectImageResponse.image:type_name -> agentcompose.v2.Image
-	247, // 293: agentcompose.v2.InspectImageResponse.store_status:type_name -> agentcompose.v2.ImageStoreStatus
+	247, // 292: agentcompose.v2.InspectImageResponse.image:type_name -> agentcompose.v2.Image
+	249, // 293: agentcompose.v2.InspectImageResponse.store_status:type_name -> agentcompose.v2.ImageStoreStatus
 	24,  // 294: agentcompose.v2.RemoveImageRequest.store:type_name -> agentcompose.v2.ImageStoreKind
-	372, // 295: agentcompose.v2.BuildImageRequest.build_args:type_name -> agentcompose.v2.BuildImageRequest.BuildArgsEntry
+	378, // 295: agentcompose.v2.BuildImageRequest.build_args:type_name -> agentcompose.v2.BuildImageRequest.BuildArgsEntry
 	24,  // 296: agentcompose.v2.BuildImageRequest.store:type_name -> agentcompose.v2.ImageStoreKind
-	246, // 297: agentcompose.v2.BuildImageRequest.platform:type_name -> agentcompose.v2.ImagePlatform
+	248, // 297: agentcompose.v2.BuildImageRequest.platform:type_name -> agentcompose.v2.ImagePlatform
 	26,  // 298: agentcompose.v2.BuildImageEvent.status:type_name -> agentcompose.v2.ImageOperationStatus
-	245, // 299: agentcompose.v2.BuildImageEvent.image:type_name -> agentcompose.v2.Image
+	247, // 299: agentcompose.v2.BuildImageEvent.image:type_name -> agentcompose.v2.Image
 	28,  // 300: agentcompose.v2.CacheFilter.domain:type_name -> agentcompose.v2.CacheDomain
 	31,  // 301: agentcompose.v2.CacheFilter.status:type_name -> agentcompose.v2.CacheStatus
-	223, // 302: agentcompose.v2.ListCachesRequest.filter:type_name -> agentcompose.v2.CacheFilter
-	232, // 303: agentcompose.v2.ListCachesResponse.caches:type_name -> agentcompose.v2.CacheItem
-	232, // 304: agentcompose.v2.InspectCacheResponse.cache:type_name -> agentcompose.v2.CacheItem
-	223, // 305: agentcompose.v2.PruneCachesRequest.filter:type_name -> agentcompose.v2.CacheFilter
-	232, // 306: agentcompose.v2.PruneCachesResponse.matched:type_name -> agentcompose.v2.CacheItem
-	232, // 307: agentcompose.v2.PruneCachesResponse.skipped:type_name -> agentcompose.v2.CacheItem
-	232, // 308: agentcompose.v2.RemoveCacheResponse.matched:type_name -> agentcompose.v2.CacheItem
-	232, // 309: agentcompose.v2.RemoveCacheResponse.skipped:type_name -> agentcompose.v2.CacheItem
+	225, // 302: agentcompose.v2.ListCachesRequest.filter:type_name -> agentcompose.v2.CacheFilter
+	234, // 303: agentcompose.v2.ListCachesResponse.caches:type_name -> agentcompose.v2.CacheItem
+	234, // 304: agentcompose.v2.InspectCacheResponse.cache:type_name -> agentcompose.v2.CacheItem
+	225, // 305: agentcompose.v2.PruneCachesRequest.filter:type_name -> agentcompose.v2.CacheFilter
+	234, // 306: agentcompose.v2.PruneCachesResponse.matched:type_name -> agentcompose.v2.CacheItem
+	234, // 307: agentcompose.v2.PruneCachesResponse.skipped:type_name -> agentcompose.v2.CacheItem
+	234, // 308: agentcompose.v2.RemoveCacheResponse.matched:type_name -> agentcompose.v2.CacheItem
+	234, // 309: agentcompose.v2.RemoveCacheResponse.skipped:type_name -> agentcompose.v2.CacheItem
 	28,  // 310: agentcompose.v2.CacheItem.domain:type_name -> agentcompose.v2.CacheDomain
 	31,  // 311: agentcompose.v2.CacheItem.status:type_name -> agentcompose.v2.CacheStatus
-	382, // 312: agentcompose.v2.CacheItem.last_used_at:type_name -> google.protobuf.Timestamp
-	233, // 313: agentcompose.v2.CacheItem.references:type_name -> agentcompose.v2.CacheReference
+	388, // 312: agentcompose.v2.CacheItem.last_used_at:type_name -> google.protobuf.Timestamp
+	235, // 313: agentcompose.v2.CacheItem.references:type_name -> agentcompose.v2.CacheReference
 	29,  // 314: agentcompose.v2.CacheReference.policy:type_name -> agentcompose.v2.CacheReferencePolicy
-	244, // 315: agentcompose.v2.ListVolumesResponse.volumes:type_name -> agentcompose.v2.Volume
-	373, // 316: agentcompose.v2.CreateVolumeRequest.labels:type_name -> agentcompose.v2.CreateVolumeRequest.LabelsEntry
-	374, // 317: agentcompose.v2.CreateVolumeRequest.options:type_name -> agentcompose.v2.CreateVolumeRequest.OptionsEntry
-	244, // 318: agentcompose.v2.CreateVolumeResponse.volume:type_name -> agentcompose.v2.Volume
-	244, // 319: agentcompose.v2.InspectVolumeResponse.volume:type_name -> agentcompose.v2.Volume
-	244, // 320: agentcompose.v2.PruneVolumesResponse.matched:type_name -> agentcompose.v2.Volume
-	244, // 321: agentcompose.v2.PruneVolumesResponse.removed:type_name -> agentcompose.v2.Volume
-	244, // 322: agentcompose.v2.PruneVolumesResponse.skipped:type_name -> agentcompose.v2.Volume
-	375, // 323: agentcompose.v2.Volume.labels:type_name -> agentcompose.v2.Volume.LabelsEntry
-	376, // 324: agentcompose.v2.Volume.options:type_name -> agentcompose.v2.Volume.OptionsEntry
-	382, // 325: agentcompose.v2.Volume.created_at:type_name -> google.protobuf.Timestamp
-	382, // 326: agentcompose.v2.Volume.updated_at:type_name -> google.protobuf.Timestamp
+	246, // 315: agentcompose.v2.ListVolumesResponse.volumes:type_name -> agentcompose.v2.Volume
+	379, // 316: agentcompose.v2.CreateVolumeRequest.labels:type_name -> agentcompose.v2.CreateVolumeRequest.LabelsEntry
+	380, // 317: agentcompose.v2.CreateVolumeRequest.options:type_name -> agentcompose.v2.CreateVolumeRequest.OptionsEntry
+	246, // 318: agentcompose.v2.CreateVolumeResponse.volume:type_name -> agentcompose.v2.Volume
+	246, // 319: agentcompose.v2.InspectVolumeResponse.volume:type_name -> agentcompose.v2.Volume
+	246, // 320: agentcompose.v2.PruneVolumesResponse.matched:type_name -> agentcompose.v2.Volume
+	246, // 321: agentcompose.v2.PruneVolumesResponse.removed:type_name -> agentcompose.v2.Volume
+	246, // 322: agentcompose.v2.PruneVolumesResponse.skipped:type_name -> agentcompose.v2.Volume
+	381, // 323: agentcompose.v2.Volume.labels:type_name -> agentcompose.v2.Volume.LabelsEntry
+	382, // 324: agentcompose.v2.Volume.options:type_name -> agentcompose.v2.Volume.OptionsEntry
+	388, // 325: agentcompose.v2.Volume.created_at:type_name -> google.protobuf.Timestamp
+	388, // 326: agentcompose.v2.Volume.updated_at:type_name -> google.protobuf.Timestamp
 	24,  // 327: agentcompose.v2.Image.store:type_name -> agentcompose.v2.ImageStoreKind
 	25,  // 328: agentcompose.v2.Image.availability_status:type_name -> agentcompose.v2.ImageAvailabilityStatus
-	246, // 329: agentcompose.v2.Image.platform:type_name -> agentcompose.v2.ImagePlatform
-	382, // 330: agentcompose.v2.Image.created_at:type_name -> google.protobuf.Timestamp
-	382, // 331: agentcompose.v2.Image.inspected_at:type_name -> google.protobuf.Timestamp
-	248, // 332: agentcompose.v2.Image.docker:type_name -> agentcompose.v2.DockerImageStatus
-	249, // 333: agentcompose.v2.Image.oci:type_name -> agentcompose.v2.OCIImageStatus
-	377, // 334: agentcompose.v2.Image.labels:type_name -> agentcompose.v2.Image.LabelsEntry
+	248, // 329: agentcompose.v2.Image.platform:type_name -> agentcompose.v2.ImagePlatform
+	388, // 330: agentcompose.v2.Image.created_at:type_name -> google.protobuf.Timestamp
+	388, // 331: agentcompose.v2.Image.inspected_at:type_name -> google.protobuf.Timestamp
+	250, // 332: agentcompose.v2.Image.docker:type_name -> agentcompose.v2.DockerImageStatus
+	251, // 333: agentcompose.v2.Image.oci:type_name -> agentcompose.v2.OCIImageStatus
+	383, // 334: agentcompose.v2.Image.labels:type_name -> agentcompose.v2.Image.LabelsEntry
 	24,  // 335: agentcompose.v2.ImageStoreStatus.store:type_name -> agentcompose.v2.ImageStoreKind
-	124, // 336: agentcompose.v2.StartAgentRunRequest.run:type_name -> agentcompose.v2.RunAgentRequest
-	189, // 337: agentcompose.v2.StartAgentRunResponse.run:type_name -> agentcompose.v2.RunSummary
+	126, // 336: agentcompose.v2.StartAgentRunRequest.run:type_name -> agentcompose.v2.RunAgentRequest
+	191, // 337: agentcompose.v2.StartAgentRunResponse.run:type_name -> agentcompose.v2.RunSummary
 	32,  // 338: agentcompose.v2.ResolveResourceIDRequest.kinds:type_name -> agentcompose.v2.ResourceKind
-	258, // 339: agentcompose.v2.ResolveResourceIDResponse.targets:type_name -> agentcompose.v2.ResourceTarget
+	260, // 339: agentcompose.v2.ResolveResourceIDResponse.targets:type_name -> agentcompose.v2.ResourceTarget
 	32,  // 340: agentcompose.v2.ResourceTarget.kind:type_name -> agentcompose.v2.ResourceKind
-	261, // 341: agentcompose.v2.DashboardOverview.runs:type_name -> agentcompose.v2.RunOverview
-	382, // 342: agentcompose.v2.DashboardOverview.updated_at:type_name -> google.protobuf.Timestamp
-	262, // 343: agentcompose.v2.GetDashboardOverviewResponse.overview:type_name -> agentcompose.v2.DashboardOverview
-	262, // 344: agentcompose.v2.WatchDashboardOverviewResponse.overview:type_name -> agentcompose.v2.DashboardOverview
-	113, // 345: agentcompose.v2.GetGlobalEnvResponse.env:type_name -> agentcompose.v2.EnvVarSpec
-	114, // 346: agentcompose.v2.UpdateGlobalEnvRequest.env:type_name -> agentcompose.v2.EnvVarUpdateSpec
-	113, // 347: agentcompose.v2.UpdateGlobalEnvResponse.env:type_name -> agentcompose.v2.EnvVarSpec
-	270, // 348: agentcompose.v2.GetCapabilityGatewayConfigResponse.config:type_name -> agentcompose.v2.CapabilityGatewayConfig
-	270, // 349: agentcompose.v2.UpdateCapabilityGatewayConfigResponse.config:type_name -> agentcompose.v2.CapabilityGatewayConfig
+	263, // 341: agentcompose.v2.DashboardOverview.runs:type_name -> agentcompose.v2.RunOverview
+	388, // 342: agentcompose.v2.DashboardOverview.updated_at:type_name -> google.protobuf.Timestamp
+	264, // 343: agentcompose.v2.GetDashboardOverviewResponse.overview:type_name -> agentcompose.v2.DashboardOverview
+	264, // 344: agentcompose.v2.WatchDashboardOverviewResponse.overview:type_name -> agentcompose.v2.DashboardOverview
+	115, // 345: agentcompose.v2.GetGlobalEnvResponse.env:type_name -> agentcompose.v2.EnvVarSpec
+	116, // 346: agentcompose.v2.UpdateGlobalEnvRequest.env:type_name -> agentcompose.v2.EnvVarUpdateSpec
+	115, // 347: agentcompose.v2.UpdateGlobalEnvResponse.env:type_name -> agentcompose.v2.EnvVarSpec
+	272, // 348: agentcompose.v2.GetCapabilityGatewayConfigResponse.config:type_name -> agentcompose.v2.CapabilityGatewayConfig
+	272, // 349: agentcompose.v2.UpdateCapabilityGatewayConfigResponse.config:type_name -> agentcompose.v2.CapabilityGatewayConfig
 	35,  // 350: agentcompose.v2.GetEventDeliveryScopeResponse.scope:type_name -> agentcompose.v2.EventDeliveryScope
-	382, // 351: agentcompose.v2.WorkspacePreset.created_at:type_name -> google.protobuf.Timestamp
-	382, // 352: agentcompose.v2.WorkspacePreset.updated_at:type_name -> google.protobuf.Timestamp
-	276, // 353: agentcompose.v2.ListWorkspacePresetsResponse.presets:type_name -> agentcompose.v2.WorkspacePreset
-	276, // 354: agentcompose.v2.WorkspacePresetResponse.preset:type_name -> agentcompose.v2.WorkspacePreset
-	287, // 355: agentcompose.v2.ListCapabilitySetsResponse.capsets:type_name -> agentcompose.v2.CapabilitySet
-	378, // 356: agentcompose.v2.CapabilityEndpoint.metadata:type_name -> agentcompose.v2.CapabilityEndpoint.MetadataEntry
-	290, // 357: agentcompose.v2.CapabilityMethod.endpoints:type_name -> agentcompose.v2.CapabilityEndpoint
-	291, // 358: agentcompose.v2.GetCapabilityCatalogResponse.methods:type_name -> agentcompose.v2.CapabilityMethod
-	382, // 359: agentcompose.v2.SandboxHistoryCell.created_at:type_name -> google.protobuf.Timestamp
-	382, // 360: agentcompose.v2.SandboxHistoryEvent.created_at:type_name -> google.protobuf.Timestamp
-	294, // 361: agentcompose.v2.ListSandboxHistoryResponse.cells:type_name -> agentcompose.v2.SandboxHistoryCell
-	295, // 362: agentcompose.v2.ListSandboxHistoryResponse.events:type_name -> agentcompose.v2.SandboxHistoryEvent
+	388, // 351: agentcompose.v2.WorkspacePreset.created_at:type_name -> google.protobuf.Timestamp
+	388, // 352: agentcompose.v2.WorkspacePreset.updated_at:type_name -> google.protobuf.Timestamp
+	278, // 353: agentcompose.v2.ListWorkspacePresetsResponse.presets:type_name -> agentcompose.v2.WorkspacePreset
+	278, // 354: agentcompose.v2.WorkspacePresetResponse.preset:type_name -> agentcompose.v2.WorkspacePreset
+	289, // 355: agentcompose.v2.ListCapabilitySetsResponse.capsets:type_name -> agentcompose.v2.CapabilitySet
+	384, // 356: agentcompose.v2.CapabilityEndpoint.metadata:type_name -> agentcompose.v2.CapabilityEndpoint.MetadataEntry
+	292, // 357: agentcompose.v2.CapabilityMethod.endpoints:type_name -> agentcompose.v2.CapabilityEndpoint
+	293, // 358: agentcompose.v2.GetCapabilityCatalogResponse.methods:type_name -> agentcompose.v2.CapabilityMethod
+	388, // 359: agentcompose.v2.SandboxHistoryCell.created_at:type_name -> google.protobuf.Timestamp
+	388, // 360: agentcompose.v2.SandboxHistoryEvent.created_at:type_name -> google.protobuf.Timestamp
+	296, // 361: agentcompose.v2.ListSandboxHistoryResponse.cells:type_name -> agentcompose.v2.SandboxHistoryCell
+	297, // 362: agentcompose.v2.ListSandboxHistoryResponse.events:type_name -> agentcompose.v2.SandboxHistoryEvent
 	36,  // 363: agentcompose.v2.WatchSandboxResponse.event_type:type_name -> agentcompose.v2.SandboxWatchEventType
-	176, // 364: agentcompose.v2.WatchSandboxResponse.sandbox:type_name -> agentcompose.v2.Sandbox
-	294, // 365: agentcompose.v2.WatchSandboxResponse.cell:type_name -> agentcompose.v2.SandboxHistoryCell
-	295, // 366: agentcompose.v2.WatchSandboxResponse.event:type_name -> agentcompose.v2.SandboxHistoryEvent
+	178, // 364: agentcompose.v2.WatchSandboxResponse.sandbox:type_name -> agentcompose.v2.Sandbox
+	296, // 365: agentcompose.v2.WatchSandboxResponse.cell:type_name -> agentcompose.v2.SandboxHistoryCell
+	297, // 366: agentcompose.v2.WatchSandboxResponse.event:type_name -> agentcompose.v2.SandboxHistoryEvent
 	23,  // 367: agentcompose.v2.WatchSandboxResponse.stream:type_name -> agentcompose.v2.StdioStream
-	57,  // 368: agentcompose.v2.StreamProjectSchedulerEventsRequest.project:type_name -> agentcompose.v2.ProjectRef
-	73,  // 369: agentcompose.v2.StreamProjectSchedulerEventsResponse.events:type_name -> agentcompose.v2.SchedulerEvent
-	57,  // 370: agentcompose.v2.StreamSchedulerRunsRequest.project:type_name -> agentcompose.v2.ProjectRef
+	59,  // 368: agentcompose.v2.StreamProjectSchedulerEventsRequest.project:type_name -> agentcompose.v2.ProjectRef
+	75,  // 369: agentcompose.v2.StreamProjectSchedulerEventsResponse.events:type_name -> agentcompose.v2.SchedulerEvent
+	59,  // 370: agentcompose.v2.StreamSchedulerRunsRequest.project:type_name -> agentcompose.v2.ProjectRef
 	5,   // 371: agentcompose.v2.StreamSchedulerRunsRequest.status:type_name -> agentcompose.v2.SchedulerRunStatus
-	93,  // 372: agentcompose.v2.StreamSchedulerRunsResponse.runs:type_name -> agentcompose.v2.SchedulerRun
-	57,  // 373: agentcompose.v2.BatchGetLatestSchedulerRunsRequest.project:type_name -> agentcompose.v2.ProjectRef
-	93,  // 374: agentcompose.v2.SandboxSchedulerRun.run:type_name -> agentcompose.v2.SchedulerRun
-	306, // 375: agentcompose.v2.BatchGetLatestSchedulerRunsResponse.results:type_name -> agentcompose.v2.SandboxSchedulerRun
-	382, // 376: agentcompose.v2.LLMProvider.created_at:type_name -> google.protobuf.Timestamp
-	382, // 377: agentcompose.v2.LLMProvider.updated_at:type_name -> google.protobuf.Timestamp
+	95,  // 372: agentcompose.v2.StreamSchedulerRunsResponse.runs:type_name -> agentcompose.v2.SchedulerRun
+	59,  // 373: agentcompose.v2.BatchGetLatestSchedulerRunsRequest.project:type_name -> agentcompose.v2.ProjectRef
+	95,  // 374: agentcompose.v2.SandboxSchedulerRun.run:type_name -> agentcompose.v2.SchedulerRun
+	308, // 375: agentcompose.v2.BatchGetLatestSchedulerRunsResponse.results:type_name -> agentcompose.v2.SandboxSchedulerRun
+	388, // 376: agentcompose.v2.LLMProvider.created_at:type_name -> google.protobuf.Timestamp
+	388, // 377: agentcompose.v2.LLMProvider.updated_at:type_name -> google.protobuf.Timestamp
 	37,  // 378: agentcompose.v2.LLMProvider.auth:type_name -> agentcompose.v2.LLMProviderAuth
-	320, // 379: agentcompose.v2.LLMProvider.models:type_name -> agentcompose.v2.LLMModelSpec
-	323, // 380: agentcompose.v2.LLMProvider.capabilities:type_name -> agentcompose.v2.LLMProviderCapabilities
+	322, // 379: agentcompose.v2.LLMProvider.models:type_name -> agentcompose.v2.LLMModelSpec
+	325, // 380: agentcompose.v2.LLMProvider.capabilities:type_name -> agentcompose.v2.LLMProviderCapabilities
 	37,  // 381: agentcompose.v2.LLMProviderSpec.auth:type_name -> agentcompose.v2.LLMProviderAuth
-	321, // 382: agentcompose.v2.LLMProviderSpec.models:type_name -> agentcompose.v2.LLMProviderModels
-	309, // 383: agentcompose.v2.CreateProviderRequest.provider:type_name -> agentcompose.v2.LLMProviderSpec
-	308, // 384: agentcompose.v2.CreateProviderResponse.provider:type_name -> agentcompose.v2.LLMProvider
-	308, // 385: agentcompose.v2.GetProviderResponse.provider:type_name -> agentcompose.v2.LLMProvider
-	308, // 386: agentcompose.v2.ListProvidersResponse.providers:type_name -> agentcompose.v2.LLMProvider
-	309, // 387: agentcompose.v2.UpdateProviderRequest.provider:type_name -> agentcompose.v2.LLMProviderSpec
-	308, // 388: agentcompose.v2.UpdateProviderResponse.provider:type_name -> agentcompose.v2.LLMProvider
-	379, // 389: agentcompose.v2.LLMModelSpec.headers:type_name -> agentcompose.v2.LLMModelSpec.HeadersEntry
-	320, // 390: agentcompose.v2.LLMProviderModels.models:type_name -> agentcompose.v2.LLMModelSpec
-	322, // 391: agentcompose.v2.LLMProviderCapabilities.probes:type_name -> agentcompose.v2.LLMProtocolProbe
-	382, // 392: agentcompose.v2.LLMProviderCapabilities.probed_at:type_name -> google.protobuf.Timestamp
-	324, // 393: agentcompose.v2.GetDefaultModelResponse.model:type_name -> agentcompose.v2.LLMModelReference
-	324, // 394: agentcompose.v2.SetDefaultModelRequest.model:type_name -> agentcompose.v2.LLMModelReference
-	324, // 395: agentcompose.v2.SetDefaultModelResponse.model:type_name -> agentcompose.v2.LLMModelReference
-	332, // 396: agentcompose.v2.EngineDriverCapabilities.capabilities:type_name -> agentcompose.v2.EngineCapability
-	336, // 397: agentcompose.v2.EngineProviderCapabilities.features:type_name -> agentcompose.v2.EngineProviderFeature
-	334, // 398: agentcompose.v2.GetEngineCapabilitiesResponse.drivers:type_name -> agentcompose.v2.EngineDriverCapabilities
-	335, // 399: agentcompose.v2.GetEngineCapabilitiesResponse.providers:type_name -> agentcompose.v2.EngineProviderCapabilities
-	382, // 400: agentcompose.v2.GetEngineCapabilitiesResponse.captured_at:type_name -> google.protobuf.Timestamp
-	333, // 401: agentcompose.v2.GetEngineCapabilitiesResponse.observations:type_name -> agentcompose.v2.EngineObservedCapability
-	346, // 402: agentcompose.v2.GetEngineCapabilitiesResponse.input_limits:type_name -> agentcompose.v2.EngineInputLimits
-	339, // 403: agentcompose.v2.AgentInputPart.file:type_name -> agentcompose.v2.AgentInputFile
-	341, // 404: agentcompose.v2.AgentInputFile.bytes:type_name -> agentcompose.v2.AgentInputFileBytes
-	342, // 405: agentcompose.v2.AgentInputFile.workspace_path:type_name -> agentcompose.v2.AgentInputFileWorkspacePath
-	340, // 406: agentcompose.v2.AgentInputFile.upload:type_name -> agentcompose.v2.AgentInputFileUpload
-	344, // 407: agentcompose.v2.UploadRunInputRequest.info:type_name -> agentcompose.v2.RunInputUploadInfo
-	382, // 408: agentcompose.v2.UploadRunInputResponse.expires_at:type_name -> google.protobuf.Timestamp
+	323, // 382: agentcompose.v2.LLMProviderSpec.models:type_name -> agentcompose.v2.LLMProviderModels
+	311, // 383: agentcompose.v2.CreateProviderRequest.provider:type_name -> agentcompose.v2.LLMProviderSpec
+	310, // 384: agentcompose.v2.CreateProviderResponse.provider:type_name -> agentcompose.v2.LLMProvider
+	310, // 385: agentcompose.v2.GetProviderResponse.provider:type_name -> agentcompose.v2.LLMProvider
+	310, // 386: agentcompose.v2.ListProvidersResponse.providers:type_name -> agentcompose.v2.LLMProvider
+	311, // 387: agentcompose.v2.UpdateProviderRequest.provider:type_name -> agentcompose.v2.LLMProviderSpec
+	310, // 388: agentcompose.v2.UpdateProviderResponse.provider:type_name -> agentcompose.v2.LLMProvider
+	385, // 389: agentcompose.v2.LLMModelSpec.headers:type_name -> agentcompose.v2.LLMModelSpec.HeadersEntry
+	322, // 390: agentcompose.v2.LLMProviderModels.models:type_name -> agentcompose.v2.LLMModelSpec
+	324, // 391: agentcompose.v2.LLMProviderCapabilities.probes:type_name -> agentcompose.v2.LLMProtocolProbe
+	388, // 392: agentcompose.v2.LLMProviderCapabilities.probed_at:type_name -> google.protobuf.Timestamp
+	326, // 393: agentcompose.v2.GetDefaultModelResponse.model:type_name -> agentcompose.v2.LLMModelReference
+	326, // 394: agentcompose.v2.SetDefaultModelRequest.model:type_name -> agentcompose.v2.LLMModelReference
+	326, // 395: agentcompose.v2.SetDefaultModelResponse.model:type_name -> agentcompose.v2.LLMModelReference
+	334, // 396: agentcompose.v2.EngineDriverCapabilities.capabilities:type_name -> agentcompose.v2.EngineCapability
+	338, // 397: agentcompose.v2.EngineProviderCapabilities.features:type_name -> agentcompose.v2.EngineProviderFeature
+	336, // 398: agentcompose.v2.GetEngineCapabilitiesResponse.drivers:type_name -> agentcompose.v2.EngineDriverCapabilities
+	337, // 399: agentcompose.v2.GetEngineCapabilitiesResponse.providers:type_name -> agentcompose.v2.EngineProviderCapabilities
+	388, // 400: agentcompose.v2.GetEngineCapabilitiesResponse.captured_at:type_name -> google.protobuf.Timestamp
+	335, // 401: agentcompose.v2.GetEngineCapabilitiesResponse.observations:type_name -> agentcompose.v2.EngineObservedCapability
+	348, // 402: agentcompose.v2.GetEngineCapabilitiesResponse.input_limits:type_name -> agentcompose.v2.EngineInputLimits
+	341, // 403: agentcompose.v2.AgentInputPart.file:type_name -> agentcompose.v2.AgentInputFile
+	343, // 404: agentcompose.v2.AgentInputFile.bytes:type_name -> agentcompose.v2.AgentInputFileBytes
+	344, // 405: agentcompose.v2.AgentInputFile.workspace_path:type_name -> agentcompose.v2.AgentInputFileWorkspacePath
+	342, // 406: agentcompose.v2.AgentInputFile.upload:type_name -> agentcompose.v2.AgentInputFileUpload
+	346, // 407: agentcompose.v2.UploadRunInputRequest.info:type_name -> agentcompose.v2.RunInputUploadInfo
+	388, // 408: agentcompose.v2.UploadRunInputResponse.expires_at:type_name -> google.protobuf.Timestamp
 	38,  // 409: agentcompose.v2.RemoveRunHistoryRequest.kind:type_name -> agentcompose.v2.RunHistoryKind
 	39,  // 410: agentcompose.v2.WatchEventsRequest.min_severity:type_name -> agentcompose.v2.EventSeverity
-	354, // 411: agentcompose.v2.WatchEventsResponse.events:type_name -> agentcompose.v2.StreamEvent
-	353, // 412: agentcompose.v2.WatchEventsResponse.control:type_name -> agentcompose.v2.StreamControl
-	40,  // 413: agentcompose.v2.StreamControl.kind:type_name -> agentcompose.v2.StreamControl.Kind
-	382, // 414: agentcompose.v2.StreamEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	356, // 411: agentcompose.v2.WatchEventsResponse.events:type_name -> agentcompose.v2.StreamEvent
+	355, // 412: agentcompose.v2.WatchEventsResponse.control:type_name -> agentcompose.v2.StreamControl
+	42,  // 413: agentcompose.v2.StreamControl.kind:type_name -> agentcompose.v2.StreamControl.Kind
+	388, // 414: agentcompose.v2.StreamEvent.occurred_at:type_name -> google.protobuf.Timestamp
 	39,  // 415: agentcompose.v2.StreamEvent.severity:type_name -> agentcompose.v2.EventSeverity
-	355, // 416: agentcompose.v2.StreamEvent.run_status:type_name -> agentcompose.v2.StreamRunStatus
-	356, // 417: agentcompose.v2.StreamEvent.run_log:type_name -> agentcompose.v2.StreamRunLog
-	161, // 418: agentcompose.v2.StreamEvent.run_event:type_name -> agentcompose.v2.RunEvent
-	358, // 419: agentcompose.v2.StreamEvent.scheduler_update:type_name -> agentcompose.v2.StreamSchedulerUpdate
-	357, // 420: agentcompose.v2.StreamEvent.scheduler_run_status:type_name -> agentcompose.v2.StreamSchedulerRunStatus
-	73,  // 421: agentcompose.v2.StreamEvent.scheduler_event:type_name -> agentcompose.v2.SchedulerEvent
-	359, // 422: agentcompose.v2.StreamEvent.sandbox_status:type_name -> agentcompose.v2.StreamSandboxStatus
-	360, // 423: agentcompose.v2.StreamEvent.sandbox_event:type_name -> agentcompose.v2.StreamSandboxEvent
-	362, // 424: agentcompose.v2.StreamEvent.sandbox_cell_output:type_name -> agentcompose.v2.StreamSandboxCellOutput
-	361, // 425: agentcompose.v2.StreamEvent.sandbox_removed:type_name -> agentcompose.v2.StreamSandboxRemoved
-	189, // 426: agentcompose.v2.StreamRunStatus.run:type_name -> agentcompose.v2.RunSummary
-	3,   // 427: agentcompose.v2.StreamRunStatus.previous_status:type_name -> agentcompose.v2.RunStatus
-	137, // 428: agentcompose.v2.StreamRunLog.entry:type_name -> agentcompose.v2.RunLogEntry
-	93,  // 429: agentcompose.v2.StreamSchedulerRunStatus.run:type_name -> agentcompose.v2.SchedulerRun
-	5,   // 430: agentcompose.v2.StreamSchedulerRunStatus.previous_status:type_name -> agentcompose.v2.SchedulerRunStatus
-	41,  // 431: agentcompose.v2.ProjectService.ValidateProject:input_type -> agentcompose.v2.ValidateProjectRequest
-	43,  // 432: agentcompose.v2.ProjectService.ApplyProject:input_type -> agentcompose.v2.ApplyProjectRequest
-	48,  // 433: agentcompose.v2.ProjectService.PatchProject:input_type -> agentcompose.v2.PatchProjectRequest
-	49,  // 434: agentcompose.v2.ProjectService.GetProject:input_type -> agentcompose.v2.GetProjectRequest
-	51,  // 435: agentcompose.v2.ProjectService.ListProjects:input_type -> agentcompose.v2.ListProjectsRequest
-	53,  // 436: agentcompose.v2.ProjectService.RemoveProject:input_type -> agentcompose.v2.RemoveProjectRequest
-	55,  // 437: agentcompose.v2.ProjectService.WatchProject:input_type -> agentcompose.v2.WatchProjectRequest
-	66,  // 438: agentcompose.v2.ProjectService.GetScheduler:input_type -> agentcompose.v2.GetSchedulerRequest
-	69,  // 439: agentcompose.v2.ProjectService.ListSchedulers:input_type -> agentcompose.v2.ListSchedulersRequest
-	72,  // 440: agentcompose.v2.ProjectService.ListSchedulerEvents:input_type -> agentcompose.v2.ListSchedulerEventsRequest
-	75,  // 441: agentcompose.v2.ProjectService.ListProjectSchedulerEvents:input_type -> agentcompose.v2.ListProjectSchedulerEventsRequest
-	301, // 442: agentcompose.v2.ProjectService.StreamProjectSchedulerEvents:input_type -> agentcompose.v2.StreamProjectSchedulerEventsRequest
-	77,  // 443: agentcompose.v2.ProjectService.InvokeScheduler:input_type -> agentcompose.v2.InvokeSchedulerRequest
-	79,  // 444: agentcompose.v2.ProjectService.RunScheduler:input_type -> agentcompose.v2.RunSchedulerRequest
-	81,  // 445: agentcompose.v2.ProjectService.StartSchedulerRun:input_type -> agentcompose.v2.StartSchedulerRunRequest
-	83,  // 446: agentcompose.v2.ProjectService.GetSchedulerRun:input_type -> agentcompose.v2.GetSchedulerRunRequest
-	85,  // 447: agentcompose.v2.ProjectService.ListSchedulerRuns:input_type -> agentcompose.v2.ListSchedulerRunsRequest
-	305, // 448: agentcompose.v2.ProjectService.BatchGetLatestSchedulerRuns:input_type -> agentcompose.v2.BatchGetLatestSchedulerRunsRequest
-	303, // 449: agentcompose.v2.ProjectService.StreamSchedulerRuns:input_type -> agentcompose.v2.StreamSchedulerRunsRequest
-	87,  // 450: agentcompose.v2.ProjectService.PruneSchedulerRuns:input_type -> agentcompose.v2.PruneSchedulerRunsRequest
-	347, // 451: agentcompose.v2.ProjectService.RemoveRunHistory:input_type -> agentcompose.v2.RemoveRunHistoryRequest
-	91,  // 452: agentcompose.v2.ProjectService.StopSchedulerRun:input_type -> agentcompose.v2.StopSchedulerRunRequest
-	94,  // 453: agentcompose.v2.ProjectService.SetSchedulerEnabled:input_type -> agentcompose.v2.SetSchedulerEnabledRequest
-	96,  // 454: agentcompose.v2.ProjectService.SetSchedulerTriggerEnabled:input_type -> agentcompose.v2.SetSchedulerTriggerEnabledRequest
-	124, // 455: agentcompose.v2.RunService.RunAgent:input_type -> agentcompose.v2.RunAgentRequest
-	253, // 456: agentcompose.v2.RunService.StartAgentRun:input_type -> agentcompose.v2.StartAgentRunRequest
-	124, // 457: agentcompose.v2.RunService.StreamAgentRun:input_type -> agentcompose.v2.RunAgentRequest
-	127, // 458: agentcompose.v2.RunService.AttachAgentRun:input_type -> agentcompose.v2.AttachAgentRunRequest
-	131, // 459: agentcompose.v2.RunService.GetRun:input_type -> agentcompose.v2.GetRunRequest
-	133, // 460: agentcompose.v2.RunService.ListRuns:input_type -> agentcompose.v2.ListRunsRequest
-	135, // 461: agentcompose.v2.RunService.FollowRunLogs:input_type -> agentcompose.v2.FollowRunLogsRequest
-	156, // 462: agentcompose.v2.RunService.StopRun:input_type -> agentcompose.v2.StopRunRequest
-	158, // 463: agentcompose.v2.RunService.AbandonRunCompletion:input_type -> agentcompose.v2.AbandonRunCompletionRequest
-	160, // 464: agentcompose.v2.RunService.ListRunEvents:input_type -> agentcompose.v2.ListRunEventsRequest
-	163, // 465: agentcompose.v2.RunService.ListSandboxRunEvents:input_type -> agentcompose.v2.ListSandboxRunEventsRequest
-	165, // 466: agentcompose.v2.RunService.ListRunMessages:input_type -> agentcompose.v2.ListRunMessagesRequest
-	343, // 467: agentcompose.v2.RunService.UploadRunInput:input_type -> agentcompose.v2.UploadRunInputRequest
-	191, // 468: agentcompose.v2.ExecService.Exec:input_type -> agentcompose.v2.ExecRequest
-	191, // 469: agentcompose.v2.ExecService.StreamExec:input_type -> agentcompose.v2.ExecRequest
-	196, // 470: agentcompose.v2.ExecService.AttachExec:input_type -> agentcompose.v2.AttachExecRequest
-	213, // 471: agentcompose.v2.ImageService.ListImages:input_type -> agentcompose.v2.ListImagesRequest
-	215, // 472: agentcompose.v2.ImageService.PullImage:input_type -> agentcompose.v2.PullImageRequest
-	217, // 473: agentcompose.v2.ImageService.InspectImage:input_type -> agentcompose.v2.InspectImageRequest
-	219, // 474: agentcompose.v2.ImageService.RemoveImage:input_type -> agentcompose.v2.RemoveImageRequest
-	221, // 475: agentcompose.v2.ImageService.BuildImage:input_type -> agentcompose.v2.BuildImageRequest
-	224, // 476: agentcompose.v2.CacheService.ListCaches:input_type -> agentcompose.v2.ListCachesRequest
-	226, // 477: agentcompose.v2.CacheService.InspectCache:input_type -> agentcompose.v2.InspectCacheRequest
-	228, // 478: agentcompose.v2.CacheService.PruneCaches:input_type -> agentcompose.v2.PruneCachesRequest
-	230, // 479: agentcompose.v2.CacheService.RemoveCache:input_type -> agentcompose.v2.RemoveCacheRequest
-	234, // 480: agentcompose.v2.VolumeService.ListVolumes:input_type -> agentcompose.v2.ListVolumesRequest
-	236, // 481: agentcompose.v2.VolumeService.CreateVolume:input_type -> agentcompose.v2.CreateVolumeRequest
-	238, // 482: agentcompose.v2.VolumeService.InspectVolume:input_type -> agentcompose.v2.InspectVolumeRequest
-	240, // 483: agentcompose.v2.VolumeService.RemoveVolume:input_type -> agentcompose.v2.RemoveVolumeRequest
-	242, // 484: agentcompose.v2.VolumeService.PruneVolumes:input_type -> agentcompose.v2.PruneVolumesRequest
-	168, // 485: agentcompose.v2.SandboxService.RemoveSandbox:input_type -> agentcompose.v2.RemoveSandboxRequest
-	170, // 486: agentcompose.v2.SandboxService.PruneSandboxes:input_type -> agentcompose.v2.PruneSandboxesRequest
-	173, // 487: agentcompose.v2.SandboxService.GetSandboxStats:input_type -> agentcompose.v2.GetSandboxStatsRequest
-	175, // 488: agentcompose.v2.SandboxService.GetSandbox:input_type -> agentcompose.v2.GetSandboxRequest
-	183, // 489: agentcompose.v2.SandboxService.StopSandbox:input_type -> agentcompose.v2.StopSandboxRequest
-	185, // 490: agentcompose.v2.SandboxService.ResumeSandbox:input_type -> agentcompose.v2.ResumeSandboxRequest
-	180, // 491: agentcompose.v2.SandboxService.ListSandboxes:input_type -> agentcompose.v2.ListSandboxesRequest
-	293, // 492: agentcompose.v2.SandboxService.ListSandboxHistory:input_type -> agentcompose.v2.ListSandboxHistoryRequest
-	297, // 493: agentcompose.v2.SandboxService.WatchSandbox:input_type -> agentcompose.v2.WatchSandboxRequest
-	384, // 494: agentcompose.v2.SandboxService.ListSandboxWorkspace:input_type -> agentcompose.v2.ListSandboxWorkspaceRequest
-	385, // 495: agentcompose.v2.SandboxService.DownloadSandboxWorkspaceFile:input_type -> agentcompose.v2.DownloadSandboxWorkspaceFileRequest
-	259, // 496: agentcompose.v2.DashboardService.GetDashboardOverview:input_type -> agentcompose.v2.GetDashboardOverviewRequest
-	260, // 497: agentcompose.v2.DashboardService.WatchDashboardOverview:input_type -> agentcompose.v2.WatchDashboardOverviewRequest
-	265, // 498: agentcompose.v2.SettingsService.GetGlobalEnv:input_type -> agentcompose.v2.GetGlobalEnvRequest
-	267, // 499: agentcompose.v2.SettingsService.UpdateGlobalEnv:input_type -> agentcompose.v2.UpdateGlobalEnvRequest
-	269, // 500: agentcompose.v2.SettingsService.GetCapabilityGatewayConfig:input_type -> agentcompose.v2.GetCapabilityGatewayConfigRequest
-	272, // 501: agentcompose.v2.SettingsService.UpdateCapabilityGatewayConfig:input_type -> agentcompose.v2.UpdateCapabilityGatewayConfigRequest
-	274, // 502: agentcompose.v2.SettingsService.GetEventDeliveryScope:input_type -> agentcompose.v2.GetEventDeliveryScopeRequest
-	277, // 503: agentcompose.v2.SettingsService.ListWorkspacePresets:input_type -> agentcompose.v2.ListWorkspacePresetsRequest
-	279, // 504: agentcompose.v2.SettingsService.CreateWorkspacePreset:input_type -> agentcompose.v2.CreateWorkspacePresetRequest
-	280, // 505: agentcompose.v2.SettingsService.UpdateWorkspacePreset:input_type -> agentcompose.v2.UpdateWorkspacePresetRequest
-	281, // 506: agentcompose.v2.SettingsService.DeleteWorkspacePreset:input_type -> agentcompose.v2.DeleteWorkspacePresetRequest
-	284, // 507: agentcompose.v2.CapabilityService.GetCapabilityStatus:input_type -> agentcompose.v2.GetCapabilityStatusRequest
-	286, // 508: agentcompose.v2.CapabilityService.ListCapabilitySets:input_type -> agentcompose.v2.ListCapabilitySetsRequest
-	289, // 509: agentcompose.v2.CapabilityService.GetCapabilityCatalog:input_type -> agentcompose.v2.GetCapabilityCatalogRequest
-	310, // 510: agentcompose.v2.LLMService.CreateProvider:input_type -> agentcompose.v2.CreateProviderRequest
-	312, // 511: agentcompose.v2.LLMService.GetProvider:input_type -> agentcompose.v2.GetProviderRequest
-	314, // 512: agentcompose.v2.LLMService.ListProviders:input_type -> agentcompose.v2.ListProvidersRequest
-	316, // 513: agentcompose.v2.LLMService.UpdateProvider:input_type -> agentcompose.v2.UpdateProviderRequest
-	318, // 514: agentcompose.v2.LLMService.DeleteProvider:input_type -> agentcompose.v2.DeleteProviderRequest
-	325, // 515: agentcompose.v2.LLMService.GetDefaultModel:input_type -> agentcompose.v2.GetDefaultModelRequest
-	327, // 516: agentcompose.v2.LLMService.SetDefaultModel:input_type -> agentcompose.v2.SetDefaultModelRequest
-	329, // 517: agentcompose.v2.LLMService.ClearDefaultModel:input_type -> agentcompose.v2.ClearDefaultModelRequest
-	299, // 518: agentcompose.v2.LLMService.Generate:input_type -> agentcompose.v2.GenerateLLMRequest
-	256, // 519: agentcompose.v2.ResourceService.ResolveID:input_type -> agentcompose.v2.ResolveResourceIDRequest
-	331, // 520: agentcompose.v2.EngineService.GetCapabilities:input_type -> agentcompose.v2.GetEngineCapabilitiesRequest
-	349, // 521: agentcompose.v2.EventService.GetEventStreamCapabilities:input_type -> agentcompose.v2.GetEventStreamCapabilitiesRequest
-	351, // 522: agentcompose.v2.EventService.WatchEvents:input_type -> agentcompose.v2.WatchEventsRequest
-	42,  // 523: agentcompose.v2.ProjectService.ValidateProject:output_type -> agentcompose.v2.ValidateProjectResponse
-	44,  // 524: agentcompose.v2.ProjectService.ApplyProject:output_type -> agentcompose.v2.ApplyProjectResponse
-	44,  // 525: agentcompose.v2.ProjectService.PatchProject:output_type -> agentcompose.v2.ApplyProjectResponse
-	50,  // 526: agentcompose.v2.ProjectService.GetProject:output_type -> agentcompose.v2.GetProjectResponse
-	52,  // 527: agentcompose.v2.ProjectService.ListProjects:output_type -> agentcompose.v2.ListProjectsResponse
-	54,  // 528: agentcompose.v2.ProjectService.RemoveProject:output_type -> agentcompose.v2.RemoveProjectResponse
-	56,  // 529: agentcompose.v2.ProjectService.WatchProject:output_type -> agentcompose.v2.WatchProjectResponse
-	67,  // 530: agentcompose.v2.ProjectService.GetScheduler:output_type -> agentcompose.v2.GetSchedulerResponse
-	71,  // 531: agentcompose.v2.ProjectService.ListSchedulers:output_type -> agentcompose.v2.ListSchedulersResponse
-	74,  // 532: agentcompose.v2.ProjectService.ListSchedulerEvents:output_type -> agentcompose.v2.ListSchedulerEventsResponse
-	76,  // 533: agentcompose.v2.ProjectService.ListProjectSchedulerEvents:output_type -> agentcompose.v2.ListProjectSchedulerEventsResponse
-	302, // 534: agentcompose.v2.ProjectService.StreamProjectSchedulerEvents:output_type -> agentcompose.v2.StreamProjectSchedulerEventsResponse
-	78,  // 535: agentcompose.v2.ProjectService.InvokeScheduler:output_type -> agentcompose.v2.InvokeSchedulerResponse
-	80,  // 536: agentcompose.v2.ProjectService.RunScheduler:output_type -> agentcompose.v2.RunSchedulerResponse
-	82,  // 537: agentcompose.v2.ProjectService.StartSchedulerRun:output_type -> agentcompose.v2.StartSchedulerRunResponse
-	84,  // 538: agentcompose.v2.ProjectService.GetSchedulerRun:output_type -> agentcompose.v2.GetSchedulerRunResponse
-	86,  // 539: agentcompose.v2.ProjectService.ListSchedulerRuns:output_type -> agentcompose.v2.ListSchedulerRunsResponse
-	307, // 540: agentcompose.v2.ProjectService.BatchGetLatestSchedulerRuns:output_type -> agentcompose.v2.BatchGetLatestSchedulerRunsResponse
-	304, // 541: agentcompose.v2.ProjectService.StreamSchedulerRuns:output_type -> agentcompose.v2.StreamSchedulerRunsResponse
-	90,  // 542: agentcompose.v2.ProjectService.PruneSchedulerRuns:output_type -> agentcompose.v2.PruneSchedulerRunsResponse
-	348, // 543: agentcompose.v2.ProjectService.RemoveRunHistory:output_type -> agentcompose.v2.RemoveRunHistoryResponse
-	92,  // 544: agentcompose.v2.ProjectService.StopSchedulerRun:output_type -> agentcompose.v2.StopSchedulerRunResponse
-	95,  // 545: agentcompose.v2.ProjectService.SetSchedulerEnabled:output_type -> agentcompose.v2.SetSchedulerEnabledResponse
-	97,  // 546: agentcompose.v2.ProjectService.SetSchedulerTriggerEnabled:output_type -> agentcompose.v2.SetSchedulerTriggerEnabledResponse
-	125, // 547: agentcompose.v2.RunService.RunAgent:output_type -> agentcompose.v2.RunAgentResponse
-	254, // 548: agentcompose.v2.RunService.StartAgentRun:output_type -> agentcompose.v2.StartAgentRunResponse
-	126, // 549: agentcompose.v2.RunService.StreamAgentRun:output_type -> agentcompose.v2.StreamAgentRunResponse
-	128, // 550: agentcompose.v2.RunService.AttachAgentRun:output_type -> agentcompose.v2.AttachAgentRunResponse
-	132, // 551: agentcompose.v2.RunService.GetRun:output_type -> agentcompose.v2.GetRunResponse
-	134, // 552: agentcompose.v2.RunService.ListRuns:output_type -> agentcompose.v2.ListRunsResponse
-	136, // 553: agentcompose.v2.RunService.FollowRunLogs:output_type -> agentcompose.v2.RunLogChunk
-	157, // 554: agentcompose.v2.RunService.StopRun:output_type -> agentcompose.v2.StopRunResponse
-	159, // 555: agentcompose.v2.RunService.AbandonRunCompletion:output_type -> agentcompose.v2.AbandonRunCompletionResponse
-	162, // 556: agentcompose.v2.RunService.ListRunEvents:output_type -> agentcompose.v2.ListRunEventsResponse
-	164, // 557: agentcompose.v2.RunService.ListSandboxRunEvents:output_type -> agentcompose.v2.ListSandboxRunEventsResponse
-	167, // 558: agentcompose.v2.RunService.ListRunMessages:output_type -> agentcompose.v2.ListRunMessagesResponse
-	345, // 559: agentcompose.v2.RunService.UploadRunInput:output_type -> agentcompose.v2.UploadRunInputResponse
-	194, // 560: agentcompose.v2.ExecService.Exec:output_type -> agentcompose.v2.ExecResponse
-	195, // 561: agentcompose.v2.ExecService.StreamExec:output_type -> agentcompose.v2.StreamExecResponse
-	197, // 562: agentcompose.v2.ExecService.AttachExec:output_type -> agentcompose.v2.AttachExecResponse
-	214, // 563: agentcompose.v2.ImageService.ListImages:output_type -> agentcompose.v2.ListImagesResponse
-	216, // 564: agentcompose.v2.ImageService.PullImage:output_type -> agentcompose.v2.PullImageResponse
-	218, // 565: agentcompose.v2.ImageService.InspectImage:output_type -> agentcompose.v2.InspectImageResponse
-	220, // 566: agentcompose.v2.ImageService.RemoveImage:output_type -> agentcompose.v2.RemoveImageResponse
-	222, // 567: agentcompose.v2.ImageService.BuildImage:output_type -> agentcompose.v2.BuildImageEvent
-	225, // 568: agentcompose.v2.CacheService.ListCaches:output_type -> agentcompose.v2.ListCachesResponse
-	227, // 569: agentcompose.v2.CacheService.InspectCache:output_type -> agentcompose.v2.InspectCacheResponse
-	229, // 570: agentcompose.v2.CacheService.PruneCaches:output_type -> agentcompose.v2.PruneCachesResponse
-	231, // 571: agentcompose.v2.CacheService.RemoveCache:output_type -> agentcompose.v2.RemoveCacheResponse
-	235, // 572: agentcompose.v2.VolumeService.ListVolumes:output_type -> agentcompose.v2.ListVolumesResponse
-	237, // 573: agentcompose.v2.VolumeService.CreateVolume:output_type -> agentcompose.v2.CreateVolumeResponse
-	239, // 574: agentcompose.v2.VolumeService.InspectVolume:output_type -> agentcompose.v2.InspectVolumeResponse
-	241, // 575: agentcompose.v2.VolumeService.RemoveVolume:output_type -> agentcompose.v2.RemoveVolumeResponse
-	243, // 576: agentcompose.v2.VolumeService.PruneVolumes:output_type -> agentcompose.v2.PruneVolumesResponse
-	169, // 577: agentcompose.v2.SandboxService.RemoveSandbox:output_type -> agentcompose.v2.RemoveSandboxResponse
-	172, // 578: agentcompose.v2.SandboxService.PruneSandboxes:output_type -> agentcompose.v2.PruneSandboxesResponse
-	174, // 579: agentcompose.v2.SandboxService.GetSandboxStats:output_type -> agentcompose.v2.GetSandboxStatsResponse
-	182, // 580: agentcompose.v2.SandboxService.GetSandbox:output_type -> agentcompose.v2.GetSandboxResponse
-	184, // 581: agentcompose.v2.SandboxService.StopSandbox:output_type -> agentcompose.v2.StopSandboxResponse
-	186, // 582: agentcompose.v2.SandboxService.ResumeSandbox:output_type -> agentcompose.v2.ResumeSandboxResponse
-	181, // 583: agentcompose.v2.SandboxService.ListSandboxes:output_type -> agentcompose.v2.ListSandboxesResponse
-	296, // 584: agentcompose.v2.SandboxService.ListSandboxHistory:output_type -> agentcompose.v2.ListSandboxHistoryResponse
-	298, // 585: agentcompose.v2.SandboxService.WatchSandbox:output_type -> agentcompose.v2.WatchSandboxResponse
-	386, // 586: agentcompose.v2.SandboxService.ListSandboxWorkspace:output_type -> agentcompose.v2.ListSandboxWorkspaceResponse
-	387, // 587: agentcompose.v2.SandboxService.DownloadSandboxWorkspaceFile:output_type -> agentcompose.v2.DownloadSandboxWorkspaceFileResponse
-	263, // 588: agentcompose.v2.DashboardService.GetDashboardOverview:output_type -> agentcompose.v2.GetDashboardOverviewResponse
-	264, // 589: agentcompose.v2.DashboardService.WatchDashboardOverview:output_type -> agentcompose.v2.WatchDashboardOverviewResponse
-	266, // 590: agentcompose.v2.SettingsService.GetGlobalEnv:output_type -> agentcompose.v2.GetGlobalEnvResponse
-	268, // 591: agentcompose.v2.SettingsService.UpdateGlobalEnv:output_type -> agentcompose.v2.UpdateGlobalEnvResponse
-	271, // 592: agentcompose.v2.SettingsService.GetCapabilityGatewayConfig:output_type -> agentcompose.v2.GetCapabilityGatewayConfigResponse
-	273, // 593: agentcompose.v2.SettingsService.UpdateCapabilityGatewayConfig:output_type -> agentcompose.v2.UpdateCapabilityGatewayConfigResponse
-	275, // 594: agentcompose.v2.SettingsService.GetEventDeliveryScope:output_type -> agentcompose.v2.GetEventDeliveryScopeResponse
-	278, // 595: agentcompose.v2.SettingsService.ListWorkspacePresets:output_type -> agentcompose.v2.ListWorkspacePresetsResponse
-	283, // 596: agentcompose.v2.SettingsService.CreateWorkspacePreset:output_type -> agentcompose.v2.WorkspacePresetResponse
-	283, // 597: agentcompose.v2.SettingsService.UpdateWorkspacePreset:output_type -> agentcompose.v2.WorkspacePresetResponse
-	282, // 598: agentcompose.v2.SettingsService.DeleteWorkspacePreset:output_type -> agentcompose.v2.DeleteWorkspacePresetResponse
-	285, // 599: agentcompose.v2.CapabilityService.GetCapabilityStatus:output_type -> agentcompose.v2.CapabilityStatusResponse
-	288, // 600: agentcompose.v2.CapabilityService.ListCapabilitySets:output_type -> agentcompose.v2.ListCapabilitySetsResponse
-	292, // 601: agentcompose.v2.CapabilityService.GetCapabilityCatalog:output_type -> agentcompose.v2.GetCapabilityCatalogResponse
-	311, // 602: agentcompose.v2.LLMService.CreateProvider:output_type -> agentcompose.v2.CreateProviderResponse
-	313, // 603: agentcompose.v2.LLMService.GetProvider:output_type -> agentcompose.v2.GetProviderResponse
-	315, // 604: agentcompose.v2.LLMService.ListProviders:output_type -> agentcompose.v2.ListProvidersResponse
-	317, // 605: agentcompose.v2.LLMService.UpdateProvider:output_type -> agentcompose.v2.UpdateProviderResponse
-	319, // 606: agentcompose.v2.LLMService.DeleteProvider:output_type -> agentcompose.v2.DeleteProviderResponse
-	326, // 607: agentcompose.v2.LLMService.GetDefaultModel:output_type -> agentcompose.v2.GetDefaultModelResponse
-	328, // 608: agentcompose.v2.LLMService.SetDefaultModel:output_type -> agentcompose.v2.SetDefaultModelResponse
-	330, // 609: agentcompose.v2.LLMService.ClearDefaultModel:output_type -> agentcompose.v2.ClearDefaultModelResponse
-	300, // 610: agentcompose.v2.LLMService.Generate:output_type -> agentcompose.v2.GenerateLLMResponse
-	257, // 611: agentcompose.v2.ResourceService.ResolveID:output_type -> agentcompose.v2.ResolveResourceIDResponse
-	337, // 612: agentcompose.v2.EngineService.GetCapabilities:output_type -> agentcompose.v2.GetEngineCapabilitiesResponse
-	350, // 613: agentcompose.v2.EventService.GetEventStreamCapabilities:output_type -> agentcompose.v2.GetEventStreamCapabilitiesResponse
-	352, // 614: agentcompose.v2.EventService.WatchEvents:output_type -> agentcompose.v2.WatchEventsResponse
-	523, // [523:615] is the sub-list for method output_type
-	431, // [431:523] is the sub-list for method input_type
-	431, // [431:431] is the sub-list for extension type_name
-	431, // [431:431] is the sub-list for extension extendee
-	0,   // [0:431] is the sub-list for field type_name
+	357, // 416: agentcompose.v2.StreamEvent.run_status:type_name -> agentcompose.v2.StreamRunStatus
+	358, // 417: agentcompose.v2.StreamEvent.run_log:type_name -> agentcompose.v2.StreamRunLog
+	163, // 418: agentcompose.v2.StreamEvent.run_event:type_name -> agentcompose.v2.RunEvent
+	360, // 419: agentcompose.v2.StreamEvent.scheduler_update:type_name -> agentcompose.v2.StreamSchedulerUpdate
+	359, // 420: agentcompose.v2.StreamEvent.scheduler_run_status:type_name -> agentcompose.v2.StreamSchedulerRunStatus
+	75,  // 421: agentcompose.v2.StreamEvent.scheduler_event:type_name -> agentcompose.v2.SchedulerEvent
+	361, // 422: agentcompose.v2.StreamEvent.sandbox_status:type_name -> agentcompose.v2.StreamSandboxStatus
+	362, // 423: agentcompose.v2.StreamEvent.sandbox_event:type_name -> agentcompose.v2.StreamSandboxEvent
+	364, // 424: agentcompose.v2.StreamEvent.sandbox_cell_output:type_name -> agentcompose.v2.StreamSandboxCellOutput
+	363, // 425: agentcompose.v2.StreamEvent.sandbox_removed:type_name -> agentcompose.v2.StreamSandboxRemoved
+	368, // 426: agentcompose.v2.StreamEvent.execution_event_changed:type_name -> agentcompose.v2.StreamExecutionEventChanged
+	191, // 427: agentcompose.v2.StreamRunStatus.run:type_name -> agentcompose.v2.RunSummary
+	3,   // 428: agentcompose.v2.StreamRunStatus.previous_status:type_name -> agentcompose.v2.RunStatus
+	139, // 429: agentcompose.v2.StreamRunLog.entry:type_name -> agentcompose.v2.RunLogEntry
+	95,  // 430: agentcompose.v2.StreamSchedulerRunStatus.run:type_name -> agentcompose.v2.SchedulerRun
+	5,   // 431: agentcompose.v2.StreamSchedulerRunStatus.previous_status:type_name -> agentcompose.v2.SchedulerRunStatus
+	367, // 432: agentcompose.v2.ListCorrelationEventsResponse.events:type_name -> agentcompose.v2.ExecutionEvent
+	388, // 433: agentcompose.v2.ExecutionEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	40,  // 434: agentcompose.v2.ExecutionEvent.dispatch_status:type_name -> agentcompose.v2.ExecutionEventDispatchStatus
+	41,  // 435: agentcompose.v2.ExecutionEvent.dispatch_reason:type_name -> agentcompose.v2.ExecutionEventDispatchReason
+	43,  // 436: agentcompose.v2.ProjectService.ValidateProject:input_type -> agentcompose.v2.ValidateProjectRequest
+	45,  // 437: agentcompose.v2.ProjectService.ApplyProject:input_type -> agentcompose.v2.ApplyProjectRequest
+	50,  // 438: agentcompose.v2.ProjectService.PatchProject:input_type -> agentcompose.v2.PatchProjectRequest
+	51,  // 439: agentcompose.v2.ProjectService.GetProject:input_type -> agentcompose.v2.GetProjectRequest
+	53,  // 440: agentcompose.v2.ProjectService.ListProjects:input_type -> agentcompose.v2.ListProjectsRequest
+	55,  // 441: agentcompose.v2.ProjectService.RemoveProject:input_type -> agentcompose.v2.RemoveProjectRequest
+	57,  // 442: agentcompose.v2.ProjectService.WatchProject:input_type -> agentcompose.v2.WatchProjectRequest
+	68,  // 443: agentcompose.v2.ProjectService.GetScheduler:input_type -> agentcompose.v2.GetSchedulerRequest
+	71,  // 444: agentcompose.v2.ProjectService.ListSchedulers:input_type -> agentcompose.v2.ListSchedulersRequest
+	74,  // 445: agentcompose.v2.ProjectService.ListSchedulerEvents:input_type -> agentcompose.v2.ListSchedulerEventsRequest
+	77,  // 446: agentcompose.v2.ProjectService.ListProjectSchedulerEvents:input_type -> agentcompose.v2.ListProjectSchedulerEventsRequest
+	303, // 447: agentcompose.v2.ProjectService.StreamProjectSchedulerEvents:input_type -> agentcompose.v2.StreamProjectSchedulerEventsRequest
+	79,  // 448: agentcompose.v2.ProjectService.InvokeScheduler:input_type -> agentcompose.v2.InvokeSchedulerRequest
+	81,  // 449: agentcompose.v2.ProjectService.RunScheduler:input_type -> agentcompose.v2.RunSchedulerRequest
+	83,  // 450: agentcompose.v2.ProjectService.StartSchedulerRun:input_type -> agentcompose.v2.StartSchedulerRunRequest
+	85,  // 451: agentcompose.v2.ProjectService.GetSchedulerRun:input_type -> agentcompose.v2.GetSchedulerRunRequest
+	87,  // 452: agentcompose.v2.ProjectService.ListSchedulerRuns:input_type -> agentcompose.v2.ListSchedulerRunsRequest
+	307, // 453: agentcompose.v2.ProjectService.BatchGetLatestSchedulerRuns:input_type -> agentcompose.v2.BatchGetLatestSchedulerRunsRequest
+	305, // 454: agentcompose.v2.ProjectService.StreamSchedulerRuns:input_type -> agentcompose.v2.StreamSchedulerRunsRequest
+	89,  // 455: agentcompose.v2.ProjectService.PruneSchedulerRuns:input_type -> agentcompose.v2.PruneSchedulerRunsRequest
+	349, // 456: agentcompose.v2.ProjectService.RemoveRunHistory:input_type -> agentcompose.v2.RemoveRunHistoryRequest
+	93,  // 457: agentcompose.v2.ProjectService.StopSchedulerRun:input_type -> agentcompose.v2.StopSchedulerRunRequest
+	96,  // 458: agentcompose.v2.ProjectService.SetSchedulerEnabled:input_type -> agentcompose.v2.SetSchedulerEnabledRequest
+	98,  // 459: agentcompose.v2.ProjectService.SetSchedulerTriggerEnabled:input_type -> agentcompose.v2.SetSchedulerTriggerEnabledRequest
+	126, // 460: agentcompose.v2.RunService.RunAgent:input_type -> agentcompose.v2.RunAgentRequest
+	255, // 461: agentcompose.v2.RunService.StartAgentRun:input_type -> agentcompose.v2.StartAgentRunRequest
+	126, // 462: agentcompose.v2.RunService.StreamAgentRun:input_type -> agentcompose.v2.RunAgentRequest
+	129, // 463: agentcompose.v2.RunService.AttachAgentRun:input_type -> agentcompose.v2.AttachAgentRunRequest
+	133, // 464: agentcompose.v2.RunService.GetRun:input_type -> agentcompose.v2.GetRunRequest
+	135, // 465: agentcompose.v2.RunService.ListRuns:input_type -> agentcompose.v2.ListRunsRequest
+	137, // 466: agentcompose.v2.RunService.FollowRunLogs:input_type -> agentcompose.v2.FollowRunLogsRequest
+	158, // 467: agentcompose.v2.RunService.StopRun:input_type -> agentcompose.v2.StopRunRequest
+	160, // 468: agentcompose.v2.RunService.AbandonRunCompletion:input_type -> agentcompose.v2.AbandonRunCompletionRequest
+	162, // 469: agentcompose.v2.RunService.ListRunEvents:input_type -> agentcompose.v2.ListRunEventsRequest
+	165, // 470: agentcompose.v2.RunService.ListSandboxRunEvents:input_type -> agentcompose.v2.ListSandboxRunEventsRequest
+	167, // 471: agentcompose.v2.RunService.ListRunMessages:input_type -> agentcompose.v2.ListRunMessagesRequest
+	345, // 472: agentcompose.v2.RunService.UploadRunInput:input_type -> agentcompose.v2.UploadRunInputRequest
+	193, // 473: agentcompose.v2.ExecService.Exec:input_type -> agentcompose.v2.ExecRequest
+	193, // 474: agentcompose.v2.ExecService.StreamExec:input_type -> agentcompose.v2.ExecRequest
+	198, // 475: agentcompose.v2.ExecService.AttachExec:input_type -> agentcompose.v2.AttachExecRequest
+	215, // 476: agentcompose.v2.ImageService.ListImages:input_type -> agentcompose.v2.ListImagesRequest
+	217, // 477: agentcompose.v2.ImageService.PullImage:input_type -> agentcompose.v2.PullImageRequest
+	219, // 478: agentcompose.v2.ImageService.InspectImage:input_type -> agentcompose.v2.InspectImageRequest
+	221, // 479: agentcompose.v2.ImageService.RemoveImage:input_type -> agentcompose.v2.RemoveImageRequest
+	223, // 480: agentcompose.v2.ImageService.BuildImage:input_type -> agentcompose.v2.BuildImageRequest
+	226, // 481: agentcompose.v2.CacheService.ListCaches:input_type -> agentcompose.v2.ListCachesRequest
+	228, // 482: agentcompose.v2.CacheService.InspectCache:input_type -> agentcompose.v2.InspectCacheRequest
+	230, // 483: agentcompose.v2.CacheService.PruneCaches:input_type -> agentcompose.v2.PruneCachesRequest
+	232, // 484: agentcompose.v2.CacheService.RemoveCache:input_type -> agentcompose.v2.RemoveCacheRequest
+	236, // 485: agentcompose.v2.VolumeService.ListVolumes:input_type -> agentcompose.v2.ListVolumesRequest
+	238, // 486: agentcompose.v2.VolumeService.CreateVolume:input_type -> agentcompose.v2.CreateVolumeRequest
+	240, // 487: agentcompose.v2.VolumeService.InspectVolume:input_type -> agentcompose.v2.InspectVolumeRequest
+	242, // 488: agentcompose.v2.VolumeService.RemoveVolume:input_type -> agentcompose.v2.RemoveVolumeRequest
+	244, // 489: agentcompose.v2.VolumeService.PruneVolumes:input_type -> agentcompose.v2.PruneVolumesRequest
+	170, // 490: agentcompose.v2.SandboxService.RemoveSandbox:input_type -> agentcompose.v2.RemoveSandboxRequest
+	172, // 491: agentcompose.v2.SandboxService.PruneSandboxes:input_type -> agentcompose.v2.PruneSandboxesRequest
+	175, // 492: agentcompose.v2.SandboxService.GetSandboxStats:input_type -> agentcompose.v2.GetSandboxStatsRequest
+	177, // 493: agentcompose.v2.SandboxService.GetSandbox:input_type -> agentcompose.v2.GetSandboxRequest
+	185, // 494: agentcompose.v2.SandboxService.StopSandbox:input_type -> agentcompose.v2.StopSandboxRequest
+	187, // 495: agentcompose.v2.SandboxService.ResumeSandbox:input_type -> agentcompose.v2.ResumeSandboxRequest
+	182, // 496: agentcompose.v2.SandboxService.ListSandboxes:input_type -> agentcompose.v2.ListSandboxesRequest
+	295, // 497: agentcompose.v2.SandboxService.ListSandboxHistory:input_type -> agentcompose.v2.ListSandboxHistoryRequest
+	299, // 498: agentcompose.v2.SandboxService.WatchSandbox:input_type -> agentcompose.v2.WatchSandboxRequest
+	390, // 499: agentcompose.v2.SandboxService.ListSandboxWorkspace:input_type -> agentcompose.v2.ListSandboxWorkspaceRequest
+	391, // 500: agentcompose.v2.SandboxService.DownloadSandboxWorkspaceFile:input_type -> agentcompose.v2.DownloadSandboxWorkspaceFileRequest
+	261, // 501: agentcompose.v2.DashboardService.GetDashboardOverview:input_type -> agentcompose.v2.GetDashboardOverviewRequest
+	262, // 502: agentcompose.v2.DashboardService.WatchDashboardOverview:input_type -> agentcompose.v2.WatchDashboardOverviewRequest
+	267, // 503: agentcompose.v2.SettingsService.GetGlobalEnv:input_type -> agentcompose.v2.GetGlobalEnvRequest
+	269, // 504: agentcompose.v2.SettingsService.UpdateGlobalEnv:input_type -> agentcompose.v2.UpdateGlobalEnvRequest
+	271, // 505: agentcompose.v2.SettingsService.GetCapabilityGatewayConfig:input_type -> agentcompose.v2.GetCapabilityGatewayConfigRequest
+	274, // 506: agentcompose.v2.SettingsService.UpdateCapabilityGatewayConfig:input_type -> agentcompose.v2.UpdateCapabilityGatewayConfigRequest
+	276, // 507: agentcompose.v2.SettingsService.GetEventDeliveryScope:input_type -> agentcompose.v2.GetEventDeliveryScopeRequest
+	279, // 508: agentcompose.v2.SettingsService.ListWorkspacePresets:input_type -> agentcompose.v2.ListWorkspacePresetsRequest
+	281, // 509: agentcompose.v2.SettingsService.CreateWorkspacePreset:input_type -> agentcompose.v2.CreateWorkspacePresetRequest
+	282, // 510: agentcompose.v2.SettingsService.UpdateWorkspacePreset:input_type -> agentcompose.v2.UpdateWorkspacePresetRequest
+	283, // 511: agentcompose.v2.SettingsService.DeleteWorkspacePreset:input_type -> agentcompose.v2.DeleteWorkspacePresetRequest
+	286, // 512: agentcompose.v2.CapabilityService.GetCapabilityStatus:input_type -> agentcompose.v2.GetCapabilityStatusRequest
+	288, // 513: agentcompose.v2.CapabilityService.ListCapabilitySets:input_type -> agentcompose.v2.ListCapabilitySetsRequest
+	291, // 514: agentcompose.v2.CapabilityService.GetCapabilityCatalog:input_type -> agentcompose.v2.GetCapabilityCatalogRequest
+	312, // 515: agentcompose.v2.LLMService.CreateProvider:input_type -> agentcompose.v2.CreateProviderRequest
+	314, // 516: agentcompose.v2.LLMService.GetProvider:input_type -> agentcompose.v2.GetProviderRequest
+	316, // 517: agentcompose.v2.LLMService.ListProviders:input_type -> agentcompose.v2.ListProvidersRequest
+	318, // 518: agentcompose.v2.LLMService.UpdateProvider:input_type -> agentcompose.v2.UpdateProviderRequest
+	320, // 519: agentcompose.v2.LLMService.DeleteProvider:input_type -> agentcompose.v2.DeleteProviderRequest
+	327, // 520: agentcompose.v2.LLMService.GetDefaultModel:input_type -> agentcompose.v2.GetDefaultModelRequest
+	329, // 521: agentcompose.v2.LLMService.SetDefaultModel:input_type -> agentcompose.v2.SetDefaultModelRequest
+	331, // 522: agentcompose.v2.LLMService.ClearDefaultModel:input_type -> agentcompose.v2.ClearDefaultModelRequest
+	301, // 523: agentcompose.v2.LLMService.Generate:input_type -> agentcompose.v2.GenerateLLMRequest
+	258, // 524: agentcompose.v2.ResourceService.ResolveID:input_type -> agentcompose.v2.ResolveResourceIDRequest
+	333, // 525: agentcompose.v2.EngineService.GetCapabilities:input_type -> agentcompose.v2.GetEngineCapabilitiesRequest
+	351, // 526: agentcompose.v2.EventService.GetEventStreamCapabilities:input_type -> agentcompose.v2.GetEventStreamCapabilitiesRequest
+	353, // 527: agentcompose.v2.EventService.WatchEvents:input_type -> agentcompose.v2.WatchEventsRequest
+	365, // 528: agentcompose.v2.EventService.ListCorrelationEvents:input_type -> agentcompose.v2.ListCorrelationEventsRequest
+	44,  // 529: agentcompose.v2.ProjectService.ValidateProject:output_type -> agentcompose.v2.ValidateProjectResponse
+	46,  // 530: agentcompose.v2.ProjectService.ApplyProject:output_type -> agentcompose.v2.ApplyProjectResponse
+	46,  // 531: agentcompose.v2.ProjectService.PatchProject:output_type -> agentcompose.v2.ApplyProjectResponse
+	52,  // 532: agentcompose.v2.ProjectService.GetProject:output_type -> agentcompose.v2.GetProjectResponse
+	54,  // 533: agentcompose.v2.ProjectService.ListProjects:output_type -> agentcompose.v2.ListProjectsResponse
+	56,  // 534: agentcompose.v2.ProjectService.RemoveProject:output_type -> agentcompose.v2.RemoveProjectResponse
+	58,  // 535: agentcompose.v2.ProjectService.WatchProject:output_type -> agentcompose.v2.WatchProjectResponse
+	69,  // 536: agentcompose.v2.ProjectService.GetScheduler:output_type -> agentcompose.v2.GetSchedulerResponse
+	73,  // 537: agentcompose.v2.ProjectService.ListSchedulers:output_type -> agentcompose.v2.ListSchedulersResponse
+	76,  // 538: agentcompose.v2.ProjectService.ListSchedulerEvents:output_type -> agentcompose.v2.ListSchedulerEventsResponse
+	78,  // 539: agentcompose.v2.ProjectService.ListProjectSchedulerEvents:output_type -> agentcompose.v2.ListProjectSchedulerEventsResponse
+	304, // 540: agentcompose.v2.ProjectService.StreamProjectSchedulerEvents:output_type -> agentcompose.v2.StreamProjectSchedulerEventsResponse
+	80,  // 541: agentcompose.v2.ProjectService.InvokeScheduler:output_type -> agentcompose.v2.InvokeSchedulerResponse
+	82,  // 542: agentcompose.v2.ProjectService.RunScheduler:output_type -> agentcompose.v2.RunSchedulerResponse
+	84,  // 543: agentcompose.v2.ProjectService.StartSchedulerRun:output_type -> agentcompose.v2.StartSchedulerRunResponse
+	86,  // 544: agentcompose.v2.ProjectService.GetSchedulerRun:output_type -> agentcompose.v2.GetSchedulerRunResponse
+	88,  // 545: agentcompose.v2.ProjectService.ListSchedulerRuns:output_type -> agentcompose.v2.ListSchedulerRunsResponse
+	309, // 546: agentcompose.v2.ProjectService.BatchGetLatestSchedulerRuns:output_type -> agentcompose.v2.BatchGetLatestSchedulerRunsResponse
+	306, // 547: agentcompose.v2.ProjectService.StreamSchedulerRuns:output_type -> agentcompose.v2.StreamSchedulerRunsResponse
+	92,  // 548: agentcompose.v2.ProjectService.PruneSchedulerRuns:output_type -> agentcompose.v2.PruneSchedulerRunsResponse
+	350, // 549: agentcompose.v2.ProjectService.RemoveRunHistory:output_type -> agentcompose.v2.RemoveRunHistoryResponse
+	94,  // 550: agentcompose.v2.ProjectService.StopSchedulerRun:output_type -> agentcompose.v2.StopSchedulerRunResponse
+	97,  // 551: agentcompose.v2.ProjectService.SetSchedulerEnabled:output_type -> agentcompose.v2.SetSchedulerEnabledResponse
+	99,  // 552: agentcompose.v2.ProjectService.SetSchedulerTriggerEnabled:output_type -> agentcompose.v2.SetSchedulerTriggerEnabledResponse
+	127, // 553: agentcompose.v2.RunService.RunAgent:output_type -> agentcompose.v2.RunAgentResponse
+	256, // 554: agentcompose.v2.RunService.StartAgentRun:output_type -> agentcompose.v2.StartAgentRunResponse
+	128, // 555: agentcompose.v2.RunService.StreamAgentRun:output_type -> agentcompose.v2.StreamAgentRunResponse
+	130, // 556: agentcompose.v2.RunService.AttachAgentRun:output_type -> agentcompose.v2.AttachAgentRunResponse
+	134, // 557: agentcompose.v2.RunService.GetRun:output_type -> agentcompose.v2.GetRunResponse
+	136, // 558: agentcompose.v2.RunService.ListRuns:output_type -> agentcompose.v2.ListRunsResponse
+	138, // 559: agentcompose.v2.RunService.FollowRunLogs:output_type -> agentcompose.v2.RunLogChunk
+	159, // 560: agentcompose.v2.RunService.StopRun:output_type -> agentcompose.v2.StopRunResponse
+	161, // 561: agentcompose.v2.RunService.AbandonRunCompletion:output_type -> agentcompose.v2.AbandonRunCompletionResponse
+	164, // 562: agentcompose.v2.RunService.ListRunEvents:output_type -> agentcompose.v2.ListRunEventsResponse
+	166, // 563: agentcompose.v2.RunService.ListSandboxRunEvents:output_type -> agentcompose.v2.ListSandboxRunEventsResponse
+	169, // 564: agentcompose.v2.RunService.ListRunMessages:output_type -> agentcompose.v2.ListRunMessagesResponse
+	347, // 565: agentcompose.v2.RunService.UploadRunInput:output_type -> agentcompose.v2.UploadRunInputResponse
+	196, // 566: agentcompose.v2.ExecService.Exec:output_type -> agentcompose.v2.ExecResponse
+	197, // 567: agentcompose.v2.ExecService.StreamExec:output_type -> agentcompose.v2.StreamExecResponse
+	199, // 568: agentcompose.v2.ExecService.AttachExec:output_type -> agentcompose.v2.AttachExecResponse
+	216, // 569: agentcompose.v2.ImageService.ListImages:output_type -> agentcompose.v2.ListImagesResponse
+	218, // 570: agentcompose.v2.ImageService.PullImage:output_type -> agentcompose.v2.PullImageResponse
+	220, // 571: agentcompose.v2.ImageService.InspectImage:output_type -> agentcompose.v2.InspectImageResponse
+	222, // 572: agentcompose.v2.ImageService.RemoveImage:output_type -> agentcompose.v2.RemoveImageResponse
+	224, // 573: agentcompose.v2.ImageService.BuildImage:output_type -> agentcompose.v2.BuildImageEvent
+	227, // 574: agentcompose.v2.CacheService.ListCaches:output_type -> agentcompose.v2.ListCachesResponse
+	229, // 575: agentcompose.v2.CacheService.InspectCache:output_type -> agentcompose.v2.InspectCacheResponse
+	231, // 576: agentcompose.v2.CacheService.PruneCaches:output_type -> agentcompose.v2.PruneCachesResponse
+	233, // 577: agentcompose.v2.CacheService.RemoveCache:output_type -> agentcompose.v2.RemoveCacheResponse
+	237, // 578: agentcompose.v2.VolumeService.ListVolumes:output_type -> agentcompose.v2.ListVolumesResponse
+	239, // 579: agentcompose.v2.VolumeService.CreateVolume:output_type -> agentcompose.v2.CreateVolumeResponse
+	241, // 580: agentcompose.v2.VolumeService.InspectVolume:output_type -> agentcompose.v2.InspectVolumeResponse
+	243, // 581: agentcompose.v2.VolumeService.RemoveVolume:output_type -> agentcompose.v2.RemoveVolumeResponse
+	245, // 582: agentcompose.v2.VolumeService.PruneVolumes:output_type -> agentcompose.v2.PruneVolumesResponse
+	171, // 583: agentcompose.v2.SandboxService.RemoveSandbox:output_type -> agentcompose.v2.RemoveSandboxResponse
+	174, // 584: agentcompose.v2.SandboxService.PruneSandboxes:output_type -> agentcompose.v2.PruneSandboxesResponse
+	176, // 585: agentcompose.v2.SandboxService.GetSandboxStats:output_type -> agentcompose.v2.GetSandboxStatsResponse
+	184, // 586: agentcompose.v2.SandboxService.GetSandbox:output_type -> agentcompose.v2.GetSandboxResponse
+	186, // 587: agentcompose.v2.SandboxService.StopSandbox:output_type -> agentcompose.v2.StopSandboxResponse
+	188, // 588: agentcompose.v2.SandboxService.ResumeSandbox:output_type -> agentcompose.v2.ResumeSandboxResponse
+	183, // 589: agentcompose.v2.SandboxService.ListSandboxes:output_type -> agentcompose.v2.ListSandboxesResponse
+	298, // 590: agentcompose.v2.SandboxService.ListSandboxHistory:output_type -> agentcompose.v2.ListSandboxHistoryResponse
+	300, // 591: agentcompose.v2.SandboxService.WatchSandbox:output_type -> agentcompose.v2.WatchSandboxResponse
+	392, // 592: agentcompose.v2.SandboxService.ListSandboxWorkspace:output_type -> agentcompose.v2.ListSandboxWorkspaceResponse
+	393, // 593: agentcompose.v2.SandboxService.DownloadSandboxWorkspaceFile:output_type -> agentcompose.v2.DownloadSandboxWorkspaceFileResponse
+	265, // 594: agentcompose.v2.DashboardService.GetDashboardOverview:output_type -> agentcompose.v2.GetDashboardOverviewResponse
+	266, // 595: agentcompose.v2.DashboardService.WatchDashboardOverview:output_type -> agentcompose.v2.WatchDashboardOverviewResponse
+	268, // 596: agentcompose.v2.SettingsService.GetGlobalEnv:output_type -> agentcompose.v2.GetGlobalEnvResponse
+	270, // 597: agentcompose.v2.SettingsService.UpdateGlobalEnv:output_type -> agentcompose.v2.UpdateGlobalEnvResponse
+	273, // 598: agentcompose.v2.SettingsService.GetCapabilityGatewayConfig:output_type -> agentcompose.v2.GetCapabilityGatewayConfigResponse
+	275, // 599: agentcompose.v2.SettingsService.UpdateCapabilityGatewayConfig:output_type -> agentcompose.v2.UpdateCapabilityGatewayConfigResponse
+	277, // 600: agentcompose.v2.SettingsService.GetEventDeliveryScope:output_type -> agentcompose.v2.GetEventDeliveryScopeResponse
+	280, // 601: agentcompose.v2.SettingsService.ListWorkspacePresets:output_type -> agentcompose.v2.ListWorkspacePresetsResponse
+	285, // 602: agentcompose.v2.SettingsService.CreateWorkspacePreset:output_type -> agentcompose.v2.WorkspacePresetResponse
+	285, // 603: agentcompose.v2.SettingsService.UpdateWorkspacePreset:output_type -> agentcompose.v2.WorkspacePresetResponse
+	284, // 604: agentcompose.v2.SettingsService.DeleteWorkspacePreset:output_type -> agentcompose.v2.DeleteWorkspacePresetResponse
+	287, // 605: agentcompose.v2.CapabilityService.GetCapabilityStatus:output_type -> agentcompose.v2.CapabilityStatusResponse
+	290, // 606: agentcompose.v2.CapabilityService.ListCapabilitySets:output_type -> agentcompose.v2.ListCapabilitySetsResponse
+	294, // 607: agentcompose.v2.CapabilityService.GetCapabilityCatalog:output_type -> agentcompose.v2.GetCapabilityCatalogResponse
+	313, // 608: agentcompose.v2.LLMService.CreateProvider:output_type -> agentcompose.v2.CreateProviderResponse
+	315, // 609: agentcompose.v2.LLMService.GetProvider:output_type -> agentcompose.v2.GetProviderResponse
+	317, // 610: agentcompose.v2.LLMService.ListProviders:output_type -> agentcompose.v2.ListProvidersResponse
+	319, // 611: agentcompose.v2.LLMService.UpdateProvider:output_type -> agentcompose.v2.UpdateProviderResponse
+	321, // 612: agentcompose.v2.LLMService.DeleteProvider:output_type -> agentcompose.v2.DeleteProviderResponse
+	328, // 613: agentcompose.v2.LLMService.GetDefaultModel:output_type -> agentcompose.v2.GetDefaultModelResponse
+	330, // 614: agentcompose.v2.LLMService.SetDefaultModel:output_type -> agentcompose.v2.SetDefaultModelResponse
+	332, // 615: agentcompose.v2.LLMService.ClearDefaultModel:output_type -> agentcompose.v2.ClearDefaultModelResponse
+	302, // 616: agentcompose.v2.LLMService.Generate:output_type -> agentcompose.v2.GenerateLLMResponse
+	259, // 617: agentcompose.v2.ResourceService.ResolveID:output_type -> agentcompose.v2.ResolveResourceIDResponse
+	339, // 618: agentcompose.v2.EngineService.GetCapabilities:output_type -> agentcompose.v2.GetEngineCapabilitiesResponse
+	352, // 619: agentcompose.v2.EventService.GetEventStreamCapabilities:output_type -> agentcompose.v2.GetEventStreamCapabilitiesResponse
+	354, // 620: agentcompose.v2.EventService.WatchEvents:output_type -> agentcompose.v2.WatchEventsResponse
+	366, // 621: agentcompose.v2.EventService.ListCorrelationEvents:output_type -> agentcompose.v2.ListCorrelationEventsResponse
+	529, // [529:622] is the sub-list for method output_type
+	436, // [436:529] is the sub-list for method input_type
+	436, // [436:436] is the sub-list for extension type_name
+	436, // [436:436] is the sub-list for extension extendee
+	0,   // [0:436] is the sub-list for field type_name
 }
 
 func init() { file_agentcompose_v2_agentcompose_proto_init() }
@@ -30197,14 +30794,15 @@ func file_agentcompose_v2_agentcompose_proto_init() {
 		(*StreamEvent_SandboxEvent)(nil),
 		(*StreamEvent_SandboxCellOutput)(nil),
 		(*StreamEvent_SandboxRemoved)(nil),
+		(*StreamEvent_ExecutionEventChanged)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_agentcompose_v2_agentcompose_proto_rawDesc), len(file_agentcompose_v2_agentcompose_proto_rawDesc)),
-			NumEnums:      41,
-			NumMessages:   339,
+			NumEnums:      43,
+			NumMessages:   343,
 			NumExtensions: 0,
 			NumServices:   14,
 		},
