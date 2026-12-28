@@ -64,8 +64,18 @@ spec:
               value: {{ .Values.data.root | quote }}
             - name: HTTP_LISTEN
               value: "0.0.0.0:{{ .Values.service.port }}"
+            - name: AGENT_COMPOSE_RUNTIME_LISTEN_ADDR
+              value: {{ with .Values.runtime.listenerPort }}"0.0.0.0:{{ . }}"{{ else }}""{{ end }}
             - name: AGENT_COMPOSE_RUNTIME_BASE_URL
               value: {{ include "agent-compose.runtimeBaseURL" . | quote }}
+            {{- $podOverride := false }}
+            {{- range .Values.extraEnv }}
+            {{- if eq .name "K8S_RUNTIME_BASE_URL" }}{{ $podOverride = true }}{{ end }}
+            {{- end }}
+            {{- if not $podOverride }}
+            - name: K8S_RUNTIME_BASE_URL
+              value: {{ include "agent-compose.runtimeBaseURL" . | quote }}
+            {{- end }}
             - name: DEFAULT_IMAGE
               value: {{ .Values.guestImage | quote }}
             {{- with .Values.extraEnv }}
@@ -79,6 +89,11 @@ spec:
             - name: http
               containerPort: {{ .Values.service.port }}
               protocol: TCP
+            {{- with .Values.runtime.listenerPort }}
+            - name: runtime
+              containerPort: {{ . }}
+              protocol: TCP
+            {{- end }}
           startupProbe:
             tcpSocket:
               port: http

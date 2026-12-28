@@ -80,28 +80,41 @@ and do not consume the daemon token.
 #### Dedicated workload listener
 
 By default the runtime LLM facade and the sandbox forward proxy share
-`HTTP_LISTEN` with the management API. To move both to a separate listener
-in Docker Compose, set these values in `.env` and restart the daemon.
+`HTTP_LISTEN` with the management API. Docker Compose supplies
+`http://agent-compose:7410` as the runtime URL, so set **both** values in
+`.env` and run `docker compose up -d` to apply the change.
 
 ```dotenv
-AGENT_COMPOSE_RUNTIME_LISTEN_ADDR=0.0.0.0:7411
-AGENT_COMPOSE_RUNTIME_BASE_URL=http://agent-compose:7411
+AGENT_COMPOSE_RUNTIME_LISTEN_ADDR=0.0.0.0:7412
+AGENT_COMPOSE_RUNTIME_BASE_URL=http://agent-compose:7412
 ```
 
-Choose a fixed port different from `HTTP_LISTEN`. The guest URL must be a
-plain `http://` origin (no path, query, fragment, or credentials) on that
-port. A concrete bind address can supply the URL when none is set.
-A wildcard bind requires an explicit, guest-reachable URL. Setting only
-the URL does not start another listener. If Kubernetes deployments override
-the Pod callback address with `K8S_RUNTIME_BASE_URL`, point it at the same
-workload listener port.
+Choose a fixed port different from `HTTP_LISTEN`. The example leaves 7411
+free for `CAP_GRPC_LISTEN` in the Octobus quickstart. Setting the URL alone
+does not start a listener.
 
-The workload listener serves only authenticated LLM requests and forward
-proxy traffic. Management routes, webhooks and the UI proxies stay off it.
-Capability gRPC and OTLP keep their own endpoints. Restrict management
-access to trusted clients at the network boundary, keep the workload
-listener reachable from sandboxes and recreate sandboxes that retain the
-old endpoint.
+- A native daemon with no preset URL can derive it from a concrete bind
+  address. A wildcard bind requires an explicit URL. Use a plain HTTP
+  origin on the workload port with no credentials, path, query or fragment.
+  Loopback points to the guest itself and is rejected. Verify reachability
+  from the guest network. An unreachable address can silently break
+  callbacks or proxy enforcement.
+- With Helm, set `runtime.listenerPort=7412` to add the workload port to the
+  Pod and Service. A `K8S_RUNTIME_BASE_URL` override must follow the same
+  URL rules. Pods, proxy settings and engine network allowances use that
+  override together.
+
+The workload port serves authenticated LLM and forward-proxy requests only.
+The proxy refuses the management TCP port on **all** hosts. Restrict direct
+access to management at the network boundary. Capability gRPC and OTLP keep
+their own endpoints. Recreate sandboxes that retain the old environment.
+
+**Upgrade note.** When listeners are split, or when an external runtime URL
+uses a port different from `HTTP_LISTEN` even without a second listener,
+runtime and telemetry entries in `NO_PROXY` use `host:port`. Other ports on
+the same host are subject to proxy policy. Clients that ignore port-qualified
+entries can send facade requests through the proxy, which flushes SSE
+responses as data arrives.
 
 #### GitHub webhooks
 

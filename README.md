@@ -443,6 +443,7 @@ deployment to a network:
 - Expose browser access through the agent-compose-ui server, not the daemon directly.
 - Set a stable, high-entropy `AUTH_SECRET`, and terminate HTTPS in production.
 - Keep the daemon TCP API (`HTTP_LISTEN`) behind container networking, a reverse proxy, or a VPN.
+- To separate sandbox callbacks and the forward proxy from management, configure the [dedicated workload listener](docs/pages/command-line-manual.md#dedicated-workload-listener) and restrict direct access to the management port.
 - When daemon token authentication is enabled, use HTTPS or another protected tunnel across machines; plain HTTP does not prevent token capture and replay.
 - Treat Git credentials, uploaded workspaces, environment variables, and LLM API keys as secrets.
 

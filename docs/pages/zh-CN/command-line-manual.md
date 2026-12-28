@@ -75,25 +75,34 @@ Health RPC、runtime LLM facade、Jupyter proxy 和 webhook ingestion 继续使�
 
 #### 独立的工作负载监听端口
 
-默认情况下，运行时 LLM 接口、沙箱出站代理和管理 API 共用 `HTTP_LISTEN`。
-使用 Docker Compose 时，在 `.env` 中设置以下两项并重启 daemon，即可将
-LLM 接口和出站代理移到独立端口。
+运行时 LLM 接口、沙箱出站代理和管理 API 默认共用 `HTTP_LISTEN`。
+Docker Compose 默认注入的回调地址为 `http://agent-compose:7410`，因此请在
+`.env` 中**同时设置以下两项**，再运行 `docker compose up -d` 使配置生效。
 
 ```dotenv
-AGENT_COMPOSE_RUNTIME_LISTEN_ADDR=0.0.0.0:7411
-AGENT_COMPOSE_RUNTIME_BASE_URL=http://agent-compose:7411
+AGENT_COMPOSE_RUNTIME_LISTEN_ADDR=0.0.0.0:7412
+AGENT_COMPOSE_RUNTIME_BASE_URL=http://agent-compose:7412
 ```
 
-请使用与 `HTTP_LISTEN` 不同的固定端口。沙箱访问地址必须是该端口上的纯
-`http://` 源地址（不含路径、查询参数、片段或凭据）。未设置访问地址时，
-daemon 可以从具体的监听地址推导 URL。监听所有网卡时，必须显式填写沙箱可达的
-URL。单独设置 URL 不会启动新的监听端口。Kubernetes 部署若通过
-`K8S_RUNTIME_BASE_URL` 覆盖 Pod 回调地址，也应将其指向同一工作负载端口。
+请使用与 `HTTP_LISTEN` 不同的固定端口。示例选用 7412，避开 Octobus
+快速入门中 `CAP_GRPC_LISTEN` 使用的 7411。单独设置 URL 不会启动新监听器。
 
-工作负载端口只提供需要认证的 LLM 接口和出站代理，不注册管理 API、Webhook
-和 UI 代理路由。能力代理 gRPC 和 OTLP 仍使用各自的端点。请通过网络访问控制
-将管理端口限制在可信客户端范围内，确保沙箱可以访问工作负载端口，并重建仍
-保留旧地址的沙箱。
+- 原生运行 daemon 且未预设回调 URL 时，可以从具体监听地址推导 URL。
+  监听所有网卡时必须显式设置。请使用工作负载端口上的纯 HTTP 源地址，
+  不含凭据、路径、查询或片段。回环地址指向沙箱自身，启动时会被拒绝。
+  请从沙箱网络验证可达性，地址不可达可能导致回调或代理策略静默失效。
+- 使用 Helm 时，设置 `runtime.listenerPort=7412` 即可为 Pod 和 Service
+  增加工作负载端口。通过 `K8S_RUNTIME_BASE_URL` 覆盖地址时也须遵守相同的
+  URL 规则。Pod 回调、代理配置和引擎网络放行规则会同步使用该地址。
+
+工作负载端口只提供需要认证的 LLM 接口和出站代理。代理拒绝转发到**任何主机**
+的管理 TCP 端口。请另行通过网络访问控制限制对管理 API 的直连。能力代理
+gRPC 和 OTLP 仍使用各自的端点。仍保留旧环境变量的沙箱需要重建。
+
+**升级提示**　启用独立监听，或仅配置了端口与 `HTTP_LISTEN` 不同的外部回调
+URL 时，`NO_PROXY` 中的运行时和遥测地址使用 `host:port` 格式。同一主机的
+其他端口将受代理策略约束。忽略带端口条目的客户端可能通过代理访问 LLM
+接口，代理会在收到 SSE 数据时立即转发。
 
 #### GitHub Webhook
 

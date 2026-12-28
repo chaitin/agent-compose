@@ -7,6 +7,7 @@ ROOT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 # inherited values so the default placement assertions are deterministic; the
 # strict case below sets them for its own compose invocation.
 unset DOCKER_SANDBOX_NETWORK DOCKER_SANDBOX_NETWORK_STRICT
+unset AGENT_COMPOSE_RUNTIME_LISTEN_ADDR AGENT_COMPOSE_RUNTIME_BASE_URL
 
 if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
   printf 'Docker Compose is required to validate deployment configuration\n' >&2
@@ -24,7 +25,6 @@ compose_config() {
     -u AGENT_COMPOSE_IMAGE \
     -u AGENT_COMPOSE_SANDBOX_HOST_IMAGE \
     -u AGENT_COMPOSE_FRONTEND_IMAGE \
-    -u AGENT_COMPOSE_RUNTIME_BASE_URL \
     -u AGENT_COMPOSE_DATA_DIR \
     -u AGENT_COMPOSE_UI_DATA_DIR \
     docker compose \
@@ -35,7 +35,13 @@ compose_config() {
 }
 
 base_json=$(compose_config -f "$ROOT_DIR/docker-compose.yml")
-ui_json=$(compose_config -f "$ROOT_DIR/docker-compose.yml" --profile with-ui)
+# The UI normally reads the operator's .env. Use the same fixture as the daemon.
+ui_json=$(compose_config -f "$ROOT_DIR/docker-compose.yml" -f - --profile with-ui <<'YAML'
+services:
+  agent-compose-ui:
+    env_file: !override [.env.example]
+YAML
+)
 kvm_json=$(compose_config -f "$ROOT_DIR/docker-compose.yml" -f "$ROOT_DIR/docker-compose.kvm.yml")
 sandbox_json=$(compose_config -f "$ROOT_DIR/docker-compose.yml" -f "$ROOT_DIR/docker-compose.sandbox-network.yml")
 local_json=$(compose_config -f "$ROOT_DIR/docker-compose.yml" -f "$ROOT_DIR/docker-compose.override.yml.example")
@@ -46,6 +52,9 @@ jq -e --arg data_source "$ROOT_DIR/data" '
   $service.privileged != true and
   (($service.devices // []) | length == 0) and
   $service.build == null and
+  $service.environment.AGENT_COMPOSE_RUNTIME_LISTEN_ADDR == "" and
+  $service.environment.AGENT_COMPOSE_RUNTIME_BASE_URL == "http://agent-compose:7410" and
+  ($service.ports | length == 1) and
   any($service.volumes[]; .source == "/var/run/docker.sock" and .target == "/var/run/docker.sock") and
   any($service.volumes[]; .source == $data_source and .target == "/data") and
   any($service.volumes[]; .target == "/data/work/.env" and .read_only == true) and
@@ -57,6 +66,43 @@ jq -e --arg data_source "$ROOT_DIR/data" --arg ui_data_source "$ROOT_DIR/data/ag
   any($service.volumes[]; .source == $ui_data_source and .target == "/data") and
   any($service.volumes[]; .source == ($data_source + "/sandboxes") and .target == "/data/sandboxes" and .read_only == true)
 ' >/dev/null <<<"$ui_json"
+
+# A second listener is reachable inside Compose without publishing it to
+# the host. In KVM mode the namespace holder owns the published ports.
+split_config() {
+  AGENT_COMPOSE_RUNTIME_LISTEN_ADDR=0.0.0.0:7412 \
+    AGENT_COMPOSE_RUNTIME_BASE_URL=http://agent-compose:7412 \
+    compose_config -f "$ROOT_DIR/docker-compose.yml" "$@"
+}
+for owner in agent-compose netns; do
+  if [[ $owner == netns ]]; then
+    split_json=$(split_config -f "$ROOT_DIR/docker-compose.kvm.yml")
+  else
+    split_json=$(split_config)
+  fi
+  jq -e --arg owner "$owner" '
+    .services["agent-compose"].environment as $env |
+    $env.AGENT_COMPOSE_RUNTIME_LISTEN_ADDR == "0.0.0.0:7412" and
+    $env.AGENT_COMPOSE_RUNTIME_BASE_URL == "http://agent-compose:7412" and
+    (.services[$owner].ports | length == 1) and
+    any(.services[$owner].ports[]; .host_ip == "127.0.0.1" and .target == 7410 and .published == "7410") and
+    all(.services[].ports[]?; .target != 7412)
+  ' >/dev/null <<<"$split_json"
+done
+
+# An explicit local override can publish both ports on loopback.
+published_json=$(split_config -f - <<'YAML'
+services:
+  agent-compose:
+    ports:
+      - "127.0.0.1:7412:7412"
+YAML
+)
+jq -e '
+  .services["agent-compose"].ports as $ports |
+  ($ports | map(.target) | sort) == [7410, 7412] and
+  all($ports[]; .host_ip == "127.0.0.1" and .published == (.target | tostring))
+' >/dev/null <<<"$published_json"
 
 # The KVM overlay moves the VM runtime out of the daemon and into the
 # sandbox-host service. The daemon joins the shared network namespace, drops

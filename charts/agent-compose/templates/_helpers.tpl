@@ -37,7 +37,11 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 
 {{/* The daemon URL reachable from an in-cluster sandbox Pod. */}}
 {{- define "agent-compose.runtimeBaseURL" -}}
-{{- default (printf "http://%s.%s.svc.cluster.local:%d" (include "agent-compose.fullname" .) .Release.Namespace (int .Values.service.port)) .Values.runtime.runtimeBaseURL -}}
+{{- $port := int (default .Values.service.port .Values.runtime.listenerPort) -}}
+{{- if and .Values.runtime.listenerPort (eq $port (int .Values.service.port)) -}}
+{{- fail "runtime.listenerPort must differ from service.port" -}}
+{{- end -}}
+{{- default (printf "http://%s.%s.svc.cluster.local:%d" (include "agent-compose.fullname" .) .Release.Namespace $port) .Values.runtime.runtimeBaseURL -}}
 {{- end }}
 
 {{/* Cluster-scoped names include the release namespace so two releases in

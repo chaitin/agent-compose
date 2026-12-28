@@ -343,6 +343,7 @@ Web UI 在独立仓库 [agent-compose-ui](https://github.com/chaitin/agent-compo
 - 浏览器入口通过 agent-compose-ui server 暴露，不要直连 daemon。
 - 设置稳定、高熵的 `AUTH_SECRET`；生产环境使用 HTTPS 终止。
 - daemon TCP API（`HTTP_LISTEN`）应置于容器网络、反向代理或 VPN 之后。
+- 如需将沙箱回调和出站代理与管理 API 分开，请配置[独立的工作负载监听端口](docs/pages/zh-CN/command-line-manual.md#独立的工作负载监听端口)，并限制对管理端口的直接访问。
 - 启用 daemon Token 认证时，跨机器连接使用 HTTPS 或其他受保护隧道；明文 HTTP 无法防止 Token 被截获和重放。
 - 把 Git 凭据、上传的 workspace、环境变量和 LLM API key 都当作 secret。
 
