@@ -175,3 +175,45 @@ agents:
 		t.Fatalf("Normalize error = %v, want an empty-block rejection", err)
 	}
 }
+
+func TestNormalizedSandboxResourcesSpecAuthoringSpec(t *testing.T) {
+	cpus := func(value float64) *float64 { return &value }
+	tests := []struct {
+		name string
+		spec *NormalizedSandboxResourcesSpec
+		want *SandboxResourcesSpec
+	}{
+		{name: "nil", spec: nil, want: nil},
+		{name: "empty", spec: &NormalizedSandboxResourcesSpec{}, want: nil},
+		{name: "cpu only", spec: &NormalizedSandboxResourcesSpec{CPUMillis: 1000}, want: &SandboxResourcesSpec{CPUs: cpus(1)}},
+		{name: "fractional cpu and Mi memory", spec: &NormalizedSandboxResourcesSpec{CPUMillis: 250, MemoryMiB: 512}, want: &SandboxResourcesSpec{CPUs: cpus(0.25), Memory: "512Mi"}},
+		{name: "Gi memory", spec: &NormalizedSandboxResourcesSpec{MemoryMiB: 2048}, want: &SandboxResourcesSpec{Memory: "2Gi"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := tt.spec.AuthoringSpec()
+			if tt.want == nil {
+				if got != nil {
+					t.Fatalf("AuthoringSpec() = %+v, want nil", got)
+				}
+				return
+			}
+			if got == nil {
+				t.Fatalf("AuthoringSpec() = nil, want %+v", tt.want)
+			}
+			if (got.CPUs == nil) != (tt.want.CPUs == nil) || (got.CPUs != nil && *got.CPUs != *tt.want.CPUs) {
+				t.Errorf("CPUs = %v, want %v", got.CPUs, tt.want.CPUs)
+			}
+			if got.Memory != tt.want.Memory {
+				t.Errorf("Memory = %q, want %q", got.Memory, tt.want.Memory)
+			}
+			roundTripped, err := NormalizeSandboxResourcesSpec("agents.worker.policy.resources", got)
+			if err != nil {
+				t.Fatalf("NormalizeSandboxResourcesSpec round-trip failed: %v", err)
+			}
+			if roundTripped == nil || *roundTripped != *tt.spec {
+				t.Fatalf("round-trip = %+v, want %+v", roundTripped, tt.spec)
+			}
+		})
+	}
+}

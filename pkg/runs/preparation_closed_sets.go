@@ -3,8 +3,10 @@ package runs
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 
+	"github.com/chaitin/agent-compose/pkg/compose"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 )
 
@@ -20,6 +22,7 @@ func normalizeRevisionClosedSetsJSON(data []byte) ([]byte, error) {
 	for index, value := range agents {
 		agent, _ := value.(map[string]any)
 		restorePolicyBlockKey(agent)
+		restoreRevisionResources(agent["sandbox"])
 		if err := normalizeRevisionVolumes(agent["volumes"]); err != nil {
 			return nil, fmt.Errorf("agents[%d].volumes: %w", index, err)
 		}
@@ -67,6 +70,36 @@ func restorePolicyBlockKey(agent map[string]any) {
 	}
 	delete(agent, "policy")
 	agent["sandbox"] = policy
+}
+
+// Canonical revisions store millicores and MiB. Restore the wire names and
+// units before protojson discards the normalized fields. API-shaped snapshots
+// already carry cpus and memory and need no conversion.
+func restoreRevisionResources(value any) {
+	sandbox, _ := value.(map[string]any)
+	resources, _ := sandbox["resources"].(map[string]any)
+	if len(resources) == 0 {
+		return
+	}
+	var normalized compose.NormalizedSandboxResourcesSpec
+	if millis, ok := resources["cpu_millis"].(float64); ok && millis > 0 && millis == math.Trunc(millis) && millis < float64(math.MaxInt64) {
+		normalized.CPUMillis = int64(millis)
+	}
+	if mib, ok := resources["memory_mib"].(float64); ok && mib > 0 && mib == math.Trunc(mib) && mib <= math.MaxUint32 {
+		normalized.MemoryMiB = uint32(mib)
+	}
+	delete(resources, "cpu_millis")
+	delete(resources, "memory_mib")
+	authored := normalized.AuthoringSpec()
+	if authored == nil {
+		return
+	}
+	if authored.CPUs != nil {
+		resources["cpus"] = *authored.CPUs
+	}
+	if authored.Memory != "" {
+		resources["memory"] = authored.Memory
+	}
 }
 
 func defaultClosedSetString(object map[string]any, field, fallback string) {

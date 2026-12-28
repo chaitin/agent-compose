@@ -1,8 +1,6 @@
 package api
 
 import (
-	"fmt"
-
 	"github.com/chaitin/agent-compose/pkg/compose"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 )
@@ -14,25 +12,14 @@ import (
 // and MiB become a Mi or Gi quantity, both of which normalize back losslessly.
 // An undeclared block, or one that constrains nothing, is nil.
 func SandboxResourcesSpecToProto(resources *compose.NormalizedSandboxResourcesSpec) *agentcomposev2.SandboxResourcesSpec {
-	if resources == nil || (resources.CPUMillis <= 0 && resources.MemoryMiB == 0) {
+	authored := resources.AuthoringSpec()
+	if authored == nil {
 		return nil
 	}
-	spec := &agentcomposev2.SandboxResourcesSpec{}
-	if resources.CPUMillis > 0 {
-		cpus := float64(resources.CPUMillis) / 1000
-		spec.Cpus = &cpus
+	return &agentcomposev2.SandboxResourcesSpec{
+		Cpus:   authored.CPUs,
+		Memory: authored.Memory,
 	}
-	if resources.MemoryMiB > 0 {
-		spec.Memory = sandboxMemoryQuantity(resources.MemoryMiB)
-	}
-	return spec
-}
-
-func sandboxMemoryQuantity(mib uint32) string {
-	if mib%1024 == 0 {
-		return fmt.Sprintf("%dGi", mib/1024)
-	}
-	return fmt.Sprintf("%dMi", mib)
 }
 
 // sandboxResourcesYAMLShape renders the wire block as the compose file's

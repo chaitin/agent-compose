@@ -1349,6 +1349,8 @@ policy:
 
 两个字段可以只写一个；空的 `resources: {}` 会报错。`memory` 必须带二进制单位：裸数字 `4096` 或十进制的 `4G` 都会被拒绝，因为看不出它的含义。允许范围是 64Mi 到 1024Gi。`agent-compose config` 输出的是规范化形式 `cpu_millis`（千分之一核）和 `memory_mib`；这是 canonical spec，不能原样贴回 `resources`，`resources` 只接受 `cpus` 和 `memory`。
 
+`GetProject(includeSpec=true)` 会以 `cpus` 和 `memory` 返回已声明的限制。将这个资源块传回 `ValidateProject` 时，无需手动换算单位。
+
 **不声明则保持现有行为。** 不写 `resources` 时，Docker 和 Kubernetes 的 sandbox 不加任何限制，BoxLite 和 Microsandbox 的 VM 使用 daemon 级的 `SANDBOX_CPUS` / `SANDBOX_MEMORY_MIB`（默认 4 核、4096 MiB）。声明的字段只替换它自己那一维，没声明的那一维保持原行为。
 
 **声明即硬性要求。** 没有 best-effort 开关：限制无法生效的 sandbox 在启动时以 failed precondition 拒绝，绝不会不受限地跑起来。会被拒绝的情况：

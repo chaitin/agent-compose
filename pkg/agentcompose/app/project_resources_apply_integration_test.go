@@ -9,6 +9,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/samber/do/v2"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/chaitin/agent-compose/internal/projects"
 	"github.com/chaitin/agent-compose/pkg/agentcompose/api"
@@ -36,7 +37,21 @@ func TestIntegrationApplyCarriesPolicyResources(t *testing.T) {
 		want compose.NormalizedSandboxResourcesSpec
 	}{
 		{
-			name: "resources alone",
+			name: "CPU only",
+			yaml: `
+name: resources-apply
+agents:
+  worker:
+    provider: codex
+    image: agent-compose-guest:test
+    policy:
+      resources:
+        cpus: 1
+`,
+			want: compose.NormalizedSandboxResourcesSpec{CPUMillis: 1000},
+		},
+		{
+			name: "fractional CPU and memory",
 			yaml: `
 name: resources-apply
 agents:
@@ -109,7 +124,32 @@ agents:
 				t.Fatalf("daemon spec hash = %s, want the client hash %s", got, clientHash)
 			}
 
-			agents, err := store.ListProjectAgents(ctx, applied.Msg.GetProject().GetSummary().GetProjectId())
+			projectID := applied.Msg.GetProject().GetSummary().GetProjectId()
+			loaded, err := client.GetProject(ctx, connect.NewRequest(&agentcomposev2.GetProjectRequest{
+				Project:     &agentcomposev2.ProjectRef{Selector: &agentcomposev2.ProjectRef_ProjectId{ProjectId: projectID}},
+				IncludeSpec: true,
+			}))
+			if err != nil {
+				t.Fatalf("GetProject: %v", err)
+			}
+			spec := loaded.Msg.GetProject().GetSpec()
+			if len(spec.GetAgents()) != 1 {
+				t.Fatalf("GetProject returned %d agents, want one", len(spec.GetAgents()))
+			}
+			want := protoSpec.GetAgents()[0].GetSandbox().GetResources()
+			if got := spec.GetAgents()[0].GetSandbox().GetResources(); !proto.Equal(got, want) {
+				t.Errorf("GetProject resources = %v, want %v", got, want)
+			}
+			validated, err := client.ValidateProject(ctx, connect.NewRequest(&agentcomposev2.ValidateProjectRequest{Spec: spec}))
+			if err != nil {
+				t.Fatalf("ValidateProject: %v", err)
+			}
+			if !validated.Msg.GetValid() || validated.Msg.GetSpecHash() != clientHash {
+				t.Fatalf("ValidateProject on returned spec: valid=%t, hash=%q, want true and %q; issues=%v",
+					validated.Msg.GetValid(), validated.Msg.GetSpecHash(), clientHash, validated.Msg.GetIssues())
+			}
+
+			agents, err := store.ListProjectAgents(ctx, projectID)
 			if err != nil || len(agents) != 1 {
 				t.Fatalf("ListProjectAgents = %d agents, %v; want one", len(agents), err)
 			}

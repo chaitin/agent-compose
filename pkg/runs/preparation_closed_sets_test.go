@@ -63,3 +63,32 @@ func TestDecodeRevisionSpecKeepsTheAgentPolicyBlock(t *testing.T) {
 		t.Fatalf("deprecated sandbox.stopped_runtime_policy = %q, want retain", got)
 	}
 }
+
+func TestDecodeRevisionSpecKeepsSandboxResourceUnits(t *testing.T) {
+	spec, err := DecodeRevisionSpec(`{"agents":[
+		{"name":"legacy","sandbox":{"resources":{"cpu_millis":1,"memory_mib":512}}},
+		{"name":"policy","policy":{"resources":{"cpu_millis":1500,"memory_mib":2048}}},
+		{"name":"wire","sandbox":{"resources":{"cpus":0.25,"memory":"4Gi"}}},
+		{"name":"fractional-mib","policy":{"resources":{"cpu_millis":1000,"memory_mib":512.5}}},
+		{"name":"undeclared","policy":{"stopped_runtime_policy":"retain"}}
+	]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := spec.GetAgents()
+	if got := agents[0].GetSandbox().GetResources(); got.GetCpus() != 0.001 || got.GetMemory() != "512Mi" {
+		t.Errorf("legacy resources = %v", got)
+	}
+	if got := agents[1].GetSandbox().GetResources(); got.GetCpus() != 1.5 || got.GetMemory() != "2Gi" {
+		t.Errorf("policy resources = %v, want cpus=1.5 memory=2Gi", got)
+	}
+	if got := agents[2].GetSandbox().GetResources(); got.GetCpus() != 0.25 || got.GetMemory() != "4Gi" {
+		t.Errorf("wire resources = %v", got)
+	}
+	if got := agents[3].GetSandbox().GetResources(); got.GetCpus() != 1 || got.GetMemory() != "" {
+		t.Errorf("fractional-mib resources = %v, want cpus=1 and empty memory", got)
+	}
+	if got := agents[4].GetSandbox().GetResources(); got != nil {
+		t.Errorf("undeclared resources = %v, want nil", got)
+	}
+}
