@@ -38,7 +38,7 @@ type ExecInteractionRuntime interface {
 type ExecRuntimeResolver func(*domain.Sandbox) (ExecRuntime, error)
 
 type ExecRunAttachDelegate interface {
-	RunProjectCommandAttach(context.Context, func() (*agentcomposev2.AttachAgentRunRequest, error), runs.RunAttachSender) error
+	Attach(context.Context, runs.RunAttachReceiver, runs.RunAttachSender) error
 }
 
 type ExecHandler struct {

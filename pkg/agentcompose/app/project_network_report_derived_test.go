@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/chaitin/agent-compose/pkg/apierror"
 	"github.com/chaitin/agent-compose/pkg/compose"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	"github.com/chaitin/agent-compose/pkg/egress"
@@ -112,10 +113,16 @@ func TestAgentNetworkPolicyReportsInvalidRemoteMCPFailsClosedWhenRestricting(t *
 		t.Fatalf("error = %v, want the remote MCP server named", err)
 	}
 	admit := networkPolicyAdmission(nil, config)
-	if err := admit(context.Background(), spec); err == nil {
-		t.Fatal("networkPolicyAdmission accepted an unparsable remote MCP URL under a restricting policy")
-	} else if !errors.Is(err, errNetworkPolicyRejected) {
-		t.Fatalf("admission error = %v, want errNetworkPolicyRejected", err)
+	err := admit(context.Background(), spec)
+	var failure *apierror.Failure
+	if !errors.As(err, &failure) {
+		t.Fatalf("networkPolicyAdmission() error = %v, want *apierror.Failure", err)
+	}
+	if failure.Reason != apierror.ReasonNetworkPolicyRejected {
+		t.Fatalf("admission reason = %d, want network_policy_rejected", failure.Reason)
+	}
+	if got := apierror.EffectFor(err); got != apierror.EffectNotApplied {
+		t.Fatalf("admission effect = %d, want not_applied", got)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/chaitin/agent-compose/internal/projects"
+	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 )
 
@@ -19,26 +20,22 @@ type projectDelegateRefSpy struct {
 	removeRef projects.ProjectRef
 }
 
-func (s *projectDelegateRefSpy) ValidateProject(context.Context, *connect.Request[agentcomposev2.ValidateProjectRequest]) (*connect.Response[agentcomposev2.ValidateProjectResponse], error) {
-	return connect.NewResponse(&agentcomposev2.ValidateProjectResponse{}), nil
+func (s *projectDelegateRefSpy) ValidateProject(context.Context, projects.NormalizedProject, []projects.ValidationIssue) (projects.ValidateResult, []driverpkg.AgentNetworkPolicyReport, error) {
+	return projects.ValidateResult{}, nil, nil
 }
 
-func (s *projectDelegateRefSpy) ApplyProject(context.Context, *connect.Request[agentcomposev2.ApplyProjectRequest]) (*connect.Response[agentcomposev2.ApplyProjectResponse], error) {
-	return connect.NewResponse(&agentcomposev2.ApplyProjectResponse{}), nil
+func (s *projectDelegateRefSpy) ApplyProject(context.Context, projects.ApplyRequest) (projects.ApplyResult, []driverpkg.AgentNetworkPolicyReport, error) {
+	return projects.ApplyResult{}, nil, nil
 }
 
-func (s *projectDelegateRefSpy) PatchProject(_ context.Context, _ *connect.Request[agentcomposev2.PatchProjectRequest], ref projects.ProjectRef) (*connect.Response[agentcomposev2.ApplyProjectResponse], error) {
-	s.patchRef = ref
-	return connect.NewResponse(&agentcomposev2.ApplyProjectResponse{}), nil
+func (s *projectDelegateRefSpy) PatchProject(_ context.Context, req projects.PatchRequest) (projects.ApplyResult, []driverpkg.AgentNetworkPolicyReport, error) {
+	s.patchRef = req.Project
+	return projects.ApplyResult{}, nil, nil
 }
 
-func (s *projectDelegateRefSpy) RemoveProject(_ context.Context, _ *connect.Request[agentcomposev2.RemoveProjectRequest], ref projects.ProjectRef) (*connect.Response[agentcomposev2.RemoveProjectResponse], error) {
-	s.removeRef = ref
-	return connect.NewResponse(&agentcomposev2.RemoveProjectResponse{}), nil
-}
-
-func (s *projectDelegateRefSpy) WatchProject(context.Context, *connect.Request[agentcomposev2.WatchProjectRequest], *connect.ServerStream[agentcomposev2.WatchProjectResponse]) error {
-	return nil
+func (s *projectDelegateRefSpy) RemoveProject(_ context.Context, req projects.RemoveRequest) (projects.RemoveResult, error) {
+	s.removeRef = req.Project
+	return projects.RemoveResult{}, nil
 }
 
 func TestProjectHandlerMapsProjectRefBeforeDelegating(t *testing.T) {

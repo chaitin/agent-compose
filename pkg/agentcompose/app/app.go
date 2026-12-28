@@ -149,11 +149,8 @@ func RegisterRoutes(di do.Injector) {
 	handlerOptions := api.ErrorContractHandlerOptions()
 	path, handler := agentcomposev2connect.NewProjectServiceHandler(projectHandler, handlerOptions...)
 	app.Any(path+"*", echo.WrapHandler(handler))
-	runDelegate := runControllerDelegate{
-		controller: do.MustInvoke[*runs.Controller](di),
-		supervisor: do.MustInvoke[*RunSupervisor](di),
-	}
-	runHandler := api.NewRunHandlerWithRunLogHub(runDelegate, do.MustInvoke[*configstore.ConfigStore](di), do.MustInvoke[*runs.RunLogHub](di), do.MustInvoke[*RunSupervisor](di)).
+	runSupervisor := do.MustInvoke[*RunSupervisor](di)
+	runHandler := api.NewRunHandlerWithRunLogHub(runSupervisor, do.MustInvoke[*configstore.ConfigStore](di), do.MustInvoke[*runs.RunLogHub](di), runSupervisor).
 		WithSchedulerCellLogs(do.MustInvoke[*appconfig.Config](di).DataRoot, do.MustInvoke[*configstore.ConfigStore](di))
 	if uploads := do.MustInvoke[runInputStore](di).Store; uploads != nil {
 		runHandler.WithRunInputUploads(uploads)
@@ -179,7 +176,7 @@ func RegisterRoutes(di do.Injector) {
 		Runtime: func(session *domain.Sandbox) (api.ExecRuntime, error) {
 			return do.MustInvoke[adapters.RuntimeProvider](di).ForSession(session)
 		},
-	}, runDelegate).WithLifecycleLocks(do.MustInvoke[*sandboxes.LifecycleLocks](di))
+	}, runSupervisor).WithLifecycleLocks(do.MustInvoke[*sandboxes.LifecycleLocks](di))
 	path, handler = agentcomposev2connect.NewExecServiceHandler(execHandler, handlerOptions...)
 	app.Any(path+"*", echo.WrapHandler(handler))
 	imageHandler := api.NewImageHandler(do.MustInvoke[*adapters.ImageBackends](di))

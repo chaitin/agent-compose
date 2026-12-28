@@ -69,6 +69,8 @@ func agentCellResultJSON(sandboxID string, cell domain.NotebookCell, assistantMe
 	return string(resultJSON)
 }
 
+const CleanupPolicyKeepRunning = agentcomposev2.RunSandboxCleanupPolicy_RUN_SANDBOX_CLEANUP_POLICY_KEEP_RUNNING
+
 func CleanupPolicyStopsSandbox(policy agentcomposev2.RunSandboxCleanupPolicy) bool {
 	return policy != agentcomposev2.RunSandboxCleanupPolicy_RUN_SANDBOX_CLEANUP_POLICY_KEEP_RUNNING
 }

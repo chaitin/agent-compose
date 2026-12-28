@@ -18,7 +18,35 @@ func ConnectErrorForProject(err error) error {
 	if err == nil {
 		return nil
 	}
-	return connectErrorForDomainWith(err, ResourceProject, apierror.EffectFor(err), true, classifyProjectError)
+	return connectErrorForProjectWith(err, apierror.EffectFor(err), true)
+}
+
+// connectErrorForProjectRead maps a read-only project RPC failure (such as
+// ValidateProject), carrying the project reason without a write effect.
+func connectErrorForProjectRead(err error) error {
+	if err == nil {
+		return nil
+	}
+	return connectErrorForProjectWith(err, apierror.EffectUnspecified, false)
+}
+
+func connectErrorForProjectWith(err error, effect apierror.Effect, upgradeUnspecified bool) error {
+	var failure *apierror.Failure
+	if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) &&
+		errors.As(err, &failure) && failure.Reason == apierror.ReasonNetworkPolicyRejected {
+		// Unwrap failure.Err so errorContractInterceptor.translateError sees
+		// the attached errdetail rather than re-matching *apierror.Failure and
+		// double-wrapping the Connect error message.
+		cause := failure.Err
+		if cause == nil {
+			cause = errors.New(failure.Error())
+		}
+		if effect == apierror.EffectNotApplied {
+			cause = apierror.NotApplied(cause)
+		}
+		return NewOperationError(connect.CodeInvalidArgument, apierror.ReasonNetworkPolicyRejected, effect, cause)
+	}
+	return connectErrorForDomainWith(err, ResourceProject, effect, upgradeUnspecified, classifyProjectError)
 }
 
 func classifyProjectError(err error, kind ResourceKind) (connect.Code, apierror.Reason) {

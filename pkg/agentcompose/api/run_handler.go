@@ -23,10 +23,9 @@ import (
 )
 
 type RunAgentDelegate interface {
-	RunAgent(context.Context, *connect.Request[agentcomposev2.RunAgentRequest]) (*connect.Response[agentcomposev2.RunAgentResponse], error)
-	StartAgentRun(context.Context, *connect.Request[agentcomposev2.StartAgentRunRequest]) (*connect.Response[agentcomposev2.StartAgentRunResponse], error)
-	StreamAgentRun(context.Context, *connect.Request[agentcomposev2.RunAgentRequest], *connect.ServerStream[agentcomposev2.StreamAgentRunResponse]) error
-	AttachAgentRun(context.Context, *connect.BidiStream[agentcomposev2.AttachAgentRunRequest, agentcomposev2.AttachAgentRunResponse]) error
+	Run(context.Context, runs.RunAgentRequest, *runs.StreamSink) (domain.ProjectRunRecord, error, error)
+	StartRun(context.Context, runs.RunAgentRequest) (domain.ProjectRunRecord, error)
+	Attach(context.Context, runs.RunAttachReceiver, runs.RunAttachSender) error
 }
 
 // ActiveRunStopper is what the handler needs from the app layer to end a run:
@@ -83,31 +82,70 @@ func NewRunHandlerWithRunLogHub(delegate RunAgentDelegate, store RunStore, hub *
 }
 
 func (h *RunHandler) RunAgent(ctx context.Context, req *connect.Request[agentcomposev2.RunAgentRequest]) (*connect.Response[agentcomposev2.RunAgentResponse], error) {
-	return h.delegate.RunAgent(ctx, req)
+	if h.delegate == nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("run delegate is required"))
+	}
+	run, _, err := h.delegate.Run(ctx, runAgentRequestFromProto(req.Msg), nil)
+	if err != nil {
+		return nil, runConnectError(err)
+	}
+	return connect.NewResponse(&agentcomposev2.RunAgentResponse{
+		Run:      ProjectRunDetailToProto(run),
+		Warnings: append([]string(nil), run.Warnings...),
+	}), nil
 }
 
 func (h *RunHandler) StartAgentRun(ctx context.Context, req *connect.Request[agentcomposev2.StartAgentRunRequest]) (*connect.Response[agentcomposev2.StartAgentRunResponse], error) {
 	if h.delegate == nil {
 		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("start run is not configured"))
 	}
-	return h.delegate.StartAgentRun(ctx, req)
+	runRequest := runAgentRequestFromProto(req.Msg.GetRun())
+	runRequest.Interactive = req.Msg.GetInteractive()
+	run, err := h.delegate.StartRun(ctx, runRequest)
+	if err != nil {
+		return nil, runConnectError(err)
+	}
+	return connect.NewResponse(&agentcomposev2.StartAgentRunResponse{
+		Run:      ProjectRunSummaryToProto(run),
+		Warnings: append([]string(nil), run.Warnings...),
+		Started:  !runs.StatusIsTerminal(run.Status),
+	}), nil
 }
 
 func (h *RunHandler) StreamAgentRun(ctx context.Context, req *connect.Request[agentcomposev2.RunAgentRequest], stream *connect.ServerStream[agentcomposev2.StreamAgentRunResponse]) error {
+	if h.delegate == nil {
+		return connect.NewError(connect.CodeInternal, fmt.Errorf("run delegate is required"))
+	}
 	PrepareStreamingHeaders(stream.ResponseHeader())
-	return h.delegate.StreamAgentRun(ctx, req, stream)
+	sink := runs.StreamSink{
+		SendStarted: func(run domain.ProjectRunRecord, createdAt time.Time) error {
+			return sendRunAgentStreamStarted(stream, run, createdAt)
+		},
+		SendChunk: func(runID string, chunk domain.ExecChunk, createdAt time.Time) error {
+			return sendRunAgentStreamChunk(stream, runID, chunk, createdAt)
+		},
+	}
+	run, execErr, err := h.delegate.Run(ctx, runAgentRequestFromProto(req.Msg), &sink)
+	if err != nil {
+		return runConnectError(err)
+	}
+	if errors.Is(execErr, runs.ErrRunAgentStreamSend) {
+		return connect.NewError(connect.CodeUnknown, execErr)
+	}
+	if sendErr := stream.Send(runAgentStreamCompletedProjection(run, time.Now().UTC())); sendErr != nil {
+		return connect.NewError(connect.CodeUnknown, sendErr)
+	}
+	return nil
 }
 
 func (h *RunHandler) AttachAgentRun(ctx context.Context, stream *connect.BidiStream[agentcomposev2.AttachAgentRunRequest, agentcomposev2.AttachAgentRunResponse]) error {
 	if h.delegate == nil {
 		return connect.NewError(connect.CodeUnimplemented, fmt.Errorf("run attach is not configured"))
 	}
-	if err := h.delegate.AttachAgentRun(ctx, stream); err != nil {
-		var connectErr *connect.Error
-		if errors.As(err, &connectErr) {
-			return connectErr
-		}
-		return ConnectErrorForDomain(err)
+	if err := h.delegate.Attach(ctx, receiveRunAttachInput(stream.Receive), func(output runs.RunAttachOutput) error {
+		return stream.Send(RunAttachOutputToProto(output))
+	}); err != nil {
+		return runConnectError(err)
 	}
 	return nil
 }
