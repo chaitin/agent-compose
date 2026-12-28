@@ -667,9 +667,7 @@ func (r *k8sRuntime) containerEnv(ctx context.Context, sandbox *Sandbox) (map[st
 	for key, value := range sandboxInitIsolationEnv(r.config) {
 		env[key] = value
 	}
-	// K8S_RUNTIME_BASE_URL overrides the daemon-wide AGENT_COMPOSE_RUNTIME_BASE_URL
-	// for k8s sandboxes only.
-	if base := strings.TrimRight(strings.TrimSpace(r.config.K8sRuntimeBaseURL), "/"); base != "" {
+	if base := r.config.RuntimeBaseURLForDriver(RuntimeDriverK8s); base != "" {
 		env["AGENT_COMPOSE_RUNTIME_BASE_URL"] = base
 	}
 	return env, nil

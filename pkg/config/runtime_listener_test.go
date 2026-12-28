@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestRuntimeListenerConfig(t *testing.T) {
 	for _, tc := range []struct {
@@ -31,6 +34,7 @@ func TestRuntimeListenerConfig(t *testing.T) {
 			t.Setenv("HTTP_LISTEN", "127.0.0.1:7410")
 			t.Setenv("AGENT_COMPOSE_RUNTIME_LISTEN_ADDR", tc.listen)
 			t.Setenv("AGENT_COMPOSE_RUNTIME_BASE_URL", tc.base)
+			t.Setenv("K8S_RUNTIME_BASE_URL", "")
 			cfg, err := NewConfig(newConfigTestInjector())
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("NewConfig error = %v, want error %t", err, tc.wantErr)
@@ -39,5 +43,70 @@ func TestRuntimeListenerConfig(t *testing.T) {
 				t.Fatalf("listener = %q, base URL = %q, want %q and %q", cfg.RuntimeListenAddr, cfg.RuntimeBaseURL, tc.listen, tc.want)
 			}
 		})
+	}
+}
+
+func TestSplitRuntimeGuestURLs(t *testing.T) {
+	t.Setenv("DATA_ROOT", t.TempDir())
+	t.Setenv("HTTP_LISTEN", "127.0.0.1:7410")
+	for _, name := range []string{"AGENT_COMPOSE_RUNTIME_BASE_URL", "K8S_RUNTIME_BASE_URL"} {
+		for _, tc := range []struct{ base, problem string }{
+			{"http://127.0.0.1:7412", "loopback"},
+			{"http://127.42.0.5:7412", "loopback"},
+			{"http://[::1]:7412", "loopback"},
+			{"http://[::ffff:127.0.0.1]:7412", "loopback"},
+			{"http://localhost:7412", "loopback"},
+			{"http://LOCALHOST.:7412", "loopback"},
+			{"https://engine.example:7412", "HTTP"},
+			{"http://engine.example:7412/prefix", "path"},
+			{"http://engine.example:7412?", "query"},
+			{"http://engine.example:7412?option", "query"},
+			{"http://engine.example:7412#part", "fragment"},
+			{"http://engine.example:7412#", "fragment"},
+			{"http://engine.example:7410", "7412"},
+			{"http://0.0.0.0:7412", "guest-reachable"},
+		} {
+			t.Run(name+"/"+tc.base, func(t *testing.T) {
+				t.Setenv(RuntimeListenAddrEnvName, "engine.example:7412")
+				t.Setenv("AGENT_COMPOSE_RUNTIME_BASE_URL", "")
+				t.Setenv("K8S_RUNTIME_BASE_URL", "")
+				t.Setenv(name, tc.base)
+				_, err := NewConfig(newConfigTestInjector())
+				if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), tc.problem) {
+					t.Fatalf("expected %s error mentioning %q, got %v", name, tc.problem, err)
+				}
+				if tc.problem == "7412" && !strings.Contains(err.Error(), tc.base) {
+					t.Errorf("port mismatch did not identify the effective URL: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestSplitRuntimePodOverride(t *testing.T) {
+	t.Setenv("DATA_ROOT", t.TempDir())
+	t.Setenv("HTTP_LISTEN", "")
+	t.Setenv(RuntimeListenAddrEnvName, ":80")
+	t.Setenv("AGENT_COMPOSE_RUNTIME_BASE_URL", "http://engine.example")
+	t.Setenv("K8S_RUNTIME_BASE_URL", "HTTP://pods.example/")
+	cfg, err := NewConfig(newConfigTestInjector())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RuntimeBaseURL != "http://engine.example:80" || cfg.K8sRuntimeBaseURL != "http://pods.example:80" {
+		t.Errorf("unexpected guest URLs %q and %q", cfg.RuntimeBaseURL, cfg.K8sRuntimeBaseURL)
+	}
+}
+
+func TestSplitRuntimeDerivedLoopback(t *testing.T) {
+	t.Setenv("DATA_ROOT", t.TempDir())
+	t.Setenv("HTTP_LISTEN", "")
+	t.Setenv("AGENT_COMPOSE_RUNTIME_BASE_URL", "")
+	t.Setenv("K8S_RUNTIME_BASE_URL", "")
+	for _, listen := range []string{"127.0.0.1:7412", "127.42.0.5:7412", "[::1]:7412", "localhost:7412", "LOCALHOST.:7412"} {
+		t.Setenv(RuntimeListenAddrEnvName, listen)
+		if _, err := NewConfig(newConfigTestInjector()); err == nil || !strings.Contains(err.Error(), "loopback") {
+			t.Errorf("derived guest address for %s: expected loopback error, got %v", listen, err)
+		}
 	}
 }

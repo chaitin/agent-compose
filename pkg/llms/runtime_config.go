@@ -421,7 +421,11 @@ func GuestRuntimeBaseURL(config *appconfig.Config, session *domain.Sandbox) stri
 	if config == nil {
 		return ""
 	}
-	if base := strings.TrimRight(strings.TrimSpace(config.RuntimeBaseURL), "/"); base != "" {
+	var driver string
+	if session != nil {
+		driver = session.Summary.Driver
+	}
+	if base := config.RuntimeBaseURLForDriver(driver); base != "" {
 		return base
 	}
 	if strings.TrimSpace(config.RuntimeListenAddr) != "" {
