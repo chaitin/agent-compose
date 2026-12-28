@@ -77,6 +77,45 @@ Health RPCs, the runtime LLM facade, Jupyter proxy traffic, and webhook
 ingestion retain their existing independent authentication or trust boundaries
 and do not consume the daemon token.
 
+#### Dedicated workload listener
+
+By default the runtime LLM facade and the sandbox forward proxy share
+`HTTP_LISTEN` with the management API. Docker Compose supplies
+`http://agent-compose:7410` as the runtime URL, so set **both** values in
+`.env` and run `docker compose up -d` to apply the change.
+
+```dotenv
+AGENT_COMPOSE_RUNTIME_LISTEN_ADDR=0.0.0.0:7412
+AGENT_COMPOSE_RUNTIME_BASE_URL=http://agent-compose:7412
+```
+
+Choose a fixed port different from `HTTP_LISTEN`. The example leaves 7411
+free for `CAP_GRPC_LISTEN` in the Octobus quickstart. Setting the URL alone
+does not start a listener.
+
+- A native daemon with no preset URL can derive it from a concrete bind
+  address. A wildcard bind requires an explicit URL. Use a plain HTTP
+  origin on the workload port with no credentials, path, query or fragment.
+  Loopback points to the guest itself and is rejected. Verify reachability
+  from the guest network. An unreachable address can silently break
+  callbacks or proxy enforcement.
+- With Helm, set `runtime.listenerPort=7412` to add the workload port to the
+  Pod and Service. A `K8S_RUNTIME_BASE_URL` override must follow the same
+  URL rules. Pods, proxy settings and engine network allowances use that
+  override together.
+
+The workload port serves authenticated LLM and forward-proxy requests only.
+The proxy refuses the management TCP port on **all** hosts. Restrict direct
+access to management at the network boundary. Capability gRPC and OTLP keep
+their own endpoints. Recreate sandboxes that retain the old environment.
+
+**Upgrade note.** When listeners are split, or when an external runtime URL
+uses a port different from `HTTP_LISTEN` even without a second listener,
+runtime and telemetry entries in `NO_PROXY` use `host:port`. Other ports on
+the same host are subject to proxy policy. Clients that ignore port-qualified
+entries can send facade requests through the proxy, which flushes SSE
+responses as data arrives.
+
 #### GitHub webhooks
 
 Create an enabled webhook source through `PUT /api/webhook-sources/<source-id>`

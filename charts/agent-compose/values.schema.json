@@ -23,6 +23,7 @@
       "properties": {
         "driver": {"type": "string", "enum": ["k8s"]},
         "sandboxNamespace": {"type": "string"},
+        "listenerPort": {"type": "integer", "minimum": 0, "maximum": 65535},
         "runtimeBaseURL": {"type": "string"}
       },
       "required": ["driver"]

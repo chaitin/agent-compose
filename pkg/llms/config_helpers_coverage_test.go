@@ -96,6 +96,9 @@ func TestRuntimeConfigAndEnvHelperWorkflows(t *testing.T) {
 	if base := GuestRuntimeBaseURL(&appconfig.Config{}, session); base != "http://provider" {
 		t.Fatalf("provider fallback base = %q", base)
 	}
+	if base := GuestRuntimeBaseURL(&appconfig.Config{RuntimeListenAddr: "engine.example:7411", HttpListen: "0.0.0.0:7410"}, session); base != "" {
+		t.Fatalf("split listener fallback base = %q, want empty", base)
+	}
 	session.ProviderEnvItems = nil
 	if base := GuestRuntimeBaseURL(&appconfig.Config{HttpListen: "0.0.0.0:7410"}, session); base != "http://127.0.0.1:7410" {
 		t.Fatalf("listen base = %q", base)

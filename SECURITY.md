@@ -34,6 +34,11 @@ development branch until versioned release support is documented.
 - Treat `HTTP_LISTEN=0.0.0.0:7410` as an internal daemon API. Startup emits a
   warning but still proceeds; use container networking, reverse proxies, VPNs,
   or equivalent controls to avoid direct public access.
+- For untrusted workloads, configure a [dedicated workload listener](docs/pages/command-line-manual.md#dedicated-workload-listener).
+  It serves authenticated LLM and forward-proxy requests only. In this mode
+  the proxy refuses the management TCP port on every destination. Restrict
+  direct management access separately, including through other Service ports
+  or reverse proxies. Prefer a Unix socket when TCP management is unnecessary.
 - Do not expose guest Jupyter ports directly. Use the agent-compose proxy; the guest keeps same-origin and XSRF protection enabled.
 - Treat workspace uploads, Git credentials, environment variables, webhook
   tokens, and LLM API keys as secrets.

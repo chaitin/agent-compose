@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/chaitin/agent-compose/pkg/egress"
+	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -75,5 +76,52 @@ func TestK8sEnforceWithoutPolicyDoesNotCreateNetworkPolicy(t *testing.T) {
 	}
 	if len(policies.Items) != 0 {
 		t.Fatalf("NetworkPolicies = %d, want none for an unmediated sandbox", len(policies.Items))
+	}
+}
+
+func TestK8sRuntimeListenerPodAndNetworkPolicy(t *testing.T) {
+	for _, tc := range []struct{ name, override, host string }{
+		{"daemon address", "", "192.0.2.10"},
+		{"Pod override", "http://192.0.2.20:7412", "192.0.2.20"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, clientset := newTestK8sRuntime()
+			r.config.HttpListen = ":7410"
+			r.config.RuntimeListenAddr = ":7412"
+			r.config.RuntimeBaseURL = "http://192.0.2.10:7412"
+			r.config.K8sRuntimeBaseURL = tc.override
+			sandbox := testSandbox(t, "sandbox-runtime")
+			sandbox.RuntimeEnvItems = []SandboxEnvVar{{Name: "AGENT_COMPOSE_RUNTIME_BASE_URL", Value: "http://192.0.2.10:7410"}}
+			pod, err := r.createPod(t.Context(), clientset, sandbox, VMState{}, ProxyState{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var base string
+			for _, item := range pod.Spec.Containers[0].Env {
+				if item.Name == "AGENT_COMPOSE_RUNTIME_BASE_URL" {
+					base = item.Value
+				}
+			}
+			if base != "http://"+tc.host+":7412" {
+				t.Fatalf("Pod runtime URL = %q, want %s on the workload port", base, tc.host)
+			}
+			endpoints, err := egress.EngineEndpoints(egress.EngineEndpointConfig{RuntimeBaseURL: base})
+			if err != nil {
+				t.Fatal(err)
+			}
+			policy, err := k8sEgressNetworkPolicy(t.Context(), pod, &SandboxNetworkPolicy{EngineEndpoints: endpoints})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rules := policy.Spec.Egress
+			if len(rules) != 1 || len(rules[0].To) != 1 || len(rules[0].Ports) != 1 {
+				t.Fatalf("expected one Pod egress destination and port, got %+v", rules)
+			}
+			block, port := rules[0].To[0].IPBlock, rules[0].Ports[0]
+			if block == nil || block.CIDR != tc.host+"/32" || port.Port == nil || port.Port.IntValue() != 7412 ||
+				port.Protocol == nil || *port.Protocol != corev1.ProtocolTCP {
+				t.Errorf("unexpected Pod egress destination or port: %+v, %+v", block, port)
+			}
+		})
 	}
 }

@@ -88,6 +88,7 @@ type Config struct {
 	SandboxRoot                string
 	SandboxRootExplicit        bool
 	HttpListen                 string
+	RuntimeListenAddr          string
 	DaemonAuthToken            string
 	AgentComposeSocket         string
 	AgentComposeHost           string
@@ -526,6 +527,7 @@ func buildConfig(sources configSources, normalized configPathsToNormalize) *Conf
 		SandboxRoot:                     normalized.SandboxRoot,
 		SandboxRootExplicit:             sandbox.Explicit,
 		HttpListen:                      daemonHTTP.HttpListen,
+		RuntimeListenAddr:               daemonHTTP.RuntimeListenAddr,
 		DaemonAuthToken:                 daemonHTTP.DaemonAuthToken,
 		AgentComposeSocket:              daemonHTTP.AgentComposeSocket,
 		AgentComposeHost:                daemonHTTP.AgentComposeHost,
@@ -553,7 +555,7 @@ func buildConfig(sources configSources, normalized configPathsToNormalize) *Conf
 		CodexRequestMaxRetries:          llm.CodexRequestMaxRetries,
 		CodexStreamMaxRetries:           llm.CodexStreamMaxRetries,
 		CodexStreamIdleTimeout:          llm.CodexStreamIdleTimeout,
-		RuntimeBaseURL:                  llm.RuntimeBaseURL,
+		RuntimeBaseURL:                  daemonHTTP.RuntimeBaseURL,
 		AgentTimeout:                    timeouts.AgentTimeout,
 		SchedulerRunTimeout:             timeouts.SchedulerRunTimeout,
 		EventDeliveryScope:              sources.EventDelivery,
@@ -597,7 +599,7 @@ func buildConfig(sources configSources, normalized configPathsToNormalize) *Conf
 		K8sKubeconfigPath:               drivers.K8sKubeconfigPath,
 		K8sNamespace:                    drivers.K8sNamespace,
 		K8sDefaultImage:                 images.K8sDefaultImage,
-		K8sRuntimeBaseURL:               drivers.K8sRuntimeBaseURL,
+		K8sRuntimeBaseURL:               daemonHTTP.K8sRuntimeBaseURL,
 		DefaultImage:                    images.DefaultImage,
 		BoxRootfsPath:                   normalized.BoxRootfsPath,
 		ImageRegistry:                   images.ImageRegistry,
@@ -726,6 +728,9 @@ func loadSandboxRootConfig(logger *slog.Logger, dataRoot string) (sandboxRootCon
 // the LLM or scheduler HTTP endpoints it talks to.
 type daemonHTTPConfig struct {
 	HttpListen         string
+	RuntimeListenAddr  string
+	RuntimeBaseURL     string
+	K8sRuntimeBaseURL  string
 	DaemonAuthToken    string
 	AgentComposeSocket string
 	AgentComposeHost   string
@@ -759,14 +764,23 @@ func loadDaemonHTTPConfig() (daemonHTTPConfig, error) {
 	if err != nil {
 		return daemonHTTPConfig{}, err
 	}
-	return daemonHTTPConfig{
+	settings := daemonHTTPConfig{
 		HttpListen:         httpListen,
+		RuntimeListenAddr:  strings.TrimSpace(os.Getenv(RuntimeListenAddrEnvName)),
+		RuntimeBaseURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("AGENT_COMPOSE_RUNTIME_BASE_URL")), "/"),
+		K8sRuntimeBaseURL:  strings.TrimRight(strings.TrimSpace(os.Getenv("K8S_RUNTIME_BASE_URL")), "/"),
 		DaemonAuthToken:    daemonAuthToken,
 		AgentComposeSocket: agentComposeSocket,
 		AgentComposeHost:   agentComposeHost,
 		SandboxHostSocket:  sandboxHostSocket,
 		SandboxHostMode:    sandboxHostMode,
-	}, nil
+	}
+	if settings.RuntimeListenAddr != "" {
+		if err := settings.resolveSplitRuntimeURLs(); err != nil {
+			return daemonHTTPConfig{}, err
+		}
+	}
+	return settings, nil
 }
 
 // llmEnvConfig holds the LLM endpoint/credentials and the Codex runtime
@@ -779,7 +793,6 @@ type llmEnvConfig struct {
 	LLMMaxOutputTokens     int
 	LLMUpstreamProbe       bool
 	LLMProbeTimeout        time.Duration
-	RuntimeBaseURL         string
 	LLMTimeout             time.Duration
 	CodexRequestMaxRetries uint64
 	CodexStreamMaxRetries  uint64
@@ -793,7 +806,6 @@ func loadLLMEnvConfig(logger *slog.Logger) llmEnvConfig {
 
 	llmModel := os.Getenv("LLM_MODEL")
 	llmMaxOutputTokens := envPositiveInt(logger, "LLM_MAX_OUTPUT_TOKENS")
-	runtimeBaseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("AGENT_COMPOSE_RUNTIME_BASE_URL")), "/")
 
 	llmTimeout := 60 * time.Second
 	if raw := strings.TrimSpace(os.Getenv("LLM_TIMEOUT")); raw != "" {
@@ -838,7 +850,6 @@ func loadLLMEnvConfig(logger *slog.Logger) llmEnvConfig {
 		LLMMaxOutputTokens:     llmMaxOutputTokens,
 		LLMUpstreamProbe:       llmUpstreamProbe,
 		LLMProbeTimeout:        llmProbeTimeout,
-		RuntimeBaseURL:         runtimeBaseURL,
 		LLMTimeout:             llmTimeout,
 		CodexRequestMaxRetries: codexRuntime.requestMaxRetries,
 		CodexStreamMaxRetries:  codexRuntime.streamMaxRetries,
@@ -917,7 +928,6 @@ type driverHomesConfig struct {
 	K8sHome                    string
 	K8sKubeconfigPath          string
 	K8sNamespace               string
-	K8sRuntimeBaseURL          string
 
 	// MicrosandboxDNSRebindProtection is the daemon-level default for the
 	// in-VM DNS rebind protection.
@@ -1000,15 +1010,6 @@ func loadDriverHomesConfig(logger *slog.Logger, dataRoot string) (driverHomesCon
 	if k8sNamespace == "" {
 		k8sNamespace = "default"
 	}
-	// K8sRuntimeBaseURL overrides AGENT_COMPOSE_RUNTIME_BASE_URL for k8s
-	// sandboxes only. It's needed whenever the daemon's own reachable
-	// address differs from what a Pod should call back to - for example a
-	// Tailscale Cluster Egress Service's in-cluster DNS name when the
-	// daemon isn't deployed inside the cluster. Left empty by
-	// default so k8s sandboxes fall back to the daemon-wide value, same as
-	// every other driver.
-	k8sRuntimeBaseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("K8S_RUNTIME_BASE_URL")), "/")
-
 	return driverHomesConfig{
 		RuntimeDriver:              runtimeDriver,
 		BoxliteHome:                boxliteHome,
@@ -1018,7 +1019,6 @@ func loadDriverHomesConfig(logger *slog.Logger, dataRoot string) (driverHomesCon
 		DockerSandboxNetwork:       dockerSandboxNetwork,
 		DockerSandboxNetworkStrict: dockerSandboxNetworkStrict,
 		MicrosandboxHome:           microsandboxHome,
-		K8sRuntimeBaseURL:          k8sRuntimeBaseURL,
 		MicrosandboxMSBPath:        microsandboxMSBPath,
 		MicrosandboxLibPath:        microsandboxLibPath,
 		K8sHome:                    k8sHome,

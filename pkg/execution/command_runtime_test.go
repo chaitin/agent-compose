@@ -85,3 +85,17 @@ func TestCommandRuntimeHelperWorkflows(t *testing.T) {
 		t.Fatalf("stderr artifact = %q err=%v", got, err)
 	}
 }
+
+func TestBuildSandboxExecEnvK8sRuntimeBaseURL(t *testing.T) {
+	cfg := &appconfig.Config{
+		RuntimeBaseURL:    "http://engine.example:7412",
+		K8sRuntimeBaseURL: "http://pods.example:7412",
+	}
+	for driver, want := range map[string]string{"k8s": cfg.K8sRuntimeBaseURL, "docker": cfg.RuntimeBaseURL} {
+		session := &domain.Sandbox{Summary: domain.SandboxSummary{Driver: driver}}
+		env := BuildSandboxExecEnv(t.Context(), cfg, session, "/root")
+		if got := env["AGENT_COMPOSE_RUNTIME_BASE_URL"]; got != want {
+			t.Errorf("%s exec runtime URL = %q, want %q", driver, got, want)
+		}
+	}
+}

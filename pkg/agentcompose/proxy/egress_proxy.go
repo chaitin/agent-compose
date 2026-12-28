@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/chaitin/agent-compose/pkg/egress"
+	"github.com/chaitin/agent-compose/pkg/llms"
 )
 
 // EgressProxyAuthorizer resolves the sandbox a proxy credential belongs to. It
@@ -175,6 +176,7 @@ var blockedEnginePorts = map[int]string{
 // tunnels. It is not an open proxy — a request without a sandbox credential is
 // answered 407 and never decided.
 type EgressProxy struct {
+	managementPort    int
 	authorizer        EgressProxyAuthorizer
 	policies          EgressProxyPolicySource
 	sessionPolicies   EgressProxySessionPolicySource
@@ -245,6 +247,20 @@ func NewEgressProxy(options EgressProxyOptions) (*EgressProxy, error) {
 		logger.Info("egress L7 TLS interception enabled")
 	}
 	return proxy, nil
+}
+
+// WithManagementPort returns a listener-local copy. Block the management port
+// regardless of the hostname or address used to reach the daemon.
+func (p EgressProxy) WithManagementPort(port int) *EgressProxy {
+	p.managementPort = port
+	return &p
+}
+
+func (p *EgressProxy) blockedPortRole(port int, transport egress.Transport) string {
+	if transport != egress.TransportUDP && port == p.managementPort {
+		return "daemon management"
+	}
+	return blockedEnginePorts[port]
 }
 
 // egressDestination is the destination a proxied request asked for, before it
@@ -342,7 +358,7 @@ func (p *EgressProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"sandbox_id", sandboxID, "host", destination.host, "error", err)
 		return
 	}
-	if role, blocked := blockedEnginePorts[destination.port]; blocked {
+	if role := p.blockedPortRole(destination.port, transport); role != "" {
 		p.deny(w, r, egressDenial{sandboxID: sandboxID, destination: destination, request: request, result: egress.Result{
 			Action:     egress.Deny,
 			RuleID:     EgressRuleBlockedPort,
@@ -818,8 +834,8 @@ func (p *EgressProxy) forwardHTTP(w http.ResponseWriter, r *http.Request, destin
 	copyHeader(w.Header(), response.Header)
 	removeHopByHopHeaders(w.Header())
 	w.WriteHeader(response.StatusCode)
-	_, err = io.Copy(w, response.Body)
-	return err
+	// Clients that ignore host:port in NO_PROXY may stream facade responses here.
+	return llms.CopyRuntimeResponseBody(w, response)
 }
 
 // forwardHTTPUpgrade relays one plain-HTTP WebSocket handshake. HTTPS upgrade

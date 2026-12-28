@@ -19,6 +19,7 @@ for file in \
   Chart.yaml values.yaml values.schema.json README.md \
   templates/_helpers.tpl templates/serviceaccount.yaml \
   templates/clusterrole.yaml templates/clusterrolebinding.yaml \
+  templates/networkpolicy-rbac.yaml \
   templates/pvc.yaml templates/service.yaml templates/deployment.yaml \
   templates/NOTES.txt; do
   [[ -f "$CHART_DIR/$file" ]] || fail "missing charts/agent-compose/$file"
@@ -36,6 +37,18 @@ if grep -R -n -E 'hostPath:|privileged:|/dev/kvm' "$CHART_DIR/templates" >/dev/n
   fail 'in-cluster daemon chart templates must not add sandbox hostPath, privilege, or KVM requirements'
 fi
 
+assert_env() {
+  local name=$1 value=$2
+  awk -v name="$name" -v value="$value" '
+    $1 == "-" && $2 == "name:" && $3 == name {
+      count++
+      getline
+      if ($1 == "value:" && ($2 == "\"" value "\"" || (value != "" && $2 == value))) matched++
+    }
+    END { exit !(count == 1 && matched == 1) }
+  ' "$rendered" || fail "expected one explicit $name=$value"
+}
+
 if command -v helm >/dev/null 2>&1; then
   rendered=$(mktemp)
   trap 'rm -f "$rendered"' EXIT
@@ -44,8 +57,46 @@ if command -v helm >/dev/null 2>&1; then
   helm template agent-compose "$CHART_DIR" --namespace team-a >"$rendered" \
     || fail 'helm template rejected charts/agent-compose'
   assert_contains "$rendered" 'value: "team-a"'
-  assert_contains "$rendered" 'value: "http://agent-compose.team-a.svc.cluster.local:7410"'
   assert_contains "$rendered" 'namespace: team-a'
+  assert_env AGENT_COMPOSE_RUNTIME_LISTEN_ADDR ''
+  assert_env AGENT_COMPOSE_RUNTIME_BASE_URL 'http://agent-compose.team-a.svc.cluster.local:7410'
+  if grep -Eq 'name: runtime$|targetPort: runtime$|resources: \["networkpolicies"\]' "$rendered"; then
+    fail 'the default chart must not add a workload port or NetworkPolicy permissions'
+  fi
+
+  # Explicit env entries take precedence over values imported from a local .env Secret.
+  secret='extraEnvFrom[0].secretRef.name=agent-compose-env'
+  helm template agent-compose "$CHART_DIR" --namespace team-a --set "$secret" >"$rendered"
+  assert_contains "$rendered" 'name: agent-compose-env'
+  assert_env AGENT_COMPOSE_RUNTIME_LISTEN_ADDR ''
+  assert_env AGENT_COMPOSE_RUNTIME_BASE_URL 'http://agent-compose.team-a.svc.cluster.local:7410'
+  assert_env K8S_RUNTIME_BASE_URL 'http://agent-compose.team-a.svc.cluster.local:7410'
+
+  helm template agent-compose "$CHART_DIR" --namespace team-a --set "$secret" \
+    --set runtime.listenerPort=7412 --set runtime.sandboxNamespace=guests >"$rendered"
+  assert_env HTTP_LISTEN '0.0.0.0:7410'
+  assert_env AGENT_COMPOSE_RUNTIME_LISTEN_ADDR '0.0.0.0:7412'
+  assert_env AGENT_COMPOSE_RUNTIME_BASE_URL 'http://agent-compose.team-a.svc.cluster.local:7412'
+  assert_env K8S_RUNTIME_BASE_URL 'http://agent-compose.team-a.svc.cluster.local:7412'
+  assert_contains "$rendered" 'containerPort: 7410'
+  assert_contains "$rendered" 'containerPort: 7412'
+  assert_contains "$rendered" 'port: 7412'
+  assert_contains "$rendered" 'targetPort: runtime'
+  assert_contains "$rendered" 'targetPort: http'
+  [[ $(grep -c 'port: http$' "$rendered") == 3 ]] || fail 'all probes must stay on the management port'
+  assert_contains "$rendered" 'namespace: guests'
+  assert_contains "$rendered" 'resources: ["networkpolicies"]'
+  helm template agent-compose "$CHART_DIR" --set runtime.listenerPort=7412 --set rbac.create=false \
+    --set runtime.runtimeBaseURL=http://engine.example:7412 \
+    --set 'extraEnv[0].name=K8S_RUNTIME_BASE_URL' --set 'extraEnv[0].value=http://pods.example:7412' >"$rendered"
+  assert_env AGENT_COMPOSE_RUNTIME_BASE_URL 'http://engine.example:7412'
+  assert_env K8S_RUNTIME_BASE_URL 'http://pods.example:7412'
+  if grep -Fq 'resources: ["networkpolicies"]' "$rendered"; then
+    fail 'rbac.create=false must not grant NetworkPolicy permissions'
+  fi
+  if helm template agent-compose "$CHART_DIR" --set runtime.listenerPort=7410 >/dev/null 2>&1; then
+    fail 'workload and management ports must differ'
+  fi
 fi
 
 printf 'Kubernetes deployment manifests passed\n'

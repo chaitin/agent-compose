@@ -143,7 +143,7 @@ func BuildSandboxExecEnv(ctx context.Context, config *appconfig.Config, session 
 	for key, value := range managedRuntimeEnvMap(session.RuntimeEnvItems) {
 		env[key] = value
 	}
-	if base := strings.TrimRight(strings.TrimSpace(config.RuntimeBaseURL), "/"); base != "" {
+	if base := config.RuntimeBaseURLForDriver(session.Summary.Driver); base != "" {
 		env["AGENT_COMPOSE_RUNTIME_BASE_URL"] = base
 	}
 	env["GOPATH"] = "/usr/local/go"

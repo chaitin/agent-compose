@@ -6,8 +6,9 @@
 # unix socket that carries the daemon<->sandbox-host RPC.
 #
 # Both services also share one network namespace, so a guest reaches the daemon
-# through the `agent-compose:7410` alias and the daemon reaches the port
-# forwards the sandbox-host opens. That namespace is held by the `netns`
+# through the `agent-compose` alias on the configured runtime port (7410
+# by default). The daemon reaches the port forwards the sandbox-host opens.
+# That namespace is held by the `netns`
 # service, which only sleeps, rather than by either of them: Docker joins a
 # `service:` network namespace only when the joining container starts, so if
 # the sandbox-host held it, any restart of the sandbox-host (a crash, an OOM

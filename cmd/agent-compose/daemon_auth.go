@@ -19,7 +19,7 @@ func newDaemonAuthMiddleware(conf *config.Config) echo.MiddlewareFunc {
 	tokenHash := sha256.Sum256([]byte(conf.DaemonAuthToken))
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			if conf.DaemonAuthToken == "" || trustedLocalSocketRequest(c.Request()) || daemonAuthExemptRequest(c.Request(), conf.JupyterProxyBasePath) {
+			if conf.DaemonAuthToken == "" || trustedLocalSocketRequest(c.Request()) || daemonAuthExemptRequest(c.Request(), conf) {
 				return next(c)
 			}
 			presented, ok := requestBearerToken(c.Request())
@@ -48,17 +48,17 @@ func requestBearerToken(r *http.Request) (string, bool) {
 	return token, token != "" && strings.TrimSpace(token) == token && !strings.ContainsAny(token, " \t\r\n")
 }
 
-func daemonAuthExemptRequest(r *http.Request, jupyterBasePath string) bool {
+func daemonAuthExemptRequest(r *http.Request, conf *config.Config) bool {
 	if r == nil || r.URL == nil {
 		return false
 	}
 	if strings.HasPrefix(r.URL.Path, "/"+healthv1connect.HealthServiceName+"/") {
 		return true
 	}
-	if agentcomposeapp.IsRuntimeLLMFacadeRequest(r) {
+	if conf.RuntimeListenAddr == "" && agentcomposeapp.IsRuntimeLLMFacadeRequest(r) {
 		return true
 	}
-	jupyterBasePath = strings.TrimRight(jupyterBasePath, "/")
+	jupyterBasePath := strings.TrimRight(conf.JupyterProxyBasePath, "/")
 	if jupyterBasePath != "" && (r.URL.Path == jupyterBasePath || strings.HasPrefix(r.URL.Path, jupyterBasePath+"/")) {
 		return true
 	}

@@ -128,7 +128,7 @@ func TestServerFailsClosedWhenTheProxyRefuses(t *testing.T) {
 }
 
 func TestServerConnectsEngineEndpointsIntegration(t *testing.T) {
-	proxy := startFakeConnectProxy(t, "200 Connection Established", false)
+	proxy := startFakeConnectProxy(t, "403 Forbidden", false)
 	echo := startEchoServer(t)
 	socket := filepath.Join(t.TempDir(), "supervisor.sock")
 	startSupervisor(t, ServerOptions{
@@ -157,6 +157,17 @@ func TestServerConnectsEngineEndpointsIntegration(t *testing.T) {
 	}
 	if proxy.requestCount() != 0 {
 		t.Fatalf("proxy received %d requests for a direct engine endpoint, want 0", proxy.requestCount())
+	}
+
+	// A different port on the same host must still go through policy.
+	other := startEchoServer(t)
+	denied, err := client.Connect(t.Context(), other, Identity{})
+	if err == nil {
+		_ = denied.Close()
+		t.Fatal("unexpected direct connection to another port")
+	}
+	if !errors.Is(err, ErrSupervisorUnavailable) || proxy.requestCount() != 1 {
+		t.Fatalf("second port: error = %v, proxy requests = %d, want one proxy refusal", err, proxy.requestCount())
 	}
 }
 

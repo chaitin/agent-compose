@@ -16,7 +16,9 @@ runtime:
   # Empty means the Helm release namespace. Set this only when the daemon's
   # ServiceAccount is intentionally allowed to create sandbox Pods elsewhere.
   sandboxNamespace: ""
-  # Empty means the in-cluster Service DNS address rendered by the chart.
+  # Zero shares service.port. Use a distinct workload port, for example 7412.
+  listenerPort: 0
+  # Empty means the in-cluster Service DNS address on the workload port.
   runtimeBaseURL: ""
 
 data:
@@ -55,6 +57,7 @@ affinity: {}
 
 # Additional daemon environment variables. Do not override the managed
 # RUNTIME_DRIVER, K8S_NAMESPACE, DATA_ROOT, HTTP_LISTEN,
-# AGENT_COMPOSE_RUNTIME_BASE_URL, or DEFAULT_IMAGE entries.
+# AGENT_COMPOSE_RUNTIME_LISTEN_ADDR, AGENT_COMPOSE_RUNTIME_BASE_URL, or
+# DEFAULT_IMAGE entries.
 extraEnv: []
 extraEnvFrom: []

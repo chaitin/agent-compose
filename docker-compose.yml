@@ -4,6 +4,7 @@ services:
     container_name: agent-compose
     restart: always
     environment:
+      AGENT_COMPOSE_RUNTIME_LISTEN_ADDR: ${AGENT_COMPOSE_RUNTIME_LISTEN_ADDR:-}
       AGENT_COMPOSE_RUNTIME_BASE_URL: ${AGENT_COMPOSE_RUNTIME_BASE_URL:-http://agent-compose:7410}
       SANDBOX_INIT_SOCKET_DIR: ${SANDBOX_INIT_SOCKET_DIR:-/data/run/agent}
     volumes:

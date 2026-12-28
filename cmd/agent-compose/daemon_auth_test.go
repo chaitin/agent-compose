@@ -13,13 +13,14 @@ import (
 
 func TestDaemonAuthMiddleware(t *testing.T) {
 	tests := []struct {
-		name       string
-		token      string
-		header     string
-		path       string
-		method     string
-		trusted    bool
-		wantStatus int
+		name          string
+		token         string
+		runtimeListen string
+		header        string
+		path          string
+		method        string
+		trusted       bool
+		wantStatus    int
 	}{
 		{name: "disabled", path: "/api/version", method: http.MethodGet, wantStatus: http.StatusNoContent},
 		{name: "missing", token: "secret", path: "/api/version", method: http.MethodGet, wantStatus: http.StatusUnauthorized},
@@ -28,6 +29,7 @@ func TestDaemonAuthMiddleware(t *testing.T) {
 		{name: "trusted socket", token: "secret", path: "/api/version", method: http.MethodGet, trusted: true, wantStatus: http.StatusNoContent},
 		{name: "health exempt", token: "secret", path: "/health.v1.HealthService/Status", method: http.MethodPost, wantStatus: http.StatusNoContent},
 		{name: "runtime llm exempt", token: "secret", path: "/api/runtime/sandboxes/s-1/llm/openai/v1/responses", method: http.MethodPost, wantStatus: http.StatusNoContent},
+		{name: "runtime llm protected when split", token: "secret", runtimeListen: "127.0.0.1:7411", path: "/api/runtime/sandboxes/s-1/llm/openai/v1/responses", method: http.MethodPost, wantStatus: http.StatusUnauthorized},
 		{name: "jupyter exempt", token: "secret", path: "/jupyter/s-1/lab", method: http.MethodGet, wantStatus: http.StatusNoContent},
 		{name: "webhook ingestion exempt", token: "secret", path: "/api/webhooks/webhook.github.push", method: http.MethodPost, wantStatus: http.StatusNoContent},
 		{name: "webhook management protected", token: "secret", path: "/api/webhook-sources", method: http.MethodGet, wantStatus: http.StatusUnauthorized},
@@ -38,7 +40,11 @@ func TestDaemonAuthMiddleware(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			app := echo.New()
-			app.Use(newDaemonAuthMiddleware(&config.Config{DaemonAuthToken: test.token, JupyterProxyBasePath: "/jupyter"}))
+			app.Use(newDaemonAuthMiddleware(&config.Config{
+				DaemonAuthToken:      test.token,
+				RuntimeListenAddr:    test.runtimeListen,
+				JupyterProxyBasePath: "/jupyter",
+			}))
 			app.Any("/*", func(c echo.Context) error { return c.NoContent(http.StatusNoContent) })
 			req := httptest.NewRequest(test.method, test.path, nil)
 			if test.header != "" {

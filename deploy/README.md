@@ -176,6 +176,25 @@ again. The profile admits the daemon endpoints on the network, the host bridge
 gateway, and other containers on the network; Docker's embedded DNS still
 answers queries, so the deny is on routed destinations, not names.
 
+## Separate workload and management ports
+
+Compose defaults to a shared listener at `http://agent-compose:7410`.
+To move the LLM facade and forward proxy together, set both entries in
+`.env` and run `docker compose up -d` to apply the new container environment.
+
+```dotenv
+AGENT_COMPOSE_RUNTIME_LISTEN_ADDR=0.0.0.0:7412
+AGENT_COMPOSE_RUNTIME_BASE_URL=http://agent-compose:7412
+```
+
+This leaves 7411 available for `CAP_GRPC_LISTEN`. Both the base and KVM
+configurations publish only the management port on host loopback. Guests
+reach the workload port on the Compose network. Restrict direct access to
+management even on that network. Verify the callback URL from the guest
+network and recreate sandboxes that still have the previous endpoint.
+See the [CLI manual](../docs/pages/command-line-manual.md#dedicated-workload-listener)
+for `NO_PROXY` upgrade behavior.
+
 ## Uninstall
 
 Ordinary uninstall stops the Compose project and removes installer-managed
