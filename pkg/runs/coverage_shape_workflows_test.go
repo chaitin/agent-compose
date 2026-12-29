@@ -2217,7 +2217,7 @@ func testProjectRunStickyReplacement(t *testing.T, inUse bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if result, err := (sandboxes.StickyRetirementCleaner{Lifecycle: *lifecycle}).Clean(fixture.ctx, time.Time{}); err != nil || result.Removed != 1 || !fixture.driver.stopped {
+		if result, err := (sandboxes.StickyRetirementCleaner{Lifecycle: lifecycle}).Clean(fixture.ctx, time.Time{}); err != nil || result.Removed != 1 || !fixture.driver.stopped {
 			t.Fatalf("retire idle sandbox: result=%+v, stopped=%v, err=%v", result, fixture.driver.stopped, err)
 		}
 	} else if oldSandbox.Summary.VMStatus != domain.VMStatusStopped {

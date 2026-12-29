@@ -57,14 +57,14 @@ func (l *Lifecycle) RetireStickySandbox(ctx context.Context, sandboxID string) (
 // StickyRetirementCleaner retries only journaled stops, not every unbound
 // sandbox. It does not remove sandbox data or override its stopped-runtime policy.
 type StickyRetirementCleaner struct {
-	Lifecycle Lifecycle
+	Lifecycle *Lifecycle
 	OnStopped func(context.Context, *domain.Sandbox)
 }
 
 func (c StickyRetirementCleaner) Name() string { return "sticky-sandbox-retirement" }
 
 func (c StickyRetirementCleaner) Clean(ctx context.Context, _ time.Time) (cleanup.Result, error) {
-	if c.Lifecycle.Config == nil || c.Lifecycle.Config.SandboxRoot == "" {
+	if c.Lifecycle == nil || c.Lifecycle.Config == nil || c.Lifecycle.Config.SandboxRoot == "" {
 		return cleanup.Result{}, fmt.Errorf("sticky retirement sandbox root is required")
 	}
 	records, warnings := ListOwnershipRecords(c.Lifecycle.Config.SandboxRoot)

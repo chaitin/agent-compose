@@ -219,11 +219,15 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 				return SandboxResult{Sandbox: sandbox}, err
 			}
 			if sandbox.Summary.VMStatus == domain.VMStatusRunning {
-				refreshed, err := lifecycle.RefreshRunningLocked(ctx, sandbox, sandboxes.RefreshOptions{})
+				refreshed, err := lifecycle.RefreshRunningLocked(ctx, sandbox, sandboxes.RefreshOptions{
+					EventType:    "sandbox.resumed",
+					EventMessage: "sandbox resumed for project run",
+				})
 				if err != nil {
 					return SandboxResult{Sandbox: sandbox}, err
 				}
 				lifecycle.TrackExecution(ctx, refreshed.Summary.ID)
+				c.publishProjectRunSandboxTopic(run.ProjectID, "agent-compose.sandbox.resumed", refreshed)
 				return SandboxResult{Sandbox: refreshed, Warnings: warnings}, nil
 			}
 			resumed, err := lifecycle.ResumeLocked(ctx, sandbox, sandboxes.ResumeOptions{

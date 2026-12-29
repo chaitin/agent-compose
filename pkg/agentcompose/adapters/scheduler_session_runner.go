@@ -327,7 +327,6 @@ func (r *SchedulerSandboxRunner) Ensure(ctx context.Context, scheduler domain.Sc
 			}
 			return r.AgentExecutor.PrepareSandboxAgentEnvironment(prepareCtx, sb, cfg.AgentConfig, cfg.AgentDefinition)
 		},
-		CapsetIDs:        scheduler.Summary.CapsetIDs,
 		DeferAccessIndex: isSticky,
 	})
 	if err != nil {

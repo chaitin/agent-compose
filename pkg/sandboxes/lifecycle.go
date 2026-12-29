@@ -106,6 +106,15 @@ func (l *Lifecycle) Lock(sandboxID string) func() {
 	return l.Locks.Lock(sandboxID)
 }
 
+// TryLock attempts to acquire the per-sandbox lifecycle lock without blocking.
+// It is nil-safe on both l and l.Locks.
+func (l *Lifecycle) TryLock(sandboxID string) (func(), bool) {
+	if l == nil {
+		return func() {}, true
+	}
+	return l.Locks.TryLock(sandboxID)
+}
+
 // TrackExecution records an active execution reference for sandboxID on
 // l.Locks. It is nil-safe on both l and l.Locks.
 func (l *Lifecycle) TrackExecution(ctx context.Context, sandboxID string) {
@@ -300,7 +309,14 @@ func (l *Lifecycle) ReconcileRuntimeState(ctx context.Context, session *domain.S
 	if !ok || alive {
 		return session, nil
 	}
-	unlock := l.Lock(session.Summary.ID)
+	unlock, locked := l.TryLock(session.Summary.ID)
+	if !locked {
+		// Another lifecycle transition or long-running exec/attach holds this
+		// sandbox's lock. Skip opportunistic reconciliation so list/get/stop
+		// callers (including stop's pre-lock force-stop cancellation) are never
+		// blocked behind an active exec.
+		return session, nil
+	}
 	defer unlock()
 
 	current, err := l.Store.GetSandbox(ctx, session.Summary.ID)

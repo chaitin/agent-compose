@@ -465,23 +465,20 @@ func TestSchedulerSandboxRunnerConcurrentEnsureConsumesIndependentGenerations(t 
 	}
 }
 
-// TestSchedulerSandboxRunnerEnsureReleasesFileWorkspaceLockOnEnsurerPanic
-// covers a third finding from the same review: fileWorkspaceReadLock's
-// unlock was called manually right after workspaceEnsurer.Ensure instead of
-// via defer. If that call panics (an unexpected error from the underlying
-// copy/driver/store layers), the manual unlock never runs and the
-// per-workspace-id lock stays held forever — every later scheduler
-// Ensure/Resume for that agent's inline file workspace would then block on
-// the lock permanently, a lasting availability failure. This drives an
-// ensurer that panics on its first call, recovers (as the caller would),
-// and asserts a second Ensure call for the same workspace still completes
-// instead of hanging on the leaked lock.
-func TestSchedulerSandboxRunnerEnsureReleasesFileWorkspaceLockOnEnsurerPanic(t *testing.T) {
+// TestSchedulerSandboxRunnerEnsureReleasesLifecycleLockOnEnsurerPanic verifies
+// that a panic inside WorkspaceEnsurer.Ensure during SchedulerSandboxRunner's
+// create/start path does not leak the created sandbox's per-sandbox lifecycle
+// lock or wedge subsequent Ensure calls. Legacy preset file-workspace read lock
+// serialization and panic release now live in pkg/workspaces.Provisioner and
+// are covered directly in pkg/workspaces/provisioner_concurrency_test.go.
+func TestSchedulerSandboxRunnerEnsureReleasesLifecycleLockOnEnsurerPanic(t *testing.T) {
 	ctx := context.Background()
 	bridge, driver := newTestSandboxRPCBridge(t)
 	var calls int32
-	ensurer := &recordingSchedulerWorkspaceEnsurer{ensure: func(context.Context, *domain.Sandbox) error {
+	var panickedSandboxID string
+	ensurer := &recordingSchedulerWorkspaceEnsurer{ensure: func(_ context.Context, sb *domain.Sandbox) error {
 		if atomic.AddInt32(&calls, 1) == 1 {
+			panickedSandboxID = sb.Summary.ID
 			panic("simulated workspaceEnsurer.Ensure panic")
 		}
 		return nil
@@ -521,6 +518,15 @@ func TestSchedulerSandboxRunnerEnsureReleasesFileWorkspaceLockOnEnsurerPanic(t *
 		t.Fatalf("Ensure returned instead of panicking")
 	}()
 
+	if panickedSandboxID == "" {
+		t.Fatalf("expected panicked Ensure call to record sandbox id")
+	}
+	unlock, locked := runner.lifecycle.TryLock(panickedSandboxID)
+	if !locked {
+		t.Fatalf("lifecycle lock for sandbox %s remained held after workspaceEnsurer.Ensure panic", panickedSandboxID)
+	}
+	unlock()
+
 	done := make(chan error, 1)
 	go func() {
 		_, _, err := runner.Ensure(ctx, scheduler, domain.SchedulerAgentRequest{BindingTriggerID: "trigger-panic-2", SandboxPolicy: domain.SchedulerSandboxPolicyNew}, false)
@@ -532,7 +538,7 @@ func TestSchedulerSandboxRunnerEnsureReleasesFileWorkspaceLockOnEnsurerPanic(t *
 			t.Fatalf("second Ensure call after ensurer panic returned error: %v", err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatalf("second Ensure call for the same workspace hung, want the per-workspace lock released after the first call's ensurer panic")
+		t.Fatalf("second Ensure call for the same workspace hung after the first call's ensurer panic")
 	}
 }
 

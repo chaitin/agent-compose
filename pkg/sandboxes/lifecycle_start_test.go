@@ -920,3 +920,186 @@ func TestRemovalCoordinatorFailedDeletionIntentCommitDoesNotIssueSecondUpdate(t 
 		t.Fatalf("journal LifecycleState = %q, want active", record.LifecycleState)
 	}
 }
+
+func TestLifecycleRefreshRunningLockedClearsStoppedRuntimeAndPublishesRequestedEvent(t *testing.T) {
+	session := lifecycleTestSession("session-refresh-event", driverpkg.RuntimeDriverDocker, domain.VMStatusRunning)
+	session.StoppedRuntime = &domain.StoppedRuntime{State: domain.StoppedRuntimeStateReleased}
+	store := &fakeLifecycleStore{session: session}
+	ensurer := &recordingWorkspaceEnsurer{}
+	driver := &recordingSandboxDriver{startErr: errors.New("must not start")}
+	notifier := &fakeLifecycleNotifier{}
+	indexer := &fakeSandboxAccessIndexer{}
+	lifecycle := &Lifecycle{
+		Config:           &appconfig.Config{SandboxRoot: t.TempDir()},
+		Store:            store,
+		WorkspaceEnsurer: ensurer,
+		Driver:           driver,
+		Notifier:         notifier,
+		AccessIndexer:    indexer,
+		Locks:            NewLifecycleLocks(),
+	}
+
+	refreshed, err := lifecycle.RefreshRunningLocked(context.Background(), session, RefreshOptions{
+		EventType:    "sandbox.resumed",
+		EventMessage: "sandbox resumed for project run",
+	})
+	if err != nil {
+		t.Fatalf("RefreshRunningLocked returned error: %v", err)
+	}
+	if refreshed.StoppedRuntime != nil {
+		t.Fatalf("StoppedRuntime = %#v, want nil", refreshed.StoppedRuntime)
+	}
+	if store.updated != 1 || store.events != 1 {
+		t.Fatalf("store updated/events = %d/%d, want 1/1", store.updated, store.events)
+	}
+	if notifier.updated != 1 || notifier.dashboard != "sandbox_updated" || notifier.events != 1 {
+		t.Fatalf("notifier = %#v, want updated=1 dashboard=sandbox_updated events=1", notifier)
+	}
+	if driver.calls != 0 || ensurer.calls != 1 || len(indexer.indexed) != 1 {
+		t.Fatalf("driver/ensurer/indexed = %d/%d/%d, want 0/1/1", driver.calls, ensurer.calls, len(indexer.indexed))
+	}
+}
+
+func TestLifecycleReclaimedWorkspaceRejectedWithoutMarkingFailed(t *testing.T) {
+	newReclaimed := func(id, status string) *domain.Sandbox {
+		s := lifecycleTestSession(id, driverpkg.RuntimeDriverDocker, status)
+		s.WorkspaceReclamation = &domain.SandboxWorkspaceReclamation{
+			State:       domain.SandboxWorkspaceReclamationStateReclaimed,
+			CompletedAt: time.Now().UTC(),
+		}
+		return s
+	}
+
+	t.Run("Resume keeps STOPPED status", func(t *testing.T) {
+		session := newReclaimed("session-reclaimed-resume", domain.VMStatusStopped)
+		store := &fakeLifecycleStore{session: session}
+		ensurer := &recordingWorkspaceEnsurer{}
+		driver := &recordingSandboxDriver{}
+		lifecycle := &Lifecycle{
+			Config:           &appconfig.Config{SandboxRoot: t.TempDir()},
+			Store:            store,
+			WorkspaceEnsurer: ensurer,
+			Driver:           driver,
+			Locks:            NewLifecycleLocks(),
+		}
+
+		_, err := lifecycle.Resume(context.Background(), session.Summary.ID, ResumeOptions{})
+		if !errors.Is(err, domain.ErrFailedPrecondition) {
+			t.Fatalf("Resume error = %v, want ErrFailedPrecondition", err)
+		}
+		if store.session.Summary.VMStatus != domain.VMStatusStopped {
+			t.Fatalf("VMStatus = %q, want STOPPED", store.session.Summary.VMStatus)
+		}
+		if store.updated != 0 || ensurer.calls != 0 || driver.calls != 0 {
+			t.Fatalf("unexpected side effects: updated=%d ensurer=%d driver=%d", store.updated, ensurer.calls, driver.calls)
+		}
+	})
+
+	t.Run("EnsureProxyReady keeps STOPPED status", func(t *testing.T) {
+		session := newReclaimed("session-reclaimed-proxy", domain.VMStatusStopped)
+		store := &fakeLifecycleStore{
+			session:    session,
+			proxyState: domain.ProxyState{Enabled: true, HostPort: unusedTCPPort(t), GuestPort: 8888},
+		}
+		ensurer := &recordingWorkspaceEnsurer{}
+		driver := &recordingSandboxDriver{}
+		lifecycle := &Lifecycle{
+			Config:           &appconfig.Config{SandboxRoot: t.TempDir(), SandboxStartTimeout: time.Second},
+			Store:            store,
+			WorkspaceEnsurer: ensurer,
+			Driver:           driver,
+			Locks:            NewLifecycleLocks(),
+		}
+
+		_, _, err := lifecycle.EnsureProxyReady(context.Background(), session.Summary.ID)
+		if !errors.Is(err, domain.ErrFailedPrecondition) {
+			t.Fatalf("EnsureProxyReady error = %v, want ErrFailedPrecondition", err)
+		}
+		if store.session.Summary.VMStatus != domain.VMStatusStopped {
+			t.Fatalf("VMStatus = %q, want STOPPED", store.session.Summary.VMStatus)
+		}
+		if store.updated != 0 || ensurer.calls != 0 || driver.calls != 0 {
+			t.Fatalf("unexpected side effects: updated=%d ensurer=%d driver=%d", store.updated, ensurer.calls, driver.calls)
+		}
+	})
+
+	t.Run("RefreshRunningLocked keeps RUNNING status", func(t *testing.T) {
+		session := newReclaimed("session-reclaimed-refresh", domain.VMStatusRunning)
+		store := &fakeLifecycleStore{session: session}
+		ensurer := &recordingWorkspaceEnsurer{}
+		lifecycle := &Lifecycle{
+			Config:           &appconfig.Config{SandboxRoot: t.TempDir()},
+			Store:            store,
+			WorkspaceEnsurer: ensurer,
+			Locks:            NewLifecycleLocks(),
+		}
+
+		_, err := lifecycle.RefreshRunningLocked(context.Background(), session, RefreshOptions{})
+		if !errors.Is(err, domain.ErrFailedPrecondition) {
+			t.Fatalf("RefreshRunningLocked error = %v, want ErrFailedPrecondition", err)
+		}
+		if store.session.Summary.VMStatus != domain.VMStatusRunning {
+			t.Fatalf("VMStatus = %q, want RUNNING", store.session.Summary.VMStatus)
+		}
+		if store.updated != 0 || ensurer.calls != 0 {
+			t.Fatalf("unexpected side effects: updated=%d ensurer=%d", store.updated, ensurer.calls)
+		}
+	})
+}
+
+func TestLifecycleReconcileRuntimeStateSkipsWhenLockHeld(t *testing.T) {
+	session := lifecycleTestSession("session-reconcile-locked", driverpkg.RuntimeDriverDocker, domain.VMStatusRunning)
+	store := &syncLifecycleStore{session: session, vmState: domain.VMState{StartedAt: time.Now().UTC()}}
+	locks := NewLifecycleLocks()
+	lifecycle := &Lifecycle{
+		Config:   &appconfig.Config{SandboxRoot: t.TempDir(), RuntimeDriver: driverpkg.RuntimeDriverDocker},
+		Store:    store,
+		Liveness: fakeRuntimeLiveness{alive: false, ok: true},
+		Locks:    locks,
+	}
+
+	unlock := locks.Lock(session.Summary.ID)
+	unlocked := false
+	defer func() {
+		if !unlocked {
+			unlock()
+		}
+	}()
+
+	done := make(chan struct{})
+	var got *domain.Sandbox
+	var err error
+	go func() {
+		defer close(done)
+		got, err = lifecycle.ReconcileRuntimeState(context.Background(), session)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("ReconcileRuntimeState blocked while lifecycle lock was held")
+	}
+	if err != nil {
+		t.Fatalf("ReconcileRuntimeState returned error: %v", err)
+	}
+	if got.Summary.VMStatus != domain.VMStatusRunning || store.updated != 0 || store.events != 0 {
+		t.Fatalf("locked reconcile mutated sandbox: got=%#v updated=%d events=%d", got, store.updated, store.events)
+	}
+
+	unlock()
+	unlocked = true
+	// After the lock is released, TryLock succeeds and cleans up map entries.
+	gotAfter, err := lifecycle.ReconcileRuntimeState(context.Background(), session)
+	if err != nil {
+		t.Fatalf("ReconcileRuntimeState after unlock returned error: %v", err)
+	}
+	if gotAfter.Summary.VMStatus != domain.VMStatusStopped {
+		t.Fatalf("VMStatus after unlock = %q, want STOPPED", gotAfter.Summary.VMStatus)
+	}
+	locks.mu.Lock()
+	remaining := len(locks.locks)
+	locks.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("lifecycle lock map leaked %d entries after TryLock release", remaining)
+	}
+}

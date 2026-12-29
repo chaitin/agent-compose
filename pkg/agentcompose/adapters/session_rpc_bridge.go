@@ -343,15 +343,8 @@ func (b *SandboxRPCBridge) ReconcileRuntimeState(ctx context.Context, session *d
 }
 
 func (b *SandboxRPCBridge) StickyRetirementCleaner() sandboxes.StickyRetirementCleaner {
-	var lifecycle sandboxes.Lifecycle
-	if b.lifecycle != nil {
-		lifecycle = *b.lifecycle
-	}
-	if b.configDB != nil && lifecycle.DetachedRuns == nil {
-		lifecycle.DetachedRuns = b.configDB
-	}
 	return sandboxes.StickyRetirementCleaner{
-		Lifecycle: lifecycle,
+		Lifecycle: b.lifecycle,
 		OnStopped: func(ctx context.Context, sandbox *domain.Sandbox) {
 			b.publishSandboxLifecycle(ctx, "agent-compose.session.stopped", sandbox, "scheduler")
 		},

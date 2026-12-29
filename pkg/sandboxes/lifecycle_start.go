@@ -37,6 +37,11 @@ type ResumeOptions struct {
 type RefreshOptions struct {
 	CapsetIDs            []string // GuideWriter falls back to sandbox capset tags when empty
 	WriteCapabilityGuide bool
+	// EventType, when non-empty, persists and publishes a sandbox lifecycle
+	// event together with sandbox-updated stream and dashboard notifications
+	// after the refresh succeeds.
+	EventType    string
+	EventMessage string
 }
 
 type ResumeResult struct {
@@ -160,8 +165,10 @@ func (l *Lifecycle) ResumeLocked(ctx context.Context, sandbox *domain.Sandbox, o
 
 // RefreshRunningLocked refreshes workspace mounts, capability guide files, and
 // capability access indexing for an already RUNNING sandbox while the caller
-// owns its lifecycle lock. It never starts the VM, never mutates VMStatus, and
-// never marks a live sandbox FAILED on workspace-ensure error.
+// owns its lifecycle lock, clearing any stale StoppedRuntime marker and
+// optionally persisting/publishing a lifecycle event when opts.EventType is
+// non-empty. It never starts the VM, never mutates VMStatus, and never marks a
+// live sandbox FAILED on workspace-ensure error.
 func (l *Lifecycle) RefreshRunningLocked(ctx context.Context, sandbox *domain.Sandbox, opts RefreshOptions) (*domain.Sandbox, error) {
 	if sandbox == nil {
 		return nil, fmt.Errorf("sandbox is required")
@@ -191,6 +198,29 @@ func (l *Lifecycle) RefreshRunningLocked(ctx context.Context, sandbox *domain.Sa
 	}
 	if opts.WriteCapabilityGuide && l.GuideWriter != nil {
 		l.GuideWriter(ctx, sandbox, opts.CapsetIDs)
+	}
+	if sandbox.StoppedRuntime != nil {
+		sandbox.StoppedRuntime = nil
+		if err := l.Store.UpdateSandbox(ctx, sandbox); err != nil {
+			return nil, err
+		}
+	}
+	if opts.EventType != "" {
+		l.publishSandboxUpdated(&sandbox.Summary)
+		event := domain.SandboxEvent{
+			ID:        uuid.NewString(),
+			Type:      opts.EventType,
+			Level:     "info",
+			Message:   opts.EventMessage,
+			CreatedAt: time.Now().UTC(),
+		}
+		_ = l.Store.AddEvent(ctx, sandbox.Summary.ID, event)
+		l.publishEventAdded(sandbox.Summary.ID, event)
+		reloaded, err := l.reloadLocked(ctx, sandbox)
+		if err != nil {
+			return nil, err
+		}
+		sandbox = reloaded
 	}
 	if l.AccessIndexer != nil {
 		l.AccessIndexer.IndexSandbox(ctx, sandbox)
@@ -298,6 +328,9 @@ func (l *Lifecycle) provisionAndStart(ctx context.Context, sandbox *domain.Sandb
 	if _, err := nextVMStatus(sandbox.Summary.VMStatus, transitionEvent); err != nil {
 		return nil, err
 	}
+	// Pre-start admission guard: a sandbox whose workspace was already reclaimed
+	// by retention policy is ineligible to resume and keeps its existing status
+	// rather than transitioning to FAILED.
 	if domain.SandboxWorkspaceUnavailable(sandbox) {
 		return nil, domain.ClassifyError(domain.ErrFailedPrecondition, "sandbox workspace was reclaimed and cannot be resumed", nil)
 	}

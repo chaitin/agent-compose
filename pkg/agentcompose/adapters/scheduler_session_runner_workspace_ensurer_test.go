@@ -836,13 +836,15 @@ func TestIntegrationSchedulerStickyReplacementWhileOldSandboxInUse(t *testing.T)
 	if err != nil || !found || binding.SandboxID != replacement.Summary.ID {
 		t.Fatalf("sticky binding = %+v, found=%v, err=%v", binding, found, err)
 	}
-	cleaner := sandboxes.StickyRetirementCleaner{Lifecycle: *runner.lifecycle}
+	cleaner := sandboxes.StickyRetirementCleaner{Lifecycle: runner.lifecycle}
 	if result, err := cleaner.Clean(ctx, time.Time{}); err != nil || result.Skipped != 1 || len(driver.stopCalls) != 0 {
 		t.Fatalf("cleanup interrupted active sandbox: result=%+v, stops=%v, err=%v", result, driver.stopCalls, err)
 	}
 	sandboxes.ReleaseExecution(oldExec)
 	// Recovery from disk does not depend on the runner that did the swap.
-	cleaner.Lifecycle.Locks = sandboxes.NewLifecycleLocks()
+	recoveredLifecycle := *runner.lifecycle
+	recoveredLifecycle.Locks = sandboxes.NewLifecycleLocks()
+	cleaner.Lifecycle = &recoveredLifecycle
 	if result, err := cleaner.Clean(ctx, time.Time{}); err != nil || result.Removed != 1 || !slices.Equal(driver.stopCalls, []string{old.Summary.ID}) {
 		t.Fatalf("idle cleanup: result=%+v, stops=%v, err=%v", result, driver.stopCalls, err)
 	}

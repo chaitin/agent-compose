@@ -168,6 +168,11 @@ func (s *Store) loadSandboxFromDir(id, sandboxDir string) (*Sandbox, error) {
 	if strings.TrimSpace(session.Summary.ShortID) == "" {
 		session.Summary.ShortID = identity.ShortID(session.Summary.ID)
 	}
+	// Legacy metadata written without a vm_status field defaults to STOPPED so
+	// the strict lifecycle FSM can still stop, resume, or remove those records.
+	if strings.TrimSpace(session.Summary.VMStatus) == "" {
+		session.Summary.VMStatus = VMStatusStopped
+	}
 	driver, err := driverpkg.ResolveSandboxRuntimeDriver(session.Summary.Driver, s.config.RuntimeDriver)
 	if err != nil {
 		return nil, fmt.Errorf("%w: session metadata %s has invalid driver: %w", errInvalidSandboxMetadata, id, err)

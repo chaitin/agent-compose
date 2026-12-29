@@ -119,3 +119,38 @@ func (l *LifecycleLocks) Lock(sandboxID string) func() {
 		l.mu.Unlock()
 	}
 }
+
+// TryLock attempts to acquire the per-sandbox lifecycle lock without blocking.
+// If another operation already owns the lock, it returns (nil, false).
+func (l *LifecycleLocks) TryLock(sandboxID string) (func(), bool) {
+	if l == nil {
+		return func() {}, true
+	}
+	sandboxID = strings.TrimSpace(sandboxID)
+	l.mu.Lock()
+	if l.locks == nil {
+		l.locks = make(map[string]*lifecycleLock)
+	}
+	lock := l.locks[sandboxID]
+	if lock == nil {
+		lock = &lifecycleLock{}
+		l.locks[sandboxID] = lock
+	}
+	if !lock.mu.TryLock() {
+		l.mu.Unlock()
+		return nil, false
+	}
+	lock.users++
+	l.mu.Unlock()
+
+	return func() {
+		lock.mu.Unlock()
+
+		l.mu.Lock()
+		lock.users--
+		if lock.users == 0 && l.locks[sandboxID] == lock {
+			delete(l.locks, sandboxID)
+		}
+		l.mu.Unlock()
+	}, true
+}
