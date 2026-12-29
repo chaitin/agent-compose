@@ -366,7 +366,7 @@ func writeRecoveryArchive(t *testing.T, archiveRoot, sandboxID, archiveID string
 type recoveryStore struct{}
 
 func (recoveryStore) GetSandbox(_ context.Context, id string) (*domain.Sandbox, error) {
-	return &domain.Sandbox{Summary: domain.SandboxSummary{ID: id}}, nil
+	return &domain.Sandbox{Summary: domain.SandboxSummary{ID: id, VMStatus: domain.VMStatusDeleting}}, nil
 }
 
 func (recoveryStore) ListSandboxes(context.Context, domain.SandboxListOptions) (domain.SandboxListResult, error) {

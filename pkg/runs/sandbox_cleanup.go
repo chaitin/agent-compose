@@ -22,7 +22,7 @@ func (c *Controller) cleanupProjectRunSandboxByPolicy(ctx context.Context, sandb
 			}
 			return err
 		}
-		unlock := c.lifecycleLocks.Lock(sandbox.Summary.ID)
+		unlock := c.lifecycle.Lock(sandbox.Summary.ID)
 		defer unlock()
 		if err := c.stopProjectRunSandboxLocked(ctx, sandbox); err != nil {
 			return err
@@ -48,7 +48,7 @@ func (c *Controller) cleanupProjectRunSandboxByPolicy(ctx context.Context, sandb
 }
 
 func (c *Controller) stopProjectRunSandbox(ctx context.Context, sandbox *domain.Sandbox) error {
-	lifecycle, err := c.stopLifecycle()
+	lifecycle, err := c.requireLifecycle()
 	if err != nil {
 		return err
 	}
@@ -59,7 +59,7 @@ func (c *Controller) stopProjectRunSandbox(ctx context.Context, sandbox *domain.
 // stopProjectRunSandboxLocked stops a project-run sandbox while the caller
 // owns its lifecycle lock for runtime removal.
 func (c *Controller) stopProjectRunSandboxLocked(ctx context.Context, sandbox *domain.Sandbox) error {
-	lifecycle, err := c.stopLifecycle()
+	lifecycle, err := c.requireLifecycle()
 	if err != nil {
 		return err
 	}
@@ -67,50 +67,9 @@ func (c *Controller) stopProjectRunSandboxLocked(ctx context.Context, sandbox *d
 	return err
 }
 
-func (c *Controller) stopLifecycle() (sandboxes.Lifecycle, error) {
-	if c.store == nil {
-		return sandboxes.Lifecycle{}, fmt.Errorf("sandbox store is required")
+func (c *Controller) requireLifecycle() (*sandboxes.Lifecycle, error) {
+	if c == nil || c.lifecycle == nil {
+		return nil, fmt.Errorf("sandbox lifecycle is required")
 	}
-	lifecycleStore, ok := c.store.(sandboxes.LifecycleStore)
-	if !ok {
-		return sandboxes.Lifecycle{}, fmt.Errorf("sandbox lifecycle store is required")
-	}
-	if c.driver == nil {
-		return sandboxes.Lifecycle{}, fmt.Errorf("sandbox driver is required")
-	}
-	detached, _ := c.configDB.(sandboxes.DetachedRunReader)
-	return sandboxes.Lifecycle{
-		Config:        c.config,
-		Store:         lifecycleStore,
-		Driver:        c.driver,
-		AccessRevoker: c.capTokens,
-		Notifier: runSandboxLifecycleNotifier{
-			streams:   c.streams,
-			dashboard: c.dashboard,
-		},
-		Locks: c.lifecycleLocks, DetachedRuns: detached,
-	}, nil
-}
-
-type runSandboxLifecycleNotifier struct {
-	streams   *sandboxes.StreamBroker
-	dashboard DashboardNotifier
-}
-
-func (n runSandboxLifecycleNotifier) PublishSandboxUpdated(summary *domain.SandboxSummary) {
-	if n.streams != nil {
-		n.streams.PublishSandboxUpdated(summary)
-	}
-}
-
-func (n runSandboxLifecycleNotifier) PublishEventAdded(sandboxID string, event domain.SandboxEvent) {
-	if n.streams != nil {
-		n.streams.PublishEventAdded(sandboxID, event)
-	}
-}
-
-func (n runSandboxLifecycleNotifier) NotifyDashboard(reason string) {
-	if n.dashboard != nil {
-		n.dashboard.Notify(reason)
-	}
+	return c.lifecycle, nil
 }

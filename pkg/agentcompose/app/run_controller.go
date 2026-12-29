@@ -26,7 +26,6 @@ import (
 	"github.com/chaitin/agent-compose/pkg/storage/sandboxstore"
 	"github.com/chaitin/agent-compose/pkg/telemetry"
 	"github.com/chaitin/agent-compose/pkg/volumes"
-	"github.com/chaitin/agent-compose/pkg/workspaces"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 )
 
@@ -38,12 +37,11 @@ func NewRunController(di do.Injector) (*runs.Controller, error) {
 	imageBackends := do.MustInvoke[*adapters.ImageBackends](di)
 	runtimeProvider := do.MustInvoke[adapters.RuntimeProvider](di)
 	return runs.NewController(runs.ControllerDependencies{
-		Config:           do.MustInvoke[*appconfig.Config](di),
-		Store:            do.MustInvoke[*sandboxstore.Store](di),
-		ConfigDB:         do.MustInvoke[*configstore.ConfigStore](di),
-		WorkspaceEnsurer: do.MustInvoke[workspaces.WorkspaceEnsurer](di),
-		Driver:           do.MustInvoke[*adapters.SandboxDriver](di),
-		Executor:         do.MustInvoke[*adapters.AgentExecutor](di),
+		Config:   do.MustInvoke[*appconfig.Config](di),
+		Store:    do.MustInvoke[*sandboxstore.Store](di),
+		ConfigDB: do.MustInvoke[*configstore.ConfigStore](di),
+		Driver:   do.MustInvoke[*adapters.SandboxDriver](di),
+		Executor: do.MustInvoke[*adapters.AgentExecutor](di),
 		Runtime: func(session *domain.Sandbox) (runs.Runtime, error) {
 			return runtimeProvider.ForSession(session)
 		},
@@ -57,11 +55,11 @@ func NewRunController(di do.Injector) (*runs.Controller, error) {
 		Observer:        do.MustInvoke[*eventStreamBridge](di),
 		CapTokens:       do.MustInvoke[*adapters.CapabilitySandboxResolver](di),
 		RunLogs:         do.MustInvoke[*runs.RunLogHub](di),
-		LifecycleLocks:  do.MustInvoke[*sandboxes.LifecycleLocks](di),
 		Removal:         do.MustInvoke[*sandboxes.RemovalCoordinator](di),
 		Completion:      do.MustInvoke[*runs.CompletionManager](di),
 		Recorder:        do.MustInvoke[*telemetry.Recorder](di),
 		Uploads:         runUploadResolver(do.MustInvoke[runInputStore](di).Store),
+		Lifecycle:       do.MustInvoke[*sandboxes.Lifecycle](di),
 	}), nil
 }
 
@@ -75,34 +73,23 @@ func runUploadResolver(store *runinputs.Store) runs.UploadResolver {
 }
 
 type runCompletionStopper struct {
-	detached  sandboxes.DetachedRunReader
-	config    *appconfig.Config
-	store     *sandboxstore.Store
-	driver    *adapters.SandboxDriver
-	streams   *sandboxes.StreamBroker
-	locks     *sandboxes.LifecycleLocks
-	capTokens *adapters.CapabilitySandboxResolver
+	lifecycle *sandboxes.Lifecycle
 }
 
 func (s runCompletionStopper) Stop(ctx context.Context, sandbox *domain.Sandbox) error {
-	return stopProjectSandbox(ctx, stopProjectSandboxDeps{
-		OnlyIfIdle:    true,
-		DetachedRuns:  s.detached,
-		SandboxRoot:   s.config.SandboxRoot,
-		Locks:         s.locks,
-		Store:         s.store,
-		Driver:        s.driver,
-		Streams:       s.streams,
-		AccessRevoker: s.capTokens,
-	}, sandbox)
+	if sandbox == nil {
+		return nil
+	}
+	if s.lifecycle == nil || s.lifecycle.Store == nil {
+		return fmt.Errorf("sandbox store is required")
+	}
+	_, err := s.lifecycle.StopIfIdle(ctx, sandbox)
+	return err
 }
 
 func NewRunCompletionManager(di do.Injector) (*runs.CompletionManager, error) {
 	stopper := runCompletionStopper{
-		detached: do.MustInvoke[*configstore.ConfigStore](di),
-		config:   do.MustInvoke[*appconfig.Config](di), store: do.MustInvoke[*sandboxstore.Store](di),
-		driver: do.MustInvoke[*adapters.SandboxDriver](di), streams: do.MustInvoke[*sandboxes.StreamBroker](di),
-		locks: do.MustInvoke[*sandboxes.LifecycleLocks](di), capTokens: do.MustInvoke[*adapters.CapabilitySandboxResolver](di),
+		lifecycle: do.MustInvoke[*sandboxes.Lifecycle](di),
 	}
 	return runs.NewCompletionManager(runs.CompletionManagerDeps{
 		Store:     do.MustInvoke[*configstore.ConfigStore](di),

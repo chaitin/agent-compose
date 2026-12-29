@@ -60,16 +60,23 @@ func TestRunsControllerRunSpanJoinsCallerTrace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRecorder returned error: %v", err)
 	}
+	driver := &fakeControllerDriver{store: store}
+	executor := &fakeControllerExecutor{}
 	controller := NewController(ControllerDependencies{
-		Config:           config,
-		Store:            store,
-		ConfigDB:         configDB,
-		WorkspaceEnsurer: &controllerWorkspaceEnsurer{},
-		Driver:           &fakeControllerDriver{store: store},
-		Executor:         &fakeControllerExecutor{},
-		Runtime:          func(*domain.Sandbox) (Runtime, error) { return &fakeControllerRuntime{}, nil },
-		Images:           fakeControllerImages{},
-		Recorder:         telemetryRecorder,
+		Config:   config,
+		Store:    store,
+		ConfigDB: configDB,
+		Driver:   driver,
+		Executor: executor,
+		Runtime:  func(*domain.Sandbox) (Runtime, error) { return &fakeControllerRuntime{}, nil },
+		Images:   fakeControllerImages{},
+		Recorder: telemetryRecorder,
+		Lifecycle: newTestRunLifecycle(testRunLifecycleDeps{
+			Config:   config,
+			Store:    store,
+			Driver:   driver,
+			Executor: executor,
+		}),
 	})
 	ctx := domain.NewContextWithTraceContext(context.Background(), domain.TraceContext{Traceparent: traceparent})
 	stream := &StreamSink{

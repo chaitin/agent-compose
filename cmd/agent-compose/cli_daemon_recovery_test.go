@@ -129,7 +129,7 @@ func decodeJSONBody(reader io.Reader, target any) error {
 type daemonRecoveryStore struct{}
 
 func (daemonRecoveryStore) GetSandbox(_ context.Context, id string) (*domain.Sandbox, error) {
-	return &domain.Sandbox{Summary: domain.SandboxSummary{ID: id}}, nil
+	return &domain.Sandbox{Summary: domain.SandboxSummary{ID: id, VMStatus: domain.VMStatusDeleting}}, nil
 }
 
 func (daemonRecoveryStore) ListSandboxes(context.Context, domain.SandboxListOptions) (domain.SandboxListResult, error) {

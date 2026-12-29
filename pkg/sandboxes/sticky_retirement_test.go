@@ -35,7 +35,7 @@ func TestStickyRetirementRetryAndRuntimeFence(t *testing.T) {
 				t.Fatalf("retire active sandbox: stopped=%v err=%v", driver.stopped, err)
 			}
 			ReleaseExecution(active)
-			cleaner := StickyRetirementCleaner{Lifecycle: lifecycle}
+			cleaner := StickyRetirementCleaner{Lifecycle: &lifecycle}
 			if laterStart {
 				store.vmState.StartAttemptedAt = start.Add(time.Second)
 			} else {

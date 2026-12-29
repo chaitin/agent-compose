@@ -211,3 +211,35 @@ func assertWorkspaceProvisioningPersistenceEqual(t *testing.T, got *domain.Sandb
 		t.Errorf("workspace provisioning updated_at = %s, want %s", got.UpdatedAt, want.UpdatedAt)
 	}
 }
+
+func TestGetSandboxNormalizesLegacyEmptyVMStatusToStopped(t *testing.T) {
+	ctx := context.Background()
+	sandboxRoot := filepath.Join(t.TempDir(), "sandboxes")
+	store := newWorkspaceProvisioningPersistenceStore(t, sandboxRoot)
+
+	sandboxID := "legacy-empty-vm-status"
+	sandboxDir := store.SandboxDir(sandboxID)
+	if err := os.MkdirAll(sandboxDir, 0o755); err != nil {
+		t.Fatalf("create sandbox directory: %v", err)
+	}
+	legacyMetadata := []byte(`{
+  "summary": {
+    "id": "legacy-empty-vm-status",
+    "title": "Legacy Empty Status",
+    "driver": "docker",
+    "vm_status": ""
+  }
+}
+`)
+	if err := os.WriteFile(filepath.Join(sandboxDir, "metadata.json"), legacyMetadata, 0o644); err != nil {
+		t.Fatalf("write legacy metadata: %v", err)
+	}
+
+	got, err := store.GetSandbox(ctx, sandboxID)
+	if err != nil {
+		t.Fatalf("GetSandbox legacy empty vm_status returned error: %v", err)
+	}
+	if got.Summary.VMStatus != VMStatusStopped {
+		t.Fatalf("VMStatus = %q, want %q", got.Summary.VMStatus, VMStatusStopped)
+	}
+}

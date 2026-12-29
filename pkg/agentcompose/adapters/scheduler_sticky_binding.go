@@ -74,7 +74,7 @@ func (r *SchedulerSandboxRunner) reuseCompatibleSchedulerBinding(ctx context.Con
 }
 
 func (r *SchedulerSandboxRunner) loadOrResumeSchedulerBinding(ctx context.Context, binding domain.SchedulerBinding) (*domain.Sandbox, string, bool, error) {
-	unlock := r.LifecycleLocks.Lock(binding.SandboxID)
+	unlock := r.lifecycle.Lock(binding.SandboxID)
 	defer unlock()
 	current, found, err := r.ConfigDB.GetSchedulerBinding(ctx, binding.SchedulerID, binding.TriggerID)
 	if err != nil {
@@ -85,7 +85,7 @@ func (r *SchedulerSandboxRunner) loadOrResumeSchedulerBinding(ctx context.Contex
 	}
 	session, eventType, err := r.loadOrResumeLocked(ctx, binding.SandboxID)
 	if err == nil {
-		r.LifecycleLocks.TrackExecution(ctx, binding.SandboxID)
+		r.lifecycle.TrackExecution(ctx, binding.SandboxID)
 	}
 	return session, eventType, true, err
 }

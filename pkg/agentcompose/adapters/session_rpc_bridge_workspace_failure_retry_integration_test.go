@@ -341,7 +341,7 @@ func installIntegrationRecordingProvisioner(bridge *SandboxRPCBridge) *integrati
 		store:    bridge.store,
 		statuses: make(map[string][]string),
 	}
-	bridge.workspaceEnsurer = workspaces.NewProvisioner(bridge.config, bridge.configDB, recordingStore)
+	bridge.lifecycle.WorkspaceEnsurer = workspaces.NewProvisioner(bridge.config, bridge.configDB, recordingStore)
 	return recordingStore
 }
 

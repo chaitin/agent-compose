@@ -31,46 +31,50 @@ type SchedulerVolumeResolver interface {
 }
 
 type SchedulerSandboxRunner struct {
-	Config               *appconfig.Config
-	Store                *sandboxstore.Store
-	ConfigDB             *configstore.ConfigStore
-	workspaceEnsurer     workspaces.WorkspaceEnsurer
-	Driver               sandboxes.SandboxDriver
-	Cap                  capabilities.Provider
-	Volumes              SchedulerVolumeResolver
-	Streams              *sandboxes.StreamBroker
-	Publisher            schedulers.ControllerPublisher
-	CapTokens            *CapabilitySandboxResolver
-	AgentExecutor        *AgentExecutor
-	LifecycleLocks       *sandboxes.LifecycleLocks
-	inlineWorkspaceLocks *sandboxes.LifecycleLocks
+	Config        *appconfig.Config
+	Store         *sandboxstore.Store
+	ConfigDB      *configstore.ConfigStore
+	Cap           capabilities.Provider
+	Volumes       SchedulerVolumeResolver
+	Streams       *sandboxes.StreamBroker
+	Publisher     schedulers.ControllerPublisher
+	AgentExecutor *AgentExecutor
+	lifecycle     *sandboxes.Lifecycle
 }
 
 // SchedulerSandboxRunnerDeps bundles NewSchedulerSandboxRunner's required
 // dependencies.
 type SchedulerSandboxRunnerDeps struct {
-	Config           *appconfig.Config
-	Store            *sandboxstore.Store
-	ConfigDB         *configstore.ConfigStore
-	WorkspaceEnsurer workspaces.WorkspaceEnsurer
-	Driver           sandboxes.SandboxDriver
-	Cap              capabilities.Provider
-	VolumeResolver   SchedulerVolumeResolver
-	Streams          *sandboxes.StreamBroker
-	Publisher        schedulers.ControllerPublisher
-	CapTokens        *CapabilitySandboxResolver
-	AgentExecutor    *AgentExecutor
+	Config         *appconfig.Config
+	Store          *sandboxstore.Store
+	ConfigDB       *configstore.ConfigStore
+	Cap            capabilities.Provider
+	VolumeResolver SchedulerVolumeResolver
+	Streams        *sandboxes.StreamBroker
+	Publisher      schedulers.ControllerPublisher
+	AgentExecutor  *AgentExecutor
+	Lifecycle      *sandboxes.Lifecycle
 }
 
-func NewSchedulerSandboxRunner(deps SchedulerSandboxRunnerDeps, locks ...*sandboxes.LifecycleLocks) *SchedulerSandboxRunner {
-	runner := &SchedulerSandboxRunner{Config: deps.Config, Store: deps.Store, ConfigDB: deps.ConfigDB, workspaceEnsurer: deps.WorkspaceEnsurer, Driver: deps.Driver, Cap: deps.Cap, Volumes: deps.VolumeResolver, Streams: deps.Streams, Publisher: deps.Publisher, CapTokens: deps.CapTokens, AgentExecutor: deps.AgentExecutor, inlineWorkspaceLocks: sandboxes.NewLifecycleLocks()}
-	if len(locks) > 0 {
-		runner.LifecycleLocks = locks[0]
+func NewSchedulerSandboxRunner(deps SchedulerSandboxRunnerDeps) *SchedulerSandboxRunner {
+	return &SchedulerSandboxRunner{
+		Config:        deps.Config,
+		Store:         deps.Store,
+		ConfigDB:      deps.ConfigDB,
+		Cap:           deps.Cap,
+		Volumes:       deps.VolumeResolver,
+		Streams:       deps.Streams,
+		Publisher:     deps.Publisher,
+		AgentExecutor: deps.AgentExecutor,
+		lifecycle:     deps.Lifecycle,
 	}
-	if runner.LifecycleLocks == nil {
-		runner.LifecycleLocks = sandboxes.NewLifecycleLocks()
+}
+
+func (r *SchedulerSandboxRunner) requireLifecycle() (*sandboxes.Lifecycle, error) {
+	if r == nil || r.lifecycle == nil {
+		return nil, fmt.Errorf("sandbox lifecycle is required")
 	}
-	return runner
+	return r.lifecycle, nil
 }
 
 func (r *SchedulerSandboxRunner) Shutdown(ctx context.Context, sessionID string) error {
@@ -83,7 +87,10 @@ func (r *SchedulerSandboxRunner) stopSession(ctx context.Context, sessionID stri
 		return nil
 	}
 	stopCtx := context.WithoutCancel(ctx)
-	lifecycle := r.stopLifecycle()
+	lifecycle, err := r.requireLifecycle()
+	if err != nil {
+		return err
+	}
 	var outcome sandboxes.StopOutcome
 	var stopErr error
 	if retire {
@@ -106,23 +113,6 @@ func (r *SchedulerSandboxRunner) stopSession(ctx context.Context, sessionID stri
 	}
 	r.publish(stopCtx, "agent-compose.session.stopped", schedulers.SessionTopicPayload(outcome.Sandbox, "scheduler"))
 	return nil
-}
-
-func (r *SchedulerSandboxRunner) stopLifecycle() sandboxes.Lifecycle {
-	var detached sandboxes.DetachedRunReader
-	if r.ConfigDB != nil {
-		detached = r.ConfigDB
-	}
-	return sandboxes.Lifecycle{
-		Config:        r.Config,
-		Store:         r.Store,
-		Driver:        r.Driver,
-		AccessRevoker: r.CapTokens,
-		Notifier: sandboxLifecycleNotifier{
-			streams: r.Streams,
-		},
-		Locks: r.LifecycleLocks, DetachedRuns: detached,
-	}
 }
 
 // resolvedSchedulerSandboxConfig is the sandbox configuration
@@ -319,72 +309,50 @@ func (r *SchedulerSandboxRunner) Ensure(ctx context.Context, scheduler domain.Sc
 		}
 	}
 
+	lifecycle, err := r.requireLifecycle()
+	if err != nil {
+		return nil, "", err
+	}
 	session, err := r.createSchedulerSandbox(ctx, scheduler, request, cfg)
 	if err != nil {
 		return nil, "", err
 	}
-	workspaceSnapshot, agentDefinition, agentConfig := cfg.WorkspaceSnapshot, cfg.AgentDefinition, cfg.AgentConfig
-	effectivePolicy, forceNew, configHash := cfg.EffectivePolicy, cfg.ForceNew, cfg.ConfigHash
-	ensureErr := func() error {
-		unlock := r.fileWorkspaceReadLock(workspaceSnapshot)
-		defer unlock()
-		return r.workspaceEnsurer.Ensure(ctx, session)
-	}()
-	if ensureErr != nil {
-		session.Summary.VMStatus = domain.VMStatusFailed
-		_ = r.Store.UpdateSandbox(ctx, session)
-		return nil, "", ensureErr
-	}
+	isSticky := cfg.EffectivePolicy == domain.SchedulerSandboxPolicySticky && !cfg.ForceNew
 	// Commands and agent turns prepare their own capability files at exec
 	// time, including on the running-sticky fast path.
-	if r.AgentExecutor == nil {
-		session.Summary.VMStatus = domain.VMStatusFailed
-		_ = r.Store.UpdateSandbox(ctx, session)
-		return nil, "", fmt.Errorf("agent executor is required")
-	}
-	if err := r.AgentExecutor.PrepareSandboxAgentEnvironment(ctx, session, agentConfig, agentDefinition); err != nil {
-		session.Summary.VMStatus = domain.VMStatusFailed
-		_ = r.Store.UpdateSandbox(ctx, session)
+	loaded, err := lifecycle.StartCreated(ctx, session, sandboxes.StartOptions{
+		PrepareAgent: func(prepareCtx context.Context, sb *domain.Sandbox) error {
+			if r.AgentExecutor == nil {
+				return fmt.Errorf("agent executor is required")
+			}
+			return r.AgentExecutor.PrepareSandboxAgentEnvironment(prepareCtx, sb, cfg.AgentConfig, cfg.AgentDefinition)
+		},
+		DeferAccessIndex: isSticky,
+	})
+	if err != nil {
 		return nil, "", err
 	}
-	if err := r.Driver.StartSandboxVM(ctx, session); err != nil {
-		session.Summary.VMStatus = domain.VMStatusFailed
-		_ = r.Store.UpdateSandbox(ctx, session)
-		return nil, "", err
-	}
-	session.Summary.VMStatus = domain.VMStatusRunning
-	if err := r.Store.UpdateSandbox(ctx, session); err != nil {
-		return nil, "", err
-	}
-	if r.Streams != nil {
-		r.Streams.PublishSandboxUpdated(&session.Summary)
-	}
-	event := domain.SandboxEvent{ID: uuid.NewString(), Type: "sandbox.created", Level: "info", Message: fmt.Sprintf("sandbox started with %s driver using guest image %s", session.Summary.Driver, session.Summary.GuestImage), CreatedAt: time.Now().UTC()}
-	_ = r.Store.AddEvent(ctx, session.Summary.ID, event)
-	if r.Streams != nil {
-		r.Streams.PublishEventAdded(session.Summary.ID, event)
-	}
-	r.LifecycleLocks.TrackExecution(ctx, session.Summary.ID)
-	if effectivePolicy == domain.SchedulerSandboxPolicySticky && !forceNew {
+	lifecycle.TrackExecution(ctx, loaded.Summary.ID)
+	if isSticky {
 		claimed, err := r.bindSchedulerSandbox(ctx, domain.SchedulerBinding{
 			SchedulerID:         scheduler.Summary.ID,
 			TriggerID:           request.BindingTriggerID,
-			SandboxID:           session.Summary.ID,
-			SandboxConfigHash:   configHash,
+			SandboxID:           loaded.Summary.ID,
+			SandboxConfigHash:   cfg.ConfigHash,
 			SchedulerConfigHash: cfg.BaseConfigHash,
 		}, previousBinding)
 		if err != nil || !claimed {
 			sandboxes.ReleaseExecution(ctx)
 		}
 		if err != nil {
-			_ = r.Shutdown(ctx, session.Summary.ID)
+			_ = r.Shutdown(ctx, loaded.Summary.ID)
 			return nil, "", fmt.Errorf("persist scheduler sticky sandbox binding: %w", err)
 		}
 		if !claimed {
-			if err := r.Shutdown(ctx, session.Summary.ID); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := r.Shutdown(ctx, loaded.Summary.ID); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return nil, "", fmt.Errorf("retire unclaimed scheduler sticky sandbox: %w", err)
 			}
-			winner, eventType, reused, err := r.reuseWinningSchedulerBinding(ctx, scheduler.Summary.ID, request.BindingTriggerID, configHash)
+			winner, eventType, reused, err := r.reuseWinningSchedulerBinding(ctx, scheduler.Summary.ID, request.BindingTriggerID, cfg.ConfigHash)
 			if err != nil {
 				return nil, "", fmt.Errorf("reuse concurrently claimed scheduler sticky sandbox: %w", err)
 			}
@@ -393,13 +361,8 @@ func (r *SchedulerSandboxRunner) Ensure(ctx context.Context, scheduler domain.Sc
 			}
 			return nil, "", fmt.Errorf("scheduler sticky sandbox binding changed concurrently")
 		}
+		lifecycle.IndexSandboxAccess(ctx, loaded)
 	}
-	loaded, err := r.Store.GetSandbox(ctx, session.Summary.ID)
-	if err != nil {
-		return nil, "", err
-	}
-	domain.RestoreSandboxTransientFields(loaded, session)
-	r.indexCapabilitySandbox(ctx, loaded)
 	r.publish(ctx, "agent-compose.session.created", map[string]any{
 		"sandboxId":     loaded.Summary.ID,
 		"title":         loaded.Summary.Title,
@@ -412,17 +375,17 @@ func (r *SchedulerSandboxRunner) Ensure(ctx context.Context, scheduler domain.Sc
 }
 
 func (r *SchedulerSandboxRunner) Load(ctx context.Context, sessionID string) (*domain.Sandbox, error) {
-	unlock := r.LifecycleLocks.Lock(sessionID)
+	unlock := r.lifecycle.Lock(sessionID)
 	defer unlock()
 	session, err := r.Store.GetSandbox(ctx, sessionID)
 	if err == nil && session.Summary.VMStatus == domain.VMStatusRunning {
-		r.LifecycleLocks.TrackExecution(ctx, sessionID)
+		r.lifecycle.TrackExecution(ctx, sessionID)
 	}
 	return session, err
 }
 
 func (r *SchedulerSandboxRunner) LoadOrResume(ctx context.Context, sessionID string) (*domain.Sandbox, string, error) {
-	unlock := r.LifecycleLocks.Lock(sessionID)
+	unlock := r.lifecycle.Lock(sessionID)
 	defer unlock()
 	return r.loadOrResumeLocked(ctx, sessionID)
 }
@@ -432,74 +395,25 @@ func (r *SchedulerSandboxRunner) loadOrResumeLocked(ctx context.Context, session
 	if err != nil {
 		return nil, "", err
 	}
-	// The lifecycle journal records the deletion intent before the metadata
-	// status does, and a running sandbox returns early below, so the journal
-	// must be checked first: otherwise a scheduled run could keep using a
-	// runtime that deletion recovery is about to remove (#918).
-	if sandboxes.DeletionPending(r.Config.SandboxRoot, sessionID) || session.Summary.VMStatus == domain.VMStatusDeleting {
-		return nil, "", fmt.Errorf("sandbox %s is being deleted", sessionID)
-	}
-	if session.Summary.VMStatus == domain.VMStatusRunning {
-		r.indexCapabilitySandbox(ctx, session)
-		return session, "", nil
-	}
-	if validator, ok := r.Driver.(sandboxes.SandboxRuntimeValidator); ok {
-		if err := validator.ValidateSandboxRuntime(session); err != nil {
-			return nil, "", err
-		}
-	}
-	ensureErr := func() error {
-		unlock := r.fileWorkspaceReadLock(session.Workspace)
-		defer unlock()
-		return r.workspaceEnsurer.Ensure(ctx, session)
-	}()
-	if ensureErr != nil {
-		return nil, "", ensureErr
-	}
-	vmState, err := r.Store.GetVMState(session.Summary.ID)
+	lifecycle, err := r.requireLifecycle()
 	if err != nil {
 		return nil, "", err
 	}
-	if vmState.StartedAt.IsZero() || sandboxes.RuntimeReleaseIntentional(session) {
-		if err := r.AgentExecutor.PrepareSandboxAgentEnvironmentFromTags(ctx, session); err != nil {
-			return nil, "", err
-		}
-	}
-	if err := r.Driver.StartSandboxVM(ctx, session); err != nil {
-		return nil, "", err
-	}
-	session.StoppedRuntime = nil
-	session.Summary.VMStatus = domain.VMStatusRunning
-	if err := r.Store.UpdateSandbox(ctx, session); err != nil {
-		return nil, "", err
-	}
-	if r.Streams != nil {
-		r.Streams.PublishSandboxUpdated(&session.Summary)
-	}
-	event := domain.SandboxEvent{ID: uuid.NewString(), Type: "sandbox.resumed", Level: "info", Message: fmt.Sprintf("sandbox resumed with %s driver using guest image %s", session.Summary.Driver, session.Summary.GuestImage), CreatedAt: time.Now().UTC()}
-	_ = r.Store.AddEvent(ctx, session.Summary.ID, event)
-	if r.Streams != nil {
-		r.Streams.PublishEventAdded(session.Summary.ID, event)
-	}
-	loaded, err := r.Store.GetSandbox(ctx, session.Summary.ID)
+	res, err := lifecycle.ResumeLocked(ctx, session, sandboxes.ResumeOptions{})
 	if err != nil {
 		return nil, "", err
 	}
-	domain.RestoreSandboxTransientFields(loaded, session)
-	r.indexCapabilitySandbox(ctx, loaded)
+	if !res.Resumed {
+		lifecycle.IndexSandboxAccess(ctx, res.Sandbox)
+		return res.Sandbox, "", nil
+	}
 	r.publish(ctx, "agent-compose.session.resumed", map[string]any{
-		"sandboxId": loaded.Summary.ID,
-		"title":     loaded.Summary.Title,
-		"driver":    loaded.Summary.Driver,
+		"sandboxId": res.Sandbox.Summary.ID,
+		"title":     res.Sandbox.Summary.Title,
+		"driver":    res.Sandbox.Summary.Driver,
 		"source":    "scheduler",
 	})
-	return loaded, "scheduler.sandbox.resumed", nil
-}
-
-func (r *SchedulerSandboxRunner) indexCapabilitySandbox(ctx context.Context, session *domain.Sandbox) {
-	if r != nil && r.CapTokens != nil {
-		r.CapTokens.IndexSandbox(ctx, session)
-	}
+	return res.Sandbox, "scheduler.sandbox.resumed", nil
 }
 
 func (r *SchedulerSandboxRunner) ResolveSchedulerAgentDefinition(ctx context.Context, scheduler domain.Scheduler) (*domain.AgentDefinition, error) {
@@ -550,15 +464,6 @@ func (r *SchedulerSandboxRunner) resolveWorkspaceSnapshot(ctx context.Context, r
 		return nil, "", err
 	}
 	return snapshot, workspaceID, nil
-}
-
-// fileWorkspaceReadLock serializes legacy preset reads. Inline preparations use
-// separate immutable generations and do not share a content directory.
-func (r *SchedulerSandboxRunner) fileWorkspaceReadLock(workspace *domain.SandboxWorkspace) func() {
-	if workspace == nil || workspace.Type != "file" || workspace.SnapshotID != "" || strings.TrimSpace(workspace.ID) == "" {
-		return func() {}
-	}
-	return r.inlineWorkspaceLocks.Lock(workspace.ID)
 }
 
 func (r *SchedulerSandboxRunner) workspaceSnapshot(ctx context.Context, workspaceID string) (*domain.SandboxWorkspace, error) {

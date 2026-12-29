@@ -24,14 +24,9 @@ func TestSchedulerSandboxRunnerLoadOrResumeRejectsPendingDeletionIntent(t *testi
 	for _, status := range []string{domain.VMStatusRunning, domain.VMStatusStopped} {
 		t.Run(status, func(t *testing.T) {
 			bridge, driver := newTestSandboxRPCBridge(t)
-			runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-				Config:           bridge.config,
-				Store:            bridge.store,
-				ConfigDB:         bridge.configDB,
-				WorkspaceEnsurer: bridge.workspaceEnsurer,
-				Driver:           driver,
-				Streams:          bridge.streams,
-				AgentExecutor:    bridge.agentExecutor,
+			runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+				Bridge: bridge,
+				Driver: driver,
 			})
 			sandbox, err := bridge.store.CreateSandbox(ctx, "pending deletion", "", driverpkg.RuntimeDriverDocker, "", "", "scheduler", nil, nil, nil)
 			if err != nil {

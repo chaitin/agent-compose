@@ -14,7 +14,7 @@ import (
 // RetireStickySandbox stops a superseded sandbox if idle, or journals the stop
 // for cleanup. Callers claim the retiring binding before invoking this method;
 // they may install its replacement once the old stop is durable.
-func (l Lifecycle) RetireStickySandbox(ctx context.Context, sandboxID string) (StopOutcome, error) {
+func (l *Lifecycle) RetireStickySandbox(ctx context.Context, sandboxID string) (StopOutcome, error) {
 	unlock := l.Locks.Lock(sandboxID)
 	defer unlock()
 	sandbox, err := l.Store.GetSandbox(ctx, sandboxID)
@@ -57,14 +57,14 @@ func (l Lifecycle) RetireStickySandbox(ctx context.Context, sandboxID string) (S
 // StickyRetirementCleaner retries only journaled stops, not every unbound
 // sandbox. It does not remove sandbox data or override its stopped-runtime policy.
 type StickyRetirementCleaner struct {
-	Lifecycle Lifecycle
+	Lifecycle *Lifecycle
 	OnStopped func(context.Context, *domain.Sandbox)
 }
 
 func (c StickyRetirementCleaner) Name() string { return "sticky-sandbox-retirement" }
 
 func (c StickyRetirementCleaner) Clean(ctx context.Context, _ time.Time) (cleanup.Result, error) {
-	if c.Lifecycle.Config == nil || c.Lifecycle.Config.SandboxRoot == "" {
+	if c.Lifecycle == nil || c.Lifecycle.Config == nil || c.Lifecycle.Config.SandboxRoot == "" {
 		return cleanup.Result{}, fmt.Errorf("sticky retirement sandbox root is required")
 	}
 	records, warnings := ListOwnershipRecords(c.Lifecycle.Config.SandboxRoot)
@@ -98,7 +98,7 @@ func (c StickyRetirementCleaner) Clean(ctx context.Context, _ time.Time) (cleanu
 	return result, joined
 }
 
-func (l Lifecycle) finishStickyRetirement(ctx context.Context, sandboxID string) (StopOutcome, error) {
+func (l *Lifecycle) finishStickyRetirement(ctx context.Context, sandboxID string) (StopOutcome, error) {
 	unlock := l.Locks.Lock(sandboxID)
 	defer unlock()
 	root := l.Config.SandboxRoot

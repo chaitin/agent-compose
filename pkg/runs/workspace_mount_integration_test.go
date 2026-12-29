@@ -14,6 +14,7 @@ import (
 	"github.com/chaitin/agent-compose/pkg/internal/testutil"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/runs"
+	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/chaitin/agent-compose/pkg/workspaces"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 )
@@ -48,10 +49,17 @@ func TestIntegrationProjectWorkspaceMountPersistsWithoutCopiesAcrossResume(t *te
 	upsertProjectWorkspaceAgent(t, projectWorkspaceStoreHarness{Ctx: ctx, Store: configDB}, projectWorkspaceAgentSpec{Project: project, AgentID: agentID, Revision: revision.Revision})
 	driver := &projectWorkspaceManifestDriver{store: sandboxStore}
 	newController := func() *runs.Controller {
+		provisioner := workspaces.NewProvisioner(config, configDB, sandboxStore)
 		return runs.NewController(runs.ControllerDependencies{
 			Config: config, Store: sandboxStore, ConfigDB: configDB,
-			WorkspaceEnsurer: workspaces.NewProvisioner(config, configDB, sandboxStore),
-			Driver:           driver, Executor: projectWorkspaceExecutor{}, Images: projectWorkspaceImages{},
+			Driver: driver, Executor: projectWorkspaceExecutor{}, Images: projectWorkspaceImages{},
+			Lifecycle: &sandboxes.Lifecycle{
+				Config:                  config,
+				Store:                   sandboxStore,
+				WorkspaceEnsurer:        provisioner,
+				Driver:                  driver,
+				PrepareAgentEnvironment: (projectWorkspaceExecutor{}).PrepareSandboxAgentEnvironmentFromTags,
+			},
 		})
 	}
 	var firstWorkspace *domain.SandboxWorkspace

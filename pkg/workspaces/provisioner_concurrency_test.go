@@ -388,3 +388,200 @@ func assertConcurrentProvisionerCallerReady(t *testing.T, sandbox *domain.Sandbo
 func concurrentProvisionerPersistedTitle(sandboxID string) string {
 	return "persisted-ready-" + sandboxID
 }
+
+func TestFileWorkspaceLockTableSerializesCleansUpAndReleasesOnPanic(t *testing.T) {
+	var table fileWorkspaceLockTable
+
+	unlockFirst := table.lock("ws-shared")
+	secondAcquired := make(chan struct{})
+	releaseSecond := make(chan struct{})
+	secondDone := make(chan struct{})
+	go func() {
+		defer close(secondDone)
+		unlock := table.lock("ws-shared")
+		close(secondAcquired)
+		<-releaseSecond
+		unlock()
+	}()
+
+	select {
+	case <-secondAcquired:
+		t.Fatal("second caller acquired same file workspace lock before first unlocked")
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	// A different workspace ID must not block on ws-shared.
+	otherAcquired := make(chan struct{})
+	go func() {
+		unlock := table.lock("ws-other")
+		close(otherAcquired)
+		unlock()
+	}()
+	select {
+	case <-otherAcquired:
+	case <-time.After(provisionerConcurrencyTimeout):
+		t.Fatal("lock for distinct workspace ID blocked on ws-shared")
+	}
+
+	unlockFirst()
+	select {
+	case <-secondAcquired:
+	case <-time.After(provisionerConcurrencyTimeout):
+		t.Fatal("second caller did not acquire lock after first unlocked")
+	}
+	close(releaseSecond)
+	<-secondDone
+
+	// Panic inside critical section must release via defer and clean up entry.
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("expected panic inside critical section")
+			}
+		}()
+		unlock := table.lock("ws-panic")
+		defer unlock()
+		panic("boom")
+	}()
+
+	unlockAfterPanic := table.lock("ws-panic")
+	unlockAfterPanic()
+
+	table.mu.Lock()
+	remaining := len(table.entries)
+	table.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("fileWorkspaceLockTable leaked %d entries after all unlocks", remaining)
+	}
+}
+
+func TestProvisionerEnsureSerializesLegacyPresetFileWorkspaceReads(t *testing.T) {
+	first := newConcurrentProvisionerSandbox(t, "preset-file-a")
+	second := newConcurrentProvisionerSandbox(t, "preset-file-b")
+	// Both sandboxes share the same legacy preset file workspace (SnapshotID == "").
+	first.WorkspaceID = "ws-shared-preset"
+	first.Workspace.ID = "ws-shared-preset"
+	second.WorkspaceID = "ws-shared-preset"
+	second.Workspace.ID = "ws-shared-preset"
+
+	store := newConcurrentProvisionerStore(first, second)
+	started := make(chan string, 2)
+	release := make(chan struct{})
+	materializer := &concurrentProvisionerMaterializer{
+		started: started,
+		release: release,
+	}
+	provisioner := NewProvisionerWithMaterializer(store, materializer)
+
+	results := make(chan concurrentProvisionerEnsureResult, 2)
+	for i, id := range []string{first.Summary.ID, second.Summary.ID} {
+		sb, err := store.GetSandbox(context.Background(), id)
+		if err != nil {
+			t.Fatalf("GetSandbox(%s): %v", id, err)
+		}
+		go func(idx int, s *domain.Sandbox) {
+			ctx, cancel := context.WithTimeout(context.Background(), provisionerConcurrencyTimeout)
+			defer cancel()
+			results <- concurrentProvisionerEnsureResult{index: idx, err: provisioner.Ensure(ctx, s)}
+		}(i, sb)
+	}
+
+	var firstID string
+	select {
+	case firstID = <-started:
+	case <-time.After(provisionerConcurrencyTimeout):
+		t.Fatal("timed out waiting for first preset file workspace materialization")
+	}
+
+	select {
+	case secondID := <-started:
+		t.Fatalf("second sandbox %q entered Materialize concurrently with %q on same legacy preset file workspace", secondID, firstID)
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	close(release)
+	select {
+	case <-started:
+	case <-time.After(provisionerConcurrencyTimeout):
+		t.Fatal("timed out waiting for second preset file workspace materialization after first finished")
+	}
+	for range 2 {
+		select {
+		case res := <-results:
+			if res.err != nil {
+				t.Fatalf("Ensure caller %d returned error: %v", res.index, res.err)
+			}
+		case <-time.After(provisionerConcurrencyTimeout):
+			t.Fatal("timed out waiting for Ensure callers to finish")
+		}
+	}
+
+	provisioner.fileLocks.mu.Lock()
+	remaining := len(provisioner.fileLocks.entries)
+	provisioner.fileLocks.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("Provisioner.fileLocks leaked %d entries", remaining)
+	}
+}
+
+type panicOnceMaterializer struct {
+	mu       sync.Mutex
+	panicked bool
+	calls    int
+}
+
+func (m *panicOnceMaterializer) Materialize(context.Context, *domain.Sandbox) error {
+	m.mu.Lock()
+	m.calls++
+	shouldPanic := !m.panicked
+	m.panicked = true
+	m.mu.Unlock()
+	if shouldPanic {
+		panic("simulated materializer panic")
+	}
+	return nil
+}
+
+func TestProvisionerEnsureLoadedReleasesFileWorkspaceLockOnMaterializerPanic(t *testing.T) {
+	first := newConcurrentProvisionerSandbox(t, "preset-panic-a")
+	second := newConcurrentProvisionerSandbox(t, "preset-panic-b")
+	first.WorkspaceID = "ws-shared-panic"
+	first.Workspace.ID = "ws-shared-panic"
+	second.WorkspaceID = "ws-shared-panic"
+	second.Workspace.ID = "ws-shared-panic"
+
+	store := newConcurrentProvisionerStore(first, second)
+	materializer := &panicOnceMaterializer{}
+	provisioner := NewProvisionerWithMaterializer(store, materializer)
+
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("expected ensureLoaded to propagate materializer panic")
+			}
+		}()
+		_ = provisioner.ensureLoaded(context.Background(), first)
+	}()
+
+	done := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), provisionerConcurrencyTimeout)
+		defer cancel()
+		done <- provisioner.Ensure(ctx, second)
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("second Ensure after panic returned error: %v", err)
+		}
+	case <-time.After(provisionerConcurrencyTimeout):
+		t.Fatal("second Ensure hung on leaked file workspace lock after materializer panic")
+	}
+
+	provisioner.fileLocks.mu.Lock()
+	remaining := len(provisioner.fileLocks.entries)
+	provisioner.fileLocks.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("Provisioner.fileLocks leaked %d entries after panic recovery", remaining)
+	}
+}

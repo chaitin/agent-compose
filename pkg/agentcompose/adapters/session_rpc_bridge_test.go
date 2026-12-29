@@ -15,6 +15,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/chaitin/agent-compose/pkg/apierror"
 	"github.com/chaitin/agent-compose/pkg/capabilities"
 	"github.com/chaitin/agent-compose/pkg/capability"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
@@ -233,10 +234,12 @@ func TestIntegrationSandboxRPCBridgeSchedulerResumeChecksProject(t *testing.T) {
 			if err := bridge.store.UpdateSandbox(ctx, sandbox); err != nil {
 				t.Fatal(err)
 			}
-			bridge.capTokens = NewCapabilitySandboxResolver(bridge.store)
-			if err := bridge.capTokens.Rebuild(ctx); err != nil {
+			resolver := NewCapabilitySandboxResolver(bridge.store)
+			if err := resolver.Rebuild(ctx); err != nil {
 				t.Fatal(err)
 			}
+			bridge.lifecycle.AccessIndexer = resolver
+			bridge.lifecycle.AccessRevoker = resolver
 			var reads atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				reads.Add(1)
@@ -249,7 +252,7 @@ func TestIntegrationSandboxRPCBridgeSchedulerResumeChecksProject(t *testing.T) {
 			ctx = domain.WithRootExecution(ctx, domain.ExecutionScheduler, tc.requestID)
 			ctx = schedulers.WithSandboxCreationContext(ctx, schedulers.SandboxCreationContext{ProjectID: tc.schedulerProject})
 			_, err = bridge.CallJSONWithSource(ctx, "ResumeSandbox", `{"sandboxId":"`+sandbox.Summary.ID+`"}`, domain.SandboxTypeScript+":scheduler-1")
-			binding, resolveErr := bridge.capTokens.ResolveCapabilitySandbox(ctx, token)
+			binding, resolveErr := resolver.ResolveCapabilitySandbox(ctx, token)
 			if tc.allow {
 				if err != nil || reads.Load() != 2 || len(driver.startCalls) != 1 {
 					t.Fatalf("same-project resume: err=%v, directory reads=%d, starts=%d", err, reads.Load(), len(driver.startCalls))
@@ -279,7 +282,7 @@ func TestSandboxRPCBridgeGracefulStopPreservesRequestCancellation(t *testing.T) 
 		fakeRPCSandboxDriver: baseDriver,
 		preparationStarted:   make(chan struct{}),
 	}
-	bridge.driver = driver
+	bridge.lifecycle.Driver = driver
 	ctx, cancel := context.WithCancel(context.Background())
 	resultCh := make(chan error, 1)
 	go func() {
@@ -392,7 +395,8 @@ func TestSandboxRPCBridgeRuntimeReleaseFailureRevokesCapabilityAfterConfirmedSto
 	driver.releaseErr = releaseErr
 	resolver := NewCapabilitySandboxResolver(bridge.store)
 	resolver.initialized = true
-	bridge.capTokens = resolver
+	bridge.lifecycle.AccessIndexer = resolver
+	bridge.lifecycle.AccessRevoker = resolver
 
 	const capabilityToken = "rpc-capability-token"
 	sandbox, err := bridge.store.CreateSandbox(ctx, "release failure", "", driverpkg.RuntimeDriverBoxlite, "", "", domain.SandboxTypeManual, nil,
@@ -461,7 +465,9 @@ func TestSandboxRPCBridgeCapabilityGuideLifecycle(t *testing.T) {
 			return []byte(catalog), nil
 		},
 	}
-	bridge.capTokens = NewCapabilitySandboxResolver(bridge.store)
+	capTokens := NewCapabilitySandboxResolver(bridge.store)
+	bridge.lifecycle.AccessIndexer = capTokens
+	bridge.lifecycle.AccessRevoker = capTokens
 
 	sandbox, err := bridge.createSandbox(ctx, sandboxRPCCreateRequest{Title: "capability", CapsetIDs: []string{"dev"}}, domain.SandboxTypeManual)
 	if err != nil {
@@ -480,7 +486,7 @@ func TestSandboxRPCBridgeCapabilityGuideLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	capabilityToken := capabilities.SandboxToken(session)
-	binding, err := bridge.capTokens.ResolveCapabilitySandbox(ctx, capabilityToken)
+	binding, err := capTokens.ResolveCapabilitySandbox(ctx, capabilityToken)
 	if err != nil || binding.SandboxID != sessionID || len(binding.CapsetIDs) != 1 || binding.CapsetIDs[0] != "dev" {
 		t.Fatalf("capability token binding = %#v err=%v", binding, err)
 	}
@@ -506,13 +512,13 @@ func TestSandboxRPCBridgeCapabilityGuideLifecycle(t *testing.T) {
 	if _, err := bridge.StopSandbox(ctx, sessionID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := bridge.capTokens.ResolveCapabilitySandbox(ctx, capabilityToken); err == nil || !strings.Contains(err.Error(), "not found") {
+	if _, err := capTokens.ResolveCapabilitySandbox(ctx, capabilityToken); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("stopped sandbox token resolve error = %v", err)
 	}
 	if _, err := bridge.ResumeSandbox(ctx, sessionID); err != nil {
 		t.Fatal(err)
 	}
-	if binding, err := bridge.capTokens.ResolveCapabilitySandbox(ctx, capabilityToken); err != nil || binding.SandboxID != sessionID {
+	if binding, err := capTokens.ResolveCapabilitySandbox(ctx, capabilityToken); err != nil || binding.SandboxID != sessionID {
 		t.Fatalf("resumed sandbox token binding = %#v err=%v", binding, err)
 	}
 	guide, err = os.ReadFile(guidePath)
@@ -687,19 +693,30 @@ func TestSandboxRPCBridgeGetSandboxProxyReportsMissingSandboxAsNotFound(t *testi
 	ctx := context.Background()
 	bridge, _ := newTestSandboxRPCBridge(t)
 
-	_, err := callSandboxRPC(ctx, bridge, "GetSandboxProxy", `{"sandboxId":"deadbeefdead"}`)
-	if err == nil {
+	if _, err := callSandboxRPC(ctx, bridge, "GetSandboxProxy", `{"sandboxId":"deadbeefdead"}`); err == nil {
 		t.Fatal("GetSandboxProxy for a missing sandbox returned no error")
+	} else {
+		if got := connect.CodeOf(err); got != connect.CodeNotFound {
+			t.Fatalf("GetSandboxProxy error code = %v, want %v; error = %v", got, connect.CodeNotFound, err)
+		}
+		// The RPC error message is returned to clients, so the storage path behind the
+		// missing sandbox must not travel with it.
+		for _, leaked := range []string{"/", "metadata.json", "read session metadata"} {
+			if strings.Contains(err.Error(), leaked) {
+				t.Fatalf("GetSandboxProxy error %q leaks %q", err, leaked)
+			}
+		}
+	}
+
+	_, err := bridge.ResumeSandbox(ctx, "deadbeefdead")
+	if err == nil {
+		t.Fatal("ResumeSandbox for a missing sandbox returned no error")
 	}
 	if got := connect.CodeOf(err); got != connect.CodeNotFound {
-		t.Fatalf("GetSandboxProxy error code = %v, want %v; error = %v", got, connect.CodeNotFound, err)
+		t.Fatalf("ResumeSandbox missing sandbox code = %v, want %v; err = %v", got, connect.CodeNotFound, err)
 	}
-	// The RPC error message is returned to clients, so the storage path behind the
-	// missing sandbox must not travel with it.
-	for _, leaked := range []string{"/", "metadata.json", "read session metadata"} {
-		if strings.Contains(err.Error(), leaked) {
-			t.Fatalf("GetSandboxProxy error %q leaks %q", err, leaked)
-		}
+	if !apierror.IsNotApplied(err) {
+		t.Fatalf("ResumeSandbox missing sandbox error = %v, want NotApplied marker", err)
 	}
 }
 
@@ -737,20 +754,41 @@ func newTestSandboxRPCBridge(t *testing.T) (*SandboxRPCBridge, *fakeRPCSandboxDr
 		Agents:   configDB,
 		Runtimes: nil,
 	}))
-	return NewSandboxRPCBridge(SandboxRPCBridgeDeps{
+	var bridge *SandboxRPCBridge
+	lifecycle := &sandboxes.Lifecycle{
 		Config:           config,
 		Store:            store,
-		ConfigDB:         configDB,
 		WorkspaceEnsurer: workspaces.NewProvisioner(config, configDB, store),
 		Driver:           driver,
-		Runtimes:         nil,
-		Bus:              nil,
-		Streams:          streams,
-		Cap:              testCapabilityProvider{},
-		CapTokens:        nil,
-		Dashboard:        nil,
-		AgentExecutor:    agentExecutor,
-	}), driver
+		Liveness:         NewSandboxRuntimeLiveness(nil),
+		TokenRevoker:     configDB,
+		Notifier:         NewSandboxLifecycleNotifier(streams, nil),
+		GuideWriter: NewCapabilityGuideWriter(CapabilityGuideWriterDeps{
+			ProviderFunc: func() capabilities.Provider {
+				if bridge != nil {
+					return bridge.cap
+				}
+				return nil
+			},
+			Store:         store,
+			Streams:       streams,
+			Config:        config,
+			AgentExecutor: agentExecutor,
+		}),
+		PrepareAgentEnvironment: agentExecutor.PrepareSandboxAgentEnvironmentFromTags,
+		Locks:                   sandboxes.NewLifecycleLocks(),
+		DetachedRuns:            configDB,
+	}
+	bridge = NewSandboxRPCBridge(SandboxRPCBridgeDeps{
+		Config:        config,
+		Store:         store,
+		ConfigDB:      configDB,
+		Streams:       streams,
+		Cap:           testCapabilityProvider{},
+		AgentExecutor: agentExecutor,
+		Lifecycle:     lifecycle,
+	})
+	return bridge, driver
 }
 
 // projectTestDaemonLLMConfig materializes a test bridge's configured daemon LLM

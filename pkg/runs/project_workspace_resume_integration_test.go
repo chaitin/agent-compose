@@ -66,14 +66,21 @@ func TestIntegrationProjectLocalWorkspaceExistingAndNewSandboxState(t *testing.T
 	upsertProjectWorkspaceAgent(t, projectWorkspaceStoreHarness{Ctx: ctx, Store: configDB}, projectWorkspaceAgentSpec{Project: project, AgentID: agentID, Revision: revisionV1.Revision})
 
 	driver := &projectWorkspaceManifestDriver{store: sandboxStore}
+	provisioner := workspaces.NewProvisioner(config, configDB, sandboxStore)
 	controller := runs.NewController(runs.ControllerDependencies{
-		Config:           config,
-		Store:            sandboxStore,
-		ConfigDB:         configDB,
-		WorkspaceEnsurer: workspaces.NewProvisioner(config, configDB, sandboxStore),
-		Driver:           driver,
-		Executor:         projectWorkspaceExecutor{},
-		Images:           projectWorkspaceImages{},
+		Config:   config,
+		Store:    sandboxStore,
+		ConfigDB: configDB,
+		Driver:   driver,
+		Executor: projectWorkspaceExecutor{},
+		Images:   projectWorkspaceImages{},
+		Lifecycle: &sandboxes.Lifecycle{
+			Config:                  config,
+			Store:                   sandboxStore,
+			WorkspaceEnsurer:        provisioner,
+			Driver:                  driver,
+			PrepareAgentEnvironment: (projectWorkspaceExecutor{}).PrepareSandboxAgentEnvironmentFromTags,
+		},
 	})
 
 	runA, execErr, err := controller.RunProjectAgent(ctx, runs.RunAgentRequest{

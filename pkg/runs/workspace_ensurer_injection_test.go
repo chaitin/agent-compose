@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/pkg/sandboxes"
 	"github.com/chaitin/agent-compose/pkg/workspaces"
 )
 
@@ -16,12 +17,16 @@ func (*controllerWorkspaceEnsurer) Ensure(context.Context, *domain.Sandbox) erro
 	return nil
 }
 
-func TestControllerDependenciesInjectWorkspaceEnsurer(t *testing.T) {
+func TestControllerDependenciesInjectLifecycle(t *testing.T) {
 	t.Parallel()
 
 	ensurer := &controllerWorkspaceEnsurer{}
-	controller := NewController(ControllerDependencies{WorkspaceEnsurer: ensurer})
-	if controller.workspaceEnsurer != ensurer {
-		t.Fatalf("Controller workspace ensurer = %p, want %p", controller.workspaceEnsurer, ensurer)
+	lifecycle := &sandboxes.Lifecycle{WorkspaceEnsurer: ensurer}
+	controller := NewController(ControllerDependencies{Lifecycle: lifecycle})
+	if controller.lifecycle != lifecycle {
+		t.Fatalf("Controller lifecycle = %p, want %p", controller.lifecycle, lifecycle)
+	}
+	if controller.lifecycle.WorkspaceEnsurer != ensurer {
+		t.Fatalf("Lifecycle workspace ensurer = %p, want %p", controller.lifecycle.WorkspaceEnsurer, ensurer)
 	}
 }

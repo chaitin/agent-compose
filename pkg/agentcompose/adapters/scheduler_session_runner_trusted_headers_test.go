@@ -24,19 +24,14 @@ func newTrustedHeaderSchedulerRunner(t *testing.T, status string) (*SchedulerSan
 	bridge, driver := newTestSandboxRPCBridge(t)
 	resolver := NewCapabilitySandboxResolver(bridge.store)
 	resolver.initialized = true
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config:           bridge.config,
-		Store:            bridge.store,
-		ConfigDB:         bridge.configDB,
-		WorkspaceEnsurer: bridge.workspaceEnsurer,
-		Driver:           driver,
-		Streams:          bridge.streams,
-		CapTokens:        resolver,
-		AgentExecutor:    bridge.agentExecutor,
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge:    bridge,
+		Driver:    driver,
+		CapTokens: resolver,
 	})
 
 	const token = "capability-token"
-	sandbox, err := bridge.store.CreateSandbox(ctx, "headers", "", driverpkg.RuntimeDriverBoxlite, "", "", "scheduler", nil,
+	sandbox, err := bridge.store.CreateSandbox(ctx, "headers", "", driverpkg.RuntimeDriverDocker, "", "", "scheduler", nil,
 		[]domain.SandboxEnvVar{{Name: capabilities.SandboxTokenEnvName, Value: token, Secret: true}},
 		[]domain.SandboxTag{{Name: capabilities.CapsetTagName, Value: "dev"}},
 	)
@@ -48,7 +43,7 @@ func newTrustedHeaderSchedulerRunner(t *testing.T, status string) (*SchedulerSan
 		t.Fatalf("UpdateSandbox returned error: %v", err)
 	}
 	if err := bridge.store.SaveVMState(sandbox.Summary.ID, domain.VMState{
-		Driver:    driverpkg.RuntimeDriverBoxlite,
+		Driver:    driverpkg.RuntimeDriverDocker,
 		StartedAt: time.Now().Add(-time.Minute).UTC(),
 	}); err != nil {
 		t.Fatalf("SaveVMState returned error: %v", err)
@@ -109,11 +104,10 @@ func TestIntegrationStickyParallelCommandCredentials(t *testing.T) {
 	provider := testCapabilityProvider{target: "http://capability-gateway.test", guide: func(ctx context.Context, _ string) ([]byte, error) {
 		return []byte(domain.TrustedHeaderValue(ctx, "x-mpi-user")), nil
 	}}
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config: bridge.config, Store: bridge.store, ConfigDB: bridge.configDB, Streams: bridge.streams,
-		WorkspaceEnsurer: &recordingSchedulerWorkspaceEnsurer{}, Driver: driver, AgentExecutor: bridge.agentExecutor,
-		Cap: provider, CapTokens: resolver,
-	}, sandboxes.NewLifecycleLocks())
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge: bridge, WorkspaceEnsurer: &recordingSchedulerWorkspaceEnsurer{}, Driver: driver,
+		Cap: provider, CapTokens: resolver, Locks: sandboxes.NewLifecycleLocks(),
+	})
 	runtime := parallelCommandRuntime{started: make(chan activeCommand)}
 	executor := NewSchedulerCommandExecutor(SchedulerCommandExecutorDeps{
 		Config: bridge.config, Store: bridge.store, Streams: bridge.streams, Runtimes: fakeRuntimeProvider{runtime: runtime},

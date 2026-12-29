@@ -118,7 +118,6 @@ type Controller struct {
 	config              *appconfig.Config
 	store               SandboxRuntimeStore
 	configDB            ControllerStore
-	workspaceEnsurer    workspaces.WorkspaceEnsurer
 	driver              SandboxDriver
 	executor            AgentExecutor
 	runtime             RuntimeProvider
@@ -132,13 +131,13 @@ type Controller struct {
 	observer            RunObserver
 	capTokens           CapabilitySandboxIndexer
 	runLogs             *RunLogHub
-	lifecycleLocks      *sandboxes.LifecycleLocks
 	removal             SandboxRemoval
 	completion          *CompletionManager
 	interactiveSessions *InteractiveSessionManager
 	recorder            *telemetry.Recorder
 	detachCache         *detachCapabilityCache
 	uploads             UploadResolver
+	lifecycle           *sandboxes.Lifecycle
 }
 
 type llmFacadeTokenDeleter interface {
@@ -153,7 +152,6 @@ type ControllerDependencies struct {
 	Config              *appconfig.Config
 	Store               SandboxRuntimeStore
 	ConfigDB            ControllerStore
-	WorkspaceEnsurer    workspaces.WorkspaceEnsurer
 	Driver              SandboxDriver
 	Executor            AgentExecutor
 	Runtime             RuntimeProvider
@@ -167,7 +165,6 @@ type ControllerDependencies struct {
 	Observer            RunObserver
 	CapTokens           CapabilitySandboxIndexer
 	RunLogs             *RunLogHub
-	LifecycleLocks      *sandboxes.LifecycleLocks
 	Removal             SandboxRemoval
 	Completion          *CompletionManager
 	InteractiveSessions *InteractiveSessionManager
@@ -175,6 +172,8 @@ type ControllerDependencies struct {
 	Recorder *telemetry.Recorder
 	// Uploads is optional: nil makes the upload input source unavailable.
 	Uploads UploadResolver
+	// Lifecycle coordinates sandbox start, resume, refresh, and stop.
+	Lifecycle *sandboxes.Lifecycle
 }
 
 type SandboxRemoval interface {
@@ -187,9 +186,6 @@ type SandboxRemoval interface {
 }
 
 func NewController(deps ControllerDependencies) *Controller {
-	if deps.LifecycleLocks == nil {
-		deps.LifecycleLocks = sandboxes.NewLifecycleLocks()
-	}
 	interactiveSessions := deps.InteractiveSessions
 	if interactiveSessions == nil {
 		interactiveSessions = NewInteractiveSessionManager()
@@ -198,7 +194,6 @@ func NewController(deps ControllerDependencies) *Controller {
 		config:              deps.Config,
 		store:               deps.Store,
 		configDB:            deps.ConfigDB,
-		workspaceEnsurer:    deps.WorkspaceEnsurer,
 		driver:              deps.Driver,
 		executor:            deps.Executor,
 		runtime:             deps.Runtime,
@@ -212,13 +207,13 @@ func NewController(deps ControllerDependencies) *Controller {
 		observer:            deps.Observer,
 		capTokens:           deps.CapTokens,
 		runLogs:             deps.RunLogs,
-		lifecycleLocks:      deps.LifecycleLocks,
 		removal:             deps.Removal,
 		completion:          deps.Completion,
 		interactiveSessions: interactiveSessions,
 		recorder:            deps.Recorder,
 		detachCache:         &detachCapabilityCache{},
 		uploads:             deps.Uploads,
+		lifecycle:           deps.Lifecycle,
 	}
 }
 

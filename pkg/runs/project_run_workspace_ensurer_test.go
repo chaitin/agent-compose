@@ -46,7 +46,7 @@ func TestRunsControllerProjectRunWorkspaceEnsurerPaths(t *testing.T) {
 	t.Run("new sandbox", func(t *testing.T) {
 		fixture := newControllerRunFixture(t)
 		ensurer := projectRunEnsurerBeforeDriver(t, fixture)
-		fixture.controller.workspaceEnsurer = ensurer
+		fixture.lifecycle.WorkspaceEnsurer = ensurer
 		prepared := Preparation{Workspace: projectRunWorkspaceSnapshot("prepared")}
 
 		result, err := fixture.controller.ensureProjectRunSandbox(
@@ -72,7 +72,7 @@ func TestRunsControllerProjectRunWorkspaceEnsurerPaths(t *testing.T) {
 		readyAt := sandbox.WorkspaceProvisioning.UpdatedAt
 		ensurer := projectRunEnsurerBeforeDriver(t, fixture)
 		ensurer.markReady = false
-		fixture.controller.workspaceEnsurer = ensurer
+		fixture.lifecycle.WorkspaceEnsurer = ensurer
 
 		result, err := fixture.controller.ensureProjectRunSandbox(
 			fixture.ctx,
@@ -107,7 +107,7 @@ func TestRunsControllerProjectRunWorkspaceEnsurerPaths(t *testing.T) {
 		}
 		ensurer := projectRunEnsurerBeforeDriver(t, fixture)
 		ensurer.markReady = false
-		fixture.controller.workspaceEnsurer = ensurer
+		fixture.lifecycle.WorkspaceEnsurer = ensurer
 
 		result, err := fixture.controller.ensureProjectRunSandbox(
 			fixture.ctx,
@@ -141,7 +141,7 @@ func TestRunsControllerProjectRunWorkspaceEnsurerPaths(t *testing.T) {
 		}
 		ensurer := projectRunEnsurerBeforeDriver(t, fixture)
 		ensurer.markReady = false
-		fixture.controller.workspaceEnsurer = ensurer
+		fixture.lifecycle.WorkspaceEnsurer = ensurer
 
 		result, err := fixture.controller.ensureProjectRunSandbox(
 			fixture.ctx,
@@ -173,7 +173,7 @@ func TestRunsControllerProjectRunWorkspaceEnsurerFailureShortCircuitsAndCleansUp
 				}
 			},
 		}
-		fixture.controller.workspaceEnsurer = ensurer
+		fixture.lifecycle.WorkspaceEnsurer = ensurer
 
 		run, execErr, err := fixture.controller.RunProjectAgent(fixture.ctx, RunAgentRequest{
 			ProjectID:       "project-1",
@@ -209,7 +209,7 @@ func TestRunsControllerProjectRunWorkspaceEnsurerFailureShortCircuitsAndCleansUp
 		sandbox := createProjectRunWorkspaceSandbox(t, fixture, original)
 		ensureErr := errors.New("workspace ensure failed")
 		ensurer := &recordingProjectRunWorkspaceEnsurer{err: ensureErr}
-		fixture.controller.workspaceEnsurer = ensurer
+		fixture.lifecycle.WorkspaceEnsurer = ensurer
 
 		run, execErr, err := fixture.controller.RunProjectAgent(fixture.ctx, RunAgentRequest{
 			ProjectID:       "project-1",
@@ -245,7 +245,7 @@ func TestRunsControllerProjectRunRuntimeFailurePreservesReadyWorkspace(t *testin
 	fixture := newControllerRunFixture(t)
 	fixture.driver.startErr = errors.New("runtime start failed")
 	ensurer := projectRunEnsurerBeforeDriver(t, fixture)
-	fixture.controller.workspaceEnsurer = ensurer
+	fixture.lifecycle.WorkspaceEnsurer = ensurer
 	prepared := Preparation{Workspace: projectRunWorkspaceSnapshot("runtime-failure")}
 
 	result, err := fixture.controller.ensureProjectRunSandbox(

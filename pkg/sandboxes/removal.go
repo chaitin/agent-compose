@@ -243,25 +243,10 @@ func (c *RemovalCoordinator) remove(ctx context.Context, sandboxID string, force
 				return RemovalResult{}, err
 			}
 		}
-		record.StopRequired = sandbox.Summary.VMStatus == domain.VMStatusRunning
-		// Remember the status this intent is about to replace with DELETING, so a
-		// rollback can restore the real one. A sandbox already showing DELETING
-		// lost its own status earlier; keep whatever the record still holds
-		// instead of recording DELETING as its own predecessor.
-		if status := strings.ToUpper(strings.TrimSpace(sandbox.Summary.VMStatus)); status != "" && status != domain.VMStatusDeleting {
-			record.PreviousVMStatus = status
-		}
-		record.LifecycleState = "deleting"
-		record.Complete(DeletionStageIntent)
-		if err := WriteOwnershipRecord(c.SandboxRoot, record); err != nil {
-			return RemovalResult{}, err
-		}
-		sandbox.Summary.VMStatus = domain.VMStatusDeleting
-		if err := c.Store.UpdateSandbox(ctx, sandbox); err != nil {
-			// The intent is not durable until the metadata carries it. Withdraw
-			// the journal write so a failed metadata write does not leave a
-			// sandbox that looks stopped but refuses to start runs (#918).
-			return RemovalResult{}, c.rollbackDeletionIntent(ctx, sandbox, record, fmt.Errorf("persist sandbox deletion intent: %w", err))
+		var commitErr error
+		record, commitErr = c.commitDeletionIntent(ctx, sandbox, record)
+		if commitErr != nil {
+			return RemovalResult{}, commitErr
 		}
 		c.observeStatus(&sandbox.Summary)
 	}
@@ -432,6 +417,41 @@ func (c *RemovalCoordinator) Prune(ctx context.Context, req PruneRequest) (Prune
 	return result, nil
 }
 
+// commitDeletionIntent records the deleting intent in the ownership journal and
+// persists the sandbox's DELETING status. If metadata persistence fails, it
+// restores the in-memory status before rolling back the journal so rollback
+// does not issue a redundant second UpdateSandbox when the store never became
+// DELETING (#918).
+func (c *RemovalCoordinator) commitDeletionIntent(ctx context.Context, sandbox *domain.Sandbox, record OwnershipRecord) (OwnershipRecord, error) {
+	record.StopRequired = sandbox.Summary.VMStatus == domain.VMStatusRunning
+	// Remember the status this intent is about to replace with DELETING, so a
+	// rollback can restore the real one. A sandbox already showing DELETING
+	// lost its own status earlier; keep whatever the record still holds
+	// instead of recording DELETING as its own predecessor.
+	previousStatus := sandbox.Summary.VMStatus
+	if status := strings.ToUpper(strings.TrimSpace(previousStatus)); status != "" && status != domain.VMStatusDeleting {
+		record.PreviousVMStatus = status
+	}
+	if _, err := nextVMStatus(sandbox.Summary.VMStatus, eventDelete); err != nil {
+		return record, err
+	}
+	record.LifecycleState = "deleting"
+	record.Complete(DeletionStageIntent)
+	if err := WriteOwnershipRecord(c.SandboxRoot, record); err != nil {
+		return record, err
+	}
+	if err := transitionVMStatus(sandbox, eventDelete); err != nil {
+		return record, c.rollbackDeletionIntent(ctx, sandbox, record, fmt.Errorf("transition sandbox to deleting: %w", err))
+	}
+	if err := c.Store.UpdateSandbox(ctx, sandbox); err != nil {
+		if strings.ToUpper(strings.TrimSpace(previousStatus)) != domain.VMStatusDeleting {
+			_ = rollbackDeletingVMStatus(sandbox, previousStatus)
+		}
+		return record, c.rollbackDeletionIntent(ctx, sandbox, record, fmt.Errorf("persist sandbox deletion intent: %w", err))
+	}
+	return record, nil
+}
+
 // rollbackDeletionIntent restores the pre-deletion state after a runtime
 // deletion step failed. The DELETING state is persisted before the runtime call
 // so that a crash mid-delete can resume; but when the call itself fails nothing
@@ -473,10 +493,12 @@ func (c *RemovalCoordinator) rollbackDeletionIntent(ctx context.Context, sandbox
 	if err := WriteOwnershipRecord(c.SandboxRoot, record); err != nil {
 		return errors.Join(cause, fmt.Errorf("roll back sandbox deletion journal: %w", err))
 	}
-	if sandbox == nil {
+	if sandbox == nil || sandbox.Summary.VMStatus != domain.VMStatusDeleting {
 		return cause
 	}
-	sandbox.Summary.VMStatus = previousStatus
+	if err := rollbackDeletingVMStatus(sandbox, previousStatus); err != nil {
+		return errors.Join(cause, fmt.Errorf("roll back sandbox deletion status: %w", err))
+	}
 	if err := c.Store.UpdateSandbox(ctx, sandbox); err != nil {
 		return errors.Join(cause, fmt.Errorf("roll back sandbox deletion status: %w", err))
 	}

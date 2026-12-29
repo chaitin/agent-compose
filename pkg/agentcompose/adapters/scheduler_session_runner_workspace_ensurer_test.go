@@ -87,18 +87,12 @@ func TestSchedulerSandboxRunnerEnsureProvisionsBeforeDriverWithoutSharedGuide(t 
 		}
 	}
 	publisher := &schedulerSessionPublisherFake{}
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config:           bridge.config,
-		Store:            bridge.store,
-		ConfigDB:         bridge.configDB,
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge:           bridge,
 		WorkspaceEnsurer: ensurer,
 		Driver:           driver,
 		Cap:              bridge.cap,
-		VolumeResolver:   nil,
-		Streams:          bridge.streams,
 		Publisher:        publisher,
-		CapTokens:        nil,
-		AgentExecutor:    bridge.agentExecutor,
 	})
 	scheduler := domain.Scheduler{Summary: domain.SchedulerSummary{
 		ID:            "scheduler-create",
@@ -157,18 +151,12 @@ func TestSchedulerSandboxRunnerEnsureWorkspaceEnsurerErrorShortCircuitsDriver(t 
 		return []byte("unexpected guide"), nil
 	}}
 	publisher := &schedulerSessionPublisherFake{}
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config:           bridge.config,
-		Store:            bridge.store,
-		ConfigDB:         bridge.configDB,
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge:           bridge,
 		WorkspaceEnsurer: ensurer,
 		Driver:           driver,
 		Cap:              capabilityProvider,
-		VolumeResolver:   nil,
-		Streams:          bridge.streams,
 		Publisher:        publisher,
-		CapTokens:        nil,
-		AgentExecutor:    bridge.agentExecutor,
 	})
 	scheduler := domain.Scheduler{Summary: domain.SchedulerSummary{
 		ID:            "scheduler-ensure-error",
@@ -224,18 +212,10 @@ func TestSchedulerSandboxRunnerEnsureRuntimeFailurePreservesReadyProvisioning(t 
 	}}
 	startErr := errors.New("scheduler runtime start failed")
 	driver.startErr = startErr
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config:           bridge.config,
-		Store:            bridge.store,
-		ConfigDB:         bridge.configDB,
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge:           bridge,
 		WorkspaceEnsurer: ensurer,
 		Driver:           driver,
-		Cap:              nil,
-		VolumeResolver:   nil,
-		Streams:          bridge.streams,
-		Publisher:        nil,
-		CapTokens:        nil,
-		AgentExecutor:    bridge.agentExecutor,
 	})
 	scheduler := domain.Scheduler{Summary: domain.SchedulerSummary{
 		ID:            "scheduler-runtime-error",
@@ -278,7 +258,7 @@ func TestSchedulerSandboxRunnerLoadOrResumeUsesWorkspaceEnsurer(t *testing.T) {
 			t.Fatalf("CreateWorkspaceConfig returned error: %v", err)
 		}
 		workspace := &domain.SandboxWorkspace{ID: workspaceConfig.ID, Name: workspaceConfig.Name, Type: workspaceConfig.Type, ConfigJSON: workspaceConfig.ConfigJSON}
-		stopped, err := bridge.store.CreateSandbox(ctx, "stopped scheduler", "", driverpkg.RuntimeDriverBoxlite, "", workspace.ID, "scheduler", workspace, nil, []domain.SandboxTag{{Name: "capset", Value: "dev"}})
+		stopped, err := bridge.store.CreateSandbox(ctx, "stopped scheduler", "", driverpkg.RuntimeDriverDocker, "", workspace.ID, "scheduler", workspace, nil, []domain.SandboxTag{{Name: "capset", Value: "dev"}})
 		if err != nil {
 			t.Fatalf("CreateSandbox returned error: %v", err)
 		}
@@ -319,18 +299,12 @@ func TestSchedulerSandboxRunnerLoadOrResumeUsesWorkspaceEnsurer(t *testing.T) {
 			}
 		}
 		publisher := &schedulerSessionPublisherFake{}
-		runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-			Config:           bridge.config,
-			Store:            bridge.store,
-			ConfigDB:         bridge.configDB,
+		runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+			Bridge:           bridge,
 			WorkspaceEnsurer: ensurer,
 			Driver:           driver,
 			Cap:              capabilityProvider,
-			VolumeResolver:   nil,
-			Streams:          bridge.streams,
 			Publisher:        publisher,
-			CapTokens:        nil,
-			AgentExecutor:    bridge.agentExecutor,
 		})
 
 		resumed, eventType, err := runner.LoadOrResume(ctx, stopped.Summary.ID)
@@ -368,7 +342,7 @@ func TestSchedulerSandboxRunnerLoadOrResumeUsesWorkspaceEnsurer(t *testing.T) {
 	t.Run("workspace error preserves direct return and skips guide driver", func(t *testing.T) {
 		ctx := context.Background()
 		bridge, driver := newTestSandboxRPCBridge(t)
-		stopped, err := bridge.store.CreateSandbox(ctx, "stopped error", "", driverpkg.RuntimeDriverBoxlite, "", "", "scheduler", nil, nil, []domain.SandboxTag{{Name: "capset", Value: "dev"}})
+		stopped, err := bridge.store.CreateSandbox(ctx, "stopped error", "", driverpkg.RuntimeDriverDocker, "", "", "scheduler", nil, nil, []domain.SandboxTag{{Name: "capset", Value: "dev"}})
 		if err != nil {
 			t.Fatalf("CreateSandbox returned error: %v", err)
 		}
@@ -384,18 +358,12 @@ func TestSchedulerSandboxRunnerLoadOrResumeUsesWorkspaceEnsurer(t *testing.T) {
 			return nil, nil
 		}}
 		publisher := &schedulerSessionPublisherFake{}
-		runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-			Config:           bridge.config,
-			Store:            bridge.store,
-			ConfigDB:         bridge.configDB,
+		runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+			Bridge:           bridge,
 			WorkspaceEnsurer: ensurer,
 			Driver:           driver,
 			Cap:              capabilityProvider,
-			VolumeResolver:   nil,
-			Streams:          bridge.streams,
 			Publisher:        publisher,
-			CapTokens:        nil,
-			AgentExecutor:    bridge.agentExecutor,
 		})
 
 		_, _, err = runner.LoadOrResume(ctx, stopped.Summary.ID)
@@ -406,8 +374,8 @@ func TestSchedulerSandboxRunnerLoadOrResumeUsesWorkspaceEnsurer(t *testing.T) {
 			t.Fatalf("workspace/driver/guide calls = %d/%d/%d, want 1/0/0", len(ensurer.calls), len(driver.startCalls), guideCalls)
 		}
 		persisted, loadErr := bridge.store.GetSandbox(ctx, stopped.Summary.ID)
-		if loadErr != nil || persisted.Summary.VMStatus != domain.VMStatusStopped {
-			t.Fatalf("persisted sandbox after workspace error = %#v err=%v, want stopped", persisted, loadErr)
+		if loadErr != nil || persisted.Summary.VMStatus != domain.VMStatusFailed {
+			t.Fatalf("persisted sandbox after workspace error = %#v err=%v, want failed", persisted, loadErr)
 		}
 		if len(publisher.events) != 0 {
 			t.Fatalf("publisher events after workspace error = %#v, want none", publisher.events)
@@ -418,7 +386,7 @@ func TestSchedulerSandboxRunnerLoadOrResumeUsesWorkspaceEnsurer(t *testing.T) {
 		ctx := context.Background()
 		bridge, driver := newTestSandboxRPCBridge(t)
 		workspace := &domain.SandboxWorkspace{ID: "scheduler-resume-runtime-workspace", Name: "Resume Runtime Workspace", Type: "file", ConfigJSON: `{}`}
-		stopped, err := bridge.store.CreateSandbox(ctx, "stopped runtime error", "", driverpkg.RuntimeDriverBoxlite, "", workspace.ID, "scheduler", workspace, nil, nil)
+		stopped, err := bridge.store.CreateSandbox(ctx, "stopped runtime error", "", driverpkg.RuntimeDriverDocker, "", workspace.ID, "scheduler", workspace, nil, nil)
 		if err != nil {
 			t.Fatalf("CreateSandbox returned error: %v", err)
 		}
@@ -434,18 +402,10 @@ func TestSchedulerSandboxRunnerLoadOrResumeUsesWorkspaceEnsurer(t *testing.T) {
 		}}
 		startErr := errors.New("resume runtime start failed")
 		driver.startErr = startErr
-		runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-			Config:           bridge.config,
-			Store:            bridge.store,
-			ConfigDB:         bridge.configDB,
+		runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+			Bridge:           bridge,
 			WorkspaceEnsurer: ensurer,
 			Driver:           driver,
-			Cap:              nil,
-			VolumeResolver:   nil,
-			Streams:          bridge.streams,
-			Publisher:        nil,
-			CapTokens:        nil,
-			AgentExecutor:    bridge.agentExecutor,
 		})
 
 		_, _, err = runner.LoadOrResume(ctx, stopped.Summary.ID)
@@ -456,8 +416,8 @@ func TestSchedulerSandboxRunnerLoadOrResumeUsesWorkspaceEnsurer(t *testing.T) {
 		if loadErr != nil {
 			t.Fatalf("GetSandbox after runtime error returned error: %v", loadErr)
 		}
-		if persisted.Summary.VMStatus != domain.VMStatusStopped {
-			t.Fatalf("persisted VM status = %q, want existing stopped", persisted.Summary.VMStatus)
+		if persisted.Summary.VMStatus != domain.VMStatusFailed {
+			t.Fatalf("persisted VM status = %q, want failed", persisted.Summary.VMStatus)
 		}
 		if persisted.WorkspaceProvisioning == nil || persisted.WorkspaceProvisioning.Status != domain.SandboxWorkspaceProvisioningStatusReady {
 			t.Fatalf("persisted provisioning after runtime error = %#v, want ready", persisted.WorkspaceProvisioning)
@@ -500,18 +460,11 @@ func TestSchedulerSandboxRunnerStickyRunningMatchingConfigSkipsEnsurerAndPreserv
 	request := domain.SchedulerAgentRequest{Agent: "codex", BindingTriggerID: "sticky-trigger"}
 	ensurer := &recordingSchedulerWorkspaceEnsurer{err: errors.New("running sticky path must not ensure workspace")}
 	publisher := &schedulerSessionPublisherFake{}
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config:           bridge.config,
-		Store:            bridge.store,
-		ConfigDB:         bridge.configDB,
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge:           bridge,
 		WorkspaceEnsurer: ensurer,
 		Driver:           driver,
-		Cap:              nil,
-		VolumeResolver:   nil,
-		Streams:          bridge.streams,
 		Publisher:        publisher,
-		CapTokens:        nil,
-		AgentExecutor:    bridge.agentExecutor,
 	})
 	baseConfigHash, err := schedulerSandboxConfigHash(scheduler)
 	if err != nil {
@@ -583,18 +536,10 @@ func TestSchedulerSandboxRunnerAdoptsLegacyStickyBindingWithoutStoppingSandbox(t
 		t.Run(test.name, func(t *testing.T) {
 			ctx := context.Background()
 			bridge, driver := newTestSandboxRPCBridge(t)
-			runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-				Config:           bridge.config,
-				Store:            bridge.store,
-				ConfigDB:         bridge.configDB,
+			runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+				Bridge:           bridge,
 				WorkspaceEnsurer: &recordingSchedulerWorkspaceEnsurer{},
 				Driver:           driver,
-				Cap:              nil,
-				VolumeResolver:   nil,
-				Streams:          bridge.streams,
-				Publisher:        nil,
-				CapTokens:        nil,
-				AgentExecutor:    bridge.agentExecutor,
 			})
 			scheduler := domain.Scheduler{Summary: domain.SchedulerSummary{ID: "legacy-scheduler", SandboxPolicy: domain.SchedulerSandboxPolicySticky}}
 			scheduler = createNativeTestScheduler(t, ctx, bridge.configDB, scheduler)
@@ -634,18 +579,11 @@ func TestSchedulerSandboxRunnerConcurrentStickyClaimReusesWinner(t *testing.T) {
 	ctx := context.Background()
 	bridge, driver := newTestSandboxRPCBridge(t)
 	publisher := &schedulerSessionPublisherFake{}
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config:           bridge.config,
-		Store:            bridge.store,
-		ConfigDB:         bridge.configDB,
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge:           bridge,
 		WorkspaceEnsurer: &recordingSchedulerWorkspaceEnsurer{},
 		Driver:           driver,
-		Cap:              nil,
-		VolumeResolver:   nil,
-		Streams:          bridge.streams,
 		Publisher:        publisher,
-		CapTokens:        nil,
-		AgentExecutor:    bridge.agentExecutor,
 	})
 	scheduler := domain.Scheduler{Summary: domain.SchedulerSummary{
 		ID:                "scheduler-concurrent-sticky",
@@ -747,18 +685,11 @@ func TestSchedulerSandboxRunnerStickyWorkspaceConfigChangeCreatesReplacement(t *
 	if err != nil {
 		t.Fatalf("CreateWorkspaceConfig returned error: %v", err)
 	}
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config:           bridge.config,
-		Store:            bridge.store,
-		ConfigDB:         bridge.configDB,
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge:           bridge,
 		WorkspaceEnsurer: &recordingSchedulerWorkspaceEnsurer{},
 		Driver:           driver,
-		Cap:              nil,
-		VolumeResolver:   nil,
-		Streams:          bridge.streams,
 		Publisher:        &schedulerSessionPublisherFake{},
-		CapTokens:        nil,
-		AgentExecutor:    bridge.agentExecutor,
 	})
 	scheduler := domain.Scheduler{Summary: domain.SchedulerSummary{
 		ID:            "scheduler-sticky-workspace-update",
@@ -799,18 +730,13 @@ func TestSchedulerSandboxRunnerStickyRunningConfigChangeCreatesReplacement(t *te
 		},
 	}
 	capTokens := NewCapabilitySandboxResolver(bridge.store)
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config:           bridge.config,
-		Store:            bridge.store,
-		ConfigDB:         bridge.configDB,
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge:           bridge,
 		WorkspaceEnsurer: &recordingSchedulerWorkspaceEnsurer{},
 		Driver:           driver,
 		Cap:              capabilityProvider,
-		VolumeResolver:   nil,
-		Streams:          bridge.streams,
 		Publisher:        &schedulerSessionPublisherFake{},
 		CapTokens:        capTokens,
-		AgentExecutor:    bridge.agentExecutor,
 	})
 	scheduler := domain.Scheduler{
 		Summary: domain.SchedulerSummary{
@@ -884,10 +810,9 @@ func TestIntegrationSchedulerStickyReplacementWhileOldSandboxInUse(t *testing.T)
 	ctx := t.Context()
 	bridge, driver := newTestSandboxRPCBridge(t)
 	locks := sandboxes.NewLifecycleLocks()
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config: bridge.config, Store: bridge.store, ConfigDB: bridge.configDB,
-		WorkspaceEnsurer: &recordingSchedulerWorkspaceEnsurer{}, Driver: driver, AgentExecutor: bridge.agentExecutor,
-	}, locks)
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge: bridge, WorkspaceEnsurer: &recordingSchedulerWorkspaceEnsurer{}, Driver: driver, Locks: locks,
+	})
 	scheduler := createNativeTestScheduler(t, ctx, bridge.configDB, domain.Scheduler{
 		Summary:  domain.SchedulerSummary{ID: "scheduler-sticky-active", Name: "Active", Driver: driverpkg.RuntimeDriverDocker, SandboxPolicy: domain.SchedulerSandboxPolicySticky},
 		EnvItems: []domain.SandboxEnvVar{{Name: "REVISION", Value: "old"}}, Script: "function main() {}",
@@ -911,13 +836,15 @@ func TestIntegrationSchedulerStickyReplacementWhileOldSandboxInUse(t *testing.T)
 	if err != nil || !found || binding.SandboxID != replacement.Summary.ID {
 		t.Fatalf("sticky binding = %+v, found=%v, err=%v", binding, found, err)
 	}
-	cleaner := sandboxes.StickyRetirementCleaner{Lifecycle: runner.stopLifecycle()}
+	cleaner := sandboxes.StickyRetirementCleaner{Lifecycle: runner.lifecycle}
 	if result, err := cleaner.Clean(ctx, time.Time{}); err != nil || result.Skipped != 1 || len(driver.stopCalls) != 0 {
 		t.Fatalf("cleanup interrupted active sandbox: result=%+v, stops=%v, err=%v", result, driver.stopCalls, err)
 	}
 	sandboxes.ReleaseExecution(oldExec)
 	// Recovery from disk does not depend on the runner that did the swap.
-	cleaner.Lifecycle.Locks = sandboxes.NewLifecycleLocks()
+	recoveredLifecycle := *runner.lifecycle
+	recoveredLifecycle.Locks = sandboxes.NewLifecycleLocks()
+	cleaner.Lifecycle = &recoveredLifecycle
 	if result, err := cleaner.Clean(ctx, time.Time{}); err != nil || result.Removed != 1 || !slices.Equal(driver.stopCalls, []string{old.Summary.ID}) {
 		t.Fatalf("idle cleanup: result=%+v, stops=%v, err=%v", result, driver.stopCalls, err)
 	}
@@ -933,18 +860,11 @@ func TestIntegrationSchedulerStickyReplacementWhileOldSandboxInUse(t *testing.T)
 func TestSchedulerSandboxRunnerStickyStoppedConfigChangeDoesNotResume(t *testing.T) {
 	ctx := context.Background()
 	bridge, driver := newTestSandboxRPCBridge(t)
-	runner := NewSchedulerSandboxRunner(SchedulerSandboxRunnerDeps{
-		Config:           bridge.config,
-		Store:            bridge.store,
-		ConfigDB:         bridge.configDB,
+	runner := newTestSchedulerSandboxRunner(testSchedulerRunnerDeps{
+		Bridge:           bridge,
 		WorkspaceEnsurer: &recordingSchedulerWorkspaceEnsurer{},
 		Driver:           driver,
-		Cap:              nil,
-		VolumeResolver:   nil,
-		Streams:          bridge.streams,
 		Publisher:        &schedulerSessionPublisherFake{},
-		CapTokens:        nil,
-		AgentExecutor:    bridge.agentExecutor,
 	})
 	scheduler := domain.Scheduler{
 		Summary: domain.SchedulerSummary{
