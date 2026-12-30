@@ -93,6 +93,7 @@ type SchedulerValidator interface {
 }
 
 type VolumeManager interface {
+	Lookup(ctx context.Context, nameOrID string) (domain.VolumeRecord, bool, error)
 	Ensure(ctx context.Context, item domain.VolumeRecord) (domain.VolumeRecord, bool, error)
 	Inspect(ctx context.Context, nameOrID string) (domain.VolumeRecord, error)
 	ListProjectVolumes(ctx context.Context, projectID string) (map[string]domain.VolumeRecord, error)
@@ -163,6 +164,12 @@ func (c *Controller) ValidateProject(ctx context.Context, normalized NormalizedP
 	}
 	if issues := c.validateProjectAgentDefinitions(normalized); len(issues) > 0 {
 		return ValidateResult{Valid: false, Issues: issues, SpecHash: normalized.SpecHash}, nil
+	}
+	if err := c.validateProjectVolumes(ctx, normalized); err != nil {
+		if issues := projectVolumeValidationIssues(err); len(issues) > 0 {
+			return ValidateResult{Valid: false, Issues: issues, SpecHash: normalized.SpecHash}, nil
+		}
+		return ValidateResult{}, err
 	}
 	if issues := c.validateSchedulers(ctx, normalized); len(issues) > 0 {
 		return ValidateResult{Valid: false, Issues: issues, SpecHash: normalized.SpecHash}, nil
@@ -321,6 +328,13 @@ func (c *Controller) applyProject(ctx context.Context, req ApplyRequest, lifecyc
 		project.ID = existingByName.ID
 		project.ShortID = existingByName.ShortID
 	}
+	volumePlans, err := c.planProjectVolumes(ctx, project, normalized.Spec)
+	if err != nil {
+		if issues := projectVolumeValidationIssues(err); len(issues) > 0 {
+			return ApplyResult{Issues: issues, RevisionSpec: normalized.Spec, Effect: apierror.EffectNotApplied}, nil
+		}
+		return ApplyResult{}, apierror.NotApplied(err)
+	}
 	if issues := c.validateSchedulers(ctx, normalized); len(issues) > 0 {
 		return ApplyResult{Issues: issues, RevisionSpec: normalized.Spec, Effect: apierror.EffectNotApplied}, nil
 	}
@@ -364,7 +378,7 @@ func (c *Controller) applyProject(ctx context.Context, req ApplyRequest, lifecyc
 		}
 		return ApplyResult{}, applyErr
 	}
-	volumeLinks, err := c.prepareProjectVolumes(ctx, project, normalized.Spec)
+	volumeLinks, err := c.prepareProjectVolumes(ctx, project.ID, volumePlans)
 	if err != nil {
 		// A volume may already have been created before the failure, so this
 		// is not proof that nothing happened: no NotApplied marker.

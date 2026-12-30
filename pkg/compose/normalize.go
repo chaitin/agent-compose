@@ -1051,10 +1051,7 @@ func normalizeProjectVolumes(values map[string]VolumeSpec) (map[string]Normalize
 		}
 		value := values[key]
 		driver := strings.ToLower(strings.TrimSpace(value.Driver))
-		if driver == "" {
-			driver = "local"
-		}
-		if driver != "local" && driver != "k8s" {
+		if driver != "" && driver != domain.VolumeDriverLocal && driver != domain.VolumeDriverK8s {
 			return nil, &ValidationError{Path: joinPath(joinPath("volumes", key), "driver"), Message: "volume driver must be local or k8s"}
 		}
 		normalized[key] = NormalizedVolumeSpec{

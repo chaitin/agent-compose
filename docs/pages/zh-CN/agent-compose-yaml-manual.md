@@ -507,12 +507,14 @@ volumes:
 | 字段 | 类型 | 默认值 | 作用 |
 | --- | --- | --- | --- |
 | `name` | string | 由项目和 key 派生 | 指定底层 Volume 名。 |
-| `driver` | string | `local` | Volume driver。`local` 使用 daemon 所在主机目录；agent 使用 k8s runtime 时，`k8s` 会创建 Kubernetes PersistentVolumeClaim。 |
+| `driver` | string | 跟随挂载该卷的 Agent | `local` 使用 daemon 所在主机的目录；`k8s` 使用 Kubernetes PersistentVolumeClaim（PVC）。 |
 | `external` | bool | `false` | 为 `true` 时引用已经存在的 Volume，而不是由项目创建。 |
 | `labels` | map[string]string | 空 | 附加标签。key/value 会去除首尾空白。 |
 | `options` | map[string]string | 空 | Driver 选项。`k8s` 支持 `size`（默认 `1Gi`）、`storage_class`、`access_mode`（默认 `ReadWriteOnce`）和 `namespace`（默认 `K8S_NAMESPACE`/`default`）。PVC 使用 daemon 所在的 Kubernetes 集群。 |
 
 Volume map key 必须符合稳定标识符格式。Agent 通过 `agents.<name>.volumes` 挂载项目 Volume。
+
+卷省略 `driver` 时，daemon 按挂载该卷的 Agent 实际使用的运行环境选择：Kubernetes 用 `k8s`，Docker、BoxLite、Microsandbox 用 `local`。没有 Agent 挂载时，保留已有卷的驱动，新卷则跟随 `RUNTIME_DRIVER`。Kubernetes 和非 Kubernetes Agent 不能共用一个项目卷。若卷的驱动与 Agent 不兼容，或已有卷需要切换驱动，验证和发布会报错，不会迁移卷数据。
 
 ## `policies`：项目级策略
 
@@ -1036,8 +1038,8 @@ volumes:
 同一 Agent 不能将多个条目挂到相同 `target`。短写使用 `:` 分隔，因此不适合包含冒号的 source/target，此时应使用长写。
 
 Kubernetes（`k8s`）driver 不支持本地 `bind` 挂载。bind 的 source 指向 daemon
-所在机器上的路径，而该路径在 Pod 内不可用。请改用 `driver: k8s` 的顶层命名
-Volume（由 PVC 提供）；配置校验阶段会直接拒绝 bind 挂载。
+所在机器上的路径，而该路径在 Pod 内不可用。请改用由 PVC 提供的顶层命名卷；
+配置校验阶段会直接拒绝 bind 挂载。
 
 ### `workspace`：Agent 选择或内联工作区
 

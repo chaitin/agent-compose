@@ -468,6 +468,10 @@ type controllerCoverageVolumeManager struct {
 	removeErr       error
 }
 
+func (*controllerCoverageVolumeManager) Lookup(context.Context, string) (domain.VolumeRecord, bool, error) {
+	return domain.VolumeRecord{}, false, nil
+}
+
 func (m *controllerCoverageVolumeManager) Ensure(context.Context, domain.VolumeRecord) (domain.VolumeRecord, bool, error) {
 	return domain.VolumeRecord{}, false, nil
 }

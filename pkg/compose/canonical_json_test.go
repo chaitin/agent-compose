@@ -62,6 +62,27 @@ agents:
 	}
 }
 
+func TestCanonicalJSONPreservesOmittedVolumeDriver(t *testing.T) {
+	spec := mustNormalizeCompose(t, `name: demo
+volumes:
+  cache: {}
+  explicit: {driver: local}
+agents:
+  worker: {volumes: [cache:/cache]}
+`, nil)
+	data, err := spec.MarshalCanonicalJSON(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := ParseCanonicalJSON(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Volumes["cache"].Driver != "" || parsed.Volumes["explicit"].Driver != "local" {
+		t.Fatalf("volume declarations changed: %s", data)
+	}
+}
+
 func TestParseCanonicalJSONDefaultsHistoricalAgentEnabled(t *testing.T) {
 	parsed, err := ParseCanonicalJSON([]byte(`{"name":"historical","agents":[{"name":"missing"},{"name":"disabled","enabled":false}]}`))
 	if err != nil {

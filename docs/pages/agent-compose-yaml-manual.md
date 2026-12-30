@@ -511,12 +511,14 @@ volumes:
 | Field | Type | Default | Purpose |
 | --- | --- | --- | --- |
 | `name` | string | Derived from project and key | Explicit underlying volume name. |
-| `driver` | string | `local` | Volume driver. `local` uses a daemon-host directory; `k8s` creates a Kubernetes PersistentVolumeClaim when the agent uses the k8s runtime. |
+| `driver` | string | Inherits from the agents that mount the volume | `local` uses a directory on the daemon host; `k8s` uses a Kubernetes PersistentVolumeClaim (PVC). |
 | `external` | bool | `false` | References an existing volume instead of creating a project-owned volume. |
 | `labels` | map[string]string | Empty | Volume labels. Keys and values are trimmed. |
 | `options` | map[string]string | Empty | Driver options. For `k8s`, supported keys are `size` (default `1Gi`), `storage_class`, `access_mode` (default `ReadWriteOnce`), and `namespace` (default `K8S_NAMESPACE`/`default`). PVCs use the daemon's Kubernetes cluster. |
 
 The volume map key must be a stable identifier. Agents mount project volumes through `agents.<name>.volumes`.
+
+If the volume omits `driver`, the daemon chooses `k8s` for Kubernetes agents and `local` for Docker, BoxLite, or Microsandbox agents, using each agent's declared driver or the daemon default. For an unmounted volume, it keeps the existing volume's driver or, for a new volume, follows `RUNTIME_DRIVER`. Kubernetes and non-Kubernetes agents cannot share the same project volume. Validation and apply reject a driver that does not match the agents or an existing volume that would need to change drivers. The daemon does not migrate volume data.
 
 ## `policies`: project policies
 
@@ -1071,7 +1073,7 @@ An agent cannot mount multiple entries at the same target. Because short syntax 
 
 The Kubernetes (`k8s`) driver does not support local `bind` mounts. Bind sources
 refer to paths on the daemon host, which are not available inside a Pod. Use a
-named project volume with `driver: k8s` (backed by a PVC) instead; a bind mount
+named project volume backed by a PVC instead; a bind mount
 is rejected during project validation.
 
 ### `workspace`: agent selection or inline workspace

@@ -99,6 +99,14 @@ func (m *Manager) Create(ctx context.Context, item domain.VolumeRecord) (domain.
 	return created, nil
 }
 
+// Lookup reads volume metadata without probing the storage backend.
+func (m *Manager) Lookup(ctx context.Context, nameOrID string) (domain.VolumeRecord, bool, error) {
+	if m == nil || m.Store == nil {
+		return domain.VolumeRecord{}, false, fmt.Errorf("volume store is required")
+	}
+	return m.Store.GetVolumeIfExists(ctx, nameOrID)
+}
+
 func (m *Manager) Ensure(ctx context.Context, item domain.VolumeRecord) (domain.VolumeRecord, bool, error) {
 	if m == nil || m.Store == nil {
 		return domain.VolumeRecord{}, false, fmt.Errorf("volume store is required")
@@ -107,7 +115,7 @@ func (m *Manager) Ensure(ctx context.Context, item domain.VolumeRecord) (domain.
 	if err != nil {
 		return domain.VolumeRecord{}, false, err
 	}
-	if existing, found, err := m.Store.GetVolumeIfExists(ctx, name); err != nil {
+	if existing, found, err := m.Lookup(ctx, name); err != nil {
 		return domain.VolumeRecord{}, false, err
 	} else if found {
 		return existing, false, nil
