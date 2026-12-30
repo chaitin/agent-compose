@@ -66,7 +66,6 @@ func TestEnsureProjectRunSandboxReusePersistsMergedEnvAndTagsBeforeEnsureReload(
 				ProjectName: "Project",
 				AgentID:     "agent-1",
 				AgentName:   "worker",
-				Driver:      driverpkg.RuntimeDriverDocker,
 				ImageRef:    "guest:latest",
 			})
 			sandbox, err := fixture.store.CreateSandbox(
@@ -97,6 +96,11 @@ func TestEnsureProjectRunSandboxReusePersistsMergedEnvAndTagsBeforeEnsureReload(
 			)
 			if err != nil {
 				t.Fatalf("ensureProjectRunSandbox: %v", err)
+			}
+
+			storedRun, err := fixture.configDB.GetProjectRun(fixture.ctx, run.RunID)
+			if err != nil || storedRun.Driver != sandbox.Summary.Driver {
+				t.Fatalf("stored run driver = %q, %v; want sandbox driver %q", storedRun.Driver, err, sandbox.Summary.Driver)
 			}
 
 			assertHasTag := func(tags []domain.SandboxTag, name, want string) {

@@ -69,19 +69,38 @@ func TestRunProjectAgentStartsNormallyWhenTheRuntimePreflightAccepts(t *testing.
 }
 
 func TestRunProjectAgentInheritsRuntimeDriver(t *testing.T) {
-	if !driver.IsRuntimeDriverCompiled(driver.RuntimeDriverK8s) {
-		t.Skip("requires a build with k8scompose")
-	}
-	fixture := newControllerRunFixture(t)
-	fixture.config.RuntimeDriver = driver.RuntimeDriverK8s
-	fixture.configDB.projectAgent.Driver = ""
-	fixture.driver.preflightErr = domain.ErrFailedPrecondition
+	for _, tc := range []struct {
+		name, configured, want string
+	}{
+		{name: "Docker fallback", want: driver.RuntimeDriverDocker},
+		{name: "Kubernetes default", configured: driver.RuntimeDriverK8s, want: driver.RuntimeDriverK8s},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !driver.IsRuntimeDriverCompiled(tc.want) {
+				t.Skipf("%s is not compiled in this build", tc.want)
+			}
+			fixture := newControllerRunFixture(t)
+			fixture.config.RuntimeDriver = tc.configured
+			fixture.configDB.projectAgent.Driver = ""
+			fixture.driver.preflightErr = domain.ErrFailedPrecondition
 
-	_, execErr, err := runAgentWithRemoveOnCompletion(t, fixture, nil)
-	if err != nil || !errors.Is(execErr, domain.ErrFailedPrecondition) {
-		t.Fatalf("RunProjectAgent err=%v execErr=%v, want a preflight rejection", err, execErr)
-	}
-	if got := fixture.driver.preflightState.Driver; got != driver.RuntimeDriverK8s {
-		t.Fatalf("preflight driver = %q, want k8s", got)
+			started, err := fixture.controller.StartProjectRun(fixture.ctx, RunAgentRequest{
+				ProjectID: "project-1", AgentName: "worker", Prompt: "do work", Source: domain.ProjectRunSourceAPI,
+			})
+			if err != nil || started.Run.Driver != tc.want {
+				t.Fatalf("StartProjectRun driver = %q, %v; want %q before execution", started.Run.Driver, err, tc.want)
+			}
+			run, execErr, err := started.Execute(fixture.ctx, nil)
+			if err != nil || !errors.Is(execErr, domain.ErrFailedPrecondition) {
+				t.Fatalf("RunProjectAgent err=%v execErr=%v, want a preflight rejection", err, execErr)
+			}
+			stored, err := fixture.configDB.GetProjectRun(fixture.ctx, run.RunID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := fixture.driver.preflightState.Driver; got != tc.want || run.Driver != tc.want || stored.Driver != tc.want {
+				t.Fatalf("preflight, returned and stored drivers = %q, %q, %q; want %q", got, run.Driver, stored.Driver, tc.want)
+			}
+		})
 	}
 }

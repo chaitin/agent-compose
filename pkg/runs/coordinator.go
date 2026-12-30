@@ -71,10 +71,11 @@ type structuredEventStore interface {
 type StableRunIDFunc func(projectID, agentName, source, idempotencyKey string) (string, error)
 
 type Coordinator struct {
-	store       Store
-	stableRunID StableRunIDFunc
-	now         func() time.Time
-	observer    RunObserver
+	store         Store
+	stableRunID   StableRunIDFunc
+	defaultDriver string
+	now           func() time.Time
+	observer      RunObserver
 }
 
 func NewCoordinator(store Store, stableRunID StableRunIDFunc) *Coordinator {
@@ -173,12 +174,9 @@ func (c *Coordinator) BeginRun(ctx context.Context, req StartRequest) (domain.Pr
 	if !agent.Enabled {
 		return domain.ProjectRunRecord{}, fmt.Errorf("project agent %s is disabled", agent.ID)
 	}
-	driver := firstNonEmpty(req.Driver, agent.Driver, projectAgent.Driver)
-	if driver != "" {
-		driver, err = driverpkg.ResolveSandboxRuntimeDriver(driver, "")
-		if err != nil {
-			return domain.ProjectRunRecord{}, err
-		}
+	driver, err := driverpkg.ResolveSandboxRuntimeDriver(firstNonEmpty(req.Driver, agent.Driver, projectAgent.Driver), c.defaultDriver)
+	if err != nil {
+		return domain.ProjectRunRecord{}, err
 	}
 	correlationID := req.CorrelationID
 	if correlationID == "" {
@@ -263,9 +261,9 @@ func (c *Coordinator) ExistingRun(ctx context.Context, req StartRequest) (domain
 	return run, true, nil
 }
 
-// BindSandbox attaches a sandbox to a run and records whether this request
-// created it.
-func (c *Coordinator) BindSandbox(ctx context.Context, runID, sandboxID string, created bool) (domain.ProjectRunRecord, error) {
+// BindSandbox records the sandbox's actual driver, which can differ from the
+// run's selection when an existing sandbox is reused.
+func (c *Coordinator) BindSandbox(ctx context.Context, runID string, sandbox domain.SandboxSummary, created bool) (domain.ProjectRunRecord, error) {
 	current, err := c.store.GetProjectRun(ctx, strings.TrimSpace(runID))
 	if err != nil {
 		return domain.ProjectRunRecord{}, err
@@ -273,8 +271,13 @@ func (c *Coordinator) BindSandbox(ctx context.Context, runID, sandboxID string, 
 	if StatusIsTerminal(current.Status) {
 		return domain.ProjectRunRecord{}, fmt.Errorf("project run %s is already terminal", current.RunID)
 	}
-	current.SandboxID = strings.TrimSpace(sandboxID)
+	driver, err := driverpkg.ResolveSandboxRuntimeDriver(sandbox.Driver, c.defaultDriver)
+	if err != nil {
+		return domain.ProjectRunRecord{}, err
+	}
+	current.SandboxID = strings.TrimSpace(sandbox.ID)
 	current.SandboxCreated = created
+	current.Driver = driver
 	return c.store.UpdateProjectRun(ctx, current)
 }
 

@@ -219,6 +219,9 @@ func NewController(deps ControllerDependencies) *Controller {
 
 func (c *Controller) newCoordinator() *Coordinator {
 	coordinator := NewCoordinator(c.configDB, projects.StableProjectRunID)
+	if c.config != nil {
+		coordinator.defaultDriver = c.config.RuntimeDriver
+	}
 	coordinator.WithObserver(c.observer)
 	return coordinator
 }
