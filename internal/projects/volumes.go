@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/chaitin/agent-compose/pkg/apierror"
 	"github.com/chaitin/agent-compose/pkg/compose"
@@ -44,21 +43,34 @@ func (c *Controller) planProjectVolumes(ctx context.Context, project domain.Proj
 	if c.volumes == nil {
 		return nil, fmt.Errorf("volume manager is required")
 	}
-	required, err := projectVolumeDriverRequirements(spec, c.defaultDR)
-	if err != nil {
-		return nil, err
-	}
 	var linked map[string]domain.VolumeRecord
 	if project.ID != "" {
+		var err error
 		linked, err = c.volumes.ListProjectVolumes(ctx, project.ID)
 		if err != nil {
 			return nil, fmt.Errorf("list project volumes: %w", err)
 		}
 	}
+	nameByKey := make(map[string]string, len(spec.Volumes))
+	for key, volume := range spec.Volumes {
+		name := volume.Name
+		if name == "" {
+			name = linked[key].Name
+		}
+		if name == "" {
+			name = spec.Name + "_" + key
+		}
+		nameByKey[key] = name
+	}
+	required, err := projectVolumeDriverRequirements(spec, nameByKey, c.defaultDR)
+	if err != nil {
+		return nil, err
+	}
 	plans := make([]projectVolumePlan, 0, len(spec.Volumes))
 	driversByName := make(map[string]string, len(spec.Volumes))
 	for _, key := range slices.Sorted(maps.Keys(spec.Volumes)) {
-		plan, err := c.planProjectVolume(ctx, spec.Name, key, spec.Volumes[key], linked[key].Name, required[key])
+		name := nameByKey[key]
+		plan, err := c.planProjectVolume(ctx, key, name, spec.Volumes[key], required[name])
 		if err != nil {
 			return nil, err
 		}
@@ -71,7 +83,14 @@ func (c *Controller) planProjectVolumes(ctx context.Context, project domain.Proj
 	return plans, nil
 }
 
-func projectVolumeDriverRequirements(spec *compose.NormalizedProjectSpec, defaultRuntime string) (map[string]string, error) {
+func projectVolumeDriverRequirements(spec *compose.NormalizedProjectSpec, nameByKey map[string]string, defaultRuntime string) (map[string]string, error) {
+	keyByName := make(map[string]string, len(nameByKey))
+	for _, key := range slices.Sorted(maps.Keys(nameByKey)) {
+		name := nameByKey[key]
+		if _, exists := keyByName[name]; !exists {
+			keyByName[name] = key
+		}
+	}
 	required := make(map[string]string, len(spec.Volumes))
 	for _, agent := range spec.Agents {
 		var declared string
@@ -84,18 +103,23 @@ func projectVolumeDriverRequirements(spec *compose.NormalizedProjectSpec, defaul
 		}
 		want := volumeDriverForRuntime(runtime)
 		for _, mount := range agent.Volumes {
-			volume, ok := spec.Volumes[mount.Source]
-			if mount.Type != domain.VolumeMountTypeVolume || !ok {
+			if mount.Type != domain.VolumeMountTypeVolume {
 				continue
 			}
-			path := "volumes." + mount.Source + ".driver"
-			if previous := required[mount.Source]; previous != "" && previous != want {
-				return nil, &compose.ValidationError{Path: path, Message: "cannot share a volume between Kubernetes and non-Kubernetes agents; declare separate volumes"}
+			// Runtime looks up the project key first, then the actual volume name.
+			key := mount.Source
+			name, ok := nameByKey[key]
+			if !ok {
+				key, ok = keyByName[mount.Source]
+				if !ok {
+					continue
+				}
+				name = mount.Source
 			}
-			if volume.Driver != "" && volume.Driver != want {
-				return nil, &compose.ValidationError{Path: path, Message: fmt.Sprintf("agent %q using %s requires volume driver %q, not %q", agent.Name, runtime, want, volume.Driver)}
+			if previous := required[name]; previous != "" && previous != want {
+				return nil, &compose.ValidationError{Path: "volumes." + key + ".driver", Message: "cannot share a volume between Kubernetes and non-Kubernetes agents; declare separate volumes"}
 			}
-			required[mount.Source] = want
+			required[name] = want
 		}
 	}
 	return required, nil
@@ -108,12 +132,11 @@ func volumeDriverForRuntime(runtime string) string {
 	return domain.VolumeDriverLocal
 }
 
-func (c *Controller) planProjectVolume(ctx context.Context, projectName, key string, spec compose.NormalizedVolumeSpec, linkedName, requiredDriver string) (projectVolumePlan, error) {
-	name := strings.TrimSpace(spec.Name)
-	if name == "" {
-		name = linkedName
-		if name == "" {
-			name = projectName + "_" + key
+func (c *Controller) planProjectVolume(ctx context.Context, key, name string, spec compose.NormalizedVolumeSpec, requiredDriver string) (projectVolumePlan, error) {
+	if spec.Driver != "" && requiredDriver != "" && spec.Driver != requiredDriver {
+		return projectVolumePlan{}, &compose.ValidationError{
+			Path:    "volumes." + key + ".driver",
+			Message: fmt.Sprintf("mounting agents require volume driver %q, not %q", requiredDriver, spec.Driver),
 		}
 	}
 	record, found, err := c.volumes.Lookup(ctx, name)

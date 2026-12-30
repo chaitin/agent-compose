@@ -4029,13 +4029,14 @@ func (x *ProjectRevision) GetCreatedAt() *timestamppb.Timestamp {
 }
 
 type ProjectAgent struct {
-	state            protoimpl.MessageState   `protogen:"open.v1"`
-	ProjectId        string                   `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
-	AgentName        string                   `protobuf:"bytes,2,opt,name=agent_name,json=agentName,proto3" json:"agent_name,omitempty"`
-	ManagedAgentId   string                   `protobuf:"bytes,3,opt,name=managed_agent_id,json=managedAgentId,proto3" json:"managed_agent_id,omitempty"`
-	Provider         string                   `protobuf:"bytes,4,opt,name=provider,proto3" json:"provider,omitempty"`
-	Model            string                   `protobuf:"bytes,5,opt,name=model,proto3" json:"model,omitempty"`
-	Image            string                   `protobuf:"bytes,6,opt,name=image,proto3" json:"image,omitempty"`
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId      string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	AgentName      string                 `protobuf:"bytes,2,opt,name=agent_name,json=agentName,proto3" json:"agent_name,omitempty"`
+	ManagedAgentId string                 `protobuf:"bytes,3,opt,name=managed_agent_id,json=managedAgentId,proto3" json:"managed_agent_id,omitempty"`
+	Provider       string                 `protobuf:"bytes,4,opt,name=provider,proto3" json:"provider,omitempty"`
+	Model          string                 `protobuf:"bytes,5,opt,name=model,proto3" json:"model,omitempty"`
+	Image          string                 `protobuf:"bytes,6,opt,name=image,proto3" json:"image,omitempty"`
+	// Declared runtime driver. Empty means the agent inherits the daemon default.
 	Driver           string                   `protobuf:"bytes,7,opt,name=driver,proto3" json:"driver,omitempty"`
 	SchedulerEnabled bool                     `protobuf:"varint,8,opt,name=scheduler_enabled,json=schedulerEnabled,proto3" json:"scheduler_enabled,omitempty"`
 	Enabled          bool                     `protobuf:"varint,9,opt,name=enabled,proto3" json:"enabled,omitempty"`
@@ -7089,7 +7090,8 @@ type AgentSpec struct {
 	Model        string `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
 	SystemPrompt string `protobuf:"bytes,4,opt,name=system_prompt,json=systemPrompt,proto3" json:"system_prompt,omitempty"`
 	// Runtime image reference. Registries define its extensible syntax.
-	Image       string             `protobuf:"bytes,5,opt,name=image,proto3" json:"image,omitempty"`
+	Image string `protobuf:"bytes,5,opt,name=image,proto3" json:"image,omitempty"`
+	// Optional. When absent, the agent inherits the daemon runtime (RUNTIME_DRIVER).
 	Driver      *DriverSpec        `protobuf:"bytes,6,opt,name=driver,proto3" json:"driver,omitempty"`
 	Env         []*EnvVarSpec      `protobuf:"bytes,7,rep,name=env,proto3" json:"env,omitempty"`
 	Workspace   *WorkspaceSpec     `protobuf:"bytes,8,opt,name=workspace,proto3" json:"workspace,omitempty"`
@@ -8655,7 +8657,7 @@ type DriverSpec struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Required. Must match the selected config case.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Required. A project agent has exactly one runtime driver configuration.
+	// Required when a DriverSpec is present. Select exactly one runtime configuration.
 	//
 	// Types that are valid to be assigned to Config:
 	//

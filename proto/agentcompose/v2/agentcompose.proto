@@ -751,6 +751,7 @@ message ProjectAgent {
   string provider = 4;
   string model = 5;
   string image = 6;
+  // Declared runtime driver. Empty means the agent inherits the daemon default.
   string driver = 7;
   bool scheduler_enabled = 8;
   bool enabled = 9;
@@ -1129,6 +1130,7 @@ message AgentSpec {
   string system_prompt = 4;
   // Runtime image reference. Registries define its extensible syntax.
   string image = 5;
+  // Optional. When absent, the agent inherits the daemon runtime (RUNTIME_DRIVER).
   DriverSpec driver = 6;
   repeated EnvVarSpec env = 7;
   WorkspaceSpec workspace = 8;
@@ -1376,7 +1378,7 @@ message DriverSpec {
   // Required. Must match the selected config case.
   string name = 1;
 
-  // Required. A project agent has exactly one runtime driver configuration.
+  // Required when a DriverSpec is present. Select exactly one runtime configuration.
   oneof config {
     BoxliteDriverSpec boxlite = 2;
     DockerDriverSpec docker = 3;

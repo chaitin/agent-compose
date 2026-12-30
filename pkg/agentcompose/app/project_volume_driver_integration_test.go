@@ -70,8 +70,8 @@ current-context: test
 
 	spec := &v2.ProjectSpec{
 		Name:    "pvc-default",
-		Volumes: []*v2.ProjectVolumeSpec{{Key: "cache"}},
-		Agents:  []*v2.AgentSpec{{Name: "worker", Provider: "codex", Volumes: []*v2.VolumeMountSpec{{Type: v2.VolumeMountType_VOLUME_MOUNT_TYPE_VOLUME, Source: "cache", Target: "/cache"}}}},
+		Volumes: []*v2.ProjectVolumeSpec{{Key: "cache", Name: "shared-data"}},
+		Agents:  []*v2.AgentSpec{{Name: "worker", Provider: "codex", Volumes: []*v2.VolumeMountSpec{{Type: v2.VolumeMountType_VOLUME_MOUNT_TYPE_VOLUME, Source: "shared-data", Target: "/cache"}}}},
 	}
 	validated, err := client.ValidateProject(t.Context(), connect.NewRequest(&v2.ValidateProjectRequest{Spec: spec}))
 	if err != nil || !validated.Msg.GetValid() || claims.Load() != 0 {

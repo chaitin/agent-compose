@@ -518,7 +518,7 @@ volumes:
 
 The volume map key must be a stable identifier. Agents mount project volumes through `agents.<name>.volumes`.
 
-If the volume omits `driver`, the daemon chooses `k8s` for Kubernetes agents and `local` for Docker, BoxLite, or Microsandbox agents, using each agent's declared driver or the daemon default. For an unmounted volume, it keeps the existing volume's driver or, for a new volume, follows `RUNTIME_DRIVER`. Kubernetes and non-Kubernetes agents cannot share the same project volume. Validation and apply reject a driver that does not match the agents or an existing volume that would need to change drivers. The daemon does not migrate volume data.
+If the volume omits `driver`, the daemon chooses `k8s` for Kubernetes agents and `local` for Docker, BoxLite, or Microsandbox agents, using each agent's declared driver or the daemon default. For an unmounted volume, it keeps the existing volume's driver or, for a new volume, follows `RUNTIME_DRIVER`. The same driver checks apply whether agents mount the project volume by key or by its actual name. Kubernetes and non-Kubernetes agents cannot share the same project volume. Validation and apply reject a driver that does not match the agents or an existing volume that would need to change drivers. The daemon does not migrate volume data.
 
 ## `policies`: project policies
 
@@ -579,7 +579,7 @@ agents:
 | `system_prompt` | string | Empty | Additional system instructions; YAML block scalars are recommended for multiline text. |
 | `image` | string | Daemon default image | Guest image reference and an output tag when `build` is used. |
 | `build` | string/object | None | Image build configuration used by `agent-compose build`. |
-| `driver` | object | Docker | Runtime driver. Exactly one runtime key is allowed. |
+| `driver` | object | `RUNTIME_DRIVER`, or Docker if unset | When set, select exactly one runtime. |
 | `env` | map | Empty | Environment variables injected into the sandbox. |
 | `mcp_servers` | scalar/object/list | Empty | References project MCP servers or declares agent-private servers. |
 | `capset_ids` | string[] | Empty | OctoBus capability set declarations allowed for this agent's sandboxes; entries may select a project server as `<server>/<capset>`. |
@@ -854,6 +854,10 @@ build:
 ### `driver`
 
 If `driver` is omitted, the daemon uses its `RUNTIME_DRIVER` setting, or Docker if the setting is unset. For example, `RUNTIME_DRIVER=k8s` uses Kubernetes for agents that do not declare a driver. A declared driver overrides the daemon setting and must select exactly one runtime (`driver: {}` is invalid):
+
+`agent-compose agent ls` displays `inherit` for these agents and returns `"driver": ""` in CLI JSON. An empty or absent `ProjectAgent.driver` also indicates inheritance. To see which driver a particular run used, read `driver` from `GetRun`.
+
+**Upgrade note:** On a Helm deployment configured with `RUNTIME_DRIVER=k8s`, reapplying a project switches agents with no explicit driver to Kubernetes. Existing revisions and volume data are not rewritten. Keep Docker explicit to continue using old `local` volumes, or migrate the data to PVCs before switching. The spec hash may change for omitted drivers and sticky sandboxes may be recreated. Upgrade the daemon before or alongside the CLI.
 
 ```yaml
 driver:

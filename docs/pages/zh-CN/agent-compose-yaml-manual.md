@@ -514,7 +514,7 @@ volumes:
 
 Volume map key 必须符合稳定标识符格式。Agent 通过 `agents.<name>.volumes` 挂载项目 Volume。
 
-卷省略 `driver` 时，daemon 按挂载该卷的 Agent 实际使用的运行环境选择：Kubernetes 用 `k8s`，Docker、BoxLite、Microsandbox 用 `local`。没有 Agent 挂载时，保留已有卷的驱动，新卷则跟随 `RUNTIME_DRIVER`。Kubernetes 和非 Kubernetes Agent 不能共用一个项目卷。若卷的驱动与 Agent 不兼容，或已有卷需要切换驱动，验证和发布会报错，不会迁移卷数据。
+卷省略 `driver` 时，daemon 按挂载该卷的 Agent 实际使用的运行环境选择：Kubernetes 用 `k8s`，Docker、BoxLite、Microsandbox 用 `local`。没有 Agent 挂载时，保留已有卷的驱动，新卷则跟随 `RUNTIME_DRIVER`。以项目卷 key 或实际卷名挂载时，都使用同样的驱动检查。Kubernetes 和非 Kubernetes Agent 不能共用一个项目卷。若卷的驱动与 Agent 不兼容，或已有卷需要切换驱动，验证和发布会报错，不会迁移卷数据。
 
 ## `policies`：项目级策略
 
@@ -577,7 +577,7 @@ agents:
 | `system_prompt` | string | 空 | 附加的系统提示，适合使用 YAML `|` 多行标量。 |
 | `image` | string | daemon 默认镜像 | Guest 镜像引用，也会作为 `build` 的一个输出 tag。 |
 | `build` | string/object | 无 | `agent-compose build` 使用的镜像构建配置。 |
-| `driver` | object | Docker | 运行时 driver，必须且只能选择一个 key。 |
+| `driver` | object | `RUNTIME_DRIVER`；未设置时为 Docker | 若显式声明，必须且只能选择一个运行环境。 |
 | `env` | map | 空 | 注入 sandbox 的环境变量。 |
 | `mcp_servers` | scalar/object/list | 空 | 引用项目级 MCP，或声明 Agent 专属 MCP。 |
 | `capset_ids` | string[] | 空 | 允许该 Agent sandbox 使用的 OctoBus capability set 声明；可用 `<server>/<capset>` 选择项目 Server。 |
@@ -817,6 +817,10 @@ build:
 ### `driver`
 
 省略 `driver` 时使用 daemon 的 `RUNTIME_DRIVER` 配置；未配置时使用 Docker。例如，设置 `RUNTIME_DRIVER=k8s` 后，未声明 `driver` 的 Agent 会使用 Kubernetes。显式声明会覆盖 daemon 的配置，且必须选择一个运行环境（`driver: {}` 无效）：
+
+`agent-compose agent ls` 用 `inherit` 表示继承；CLI JSON 输出为 `"driver": ""`。`ProjectAgent.driver` 为空或未返回也表示继承。查询某次运行的实际驱动，请使用 `GetRun` 返回的 `driver`。
+
+**升级提示：** 如果 Helm 环境配置了 `RUNTIME_DRIVER=k8s`，重新发布未显式声明 `driver` 的 Agent 时会改用 Kubernetes。旧 revision 和卷数据不会被重写；如需继续使用旧 `local` 卷，可显式保留 Docker，如需切换到 Kubernetes，则先将数据迁移到 PVC。省略 `driver` 的配置哈希可能变化，sticky sandbox 也可能重建；请先升级 daemon，或与 CLI 同步升级。
 
 ```yaml
 driver:

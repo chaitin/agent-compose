@@ -122,7 +122,11 @@ func writeAgentListText(out io.Writer, agents []composeProjectAgentOutput) error
 		return err
 	}
 	for _, agent := range agents {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%t\n", agent.Name, agent.Provider, agentListModel(agent), agentListModelSource(agent), agent.Image, agent.Driver, agent.SchedulerEnabled); err != nil {
+		driver := agent.Driver
+		if driver == "" {
+			driver = "inherit"
+		}
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%t\n", agent.Name, agent.Provider, agentListModel(agent), agentListModelSource(agent), agent.Image, driver, agent.SchedulerEnabled); err != nil {
 			return err
 		}
 	}

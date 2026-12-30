@@ -138,6 +138,10 @@ func TestProjectVolumeDefaultsFollowMountingAgents(t *testing.T) {
 	}{
 		{name: "docker default", agents: "  worker: {volumes: [cache:/cache]}", wantDriver: "local"},
 		{name: "kubernetes default", daemon: "k8s", agents: "  worker: {volumes: [cache:/cache]}", wantDriver: "k8s"},
+		{name: "named volume on explicit Kubernetes agent", daemon: "docker", agents: "  worker: {driver: {k8s: {}}, volumes: [shared-data:/cache]}", volumes: "{name: shared-data}", wantDriver: "k8s"},
+		{name: "derived name on explicit Kubernetes agent", daemon: "docker", agents: "  worker: {driver: {k8s: {}}, volumes: [demo_cache:/cache]}", wantDriver: "k8s"},
+		{name: "mixed sharing by key and name", daemon: "k8s", agents: "  a: {volumes: [cache:/a]}\n  b: {driver: {docker: {}}, volumes: [shared-data:/b]}", volumes: "{name: shared-data}", wantError: "cannot share"},
+		{name: "named local volume on Kubernetes", daemon: "k8s", agents: "  worker: {volumes: [shared-data:/cache]}", volumes: "{name: shared-data, driver: local}", wantError: "require volume driver"},
 		{name: "explicit Kubernetes agent", daemon: "docker", agents: "  worker: {driver: {k8s: {}}, volumes: [cache:/cache]}", wantDriver: "k8s"},
 		{name: "explicit Docker agent", daemon: "k8s", agents: "  worker: {driver: {docker: {}}, volumes: [cache:/cache]}", wantDriver: "local"},
 		{name: "explicit microVM agent", daemon: "k8s", agents: "  worker: {driver: {boxlite: {}}, volumes: [cache:/cache]}", wantDriver: "local"},
@@ -145,8 +149,8 @@ func TestProjectVolumeDefaultsFollowMountingAgents(t *testing.T) {
 		{name: "unused", daemon: "k8s", agents: "  worker: {}", wantDriver: "k8s"},
 		{name: "explicit unused volume", daemon: "k8s", agents: "  worker: {}", volumes: "{driver: local}", wantDriver: "local"},
 		{name: "mixed sharing", daemon: "k8s", agents: "  a: {volumes: [cache:/a]}\n  b: {driver: {docker: {}}, volumes: [cache:/b]}", wantError: "cannot share"},
-		{name: "local on Kubernetes", daemon: "k8s", agents: "  worker: {volumes: [cache:/cache]}", volumes: "{driver: local}", wantError: "requires volume driver"},
-		{name: "Kubernetes on Docker", daemon: "docker", agents: "  worker: {volumes: [cache:/cache]}", volumes: "{driver: k8s}", wantError: "requires volume driver"},
+		{name: "local on Kubernetes", daemon: "k8s", agents: "  worker: {volumes: [cache:/cache]}", volumes: "{driver: local}", wantError: "require volume driver"},
+		{name: "Kubernetes on Docker", daemon: "docker", agents: "  worker: {volumes: [cache:/cache]}", volumes: "{driver: k8s}", wantError: "require volume driver"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			volume := tc.volumes
@@ -154,7 +158,11 @@ func TestProjectVolumeDefaultsFollowMountingAgents(t *testing.T) {
 				volume = "{}"
 			}
 			spec := normalizeVolumeProject(t, volume, tc.agents)
-			manager := &projectVolumeManagerStub{ensured: map[string]domain.VolumeRecord{"demo_cache": {ID: "vol-cache", Driver: tc.wantDriver}}}
+			name := spec.Volumes["cache"].Name
+			if name == "" {
+				name = "demo_cache"
+			}
+			manager := &projectVolumeManagerStub{ensured: map[string]domain.VolumeRecord{name: {ID: "vol-cache", Driver: tc.wantDriver}}}
 			controller := NewController(ControllerDependencies{Config: &appconfig.Config{RuntimeDriver: tc.daemon}, Volumes: manager})
 			plans, err := controller.planProjectVolumes(t.Context(), domain.ProjectRecord{ID: "project-1"}, spec)
 			if tc.wantError != "" {
@@ -184,7 +192,7 @@ func TestProjectRejectsExistingIncompatibleVolumeBeforeApply(t *testing.T) {
 	if !driverpkg.IsRuntimeDriverCompiled(driverpkg.RuntimeDriverK8s) {
 		t.Skip("requires a build with k8scompose")
 	}
-	spec := normalizeVolumeProject(t, "{}", "  worker: {provider: codex, volumes: [cache:/cache]}")
+	spec := normalizeVolumeProject(t, "{}", "  worker: {provider: codex, volumes: [old_cache:/cache]}")
 	candidate := NormalizedProject{Spec: spec}
 	store := &compiledDriverBoundaryStore{controllerCoverageStore: controllerCoverageStore{
 		projects: []domain.ProjectRecord{{ID: "project-1", Name: "demo"}},

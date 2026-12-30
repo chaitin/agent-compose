@@ -178,7 +178,7 @@ type composeProjectAgentOutput struct {
 	ResolvedModel    string `json:"resolved_model,omitempty"`
 	ModelSource      string `json:"model_source,omitempty"`
 	Image            string `json:"image,omitempty"`
-	Driver           string `json:"driver,omitempty"`
+	Driver           string `json:"driver"`
 	SchedulerEnabled bool   `json:"scheduler_enabled"`
 }
 
