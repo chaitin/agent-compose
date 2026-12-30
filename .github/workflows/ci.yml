@@ -139,10 +139,9 @@ jobs:
         run: buf generate
       # The Coverage gate job already runs every test - it partitions them into
       # unit / integration / e2e shapes - but it builds without tags, so the
-      # k8scompose sources are not compiled there at all. This job runs exactly
-      # that configuration, once: pkg/driver and pkg/volumes are the only
-      # packages whose k8scompose files carry tests, and the check below keeps
-      # that true instead of letting a new one go unrun.
+      # k8scompose sources are not compiled there at all. This job covers the
+      # Kubernetes driver, volumes, and project apply integration. The check
+      # below prevents new tagged test packages from going unrun.
       #
       # It is also the -race pass: the k8s driver hands
       # remotecommand.StreamWithContext two writers (Stdout/Stderr) that its
@@ -152,12 +151,12 @@ jobs:
         run: |
           set -euo pipefail
           unexpected=$(grep -rl --include='*_test.go' 'go:build k8scompose' pkg cmd internal 2>/dev/null \
-            | xargs -r -n1 dirname | sort -u | grep -vxE 'pkg/(driver|volumes)' || true)
+            | xargs -r -n1 dirname | sort -u | grep -vxE 'pkg/(driver|volumes|agentcompose/app)' || true)
           if [ -n "$unexpected" ]; then
             echo "::error::k8scompose tests live in packages this step does not run: $unexpected"
             exit 1
           fi
-          go test -tags k8scompose -race ./pkg/driver/... ./pkg/volumes/...
+          go test -tags k8scompose -race ./pkg/driver/... ./pkg/volumes/... ./pkg/agentcompose/app
 
   # The installer, the two JavaScript runtimes and the scheduler each finished
   # in well under a minute, but every one of them paid for its own checkout,
