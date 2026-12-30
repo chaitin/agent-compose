@@ -814,14 +814,7 @@ build:
 
 ### `driver`
 
-省略 `driver` 时默认为：
-
-```yaml
-driver:
-  docker: {}
-```
-
-必须且只能选择一个 runtime：
+省略 `driver` 时使用 daemon 的 `RUNTIME_DRIVER` 配置；未配置时使用 Docker。例如，设置 `RUNTIME_DRIVER=k8s` 后，未声明 `driver` 的 Agent 会使用 Kubernetes。显式声明会覆盖 daemon 的配置，且必须选择一个运行环境（`driver: {}` 无效）：
 
 ```yaml
 driver:

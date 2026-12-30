@@ -681,7 +681,7 @@ func TestNormalizeRejectsInvalidAgentName(t *testing.T) {
 	}
 }
 
-func TestNormalizeDefaultsDriver(t *testing.T) {
+func TestNormalizePreservesOmittedDriver(t *testing.T) {
 	spec := mustParseCompose(t, `
 name: defaults
 agents:
@@ -693,8 +693,8 @@ agents:
 	if err != nil {
 		t.Fatalf("Normalize returned error: %v", err)
 	}
-	if got := normalized.Agents[0].Driver; got == nil || got.Name != DriverDocker || got.Docker == nil {
-		t.Fatalf("driver = %#v, want default docker", got)
+	if got := normalized.Agents[0].Driver; got != nil {
+		t.Fatalf("driver = %#v, want no declaration", got)
 	}
 }
 

@@ -851,14 +851,7 @@ build:
 
 ### `driver`
 
-Omitting `driver` is equivalent to:
-
-```yaml
-driver:
-  docker: {}
-```
-
-Exactly one runtime may be selected:
+If `driver` is omitted, the daemon uses its `RUNTIME_DRIVER` setting, or Docker if the setting is unset. For example, `RUNTIME_DRIVER=k8s` uses Kubernetes for agents that do not declare a driver. A declared driver overrides the daemon setting and must select exactly one runtime (`driver: {}` is invalid):
 
 ```yaml
 driver:

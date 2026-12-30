@@ -61,7 +61,7 @@ type orderedAgentSpec struct {
 	SystemPrompt string                      `yaml:"system_prompt,omitempty" json:"system_prompt,omitempty"`
 	Image        string                      `yaml:"image,omitempty" json:"image,omitempty"`
 	Build        *NormalizedBuildSpec        `yaml:"build,omitempty" json:"build,omitempty"`
-	Driver       *NormalizedDriverSpec       `yaml:"driver" json:"driver"`
+	Driver       *NormalizedDriverSpec       `yaml:"driver,omitempty" json:"driver,omitempty"`
 	Env          []orderedEnvVarSpec         `yaml:"env,omitempty" json:"env,omitempty"`
 	MCPServers   []orderedMCPServerSpec      `yaml:"mcp_servers,omitempty" json:"mcp_servers,omitempty"`
 	CapsetIDs    []string                    `yaml:"capset_ids,omitempty" json:"capset_ids,omitempty"`

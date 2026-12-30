@@ -90,6 +90,59 @@ func TestControllerRejectsUncompiledDriversBeforePersistence(t *testing.T) {
 	})
 }
 
+func TestControllerValidatesInheritedRuntimeDriver(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		fields   string
+		wantPath string
+	}{
+		{name: "inherit"},
+		{name: "explicit override", fields: ", driver: {docker: {}}"},
+		{name: "retain", fields: ", policy: {stopped_runtime_policy: retain}", wantPath: "agents.worker.policy.stopped_runtime_policy"},
+		{name: "workspace mount", fields: ", workspace: {provider: file, path: ., mode: mount}", wantPath: "agents.worker.workspace.mode"},
+		{name: "bind mount", fields: ", volumes: [./local:/data]", wantPath: "agents.worker.volumes[0].type"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec, err := compose.Parse([]byte("name: demo\nagents: {worker: {provider: codex" + tc.fields + "}}"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			normalized, err := compose.Normalize(spec, compose.NormalizeOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			candidate := NormalizedProject{Spec: normalized}
+			store := &compiledDriverBoundaryStore{}
+			controller := NewController(ControllerDependencies{
+				Config: &appconfig.Config{RuntimeDriver: driverpkg.RuntimeDriverK8s},
+				Store:  store,
+			})
+			result, err := controller.ValidateProject(t.Context(), candidate, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "inherit" && !driverpkg.IsRuntimeDriverCompiled(driverpkg.RuntimeDriverK8s) {
+				assertUncompiledDriverIssue(t, result.Issues, driverpkg.RuntimeDriverK8s)
+				return
+			}
+			if tc.wantPath == "" {
+				if !result.Valid {
+					t.Fatalf("expected valid project, got %#v", result.Issues)
+				}
+				return
+			}
+			if result.Valid || len(result.Issues) != 1 || result.Issues[0].Path != tc.wantPath {
+				t.Fatalf("ValidateProject = %#v, want issue at %s", result, tc.wantPath)
+			}
+			applied, err := controller.ApplyProject(t.Context(), ApplyRequest{Normalized: candidate})
+			if err != nil || applied.Applied || len(applied.Issues) != 1 || applied.Issues[0].Path != tc.wantPath {
+				t.Fatalf("ApplyProject = %#v, %v, want rejection at %s", applied, err, tc.wantPath)
+			}
+			store.assertNoWrites(t)
+		})
+	}
+}
+
 func normalizeProjectWithDriver(t *testing.T, driver string) *compose.NormalizedProjectSpec {
 	t.Helper()
 	raw := "name: compiled-boundary-" + driver + "\nagents:\n  worker:\n    provider: codex\n    driver:\n      " + driver + ": {}\n"

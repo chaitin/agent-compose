@@ -33,6 +33,22 @@ func normalizedAgentWithNetwork(name, driver string, network *compose.Normalized
 	return agent
 }
 
+func TestAgentNetworkPolicyReportsInheritRuntimeDriver(t *testing.T) {
+	policy := &compose.NormalizedSandboxNetworkSpec{Default: compose.SandboxNetworkDefaultDenyAll}
+	spec := &compose.NormalizedProjectSpec{Agents: []compose.NormalizedAgentSpec{
+		normalizedAgentWithNetwork("docker", "docker", policy),
+		normalizedAgentWithNetwork("inherited", "", policy),
+	}}
+	mediation := staticMediation{drivers: map[string]bool{"docker": true, "k8s": true}}
+	reports, err := agentNetworkPolicyReports(spec, mediation, &appconfig.Config{RuntimeDriver: "k8s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reports) != 2 || reports[0].Driver != "docker" || reports[1].Driver != "k8s" {
+		t.Fatalf("reports = %#v; want explicit Docker and inherited Kubernetes", reports)
+	}
+}
+
 // TestAgentNetworkPolicyReportsNameTheMechanismAndTheGap pins the admission
 // account: a declaration is reported with its addresses, the mechanism that will
 // apply it is named, and a declaration the mechanism cannot deliver says so

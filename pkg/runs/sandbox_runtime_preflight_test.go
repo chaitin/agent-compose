@@ -67,3 +67,21 @@ func TestRunProjectAgentStartsNormallyWhenTheRuntimePreflightAccepts(t *testing.
 		t.Fatalf("preflight calls = %d, started = %v, want the preflight to run once before the start", fixture.driver.preflightCalls, fixture.driver.started)
 	}
 }
+
+func TestRunProjectAgentInheritsRuntimeDriver(t *testing.T) {
+	if !driver.IsRuntimeDriverCompiled(driver.RuntimeDriverK8s) {
+		t.Skip("requires a build with k8scompose")
+	}
+	fixture := newControllerRunFixture(t)
+	fixture.config.RuntimeDriver = driver.RuntimeDriverK8s
+	fixture.configDB.projectAgent.Driver = ""
+	fixture.driver.preflightErr = domain.ErrFailedPrecondition
+
+	_, execErr, err := runAgentWithRemoveOnCompletion(t, fixture, nil)
+	if err != nil || !errors.Is(execErr, domain.ErrFailedPrecondition) {
+		t.Fatalf("RunProjectAgent err=%v execErr=%v, want a preflight rejection", err, execErr)
+	}
+	if got := fixture.driver.preflightState.Driver; got != driver.RuntimeDriverK8s {
+		t.Fatalf("preflight driver = %q, want k8s", got)
+	}
+}

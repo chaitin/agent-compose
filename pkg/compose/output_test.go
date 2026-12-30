@@ -756,7 +756,7 @@ func TestUnresolvedSchedulerScriptURLFailsCanonicalOutputAndHash(t *testing.T) {
 	}
 }
 
-func TestSpecHashNormalizesDriverDefaults(t *testing.T) {
+func TestSpecHashDistinguishesDriverOmission(t *testing.T) {
 	omitted := mustNormalizeCompose(t, `
 name: defaults-hash
 agents:
@@ -772,8 +772,26 @@ agents:
       docker: {}
 `, nil)
 
-	if got, want := mustHash(t, omitted), mustHash(t, explicit); got != want {
-		t.Fatalf("default hash mismatch: %s != %s", got, want)
+	if mustHash(t, omitted) == mustHash(t, explicit) {
+		t.Fatal("an inherited driver and explicit Docker must have different hashes")
+	}
+	canonicalJSON, err := omitted.MarshalCanonicalJSON(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonicalYAML, err := omitted.MarshalCanonicalYAML(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(canonicalJSON, []byte(`"driver"`)) || bytes.Contains(canonicalYAML, []byte("driver:")) {
+		t.Fatalf("canonical output added an undeclared driver: %s / %s", canonicalJSON, canonicalYAML)
+	}
+	parsed, err := ParseCanonicalJSON(canonicalJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Agents[0].Driver != nil {
+		t.Fatalf("parsed driver = %#v, want no declaration", parsed.Agents[0].Driver)
 	}
 }
 

@@ -35,9 +35,11 @@ func agentNetworkPolicyReports(spec *compose.NormalizedProjectSpec, mediation sa
 		return nil, nil
 	}
 	mode := appconfig.EgressUnenforceableWarn
+	var defaultDriver string
 	var global *egress.NetworkDeclaration
 	if config != nil {
 		mode = config.EgressUnenforceablePolicy
+		defaultDriver = config.RuntimeDriver
 		global = config.GlobalNetworkPolicy
 	}
 	// The strict Docker network is a deployment-wide placement choice, so it is
@@ -65,7 +67,14 @@ func agentNetworkPolicyReports(spec *compose.NormalizedProjectSpec, mediation sa
 		if effective == nil {
 			continue
 		}
-		driver := driverForAgent(agent)
+		var declaredDriver string
+		if agent.Driver != nil {
+			declaredDriver = agent.Driver.Name
+		}
+		driver, err := driverpkg.ResolveSandboxRuntimeDriver(declaredDriver, defaultDriver)
+		if err != nil {
+			return nil, fmt.Errorf("agent %q: %w", agent.Name, err)
+		}
 		mediated := mediation != nil && mediation.MediatesDriver(driver)
 		initMediated := mediated && config != nil && config.SandboxInitEnabled &&
 			strings.TrimSpace(config.SandboxInitEgress) == string(sandboxinit.EgressModeEnforce)
@@ -98,16 +107,6 @@ func agentNetworkPolicyReports(spec *compose.NormalizedProjectSpec, mediation sa
 	}
 	sort.SliceStable(reports, func(i, j int) bool { return reports[i].Agent < reports[j].Agent })
 	return reports, nil
-}
-
-// driverForAgent resolves the runtime driver an agent's sandboxes use. The
-// normalized driver name is authoritative: normalization always names one, and
-// defaults an omitted block to docker.
-func driverForAgent(agent compose.NormalizedAgentSpec) string {
-	if agent.Driver == nil || agent.Driver.Name == "" {
-		return driverpkg.RuntimeDriverDocker
-	}
-	return agent.Driver.Name
 }
 
 // annotateNetworkPolicySources attaches declaration provenance to each effective

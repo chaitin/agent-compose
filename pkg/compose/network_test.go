@@ -30,6 +30,7 @@ name: network-golden
 agents:
   worker:
     provider: codex
+    driver: {docker: {}}
 `, nil)
 	canonical, err := spec.MarshalCanonicalJSON(false)
 	if err != nil {
@@ -49,6 +50,7 @@ name: network-golden
 agents:
   worker:
     provider: codex
+    driver: {docker: {}}
     sandbox:
       stopped_runtime_policy: remove
 `, nil)

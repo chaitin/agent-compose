@@ -63,7 +63,7 @@ type NormalizedAgentSpec struct {
 	SystemPrompt string                             `yaml:"system_prompt,omitempty" json:"system_prompt,omitempty"`
 	Image        string                             `yaml:"image,omitempty" json:"image,omitempty"`
 	Build        *NormalizedBuildSpec               `yaml:"build,omitempty" json:"build,omitempty"`
-	Driver       *NormalizedDriverSpec              `yaml:"driver" json:"driver"`
+	Driver       *NormalizedDriverSpec              `yaml:"driver,omitempty" json:"driver,omitempty"`
 	Env          map[string]EnvVarSpec              `yaml:"env,omitempty" json:"env,omitempty"`
 	MCPServers   map[string]NormalizedMCPServerSpec `yaml:"mcp_servers,omitempty" json:"mcp_servers,omitempty"`
 	CapsetIDs    []string                           `yaml:"capset_ids,omitempty" json:"capset_ids,omitempty"`
@@ -379,17 +379,6 @@ func normalizeAgent(name string, agent AgentSpec, options NormalizeOptions, proj
 	if err != nil {
 		return NormalizedAgentSpec{}, err
 	}
-	if driver != nil && driver.Name == DriverK8s {
-		for index, mount := range volumes {
-			if mount.Type != "bind" {
-				continue
-			}
-			return NormalizedAgentSpec{}, &ValidationError{
-				Path:    fmt.Sprintf("agents.%s.volumes[%d].type", name, index),
-				Message: "k8s driver does not support local bind mounts; use a named volume instead",
-			}
-		}
-	}
 	skills, err := normalizeSkillSpecs(joinPath("agents", name)+".skills", agent.Skills, options)
 	if err != nil {
 		return NormalizedAgentSpec{}, err
@@ -414,9 +403,6 @@ func normalizeAgent(name string, agent AgentSpec, options NormalizeOptions, proj
 	if err != nil {
 		return NormalizedAgentSpec{}, err
 	}
-	if workspace != nil && workspace.Mode == domain.WorkspaceModeMount && driver != nil && driver.Name != DriverDocker {
-		return NormalizedAgentSpec{}, &ValidationError{Path: joinPath("agents", name) + ".workspace.mode", Message: "workspace mount mode is only supported by the docker driver"}
-	}
 	policyKey, declaredPolicy, err := resolveDeclaredPolicyBlock(joinPath("agents", name), agent.Policy, agent.Sandbox)
 	if err != nil {
 		return NormalizedAgentSpec{}, err
@@ -425,22 +411,11 @@ func normalizeAgent(name string, agent AgentSpec, options NormalizeOptions, proj
 	if err != nil {
 		return NormalizedAgentSpec{}, err
 	}
-	if driver != nil && driver.Name == DriverK8s && policy != nil && policy.StoppedRuntimePolicy == domain.StoppedRuntimePolicyRetain {
-		return NormalizedAgentSpec{}, &ValidationError{
-			Path:    joinPath("agents", name) + "." + policyKey + ".stopped_runtime_policy",
-			Message: "k8s does not support retain because stopping a Pod deletes it; use remove and sandbox_policy=sticky when the Pod must stay running",
-		}
-	}
-	if policy != nil && driver != nil {
-		if err := validateSandboxResourcesForDriver(joinPath("agents", name)+"."+policyKey+".resources", driver.Name, policy.Resources); err != nil {
-			return NormalizedAgentSpec{}, err
-		}
-	}
 	capsetIDs := normalizeStringList(agent.CapsetIDs)
 	if err := validateAgentCapsetReferences(joinPath("agents", name)+".capset_ids", capsetIDs, project.OctoBusServers); err != nil {
 		return NormalizedAgentSpec{}, err
 	}
-	return NormalizedAgentSpec{
+	normalized := NormalizedAgentSpec{
 		Name:         name,
 		Enabled:      enabled,
 		DisplayName:  strings.TrimSpace(agent.DisplayName),
@@ -461,7 +436,13 @@ func normalizeAgent(name string, agent AgentSpec, options NormalizeOptions, proj
 		Policy:       policy,
 		Scheduler:    scheduler,
 		Jupyter:      jupyter,
-	}, nil
+	}
+	if driver != nil {
+		if err := normalized.validateRuntimeDriver(driver.Name, policyKey); err != nil {
+			return NormalizedAgentSpec{}, err
+		}
+	}
+	return normalized, nil
 }
 
 // normalizePolicyMap normalizes the project's policy library. An entry is a
@@ -1281,9 +1262,44 @@ func normalizeStringList(values []string) []string {
 	return normalized
 }
 
+// ValidateRuntimeDriver checks compatibility with the effective runtime, which
+// is only known to the daemon when the agent omits its driver.
+func (n NormalizedAgentSpec) ValidateRuntimeDriver(driver string) *ValidationError {
+	return n.validateRuntimeDriver(driver, "policy")
+}
+
+func (n NormalizedAgentSpec) validateRuntimeDriver(driver, policyKey string) *ValidationError {
+	path := joinPath("agents", n.Name)
+	if driver == DriverK8s {
+		for index, mount := range n.Volumes {
+			if mount.Type == "bind" {
+				return &ValidationError{
+					Path:    fmt.Sprintf("%s.volumes[%d].type", path, index),
+					Message: "k8s driver does not support local bind mounts; use a named volume instead",
+				}
+			}
+		}
+	}
+	if n.Workspace != nil && n.Workspace.Mode == domain.WorkspaceModeMount && driver != DriverDocker {
+		return &ValidationError{Path: path + ".workspace.mode", Message: "workspace mount mode is only supported by the docker driver"}
+	}
+	policy := n.PolicyBlock()
+	if policy == nil {
+		return nil
+	}
+	policyPath := path + "." + policyKey
+	if driver == DriverK8s && policy.StoppedRuntimePolicy == domain.StoppedRuntimePolicyRetain {
+		return &ValidationError{
+			Path:    policyPath + ".stopped_runtime_policy",
+			Message: "k8s does not support retain because stopping a Pod deletes it; use remove and sandbox_policy=sticky when the Pod must stay running",
+		}
+	}
+	return validateSandboxResourcesForDriver(policyPath+".resources", driver, policy.Resources)
+}
+
 func normalizeDriverSpec(path string, driver *DriverSpec) (*NormalizedDriverSpec, error) {
 	if driver == nil {
-		return &NormalizedDriverSpec{Name: DriverDocker, Docker: &DockerDriverSpec{}}, nil
+		return nil, nil
 	}
 
 	enabled := make([]string, 0, 5)

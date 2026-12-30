@@ -830,12 +830,12 @@ func (c *Controller) validateProjectAgentDefinitions(normalized NormalizedProjec
 	if err != nil {
 		return []ValidationIssue{{Path: "spec", Message: err.Error(), Reason: apierror.ReasonProjectSpecInvalid}}
 	}
-	agents, err := NewAgentDefinitionsFromSpec(project, 0, normalized.Spec)
-	if err != nil {
-		return []ValidationIssue{{Path: "agents", Message: err.Error(), Reason: apierror.ReasonAgentDefinitionInvalid}}
-	}
 	var issues []ValidationIssue
-	for _, agent := range agents {
+	for _, spec := range normalized.Spec.Agents {
+		agent, err := NewAgentDefinitionFromSpec(project, 0, spec, AgentDefinitionProjectRefs{MCPServers: normalized.Spec.MCPServers, OctoBusServers: normalized.Spec.OctoBusServers})
+		if err != nil {
+			return []ValidationIssue{{Path: "agents", Message: err.Error(), Reason: apierror.ReasonAgentDefinitionInvalid}}
+		}
 		path := "agents." + agent.AgentName
 		if _, err := NormalizeAgentDefinition(agent, true); err != nil {
 			issues = append(issues, ValidationIssue{Path: path, Message: err.Error(), Reason: apierror.ReasonAgentDefinitionInvalid})
@@ -845,6 +845,12 @@ func (c *Controller) validateProjectAgentDefinitions(normalized NormalizedProjec
 		if err != nil {
 			issues = append(issues, ValidationIssue{Path: path + ".driver", Message: err.Error(), Reason: apierror.ReasonAgentDefinitionInvalid})
 			continue
+		}
+		if spec.Driver == nil {
+			if invalid := spec.ValidateRuntimeDriver(driver); invalid != nil {
+				issues = append(issues, ValidationIssue{Path: invalid.Path, Message: invalid.Message, Reason: apierror.ReasonProjectSpecInvalid})
+				continue
+			}
 		}
 		if err := driverpkg.ValidateCompiledRuntimeDriver(driver); err != nil {
 			issues = append(issues, ValidationIssue{Path: path + ".driver", Message: err.Error(), Reason: apierror.ReasonAgentDefinitionInvalid})
