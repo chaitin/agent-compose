@@ -10,9 +10,18 @@ import (
 	"github.com/chaitin/agent-compose/pkg/deployment"
 )
 
-func newTestConfigForDeployment(t *testing.T) *Config {
+func newTestConfigForDeployment(t *testing.T, env ...string) *Config {
 	t.Helper()
 	t.Setenv("DATA_ROOT", t.TempDir())
+	// Deployment selectors are process environment inputs; clear them so a
+	// developer shell that exports DEPLOYMENT_MODE or RUNTIME_DRIVER cannot
+	// change what these cases assert. Cases that exercise a selector pass it
+	// explicitly as key/value pairs.
+	t.Setenv("DEPLOYMENT_MODE", "")
+	t.Setenv("RUNTIME_DRIVER", "")
+	for index := 0; index+1 < len(env); index += 2 {
+		t.Setenv(env[index], env[index+1])
+	}
 	di := do.New()
 	do.ProvideValue(di, slog.Default())
 	cfg, err := NewConfig(di)
@@ -36,8 +45,7 @@ func TestDeploymentModeDefaultsToDocker(t *testing.T) {
 }
 
 func TestDockerDeploymentRuntimeDriverResolution(t *testing.T) {
-	t.Setenv("RUNTIME_DRIVER", "boxlite")
-	cfg := newTestConfigForDeployment(t)
+	cfg := newTestConfigForDeployment(t, "RUNTIME_DRIVER", "boxlite")
 	if cfg.RuntimeDriver != RuntimeDriverBoxlite {
 		t.Fatalf("RuntimeDriver = %q, want %q", cfg.RuntimeDriver, RuntimeDriverBoxlite)
 	}
@@ -64,8 +72,7 @@ func TestDockerDeploymentRuntimeDriverResolution(t *testing.T) {
 }
 
 func TestKubernetesDeploymentFixesRuntimeAndRejectsRUNTIME_DRIVER(t *testing.T) {
-	t.Setenv("DEPLOYMENT_MODE", "k8s")
-	cfg := newTestConfigForDeployment(t)
+	cfg := newTestConfigForDeployment(t, "DEPLOYMENT_MODE", "k8s")
 	if cfg.DeploymentMode != deployment.ModeK8s || !cfg.IsKubernetesDeployment() {
 		t.Fatalf("DeploymentMode = %q, want k8s", cfg.DeploymentMode)
 	}
@@ -114,6 +121,7 @@ func TestKubernetesDeploymentRejectsRUNTIME_DRIVER(t *testing.T) {
 }
 
 func TestDockerDeploymentRejectsKubernetesRuntimeDriver(t *testing.T) {
+	t.Setenv("DEPLOYMENT_MODE", "")
 	t.Setenv("RUNTIME_DRIVER", "k8s")
 	t.Setenv("DATA_ROOT", t.TempDir())
 	di := do.New()
@@ -129,6 +137,7 @@ func TestDockerDeploymentRejectsKubernetesRuntimeDriver(t *testing.T) {
 
 func TestDeploymentModeRejectsUnknownValue(t *testing.T) {
 	t.Setenv("DEPLOYMENT_MODE", "nomad")
+	t.Setenv("RUNTIME_DRIVER", "")
 	t.Setenv("DATA_ROOT", t.TempDir())
 	di := do.New()
 	do.ProvideValue(di, slog.Default())
@@ -138,6 +147,7 @@ func TestDeploymentModeRejectsUnknownValue(t *testing.T) {
 }
 
 func TestDockerDeploymentRejectsFirecrackerRuntimeDriver(t *testing.T) {
+	t.Setenv("DEPLOYMENT_MODE", "")
 	t.Setenv("RUNTIME_DRIVER", "firecracker")
 	t.Setenv("DATA_ROOT", t.TempDir())
 	di := do.New()
