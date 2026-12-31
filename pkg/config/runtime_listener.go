@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/chaitin/agent-compose/pkg/deployment"
 	"github.com/chaitin/agent-compose/pkg/egress"
 )
 
@@ -15,11 +16,11 @@ const RuntimeListenAddrEnvName = "AGENT_COMPOSE_RUNTIME_LISTEN_ADDR"
 
 // RuntimeBaseURLForDriver keeps Pod creation, exec, the facade, the proxy and
 // engine allowances on the same address even when Pods use a different DNS name.
-func (c *Config) RuntimeBaseURLForDriver(driver string) string {
-	if strings.TrimSpace(driver) == "" {
-		driver = c.RuntimeDriver
-	}
-	if ResolveRuntimeDriver(driver) == RuntimeDriverK8s {
+// The deployment mode, not the sandbox's runtime driver, decides which address
+// guests can reach: Kubernetes Pods use K8S_RUNTIME_BASE_URL, and Docker
+// deployments use the daemon's configured runtime base URL.
+func (c *Config) RuntimeBaseURLForDriver(_ string) string {
+	if c.IsKubernetesDeployment() {
 		if base := strings.TrimRight(strings.TrimSpace(c.K8sRuntimeBaseURL), "/"); base != "" {
 			return base
 		}
@@ -63,10 +64,9 @@ func (c *daemonHTTPConfig) resolveSplitRuntimeURLs() error {
 }
 
 func splitRuntimeBaseURL(name, base string, port int) (string, error) {
-	u, err := url.Parse(base)
-	if err != nil || !strings.EqualFold(u.Scheme, "http") || u.User != nil || u.Path != "" ||
-		u.RawQuery != "" || u.ForceQuery || strings.Contains(base, "#") || strings.Contains(u.Hostname(), "*") {
-		return "", fmt.Errorf("%s must be a concrete HTTP URL without credentials, path, query or fragment", name)
+	u, err := parseConcreteRuntimeBaseURL(name, base)
+	if err != nil {
+		return "", err
 	}
 	host := strings.TrimSuffix(u.Hostname(), ".")
 	ip := net.ParseIP(host)
@@ -83,4 +83,49 @@ func splitRuntimeBaseURL(name, base string, port int) (string, error) {
 	u.Host = net.JoinHostPort(u.Hostname(), strconv.Itoa(port))
 	u.Scheme = "http"
 	return u.String(), nil
+}
+
+func parseConcreteRuntimeBaseURL(name, base string) (*url.URL, error) {
+	u, err := url.Parse(base)
+	if err != nil || !strings.EqualFold(u.Scheme, "http") || u.User != nil || u.Path != "" ||
+		u.RawQuery != "" || u.ForceQuery || strings.Contains(base, "#") || strings.Contains(u.Hostname(), "*") {
+		return nil, fmt.Errorf("%s must be a concrete HTTP URL without credentials, path, query or fragment", name)
+	}
+	return u, nil
+}
+
+// validateDeploymentRuntimeBaseURL validates the effective Kubernetes sandbox
+// callback origin when the daemon uses one shared HTTP listener. Split
+// listener mode validates both guest URLs in resolveSplitRuntimeURLs; without
+// a split listener an invalid or guest-unreachable callback URL would
+// otherwise be written into every sandbox Pod and only fail when the guest
+// tries to call back. The effective origin follows RuntimeBaseURLForDriver:
+// K8S_RUNTIME_BASE_URL when set, otherwise the RuntimeBaseURL fallback
+// (AGENT_COMPOSE_RUNTIME_BASE_URL). Both empty is allowed: no callback URL is
+// written to the Pod. Docker deployment mode ignores them for guest callbacks,
+// so stale values left in its environment are not an error.
+func validateDeploymentRuntimeBaseURL(mode deployment.Mode, http daemonHTTPConfig) error {
+	if !mode.IsKubernetes() || http.RuntimeListenAddr != "" {
+		return nil
+	}
+	name, base := "K8S_RUNTIME_BASE_URL", http.K8sRuntimeBaseURL
+	if base == "" {
+		name, base = "AGENT_COMPOSE_RUNTIME_BASE_URL", http.RuntimeBaseURL
+	}
+	if base == "" {
+		return nil
+	}
+	u, err := parseConcreteRuntimeBaseURL(name, base)
+	if err != nil {
+		return err
+	}
+	host := strings.TrimSuffix(u.Hostname(), ".")
+	ip := net.ParseIP(host)
+	if strings.EqualFold(host, "localhost") || ip.IsLoopback() {
+		return fmt.Errorf("%s must use a guest-reachable host: loopback points to the guest itself and skips egress proxy injection, which can silently disable policy enforcement", name)
+	}
+	if host == "" || ip.IsUnspecified() {
+		return fmt.Errorf("%s must name a guest-reachable host", name)
+	}
+	return nil
 }

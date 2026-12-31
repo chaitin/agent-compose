@@ -2805,10 +2805,10 @@ agent-compose run reviewer --prompt "review this change"</pre>
                   <span class="flow-label">Execution</span>
                   <strong>Runtimes</strong>
                   <p
-                    data-zh="通过 `boxlite`、`docker`、`microsandbox`、`k8s` 拉起 guest，准备 workspace，并维持 sandbox 生命周期。"
-                    data-en="Boots guests through `boxlite`, `docker`, `microsandbox`, and `k8s`, prepares workspaces, and maintains sandbox lifecycle."
+                    data-zh="Docker 部署模式通过 `boxlite`、`docker`、`microsandbox` 拉起 guest；Kubernetes 部署模式通过 `k8s` 运行 sandbox Pod，并准备 workspace、维持 sandbox 生命周期。"
+                    data-en="Docker deployment mode boots guests through `boxlite`, `docker`, or `microsandbox`; Kubernetes deployment mode runs sandbox Pods through `k8s`. Both prepare workspaces and maintain sandbox lifecycle."
                   >
-                    通过 `boxlite`、`docker`、`microsandbox`、`k8s` 拉起 guest，准备 workspace，并维持 sandbox 生命周期。
+                    Docker 部署模式通过 `boxlite`、`docker`、`microsandbox` 拉起 guest；Kubernetes 部署模式通过 `k8s` 运行 sandbox Pod。
                   </p>
                   <div class="runtime-chip-row">
                     <span>boxlite</span>

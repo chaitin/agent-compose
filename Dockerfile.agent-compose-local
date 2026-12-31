@@ -74,7 +74,6 @@ RUN test -x /app/agent-compose && \
     test -x /app/microsandbox/bin/agentd && \
     test -s /app/microsandbox/lib/libmicrosandbox_go_ffi.so && \
     test -s /app/microsandbox/lib/libkrunfw.so
-ENV RUNTIME_DRIVER=docker
 ENV DATA_ROOT=/data
 ENV HTTP_LISTEN=0.0.0.0:7410
 ENV CAP_GRPC_LISTEN=0.0.0.0:7420

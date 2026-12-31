@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/chaitin/agent-compose/pkg/compose"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
@@ -24,17 +23,15 @@ type SandboxRuntimePreflight interface {
 }
 
 // preflightSandboxRuntime applies the capability to one run's would-be sandbox.
-// A driver without the capability has nothing to check and is not delayed.
-func (c *Controller) preflightSandboxRuntime(ctx context.Context, run domain.ProjectRunRecord, driver, guestImage string, driverK8s *compose.K8sDriverSpec) error {
+// A driver without the capability has nothing to check and is not delayed. The
+// preflight only needs the effective driver and image; deployment-wide runtime
+// configuration (such as the Kubernetes cluster) comes from the daemon config.
+func (c *Controller) preflightSandboxRuntime(ctx context.Context, run domain.ProjectRunRecord, driver, guestImage string) error {
 	preflight, ok := c.driver.(SandboxRuntimePreflight)
 	if !ok {
 		return nil
 	}
 	vmState := domain.VMState{Driver: driver, Image: guestImage}
-	if driverK8s != nil {
-		vmState.K8sContext = driverK8s.Context
-		vmState.K8sNamespace = driverK8s.Namespace
-	}
 	uncreated := &domain.Sandbox{Summary: domain.SandboxSummary{Driver: driver, GuestImage: guestImage}}
 	if err := preflight.PreflightSandboxRuntime(ctx, uncreated, vmState); err != nil {
 		return fmt.Errorf("sandbox runtime is not usable for run %s: %w", run.RunID, err)

@@ -3,10 +3,12 @@ package runs
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
 
+	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/telemetry"
 	"github.com/chaitin/agent-compose/pkg/volumes"
@@ -60,11 +62,18 @@ func runOutcomeStatus(status string, err error) string {
 // record carries a driver, so fall back to the configured default driver to keep
 // the error-rate metric attributable.
 func (c *Controller) runDriver(record domain.ProjectRunRecord) string {
-	if record.Driver != "" {
-		return record.Driver
+	if driver := strings.TrimSpace(record.Driver); driver != "" {
+		return driver
 	}
-	if c.config != nil {
-		return c.config.RuntimeDriver
+	var config *appconfig.Config
+	if c != nil {
+		config = c.config
+	}
+	if driver, err := config.SelectRuntimeDriver(""); err == nil {
+		return driver
+	}
+	if config != nil {
+		return config.RuntimeDriver
 	}
 	return ""
 }

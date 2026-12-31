@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"strings"
+
+	"github.com/chaitin/agent-compose/pkg/deployment"
 )
 
 // ResolveRuntimeDriver normalizes driver names and aliases, defaulting to Docker.
@@ -31,4 +33,30 @@ func ValidateRuntimeDriver(value string) error {
 	default:
 		return fmt.Errorf("unsupported agent-compose runtime driver %q", strings.TrimSpace(value))
 	}
+}
+
+// SelectableRuntimeDriver resolves a runtime driver a user may choose for an
+// agent or run. Kubernetes is a deployment mode, not a selectable driver, and
+// firecracker is not implemented, so both are rejected with actionable errors.
+func SelectableRuntimeDriver(value string) (string, error) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return "", fmt.Errorf("runtime driver is required")
+	}
+	resolved := ResolveRuntimeDriver(trimmed)
+	switch resolved {
+	case RuntimeDriverDocker, RuntimeDriverBoxlite, RuntimeDriverMicrosandbox:
+		return resolved, nil
+	case RuntimeDriverK8s:
+		return "", fmt.Errorf("k8s is a deployment mode, not an agent runtime driver; set %s=k8s on the daemon and remove the driver configuration", deployment.ModeEnv)
+	default:
+		return "", fmt.Errorf("unsupported agent-compose runtime driver %q", trimmed)
+	}
+}
+
+// ValidateSelectableRuntimeDriver rejects names that cannot be selected for an
+// agent or run.
+func ValidateSelectableRuntimeDriver(value string) error {
+	_, err := SelectableRuntimeDriver(value)
+	return err
 }

@@ -14,8 +14,6 @@ agents:
   scheduled:
     provider: codex
     image: agent-compose-guest:latest
-    driver:
-      k8s: {}
     scheduler:
       enabled: true
       triggers:
@@ -26,8 +24,6 @@ agents:
   skilled:
     provider: codex
     image: agent-compose-guest:latest
-    driver:
-      k8s: {}
     skills:
       - name: pdf
         provider: git
@@ -37,15 +33,11 @@ agents:
   mcp-enabled:
     provider: codex
     image: agent-compose-guest:latest
-    driver:
-      k8s: {}
     mcp_servers:
       - filesystem
 
   volumed:
     provider: codex
     image: agent-compose-guest:latest
-    driver:
-      k8s: {}
     volumes:
       - cache:/cache

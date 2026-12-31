@@ -466,7 +466,7 @@ func TestSchedulerSandboxRunnerStickyRunningMatchingConfigSkipsEnsurerAndPreserv
 		Driver:           driver,
 		Publisher:        publisher,
 	})
-	baseConfigHash, err := schedulerSandboxConfigHash(scheduler)
+	baseConfigHash, err := schedulerSandboxConfigHash(scheduler, runner.Config.RuntimeDriver)
 	if err != nil {
 		t.Fatalf("schedulerSandboxConfigHash returned error: %v", err)
 	}
@@ -599,7 +599,7 @@ func TestSchedulerSandboxRunnerConcurrentStickyClaimReusesWinner(t *testing.T) {
 		t.Fatalf("ResolveSchedulerAgentDefinition returned error: %v", err)
 	}
 	guestImage := runner.guestImage(request, scheduler, agentDefinition, driverpkg.RuntimeDriverDocker)
-	baseConfigHash, err := schedulerSandboxConfigHash(scheduler)
+	baseConfigHash, err := schedulerSandboxConfigHash(scheduler, runner.Config.RuntimeDriver)
 	if err != nil {
 		t.Fatalf("schedulerSandboxConfigHash returned error: %v", err)
 	}

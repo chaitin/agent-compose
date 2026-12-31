@@ -125,7 +125,7 @@ func TestK8sCapabilitiesMatchPodSpec(t *testing.T) {
 	if _, err := warnRuntime.EnsureSandbox(context.Background(), denySandbox, VMState{}, ProxyState{}); err != nil {
 		t.Fatalf("EnsureSandbox() error = %v, want the sandbox to start under the default %q mode", err, config.EgressUnenforceableWarn)
 	}
-	namespace := warnRuntime.namespaceFor(VMState{})
+	namespace := warnRuntime.namespace()
 	policies, err := warnClientset.NetworkingV1().NetworkPolicies(namespace).List(context.Background(), metav1.ListOptions{})
 	if err != nil {
 		t.Fatalf("list NetworkPolicies: %v", err)

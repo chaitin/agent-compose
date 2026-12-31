@@ -128,6 +128,7 @@ func TestDockerComposeKVMOverlayContract(t *testing.T) {
 	overlayData := readRepoFileForComposeEnvTest(t, root, "docker-compose.kvm.yml")
 	localOverride := string(readRepoFileForComposeEnvTest(t, root, "docker-compose.override.yml.example"))
 	dockerfile := string(readRepoFileForComposeEnvTest(t, root, "Dockerfile"))
+	localDockerfile := string(readRepoFileForComposeEnvTest(t, root, "Dockerfile.agent-compose-local"))
 
 	var base composeEnvContractFile
 	if err := yaml.Unmarshal(baseData, &base); err != nil {
@@ -153,10 +154,18 @@ func TestDockerComposeKVMOverlayContract(t *testing.T) {
 		t.Fatal("base Compose must not require /dev/kvm")
 	}
 	if _, ok := baseService.Environment["RUNTIME_DRIVER"]; ok {
-		t.Fatal("base Compose must preserve the image-level RUNTIME_DRIVER default")
+		t.Fatal("base Compose must not inject RUNTIME_DRIVER; the Docker deployment mode already defaults to docker")
 	}
-	if !strings.Contains(dockerfile, "ENV RUNTIME_DRIVER=docker") {
-		t.Fatal("Dockerfile must keep Docker as the image-level runtime default")
+	if _, ok := baseService.Environment["DEPLOYMENT_MODE"]; ok {
+		t.Fatal("base Compose must not inject DEPLOYMENT_MODE; the Docker deployment mode is the default")
+	}
+	for name, content := range map[string]string{
+		"Dockerfile":                     dockerfile,
+		"Dockerfile.agent-compose-local": localDockerfile,
+	} {
+		if strings.Contains(content, "ENV RUNTIME_DRIVER") {
+			t.Fatalf("%s must not bake RUNTIME_DRIVER into the image: k8s deployments require it unset, and the code default is docker", name)
+		}
 	}
 	if !stringSliceContains(baseService.Ports, "127.0.0.1:7410:7410") {
 		t.Fatalf("base agent-compose ports = %#v, want loopback daemon port", baseService.Ports)
@@ -204,8 +213,11 @@ func TestDockerComposeKVMOverlayContract(t *testing.T) {
 	if netnsService.Restart != "always" {
 		t.Fatalf("netns restart = %q, want always", netnsService.Restart)
 	}
-	if netnsService.Privileged != nil || len(netnsService.Devices) != 0 || len(netnsService.Volumes) != 0 {
-		t.Fatalf("netns must hold only the network namespace: privileged=%v devices=%#v volumes=%#v", netnsService.Privileged, netnsService.Devices, netnsService.Volumes)
+	if netnsService.Privileged != nil || len(netnsService.Devices) != 0 {
+		t.Fatalf("netns must hold only the network namespace and the shared data mount: privileged=%v devices=%#v", netnsService.Privileged, netnsService.Devices)
+	}
+	if len(netnsService.Volumes) != 1 || netnsService.Volumes[0] != "${AGENT_COMPOSE_DATA_DIR:-./data}:/data" {
+		t.Fatalf("netns volumes = %#v, want the daemon's /data mount so bind-source mapping can resolve host paths", netnsService.Volumes)
 	}
 	if !stringSliceContains(netnsService.Ports, "127.0.0.1:7410:7410") {
 		t.Fatalf("netns ports = %#v, want loopback daemon port", netnsService.Ports)
@@ -263,7 +275,7 @@ func assertComposeKVMOverlayKeys(t *testing.T, data []byte) {
 		t.Fatalf("KVM overlay services = %#v, want netns, sandbox-host, and agent-compose", document["services"])
 	}
 	netnsKeys := composeContractServiceKeys(t, data, "docker-compose.kvm.yml", "netns")
-	for _, key := range []string{"image", "entrypoint", "restart", "ports", "networks"} {
+	for _, key := range []string{"image", "entrypoint", "restart", "ports", "networks", "volumes"} {
 		if _, ok := netnsKeys[key]; !ok {
 			t.Fatalf("KVM overlay netns missing %q", key)
 		}

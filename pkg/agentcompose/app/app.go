@@ -360,16 +360,17 @@ func StartBackground(di do.Injector) error {
 		slog.Warn("failed to recover stopped runtime release", "warning", warning)
 	}
 	if err := startBackgroundManagers(ctx, backgroundManagersDeps{
-		Sandboxes:   do.MustInvoke[*sandboxstore.Store](di),
-		ConfigDB:    do.MustInvoke[*configstore.ConfigStore](di),
-		Lifecycle:   lifecycle,
-		Bridge:      do.MustInvoke[*adapters.SandboxRPCBridge](di),
-		Schedulers:  do.MustInvoke[*schedulers.Controller](di),
-		Events:      do.MustInvoke[*events.Dispatcher](di),
-		CapProxy:    do.MustInvoke[*capproxy.Server](di),
-		CapTokens:   do.MustInvoke[*adapters.CapabilitySandboxResolver](di),
-		Completions: do.MustInvoke[*runs.CompletionManager](di),
-		Reattacher:  do.MustInvoke[*RunSupervisor](di),
+		Sandboxes:            do.MustInvoke[*sandboxstore.Store](di),
+		ConfigDB:             do.MustInvoke[*configstore.ConfigStore](di),
+		Lifecycle:            lifecycle,
+		Bridge:               do.MustInvoke[*adapters.SandboxRPCBridge](di),
+		Schedulers:           do.MustInvoke[*schedulers.Controller](di),
+		Events:               do.MustInvoke[*events.Dispatcher](di),
+		CapProxy:             do.MustInvoke[*capproxy.Server](di),
+		CapTokens:            do.MustInvoke[*adapters.CapabilitySandboxResolver](di),
+		Completions:          do.MustInvoke[*runs.CompletionManager](di),
+		Reattacher:           do.MustInvoke[*RunSupervisor](di),
+		DefaultRuntimeDriver: do.MustInvoke[*appconfig.Config](di).RuntimeDriver,
 	}); err != nil {
 		return err
 	}
@@ -504,7 +505,7 @@ func NewResourceLocator(di do.Injector) (*resources.Locator, error) {
 func NewVolumeManager(di do.Injector) (*volumes.Manager, error) {
 	config := do.MustInvoke[*appconfig.Config](di)
 	store := do.MustInvoke[*configstore.ConfigStore](di)
-	manager := volumes.NewManager(store, volumes.NewLocalDriver(config), volumes.NewK8sDriver(config))
+	manager := volumes.NewManagerForMode(config.DeploymentMode, store, volumes.NewLocalDriver(config), volumes.NewK8sDriver(config))
 	manager.Sandboxes = do.MustInvoke[*sandboxstore.Store](di)
 	return manager, nil
 }

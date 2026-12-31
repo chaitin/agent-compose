@@ -6,11 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/chaitin/agent-compose/pkg/capabilities"
+	appconfig "github.com/chaitin/agent-compose/pkg/config"
+	"github.com/chaitin/agent-compose/pkg/deployment"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/sandboxes"
@@ -102,6 +105,53 @@ func TestSchedulerSandboxRunnerLoadResumeAndShutdownCoverage(t *testing.T) {
 	}
 	if image := runner.guestImage(domain.SchedulerAgentRequest{GuestImage: "request:latest"}, domain.Scheduler{Summary: domain.SchedulerSummary{GuestImage: "scheduler:latest"}}, &domain.AgentDefinition{GuestImage: "agent:latest"}, driverpkg.RuntimeDriverDocker); image != "request:latest" {
 		t.Fatalf("guestImage = %q", image)
+	}
+}
+
+func TestSchedulerSandboxRunnerDriverSelectsByDeploymentMode(t *testing.T) {
+	dockerRunner := &SchedulerSandboxRunner{Config: &appconfig.Config{RuntimeDriver: driverpkg.RuntimeDriverDocker}}
+	if got, err := dockerRunner.driver(domain.SchedulerAgentRequest{}, domain.Scheduler{}, nil); err != nil || got != driverpkg.RuntimeDriverDocker {
+		t.Fatalf("default driver = %q, %v; want docker", got, err)
+	}
+	if got, err := dockerRunner.driver(domain.SchedulerAgentRequest{}, domain.Scheduler{Summary: domain.SchedulerSummary{Driver: "boxlite"}}, nil); err != nil || got != driverpkg.RuntimeDriverBoxlite {
+		t.Fatalf("scheduler driver = %q, %v; want boxlite", got, err)
+	}
+	if got, err := dockerRunner.driver(domain.SchedulerAgentRequest{}, domain.Scheduler{}, &domain.AgentDefinition{Driver: "microsandbox"}); err != nil || got != driverpkg.RuntimeDriverMicrosandbox {
+		t.Fatalf("agent definition driver = %q, %v; want microsandbox", got, err)
+	}
+	for name, input := range map[string]struct {
+		request    domain.SchedulerAgentRequest
+		scheduler  domain.Scheduler
+		definition *domain.AgentDefinition
+	}{
+		"request declaration": {
+			request: domain.SchedulerAgentRequest{Driver: "k8s"},
+		},
+		"scheduler declaration": {
+			scheduler: domain.Scheduler{Summary: domain.SchedulerSummary{Driver: "k8s"}},
+		},
+		"agent definition declaration": {
+			definition: &domain.AgentDefinition{Driver: "k8s"},
+		},
+	} {
+		t.Run("docker deployment rejects "+name, func(t *testing.T) {
+			if _, err := dockerRunner.driver(input.request, input.scheduler, input.definition); err == nil || !strings.Contains(err.Error(), "k8s is a deployment mode") {
+				t.Fatalf("driver error = %v, want k8s deployment-mode rejection", err)
+			}
+		})
+	}
+	k8sRunner := &SchedulerSandboxRunner{Config: &appconfig.Config{DeploymentMode: deployment.ModeK8s, RuntimeDriver: driverpkg.RuntimeDriverK8s}}
+	if got, err := k8sRunner.driver(domain.SchedulerAgentRequest{}, domain.Scheduler{}, nil); err != nil || got != driverpkg.RuntimeDriverK8s {
+		t.Fatalf("k8s deployment default driver = %q, %v; want k8s", got, err)
+	}
+	if got, err := k8sRunner.driver(domain.SchedulerAgentRequest{}, domain.Scheduler{}, &domain.AgentDefinition{}); err != nil || got != driverpkg.RuntimeDriverK8s {
+		t.Fatalf("k8s deployment inherited agent driver = %q, %v; want k8s", got, err)
+	}
+	if _, err := k8sRunner.driver(domain.SchedulerAgentRequest{Driver: "docker"}, domain.Scheduler{}, nil); err == nil || !strings.Contains(err.Error(), "not supported in k8s deployment mode") {
+		t.Fatalf("k8s deployment explicit docker error = %v", err)
+	}
+	if _, err := k8sRunner.driver(domain.SchedulerAgentRequest{}, domain.Scheduler{}, &domain.AgentDefinition{Driver: "docker"}); err == nil || !strings.Contains(err.Error(), "not supported in k8s deployment mode") {
+		t.Fatalf("k8s deployment agent-defined docker error = %v", err)
 	}
 }
 

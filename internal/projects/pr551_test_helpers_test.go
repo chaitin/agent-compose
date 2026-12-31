@@ -34,6 +34,10 @@ func (pr551NoopImagesBackend) RemoveImage(context.Context, images.RemoveRequest)
 // pr551NoopVolumeManager satisfies projects.VolumeManager with no-op behavior.
 type pr551NoopVolumeManager struct{}
 
+func (pr551NoopVolumeManager) Lookup(context.Context, string) (domain.VolumeRecord, bool, error) {
+	return domain.VolumeRecord{}, false, nil
+}
+
 func (pr551NoopVolumeManager) Ensure(context.Context, domain.VolumeRecord) (domain.VolumeRecord, bool, error) {
 	return domain.VolumeRecord{}, false, nil
 }

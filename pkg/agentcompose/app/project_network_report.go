@@ -65,7 +65,7 @@ func agentNetworkPolicyReports(spec *compose.NormalizedProjectSpec, mediation sa
 		if effective == nil {
 			continue
 		}
-		driver := driverForAgent(agent)
+		driver := driverForAgent(agent, config)
 		mediated := mediation != nil && mediation.MediatesDriver(driver)
 		initMediated := mediated && config != nil && config.SandboxInitEnabled &&
 			strings.TrimSpace(config.SandboxInitEgress) == string(sandboxinit.EgressModeEnforce)
@@ -100,14 +100,21 @@ func agentNetworkPolicyReports(spec *compose.NormalizedProjectSpec, mediation sa
 	return reports, nil
 }
 
-// driverForAgent resolves the runtime driver an agent's sandboxes use. The
-// normalized driver name is authoritative: normalization always names one, and
-// defaults an omitted block to docker.
-func driverForAgent(agent compose.NormalizedAgentSpec) string {
-	if agent.Driver == nil || agent.Driver.Name == "" {
+// driverForAgent resolves the runtime driver an agent's sandboxes use. An
+// explicit agent driver is authoritative. An omitted driver inherits the
+// daemon's effective default, which follows the deployment mode: Kubernetes in
+// Kubernetes deployment mode, otherwise RUNTIME_DRIVER (default docker).
+func driverForAgent(agent compose.NormalizedAgentSpec, config *appconfig.Config) string {
+	if agent.Driver != nil && agent.Driver.Name != "" {
+		return agent.Driver.Name
+	}
+	if config == nil {
 		return driverpkg.RuntimeDriverDocker
 	}
-	return agent.Driver.Name
+	if driver, err := config.SelectRuntimeDriver(""); err == nil {
+		return driver
+	}
+	return config.RuntimeDriver
 }
 
 // annotateNetworkPolicySources attaches declaration provenance to each effective

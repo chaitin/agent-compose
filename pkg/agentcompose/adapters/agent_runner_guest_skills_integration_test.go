@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
+	"github.com/chaitin/agent-compose/pkg/deployment"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	"github.com/chaitin/agent-compose/pkg/execution"
 	domain "github.com/chaitin/agent-compose/pkg/model"
@@ -190,7 +191,7 @@ func TestIntegrationGuestAgentSkillsProbeMatchesCompleteHostContract(t *testing.
 func newGuestSkillsRunner(t *testing.T) (*AgentRunner, *domain.Sandbox, *filesystemGuestAgentRuntime, string) {
 	t.Helper()
 	root := t.TempDir()
-	config := &appconfig.Config{DataRoot: root, SandboxRoot: filepath.Join(root, "sandboxes"), GuestHomePath: "/root", GuestWorkspacePath: "/workspace"}
+	config := &appconfig.Config{DataRoot: root, SandboxRoot: filepath.Join(root, "sandboxes"), DeploymentMode: deployment.ModeK8s, RuntimeDriver: driverpkg.RuntimeDriverK8s, GuestHomePath: "/root", GuestWorkspacePath: "/workspace"}
 	store, err := sandboxstore.NewWithConfig(config)
 	if err != nil {
 		t.Fatal(err)
@@ -340,6 +341,10 @@ func TestGuestSkillsAndPiFailClosedWhenRuntimeResolutionFails(t *testing.T) {
 	runner.runtimes = nil
 	if writer := runner.guestSkillsWriterFor(sandbox); writer == nil || writer(context.Background(), source) == nil {
 		t.Fatal("K8s missing runtime silently skipped skills transfer")
+	}
+	runner.runtimes = fakeRuntimeProvider{runtime: &fakeAgentRuntime{}}
+	if writer := runner.guestSkillsWriterFor(sandbox); writer == nil || writer(context.Background(), source) == nil {
+		t.Fatal("K8s runtime without GuestDirWriter silently skipped skills transfer")
 	}
 }
 

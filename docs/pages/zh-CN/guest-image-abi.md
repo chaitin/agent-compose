@@ -118,7 +118,7 @@ Docker 和 BoxLite 在启动 sandbox 时会替换镜像 entrypoint 和 command�
 
 ### 3.2 控制面所需命令
 
-对于四个 runtime driver，镜像都**必须**提供支持 `-lc` 的 `sh`。跨 driver 镜像还**必须**在固定 runtime `PATH` 中提供：
+对于四个 runtime driver（Docker、BoxLite、Microsandbox 以及 Kubernetes 部署模式使用的 Kubernetes runtime），镜像都**必须**提供支持 `-lc` 的 `sh`。跨 driver 镜像还**必须**在固定 runtime `PATH` 中提供：
 
 ```text
 mkdir  test  rm  ln  readlink  mountpoint  tail  sleep
@@ -587,7 +587,7 @@ daemon release 与 guest 镜像构建现在是两条独立的轨道。`guestAbi`
 
 - daemon 只在目标不存在时才写入 `home/.dsh`（[`pkg/driver/runtime_mount_manifest.go`](https://github.com/chaitin/agent-compose/blob/main/pkg/driver/runtime_mount_manifest.go) 中的 `initializeSandboxHomeDefaults` 会跳过已存在的条目），而 home 目录是按 sandbox 持久化的。
 - 因此 sandbox 运行的是**首次初始化其 home 的那个 daemon** 的 profile，而不是当前部署的 daemon 的 profile。升级 daemon 不会刷新已有 sandbox。
-- k8s driver 按需把同一份宿主 home 快照推送到 guest，所以这条规则对三种 driver 都成立。
+- Kubernetes runtime 按需把同一份宿主 home 快照推送到 guest，所以这条规则对所有 driver 都成立。
 
 后果：
 

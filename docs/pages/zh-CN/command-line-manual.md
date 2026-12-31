@@ -6,8 +6,25 @@ agent-compose 命令行用于连接 agent-compose daemon，管理 project、agen
 
 - `project`：一个 `agent-compose.yml` 或 `agent-compose.yaml` 对应一个 project。配置文件所在目录是 project root。
 - `agent`：project 中定义的 agent 配置。一个 project 可以包含多个 agent。
-- `sandbox`：agent 的一个运行态隔离环境。一个 agent 可以创建多个 sandbox；无论底层 runtime 是 Docker、BoxLite 还是 Microsandbox，命令行都统一使用 sandbox 概念。
+- `sandbox`：agent 的一个运行态隔离环境。一个 agent 可以创建多个 sandbox；无论底层 runtime 是 Docker、BoxLite、Microsandbox 还是 Kubernetes，命令行都统一使用 sandbox 概念。
 - `daemon`：agent-compose 的服务端进程，负责 project 状态、scheduler、sandbox 生命周期、日志、镜像和 API。
+
+### 部署模式与 runtime driver
+
+daemon 运行在 `DEPLOYMENT_MODE=docker`（默认）或 `DEPLOYMENT_MODE=k8s` 下；
+Helm Chart 会设置 `k8s`。Docker 部署模式使用可选的本地 runtime driver 运行
+sandbox，`RUNTIME_DRIVER` 设置 daemon 默认 driver（默认 `docker`，也可设为
+`boxlite` 或 `microsandbox`）。Kubernetes 部署模式把 runtime 固定为 Kubernetes，
+要求 `RUNTIME_DRIVER` 保持未设置，并拒绝 agent/run 的 driver 选择以及本地路径，
+例如 bind mount、file 来源的 workspace 和 skill、本地 agent build 和 `local`
+volume driver。`k8s` 不是 `RUNTIME_DRIVER` 的取值，也不是合法的 agent driver。
+
+agent 可以省略 `driver` 以继承 daemon 默认 driver。`agent ls` 等文本输出会把空的
+driver 显示为 `inherit`；JSON 保持为空（省略）。运行记录和 sandbox 记录返回实际
+解析出的 driver，在 Kubernetes 部署模式下可以是 `k8s`。
+
+迁移到 Kubernetes 部署模式时请同步升级 CLI 与 daemon：旧 CLI 仍会为省略 `driver`
+的 agent 填入默认 `docker`，Kubernetes daemon 会拒绝这个显式 driver。
 
 ## 命令格式
 
@@ -428,6 +445,8 @@ agent-compose agent ls --json
 
 `MODEL` 显示在没有请求级或 Session 级覆盖时，新一次运行将选择的模型。`MODEL SOURCE` 用于区分项目声明（`project`）、Agent 环境值（`agent_env`）、daemon 默认值（`daemon_default`）、provider 自身默认值（`provider_default`）和缺少必填模型（`unresolved`）。JSON 输出继续用 `model` 表示项目声明值，并新增 `resolved_model` 和 `model_source`；daemon 默认值不会写回项目配置。
 
+`DRIVER` 显示 agent 声明的 runtime driver。省略 `driver` 的 agent 继承 daemon 默认值，文本中显示为 `inherit`；JSON 中该字段保持为空（省略）。运行记录和 sandbox 记录显示对应 runtime 实际解析出的 driver，在 Kubernetes 部署模式下可以是 `k8s`。
+
 ## `project up`：启动或更新 project
 
 读取配置文件，将 project 应用到 daemon，并启动或更新 project 中的 scheduler 和服务。
@@ -439,6 +458,8 @@ agent-compose -f /path/to/project/agent-compose.yml up
 ```
 
 当前 `up` 的行为是将 project 应用到 daemon 后返回，project 后续由 daemon 管理。它不会 attach project 日志，也不提供 `-d/--detach` 参数。
+
+省略 `driver` 的 agent 不再被规范化出合成的 `driver: docker` 默认值，因此升级后首次对这类项目执行 `up` 时，spec hash 会变化并产生一次新的 revision。显式声明 `driver` 的项目保持原有 hash。
 
 Project 应用通过规范化后的 project name 解析，不再由 compose 文件路径决定。同名 compose 文件移动后再次执行 `up`，会更新 daemon 中原有 project，并保留其持久 ID 和历史。
 
@@ -493,7 +514,7 @@ prompt 输入必须使用 `--prompt`；非交互 run 必须选择 `--prompt` 或
 | --- | --- |
 | `--keep-running` | 运行结束后保留 sandbox runtime。 |
 | `--sandbox <sandbox>` | 指定已有 sandbox。 |
-| `--driver <name>` | 为新 sandbox 覆盖 runtime driver。 |
+| `--driver <name>` | 为新 sandbox 覆盖 runtime driver：`docker`、`boxlite` 或 `microsandbox`。省略时继承 daemon 默认值。`k8s` 和 `firecracker` 作为用法错误被拒绝；Kubernetes 部署模式会在 daemon 侧拒绝任何显式 driver。 |
 | `--rm` | 运行结束后删除 sandbox。 |
 | `--jupyter` | 为本次 run 启用 Jupyter；未设置时使用 agent YAML 默认，YAML 未设置时默认关闭。 |
 | `--jupyter-expose` | 标记本次 run 的 Jupyter agent-compose proxy 入口为显式暴露意图；该参数不请求 runtime driver 暴露 host port，并会同时启用 Jupyter。 |
@@ -524,6 +545,8 @@ agent-compose run reviewer --jupyter --jupyter-expose --prompt "Inspect the note
 - REPL 中空行不会创建 run；输入 `/exit` 或 Ctrl+D 退出。
 - REPL 不是 TTY/PTY 或运行中 stdin 透传；每条输入都是一次独立 `StreamAgentRun`，但复用同一个 sandbox。
 - `--sandbox` 只能复用属于当前 project 和所选 agent 的 sandbox；跨 project 或跨 agent 复用会被拒绝，且不会修改或停止原 sandbox。
+- `--driver` 只接受可选 driver（`docker`、`boxlite` 或 `microsandbox`）；`k8s` 是部署模式，`firecracker` 不可用，因此两者都会在发起任何 daemon 调用前失败。
+- `--driver` 会为新建 sandbox 覆盖 agent 声明的 driver 和 daemon 默认值；省略时由 agent 定义或 daemon 默认值决定。
 - detached run 可通过输出的 `agent-compose logs --run <run-id> --follow` 命令观察输出，也可继续使用 `stop`/`logs` 操作该 run。
 - `run -i --prompt` 仅支持可复用 provider conversation 的 Codex、Claude、OpenCode、Pi 和 DSH（`dsh`、`deepseek`、`deepseek-harness`、`deepseek_harness`）。
 - run 通常只有在 completion cleanup 成功后才进入终态。默认策略停止 sandbox；remove-on-completion 会完整删除由本 run 新建的 sandbox，但复用的 sandbox 只会停止；keep-running 是不执行清理的显式例外。
@@ -629,6 +652,7 @@ agent-compose ps --json
 - `UPDATED`
 
 `--verbose` 增加 project、driver、image、Jupyter、workspace 和错误摘要等信息。
+其中显示的 driver 是该 sandbox 实际解析出的 runtime driver；Kubernetes 部署模式下为 `k8s`。
 
 ## `sandbox`：管理 sandbox
 
@@ -665,7 +689,7 @@ agent-compose sandbox prune --include-orphans
 | --- | --- |
 | `--status <status>[,<status>...]` | 覆盖默认的 `stopped,failed` 状态过滤。`deleting` 也被接受，用于清理删除过程被中断后停在该中间态的记录；`running` 和 `pending` 会被拒绝，running sandbox 请使用 `sandbox rm --force <sandbox>`。 |
 | `--agent <agent>` | 只匹配指定 agent name 的 sandbox。 |
-| `--driver <docker|boxlite|microsandbox>` | 只匹配指定 runtime driver 的 sandbox。 |
+| `--driver <docker|boxlite|microsandbox|k8s>` | 只匹配指定 runtime driver 的 sandbox（Kubernetes 部署模式下使用 `k8s`）。省略时匹配所有 sandbox。 |
 | `--older-than <duration>` | 匹配 `updated_at` 早于指定时长的 sandbox；缺少 `updated_at` 时回退使用 `created_at`。时长示例：`7d`、`168h`。 |
 | `--include-orphans` | 同时扫描 daemon 全局、在任何 project 中都已无 sandbox 记录的受管 runtime 残留。 |
 | `--force` | 实际删除匹配的 sandbox。不带该参数时，`sandbox prune` 只做 dry-run。 |
@@ -1083,11 +1107,15 @@ agent-compose volume prune
 | `volume ls`、`volume prune` | `--driver <driver>` | 按 volume driver 过滤。 |
 | `volume ls`、`volume prune` | `--project-id <id>` | 按 project id 过滤。 |
 | `volume ls` | `--verbose` | 显示完整 project id。 |
-| `volume create` | `--driver <driver>` | Volume driver，默认 `local`。 |
+| `volume create` | `--driver <driver>` | Volume driver；省略时使用 daemon 部署默认值（Docker 部署模式为 `local`，Kubernetes 部署模式为 `k8s`）。显式 driver 必须与部署模式匹配。 |
 | `volume create` | `--label key=value` | 设置 volume label；可重复。 |
 | `volume create` | `--opt key=value` | 设置 volume driver option；可重复。 |
 | `volume rm` | `--force` | 强制删除 volume。 |
 | `volume prune` | `--force` | 实际删除匹配的 volume；不带该参数时 `volume prune` 只做 dry-run。 |
+
+Volume driver 跟随 daemon 部署模式：Docker 部署模式为 `local`，Kubernetes 部署
+模式为 `k8s`。`volume create` 省略 `--driver` 时由 daemon 选择部署默认值；显式
+driver 与部署模式不匹配时会被拒绝。
 
 ## LLM Provider 命令
 

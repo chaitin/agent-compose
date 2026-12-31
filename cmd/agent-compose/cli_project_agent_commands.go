@@ -122,11 +122,22 @@ func writeAgentListText(out io.Writer, agents []composeProjectAgentOutput) error
 		return err
 	}
 	for _, agent := range agents {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%t\n", agent.Name, agent.Provider, agentListModel(agent), agentListModelSource(agent), agent.Image, agent.Driver, agent.SchedulerEnabled); err != nil {
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%t\n", agent.Name, agent.Provider, agentListModel(agent), agentListModelSource(agent), agent.Image, agentDriverLabel(agent), agent.SchedulerEnabled); err != nil {
 			return err
 		}
 	}
 	return tw.Flush()
+}
+
+// agentDriverLabel renders the agent's explicit driver. An omitted driver is
+// empty in JSON and inherits the daemon's deployment default, so the text view
+// names that inheritance explicitly instead of showing a blank or a made-up
+// concrete driver.
+func agentDriverLabel(agent composeProjectAgentOutput) string {
+	if agent.Driver == "" {
+		return "inherit"
+	}
+	return agent.Driver
 }
 
 func agentListModel(agent composeProjectAgentOutput) string {

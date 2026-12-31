@@ -48,7 +48,7 @@ func EnsureProjectAgentImages(ctx context.Context, config *appconfig.Config, bac
 	}
 	succeeded := false
 	for _, agent := range req.Agents {
-		driver, err := driverpkg.ResolveSandboxRuntimeDriver(agent.Driver, config.RuntimeDriver)
+		driver, err := config.SelectRuntimeDriver(agent.Driver)
 		if err != nil {
 			if succeeded {
 				return fmt.Errorf("%w: ensure image for project %s agent %s: %w", ErrImageEnsurePartial, req.ProjectName, agent.AgentName, err)

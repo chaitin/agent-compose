@@ -13,6 +13,7 @@ import (
 )
 
 const commandConfigSchedulerDriver = "microsandbox"
+const commandConfigDefaultDriver = "docker"
 
 // A scheduler run runs its shell/exec steps in a command sandbox of their own
 // rather than in the scheduler's sticky sandbox. Steps may share that one
@@ -168,6 +169,26 @@ func TestRuntimeHostCommandSandboxReuseRequiresTheSameConfig(t *testing.T) {
 			wantEnsure: 2,
 		},
 		{
+			name: "a step that repeats the inherited daemon default driver shares",
+			configure: func(scheduler *domain.Scheduler) {
+				scheduler.Summary.Driver = ""
+				scheduler.Summary.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+			},
+			first:      plainCommandRequest(nil),
+			second:     plainCommandRequest(func(request *domain.SchedulerCommandRequest) { request.Driver = commandConfigDefaultDriver }),
+			wantEnsure: 1,
+		},
+		{
+			name: "a step with another driver splits from the inherited daemon default",
+			configure: func(scheduler *domain.Scheduler) {
+				scheduler.Summary.Driver = ""
+				scheduler.Summary.SandboxPolicy = domain.SchedulerSandboxPolicyNew
+			},
+			first:      plainCommandRequest(nil),
+			second:     plainCommandRequest(func(request *domain.SchedulerCommandRequest) { request.Driver = "boxlite" }),
+			wantEnsure: 2,
+		},
+		{
 			name:       "different guest image",
 			first:      commandSandboxRequest(nil),
 			second:     commandSandboxRequest(func(request *domain.SchedulerCommandRequest) { request.GuestImage = "guest:v2" }),
@@ -214,7 +235,7 @@ func TestRuntimeHostCommandSandboxReuseRequiresTheSameConfig(t *testing.T) {
 			if test.configure != nil {
 				test.configure(&scheduler)
 			}
-			sessions := &commandConfigSessionsFake{schedulerDriver: scheduler.Summary.Driver}
+			sessions := &commandConfigSessionsFake{schedulerDriver: scheduler.Summary.Driver, defaultDriver: commandConfigDefaultDriver}
 			executor := &commandConfigExecutorFake{}
 			host := newCommandConfigHost(t, scheduler, sessions, executor)
 
@@ -232,7 +253,7 @@ func TestRuntimeHostCommandSandboxReuseRequiresTheSameConfig(t *testing.T) {
 				t.Fatalf("executed commands = %d, want %d", len(executor.sandboxes), len(requests))
 			}
 			for step, request := range requests {
-				if got, want := executor.sandboxes[step].Summary.Driver, commandSandboxDriver(scheduler, request); got != want {
+				if got, want := executor.sandboxes[step].Summary.Driver, commandSandboxDriver(scheduler, request, commandConfigDefaultDriver); got != want {
 					t.Fatalf("step %d ran with driver %q, want %q", step+1, got, want)
 				}
 			}
@@ -357,15 +378,12 @@ func plainCommandRequest(mutate func(*domain.SchedulerCommandRequest)) domain.Sc
 	return request
 }
 
-func commandSandboxDriver(scheduler domain.Scheduler, request domain.SchedulerCommandRequest) string {
+func commandSandboxDriver(scheduler domain.Scheduler, request domain.SchedulerCommandRequest, defaultDriver string) string {
 	value := strings.TrimSpace(request.Driver)
 	if value == "" {
 		value = strings.TrimSpace(scheduler.Summary.Driver)
 	}
-	if value == "" {
-		return ""
-	}
-	driver, err := driverpkg.ResolveSandboxRuntimeDriver(value, value)
+	driver, err := driverpkg.ResolveSandboxRuntimeDriver(value, defaultDriver)
 	if err != nil {
 		return value
 	}
@@ -383,6 +401,7 @@ func newCommandConfigHost(t *testing.T, scheduler domain.Scheduler, sessions sch
 	t.Helper()
 	return schedulers.NewRuntimeHost(schedulers.RunHostDependencies{
 		Store: &hostStoreFake{}, Events: &hostEventsFake{}, Sessions: sessions, CommandExecutor: executor,
+		DefaultRuntimeDriver: commandConfigDefaultDriver,
 	}, scheduler, triggerExecution(&domain.SchedulerRunSummary{ID: "run-1", SchedulerID: scheduler.Summary.ID}), schedulers.TriggerEventMetadata{})
 }
 
@@ -390,6 +409,7 @@ func newCommandConfigHost(t *testing.T, scheduler domain.Scheduler, sessions sch
 // applying the per-call driver, as the real scheduler sandbox runner does.
 type commandConfigSessionsFake struct {
 	schedulerDriver string
+	defaultDriver   string
 	ensureErr       error
 	sessions        []*domain.Sandbox
 	ensureCalls     int
@@ -405,6 +425,11 @@ func (s *commandConfigSessionsFake) Ensure(_ context.Context, _ domain.Scheduler
 	if driver == "" {
 		driver = s.schedulerDriver
 	}
+	resolved, err := driverpkg.ResolveSandboxRuntimeDriver(driver, s.defaultDriver)
+	if err != nil {
+		return nil, "", err
+	}
+	driver = resolved
 	session := &domain.Sandbox{Summary: domain.SandboxSummary{
 		ID: fmt.Sprintf("command-sandbox-%d", s.ensureCalls), Driver: driver, VMStatus: domain.VMStatusRunning,
 	}}

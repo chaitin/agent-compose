@@ -2,9 +2,9 @@
 
 Languages: English | [中文](README.zh-CN.md)
 
-This example is the smallest useful `agent-compose.yml` for a project using
-the Docker runtime driver: one enabled agent, an explicit guest image, and no
-scheduler.
+This example is the smallest useful `agent-compose.yml` for a project in the
+default Docker deployment mode: one enabled agent, an explicit guest image, and
+no scheduler.
 
 `config`, `up`, and `ls` exercise only the control plane and do not require a
 model or API key.
@@ -43,8 +43,9 @@ agents:
       docker: {}
 ```
 
-The agent defaults to `enabled: true`. The default driver is also Docker, but
-this example keeps `docker: {}` explicit so its runtime requirement is clear.
+The agent defaults to `enabled: true`, and omitting `driver` inherits the
+daemon's default driver (`RUNTIME_DRIVER`, `docker` by default). This example
+keeps `docker: {}` explicit so its runtime requirement is clear.
 
 ## Validate and apply
 

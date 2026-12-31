@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
+	"github.com/chaitin/agent-compose/pkg/deployment"
 	"github.com/chaitin/agent-compose/pkg/execution"
 	"github.com/chaitin/agent-compose/pkg/internal/testutil"
 	"github.com/chaitin/agent-compose/pkg/llms"
@@ -25,7 +26,7 @@ func TestIntegrationAgentRunnerPublishesPiCatalogBeforeEachGuestExecution(t *tes
 	root := t.TempDir()
 	config := &appconfig.Config{
 		DataRoot: root, DbAddr: filepath.Join(root, "data.db"), SandboxRoot: filepath.Join(root, "sandboxes"),
-		RuntimeDriver: "k8s", GuestHomePath: "/root", GuestWorkspacePath: "/workspace",
+		DeploymentMode: deployment.ModeK8s, RuntimeDriver: "k8s", GuestHomePath: "/root", GuestWorkspacePath: "/workspace",
 		GuestStateRoot: "/data/state", RuntimeBaseURL: "http://agent-compose.test:7410", LLMAPIKey: "fixture-key",
 	}
 	configDB, store, err := testutil.OpenStores(t, config)
@@ -132,7 +133,7 @@ func TestIntegrationAgentRunnerFreshGuestHomeIncludesEveryGeneratedProviderFile(
 	} {
 		t.Run(test.provider, func(t *testing.T) {
 			root := t.TempDir()
-			config := &appconfig.Config{DataRoot: root, DbAddr: filepath.Join(root, "data.db"), SandboxRoot: filepath.Join(root, "sandboxes"), RuntimeDriver: "k8s", GuestHomePath: "/root", GuestWorkspacePath: "/workspace", GuestStateRoot: "/data/state", RuntimeBaseURL: "http://agent-compose.test:7410"}
+			config := &appconfig.Config{DataRoot: root, DbAddr: filepath.Join(root, "data.db"), SandboxRoot: filepath.Join(root, "sandboxes"), DeploymentMode: deployment.ModeK8s, RuntimeDriver: "k8s", GuestHomePath: "/root", GuestWorkspacePath: "/workspace", GuestStateRoot: "/data/state", RuntimeBaseURL: "http://agent-compose.test:7410"}
 			configDB, store, err := testutil.OpenStores(t, config)
 			if err != nil {
 				t.Fatal(err)

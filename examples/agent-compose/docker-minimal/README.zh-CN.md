@@ -2,7 +2,7 @@
 
 语言：[English](README.md) | 中文
 
-本示例给出使用 Docker runtime driver 的最小可用 `agent-compose.yml`：一个
+本示例给出默认 Docker 部署模式下的最小可用 `agent-compose.yml`：一个
 enabled agent、一个显式 guest image，并且不配置 scheduler。
 
 `config`、`up` 和 `ls` 只验证控制面，不要求配置模型或 API key。
@@ -41,8 +41,9 @@ agents:
       docker: {}
 ```
 
-agent 默认使用 `enabled: true`。默认 driver 也是 Docker；这里仍显式写出
-`docker: {}`，以便清楚表达 runtime 要求。
+agent 默认使用 `enabled: true`；省略 `driver` 会继承 daemon 的默认 driver
+（`RUNTIME_DRIVER`，默认 `docker`）。这里仍显式写出 `docker: {}`，以便清楚
+表达 runtime 要求。
 
 ## 校验并应用
 

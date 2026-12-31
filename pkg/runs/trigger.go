@@ -63,7 +63,11 @@ func (c *Controller) resolveTriggerForManualRun(ctx context.Context, req RunAgen
 		effectivePolicy = schedulers.NormalizeSandboxPolicy(schedulers.AgentSandboxPolicy(captured.request))
 	}
 	if effectivePolicy == domain.SchedulerSandboxPolicySticky {
-		configHash, err := schedulers.SchedulerSandboxConfigHash(definition)
+		defaultDriver := ""
+		if c.config != nil {
+			defaultDriver = c.config.RuntimeDriver
+		}
+		configHash, err := schedulers.SchedulerSandboxConfigHash(definition, defaultDriver)
 		if err != nil {
 			return result, err
 		}

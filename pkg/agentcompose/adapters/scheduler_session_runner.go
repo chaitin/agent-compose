@@ -197,7 +197,7 @@ func (r *SchedulerSandboxRunner) resolveSchedulerSandboxConfig(ctx context.Conte
 	if err != nil {
 		return resolvedSchedulerSandboxConfig{}, err
 	}
-	baseConfigHash, err := schedulerSandboxConfigHash(scheduler)
+	baseConfigHash, err := schedulerSandboxConfigHash(scheduler, r.Config.RuntimeDriver)
 	if err != nil {
 		return resolvedSchedulerSandboxConfig{}, err
 	}
@@ -482,7 +482,7 @@ func (r *SchedulerSandboxRunner) driver(request domain.SchedulerAgentRequest, sc
 	if agentDefinition != nil {
 		driverValue = firstNonEmpty(strings.TrimSpace(request.Driver), strings.TrimSpace(scheduler.Summary.Driver), strings.TrimSpace(agentDefinition.Driver))
 	}
-	return driverpkg.ResolveSandboxRuntimeDriver(driverValue, r.Config.RuntimeDriver)
+	return r.Config.SelectRuntimeDriver(driverValue)
 }
 
 func validateSchedulerRuntimeDriverCompiled(driver string) error {

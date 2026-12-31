@@ -42,6 +42,9 @@ type backgroundManagersDeps struct {
 	CapTokens   *adapters.CapabilitySandboxResolver
 	Completions *runs.CompletionManager
 	Reattacher  detachedRunReattacher
+	// DefaultRuntimeDriver is the daemon's effective runtime driver, used to
+	// re-derive scheduler sticky binding hashes during startup recovery.
+	DefaultRuntimeDriver string
 }
 
 // detachedRunReattacher follows a detached run left running by an earlier
@@ -89,7 +92,13 @@ func startBackgroundManagers(ctx context.Context, deps backgroundManagersDeps) e
 		// take seconds, and it must not starve the project-run re-attachment
 		// above of its startup window.
 		recoveryCtx, cancelRecovery := context.WithTimeout(ctx, startupRecoveryTimeout)
-		for _, warning := range reconcileOrphanedSchedulerSandboxes(recoveryCtx, deps.Sandboxes, deps.ConfigDB, deps.Bridge, startedAt) {
+		for _, warning := range reconcileOrphanedSchedulerSandboxes(recoveryCtx, schedulerSandboxRecoveryDeps{
+			Sandboxes:            deps.Sandboxes,
+			Runs:                 deps.ConfigDB,
+			Stopper:              deps.Bridge,
+			StartedAt:            startedAt,
+			DefaultRuntimeDriver: deps.DefaultRuntimeDriver,
+		}) {
 			slog.Warn("scheduler sandbox recovery", "warning", warning)
 		}
 		cancelRecovery()

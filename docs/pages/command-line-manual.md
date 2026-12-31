@@ -6,8 +6,28 @@ The `agent-compose` CLI connects to an agent-compose daemon and manages projects
 
 - `project`: one `agent-compose.yml` or `agent-compose.yaml` defines one project. The directory containing that file is the project root.
 - `agent`: an agent definition in a project. A project can define multiple agents.
-- `sandbox`: a runtime isolation environment for one agent run context. An agent can have multiple sandboxes. The CLI uses the same sandbox concept whether the underlying runtime is Docker, BoxLite, or Microsandbox.
+- `sandbox`: a runtime isolation environment for one agent run context. An agent can have multiple sandboxes. The CLI uses the same sandbox concept whether the underlying runtime is Docker, BoxLite, Microsandbox, or Kubernetes.
 - `daemon`: the server process that owns project state, schedulers, sandbox lifecycle, logs, images, and APIs.
+
+### Deployment modes and runtime drivers
+
+The daemon runs in `DEPLOYMENT_MODE=docker` (the default) or `DEPLOYMENT_MODE=k8s`.
+The Helm chart sets `k8s`. Docker deployment mode runs sandboxes with a
+selectable local runtime driver, and `RUNTIME_DRIVER` sets the daemon default
+(`docker` unless set to `boxlite` or `microsandbox`). Kubernetes deployment mode
+fixes the runtime to Kubernetes, requires `RUNTIME_DRIVER` to be unset, and
+rejects agent/run driver selection and local paths such as bind mounts,
+file-backed workspaces and skills, local agent builds, and the `local` volume
+driver. `k8s` is not a `RUNTIME_DRIVER` value and is not a valid agent driver.
+
+An agent may omit `driver` to inherit the daemon's default driver. Text output
+such as `agent ls` displays the empty driver as `inherit`; JSON keeps it empty
+(omitted). Runtime and sandbox records report the resolved driver actually
+used, which can be `k8s` in Kubernetes deployment mode.
+
+Upgrade the CLI and daemon together when moving to Kubernetes deployment mode:
+an older CLI still fills a default `docker` driver for an agent that omits
+`driver`, and the Kubernetes daemon rejects that explicit driver.
 
 ## Command Format
 
@@ -486,6 +506,8 @@ agent-compose agent ls --json
 
 `MODEL` shows the model selected for a new run without request- or session-level overrides. `MODEL SOURCE` distinguishes a project declaration (`project`), an agent environment value (`agent_env`), a daemon default (`daemon_default`), a provider-owned default (`provider_default`), or an unresolved required selection (`unresolved`). JSON output preserves `model` as the project-declared value and adds `resolved_model` and `model_source`; daemon defaults are not written back into the project.
 
+`DRIVER` shows the agent's declared runtime driver. An agent that omits `driver` inherits the daemon default and is printed as `inherit`; JSON leaves `driver` empty (omitted) for that case. Runtime and sandbox records show the driver actually resolved for that runtime, which can be `k8s` in Kubernetes deployment mode.
+
 ## `project up`: Apply a Project
 
 Read the config file and apply the project to the daemon. This starts or updates project schedulers and daemon-managed state.
@@ -497,6 +519,11 @@ agent-compose -f /path/to/project/agent-compose.yml up
 ```
 
 Current `up` semantics are daemon-style: the command applies the project and returns. It does not attach project logs and does not support `-d/--detach`.
+
+An agent that omits `driver` no longer normalizes a synthetic `driver: docker`
+default, so the first `up` after upgrading such a project changes its spec hash
+and creates one new revision. Projects with explicit `driver` blocks keep their
+previous hash.
 
 Project application is resolved by the normalized project name, not by the compose file path. Applying the same name from a moved compose file updates the existing daemon project and retains its durable ID and history.
 
@@ -549,7 +576,7 @@ Additional positional arguments are not supported.
 | --- | --- |
 | `--keep-running` | Keep the sandbox runtime after the run completes. |
 | `--sandbox <sandbox>` | Reuse an existing sandbox. |
-| `--driver <name>` | Override the runtime driver for a new sandbox. |
+| `--driver <name>` | Override the runtime driver for a new sandbox: `docker`, `boxlite`, or `microsandbox`. Omit it to inherit the daemon default. `k8s` and `firecracker` are rejected as usage errors; Kubernetes deployment mode rejects any explicit driver on the daemon side. |
 | `--rm` | Remove the sandbox after the run reaches a terminal state. |
 | `--jupyter` | Enable Jupyter for this run. When unset, the agent YAML default is used; when YAML is unset, Jupyter is disabled. |
 | `--jupyter-expose` | Mark the Jupyter agent-compose proxy endpoint for this run as explicitly exposed. This does not request runtime-driver host port exposure and also enables Jupyter. |
@@ -580,6 +607,8 @@ Rules:
 - Empty REPL lines do not create runs. Enter `/exit` or press Ctrl+D to exit.
 - REPL mode is not TTY/PTY or running stdin passthrough. Each input is one independent `StreamAgentRun` call that reuses the same sandbox.
 - `--sandbox` can reuse only a sandbox owned by the selected project and agent. Cross-project or cross-agent reuse is rejected without modifying or stopping the owner sandbox.
+- `--driver` accepts only a selectable driver (`docker`, `boxlite`, or `microsandbox`); `k8s` is a deployment mode and `firecracker` is unavailable, so both fail before any daemon call.
+- `--driver` overrides the agent's declared driver and the daemon default for the new sandbox; omitting it lets the agent definition or the daemon default decide.
 - Detached runs can be observed with the printed `agent-compose logs --run <run-id> --follow` command, or managed later with `stop` and `logs`.
 - `run -i --prompt` supports providers with reusable provider conversations: Codex, Claude, OpenCode, Pi, and DSH (`dsh`, `deepseek`, `deepseek-harness`, `deepseek_harness`).
 - A run normally becomes terminal only after its completion cleanup succeeds. The default policy stops the sandbox; remove-on-completion fully deletes a sandbox created by that run, while a reused sandbox is only stopped. Keep-running is the explicit exception and performs no cleanup.
@@ -683,6 +712,8 @@ Default columns:
 - `UPDATED`
 
 `--verbose` adds project, driver, image, Jupyter, workspace, and error summary fields.
+The driver shown is the resolved runtime driver of each sandbox; in Kubernetes
+deployment mode it is `k8s`.
 
 ## `sandbox`: Manage Sandboxes
 
@@ -719,7 +750,7 @@ Subcommands:
 | --- | --- |
 | `--status <status>[,<status>...]` | Override the default `stopped,failed` status filter. `deleting` is accepted so a record left in that intermediate state by an interrupted deletion can be cleared; `running` and `pending` are rejected, so use `sandbox rm --force <sandbox>` for running sandboxes. |
 | `--agent <agent>` | Match only sandboxes for one agent name. |
-| `--driver <docker|boxlite|microsandbox>` | Match only sandboxes using one runtime driver. |
+| `--driver <docker|boxlite|microsandbox|k8s>` | Match only sandboxes using one runtime driver (`k8s` in Kubernetes deployment mode). Omit it to match every sandbox. |
 | `--older-than <duration>` | Match sandboxes whose `updated_at`, or `created_at` when `updated_at` is missing, is older than a duration such as `7d` or `168h`. |
 | `--include-orphans` | Also inventory daemon-wide managed runtime residue that has no sandbox record in any project. |
 | `--force` | Actually remove matched sandboxes. Without this flag, `sandbox prune` is a dry-run. |
@@ -1132,11 +1163,16 @@ Common options:
 | `volume ls`, `volume prune` | `--driver <driver>` | Filter by volume driver. |
 | `volume ls`, `volume prune` | `--project-id <id>` | Filter by project id. |
 | `volume ls` | `--verbose` | Show the full project id. |
-| `volume create` | `--driver <driver>` | Volume driver; defaults to `local`. |
+| `volume create` | `--driver <driver>` | Volume driver; omit it to use the daemon deployment default (`local` in Docker deployment mode, `k8s` in Kubernetes deployment mode). An explicit driver must match the deployment mode. |
 | `volume create` | `--label key=value` | Set a volume label; may be repeated. |
 | `volume create` | `--opt key=value` | Set a volume driver option; may be repeated. |
 | `volume rm` | `--force` | Force volume removal. |
 | `volume prune` | `--force` | Actually remove matched volumes. Without this flag, `volume prune` is a dry-run. |
+
+Volume drivers follow the daemon deployment mode: `local` in Docker deployment
+mode and `k8s` in Kubernetes deployment mode. `volume create` without `--driver`
+lets the daemon choose its deployment default; an explicit driver that does not
+match the deployment mode is rejected.
 
 ## LLM Provider Commands
 

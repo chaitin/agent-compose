@@ -756,7 +756,7 @@ func TestUnresolvedSchedulerScriptURLFailsCanonicalOutputAndHash(t *testing.T) {
 	}
 }
 
-func TestSpecHashNormalizesDriverDefaults(t *testing.T) {
+func TestSpecHashPreservesOmittedDriver(t *testing.T) {
 	omitted := mustNormalizeCompose(t, `
 name: defaults-hash
 agents:
@@ -772,8 +772,22 @@ agents:
       docker: {}
 `, nil)
 
-	if got, want := mustHash(t, omitted), mustHash(t, explicit); got != want {
-		t.Fatalf("default hash mismatch: %s != %s", got, want)
+	if got, want := mustHash(t, omitted), mustHash(t, explicit); got == want {
+		t.Fatalf("omitted driver must not hash like explicit docker: %s", got)
+	}
+	omittedJSON, err := omitted.MarshalCanonicalJSON(false)
+	if err != nil {
+		t.Fatalf("MarshalCanonicalJSON returned error: %v", err)
+	}
+	if strings.Contains(string(omittedJSON), `"driver"`) {
+		t.Fatalf("omitted driver leaked into canonical JSON: %s", omittedJSON)
+	}
+	explicitJSON, err := explicit.MarshalCanonicalJSON(false)
+	if err != nil {
+		t.Fatalf("MarshalCanonicalJSON returned error: %v", err)
+	}
+	if !strings.Contains(string(explicitJSON), `"driver":{"name":"docker"`) {
+		t.Fatalf("explicit docker driver missing from canonical JSON: %s", explicitJSON)
 	}
 }
 

@@ -93,7 +93,11 @@ func TestE2EImageDockerNoKVMStartup(t *testing.T) {
 	fixture := startImageDockerStartupDaemon(t, ctx, dockerClient, daemonImage)
 	version := waitForImageDockerVersion(t, ctx, fixture)
 	assertImageDockerVersion(t, fixture, version, imageInfo.Os, imageInfo.Architecture)
-	assertImageDockerDefaultDriver(t, ctx, fixture)
+	var imageEnv []string
+	if imageInfo.Config != nil {
+		imageEnv = imageInfo.Config.Env
+	}
+	assertImageDockerDefaultDriver(t, ctx, fixture, imageEnv)
 	assertImageDockerDaemonUnprivileged(t, ctx, fixture)
 	assertImageDockerStartupHasNoSocket(t, ctx, fixture)
 	assertImageDockerNativeHomesUninitialized(t, ctx, fixture)
@@ -482,7 +486,6 @@ func imageDockerDaemonEnv(guestImage string) []string {
 		"LLM_API_ENDPOINT=",
 		"LLM_API_KEY=",
 		"OPENAI_API_KEY=",
-		"RUNTIME_DRIVER=docker",
 		"SANDBOX_ROOT=/data/sandboxes",
 		"SANDBOX_START_TIMEOUT=2m",
 		"SANDBOX_STOP_TIMEOUT=30s",
@@ -665,23 +668,36 @@ func assertImageDockerVersion(t *testing.T, fixture *imageDockerFixture, envelop
 	}
 }
 
-func assertImageDockerDefaultDriver(t *testing.T, ctx context.Context, fixture *imageDockerFixture) {
+func assertImageDockerDefaultDriver(t *testing.T, ctx context.Context, fixture *imageDockerFixture, imageEnv []string) {
 	t.Helper()
+	// The image is shared by Docker and Kubernetes deployments, and a Kubernetes
+	// deployment inherits the image environment and rejects any RUNTIME_DRIVER
+	// value. The default Docker deployment therefore relies on the daemon's code
+	// default instead of a baked or injected variable.
+	if values := imageDockerRuntimeDriverEnv(imageEnv); len(values) != 0 {
+		failImageDockerFixture(t, fixture, "daemon image RUNTIME_DRIVER values = %v, want none", values)
+	}
 	info, err := fixture.docker.ContainerInspect(ctx, fixture.containerID)
 	if err != nil {
 		failImageDockerFixture(t, fixture, "inspect startup daemon environment: %v", err)
 	}
 	var values []string
 	if info.Config != nil {
-		for _, item := range info.Config.Env {
-			if strings.HasPrefix(item, "RUNTIME_DRIVER=") {
-				values = append(values, strings.TrimPrefix(item, "RUNTIME_DRIVER="))
-			}
+		values = imageDockerRuntimeDriverEnv(info.Config.Env)
+	}
+	if len(values) != 0 {
+		failImageDockerFixture(t, fixture, "startup daemon RUNTIME_DRIVER values = %v, want none", values)
+	}
+}
+
+func imageDockerRuntimeDriverEnv(env []string) []string {
+	var values []string
+	for _, item := range env {
+		if strings.HasPrefix(item, "RUNTIME_DRIVER=") {
+			values = append(values, strings.TrimPrefix(item, "RUNTIME_DRIVER="))
 		}
 	}
-	if !reflect.DeepEqual(values, []string{"docker"}) {
-		failImageDockerFixture(t, fixture, "startup daemon RUNTIME_DRIVER values = %v, want [docker]", values)
-	}
+	return values
 }
 
 func assertImageDockerDaemonUnprivileged(t *testing.T, ctx context.Context, fixture *imageDockerFixture) {

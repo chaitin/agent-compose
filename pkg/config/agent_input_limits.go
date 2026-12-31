@@ -21,7 +21,7 @@ func (c *Config) AgentInputLimits() agentinput.Limits {
 	if c.AgentInputFileLimit > 0 {
 		limits.MaxFiles = uint32(c.AgentInputFileLimit)
 	}
-	if c.RuntimeDriver == RuntimeDriverK8s {
+	if c.IsKubernetesDeployment() {
 		return limits
 	}
 	if c.AgentInputUploadFileLimitBytes > 0 {

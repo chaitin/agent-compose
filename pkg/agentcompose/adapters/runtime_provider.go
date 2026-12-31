@@ -71,7 +71,13 @@ type GuestDirWriter interface {
 }
 
 type RuntimeProvider interface {
+	// ForDriver returns the runtime for an already resolved driver. The driver
+	// must be allowed by the daemon's deployment mode: Docker deployments never
+	// allow k8s, and a Kubernetes deployment allows only k8s.
 	ForDriver(string) (SandboxRuntime, error)
+	// ForSession returns the runtime for a sandbox's recorded driver. A record
+	// whose driver is not allowed in the current deployment is rejected rather
+	// than routed to another runtime.
 	ForSession(*domain.Sandbox) (SandboxRuntime, error)
 }
 
@@ -180,6 +186,9 @@ func NewRuntimeProvider(config *appconfig.Config, proxyStateGetter ProxyStateGet
 	if config == nil {
 		return nil, fmt.Errorf("runtime provider config is required")
 	}
+	if err := config.RuntimeDriverAllowed(config.RuntimeDriver); err != nil {
+		return nil, err
+	}
 	if err := driverpkg.ValidateCompiledRuntimeDriver(config.RuntimeDriver); err != nil {
 		return nil, classifyRuntimeProviderError(err)
 	}
@@ -196,6 +205,35 @@ func NewRuntimeProvider(config *appconfig.Config, proxyStateGetter ProxyStateGet
 		}
 	}
 
+	var proxyStateReader driverpkg.ProxyStateReader
+	if proxyStateGetter != nil {
+		proxyStateReader = proxyStateGetter.GetProxyState
+	}
+	executions := newSandboxExecutions()
+	networkPolicies := driverSandboxNetworkPolicy{config: config, declarations: networkDeclarations, gateway: provider.capabilityGateway}
+	resourceLimits := provider.resourceLimits
+	// The mediation decides with the same resolved declaration and engine
+	// endpoints as the driver-boundary policy, so both read one seam.
+	provider.egressProxy.networkPolicies = networkPolicies
+	auditLog, _ := driverpkg.SandboxInitEgressAuditLogPath(config)
+	provider.runtimes = make(map[string]SandboxRuntime)
+	// Only the runtime families the deployment mode allows are assembled: a
+	// Kubernetes deployment fixes the runtime to the k8s driver and never
+	// builds local VM drivers, while a Docker deployment never builds the k8s
+	// driver. ForDriver/ForSession still enforce the same boundary for any
+	// recorded driver that does not match the deployment.
+	if config.IsKubernetesDeployment() {
+		k8sRuntime, err := driverpkg.NewK8sRuntime(config, proxyStateReader)
+		if err != nil {
+			return nil, err
+		}
+		provider.runtimes[driverpkg.RuntimeDriverK8s] = guestFileRuntimeAdapter{driverRuntimeAdapter{
+			runtime: k8sRuntime, executions: executions, recorder: provider.recorder, networkPolicies: networkPolicies, resourceLimits: resourceLimits.forDriver(driverpkg.RuntimeDriverK8s), egressProxy: provider.egressProxy,
+			sandboxInitEgress: config.SandboxInitEgress, sandboxInitAuditLog: auditLog,
+		}}
+		return provider, nil
+	}
+
 	// VM drivers are held by the sandbox-host process, not the daemon: the
 	// daemon drives them through the remoteSandboxRuntime over the shared unix
 	// socket.
@@ -207,36 +245,28 @@ func NewRuntimeProvider(config *appconfig.Config, proxyStateGetter ProxyStateGet
 	if err != nil {
 		return nil, err
 	}
-	var proxyStateReader driverpkg.ProxyStateReader
-	if proxyStateGetter != nil {
-		proxyStateReader = proxyStateGetter.GetProxyState
-	}
-	k8sRuntime, err := driverpkg.NewK8sRuntime(config, proxyStateReader)
-	if err != nil {
-		return nil, err
-	}
-	executions := newSandboxExecutions()
-	networkPolicies := driverSandboxNetworkPolicy{config: config, declarations: networkDeclarations, gateway: provider.capabilityGateway}
-	resourceLimits := provider.resourceLimits
-	// The mediation decides with the same resolved declaration and engine
-	// endpoints as the driver-boundary policy, so both read one seam.
-	provider.egressProxy.networkPolicies = networkPolicies
-	auditLog, _ := driverpkg.SandboxInitEgressAuditLogPath(config)
-	provider.runtimes = map[string]SandboxRuntime{
-		driverpkg.RuntimeDriverBoxlite:      driverRuntimeAdapter{runtime: boxliteRuntime, executions: executions, recorder: provider.recorder, networkPolicies: networkPolicies, resourceLimits: resourceLimits.forDriver(driverpkg.RuntimeDriverBoxlite), egressProxy: provider.egressProxy, sandboxInitEgress: config.SandboxInitEgress, sandboxInitAuditLog: auditLog},
-		driverpkg.RuntimeDriverDocker:       driverRuntimeAdapter{runtime: dockerRuntime, executions: executions, recorder: provider.recorder, networkPolicies: networkPolicies, resourceLimits: resourceLimits.forDriver(driverpkg.RuntimeDriverDocker), egressProxy: provider.egressProxy, sandboxInitEgress: config.SandboxInitEgress, sandboxInitAuditLog: auditLog},
-		driverpkg.RuntimeDriverMicrosandbox: driverRuntimeAdapter{runtime: microsandboxRuntime, executions: executions, recorder: provider.recorder, networkPolicies: networkPolicies, resourceLimits: resourceLimits.forDriver(driverpkg.RuntimeDriverMicrosandbox), egressProxy: provider.egressProxy, sandboxInitEgress: config.SandboxInitEgress, sandboxInitAuditLog: auditLog},
-		driverpkg.RuntimeDriverK8s: guestFileRuntimeAdapter{driverRuntimeAdapter{
-			runtime: k8sRuntime, executions: executions, recorder: provider.recorder, networkPolicies: networkPolicies, resourceLimits: resourceLimits.forDriver(driverpkg.RuntimeDriverK8s), egressProxy: provider.egressProxy,
-			sandboxInitEgress: config.SandboxInitEgress, sandboxInitAuditLog: auditLog,
-		}},
-	}
+	provider.runtimes[driverpkg.RuntimeDriverBoxlite] = driverRuntimeAdapter{runtime: boxliteRuntime, executions: executions, recorder: provider.recorder, networkPolicies: networkPolicies, resourceLimits: resourceLimits.forDriver(driverpkg.RuntimeDriverBoxlite), egressProxy: provider.egressProxy, sandboxInitEgress: config.SandboxInitEgress, sandboxInitAuditLog: auditLog}
+	provider.runtimes[driverpkg.RuntimeDriverDocker] = driverRuntimeAdapter{runtime: dockerRuntime, executions: executions, recorder: provider.recorder, networkPolicies: networkPolicies, resourceLimits: resourceLimits.forDriver(driverpkg.RuntimeDriverDocker), egressProxy: provider.egressProxy, sandboxInitEgress: config.SandboxInitEgress, sandboxInitAuditLog: auditLog}
+	provider.runtimes[driverpkg.RuntimeDriverMicrosandbox] = driverRuntimeAdapter{runtime: microsandboxRuntime, executions: executions, recorder: provider.recorder, networkPolicies: networkPolicies, resourceLimits: resourceLimits.forDriver(driverpkg.RuntimeDriverMicrosandbox), egressProxy: provider.egressProxy, sandboxInitEgress: config.SandboxInitEgress, sandboxInitAuditLog: auditLog}
 	return provider, nil
+}
+
+// allowedDriver enforces the deployment's driver boundary for an already
+// resolved driver name. Kubernetes mode only allows the Kubernetes runtime;
+// Docker mode rejects it.
+func (p *runtimeProvider) allowedDriver(driver string) error {
+	if err := p.config.RuntimeDriverAllowed(driver); err != nil {
+		return domain.ClassifyError(domain.ErrFailedPrecondition, "", err)
+	}
+	return nil
 }
 
 func (p *runtimeProvider) ForDriver(driver string) (SandboxRuntime, error) {
 	driver = driverpkg.ResolveRuntimeDriver(driver)
 	if err := driverpkg.ValidateRuntimeDriver(driver); err != nil {
+		return nil, err
+	}
+	if err := p.allowedDriver(driver); err != nil {
 		return nil, err
 	}
 	if err := driverpkg.ValidateCompiledRuntimeDriver(driver); err != nil {
@@ -272,6 +302,9 @@ func (p *runtimeProvider) ForSession(session *domain.Sandbox) (SandboxRuntime, e
 	driver, err := driverpkg.ResolveSandboxRuntimeDriver(session.Summary.Driver, p.config.RuntimeDriver)
 	if err != nil {
 		return nil, err
+	}
+	if err := p.allowedDriver(driver); err != nil {
+		return nil, fmt.Errorf("sandbox %s uses runtime driver %q: %w", session.Summary.ID, driver, err)
 	}
 	return p.ForDriver(driver)
 }

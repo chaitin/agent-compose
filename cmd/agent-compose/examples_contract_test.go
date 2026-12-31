@@ -16,7 +16,10 @@ import (
 type exampleContract struct {
 	agentCount int
 	schedulers int
-	driver     string
+	// driver is the explicit driver every agent must declare. An empty value
+	// requires every agent to omit driver, which means it inherits the daemon's
+	// deployment default (the Kubernetes runtime in a Kubernetes deployment).
+	driver string
 }
 
 func TestExampleFilesContract(t *testing.T) {
@@ -28,7 +31,7 @@ func TestExampleFilesContract(t *testing.T) {
 		"docker-scheduler-cron":       {agentCount: 1, schedulers: 1, driver: "docker"},
 		"docker-scheduler-script-url": {agentCount: 1, schedulers: 1, driver: "docker"},
 		"docker-scheduler-timeout":    {agentCount: 1, schedulers: 1, driver: "docker"},
-		"k8s-scheduler-skills-mcp":    {agentCount: 4, schedulers: 1, driver: "k8s"},
+		"k8s-scheduler-skills-mcp":    {agentCount: 4, schedulers: 1, driver: ""},
 	}
 
 	entries, err := os.ReadDir(examplesRoot)
@@ -73,7 +76,11 @@ func TestExampleFilesContract(t *testing.T) {
 				if !agent.Enabled {
 					t.Fatalf("agent %s is unexpectedly disabled", agent.Name)
 				}
-				if agent.Driver == nil || agent.Driver.Name != contract.driver {
+				if contract.driver == "" {
+					if agent.Driver != nil {
+						t.Fatalf("agent %s driver = %#v, want omitted to inherit the deployment runtime", agent.Name, agent.Driver)
+					}
+				} else if agent.Driver == nil || agent.Driver.Name != contract.driver {
 					t.Fatalf("agent %s driver = %#v, want %s", agent.Name, agent.Driver, contract.driver)
 				}
 				if agent.Scheduler == nil {

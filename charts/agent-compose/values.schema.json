@@ -20,13 +20,13 @@
     "guestImage": {"type": "string", "minLength": 1},
     "runtime": {
       "type": "object",
+      "description": "The chart always deploys in Kubernetes deployment mode (DEPLOYMENT_MODE=k8s); the sandbox runtime is fixed to Kubernetes and runtime.driver is no longer accepted.",
       "properties": {
-        "driver": {"type": "string", "enum": ["k8s"]},
         "sandboxNamespace": {"type": "string"},
         "listenerPort": {"type": "integer", "minimum": 0, "maximum": 65535},
         "runtimeBaseURL": {"type": "string"}
       },
-      "required": ["driver"]
+      "additionalProperties": false
     },
     "persistence": {
       "type": "object",

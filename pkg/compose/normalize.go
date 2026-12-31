@@ -29,6 +29,7 @@ const (
 var stableIdentifierPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 var invalidDefaultProjectNamePattern = regexp.MustCompile(`[^a-z0-9_-]`)
 var volumeSourceNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+var volumeDriverPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]*$`)
 var envReferencePattern = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 var composeCronParser = cron.NewParser(cron.SecondOptional | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
 
@@ -52,6 +53,9 @@ type NormalizedProjectSpec struct {
 	Agents         []NormalizedAgentSpec                  `yaml:"agents,omitempty" json:"agents,omitempty"`
 }
 
+// NormalizedAgentSpec is one normalized agent. Driver is nil when the agent
+// omitted its driver: the effective runtime then comes from the deployment, so
+// omission is preserved in canonical output and the spec hash.
 type NormalizedAgentSpec struct {
 	Name         string                             `yaml:"name" json:"name"`
 	Enabled      bool                               `yaml:"enabled" json:"enabled"`
@@ -63,7 +67,7 @@ type NormalizedAgentSpec struct {
 	SystemPrompt string                             `yaml:"system_prompt,omitempty" json:"system_prompt,omitempty"`
 	Image        string                             `yaml:"image,omitempty" json:"image,omitempty"`
 	Build        *NormalizedBuildSpec               `yaml:"build,omitempty" json:"build,omitempty"`
-	Driver       *NormalizedDriverSpec              `yaml:"driver" json:"driver"`
+	Driver       *NormalizedDriverSpec              `yaml:"driver,omitempty" json:"driver,omitempty"`
 	Env          map[string]EnvVarSpec              `yaml:"env,omitempty" json:"env,omitempty"`
 	MCPServers   map[string]NormalizedMCPServerSpec `yaml:"mcp_servers,omitempty" json:"mcp_servers,omitempty"`
 	CapsetIDs    []string                           `yaml:"capset_ids,omitempty" json:"capset_ids,omitempty"`
@@ -379,17 +383,6 @@ func normalizeAgent(name string, agent AgentSpec, options NormalizeOptions, proj
 	if err != nil {
 		return NormalizedAgentSpec{}, err
 	}
-	if driver != nil && driver.Name == DriverK8s {
-		for index, mount := range volumes {
-			if mount.Type != "bind" {
-				continue
-			}
-			return NormalizedAgentSpec{}, &ValidationError{
-				Path:    fmt.Sprintf("agents.%s.volumes[%d].type", name, index),
-				Message: "k8s driver does not support local bind mounts; use a named volume instead",
-			}
-		}
-	}
 	skills, err := normalizeSkillSpecs(joinPath("agents", name)+".skills", agent.Skills, options)
 	if err != nil {
 		return NormalizedAgentSpec{}, err
@@ -414,9 +407,6 @@ func normalizeAgent(name string, agent AgentSpec, options NormalizeOptions, proj
 	if err != nil {
 		return NormalizedAgentSpec{}, err
 	}
-	if workspace != nil && workspace.Mode == domain.WorkspaceModeMount && driver != nil && driver.Name != DriverDocker {
-		return NormalizedAgentSpec{}, &ValidationError{Path: joinPath("agents", name) + ".workspace.mode", Message: "workspace mount mode is only supported by the docker driver"}
-	}
 	policyKey, declaredPolicy, err := resolveDeclaredPolicyBlock(joinPath("agents", name), agent.Policy, agent.Sandbox)
 	if err != nil {
 		return NormalizedAgentSpec{}, err
@@ -425,22 +415,11 @@ func normalizeAgent(name string, agent AgentSpec, options NormalizeOptions, proj
 	if err != nil {
 		return NormalizedAgentSpec{}, err
 	}
-	if driver != nil && driver.Name == DriverK8s && policy != nil && policy.StoppedRuntimePolicy == domain.StoppedRuntimePolicyRetain {
-		return NormalizedAgentSpec{}, &ValidationError{
-			Path:    joinPath("agents", name) + "." + policyKey + ".stopped_runtime_policy",
-			Message: "k8s does not support retain because stopping a Pod deletes it; use remove and sandbox_policy=sticky when the Pod must stay running",
-		}
-	}
-	if policy != nil && driver != nil {
-		if err := validateSandboxResourcesForDriver(joinPath("agents", name)+"."+policyKey+".resources", driver.Name, policy.Resources); err != nil {
-			return NormalizedAgentSpec{}, err
-		}
-	}
 	capsetIDs := normalizeStringList(agent.CapsetIDs)
 	if err := validateAgentCapsetReferences(joinPath("agents", name)+".capset_ids", capsetIDs, project.OctoBusServers); err != nil {
 		return NormalizedAgentSpec{}, err
 	}
-	return NormalizedAgentSpec{
+	normalized := NormalizedAgentSpec{
 		Name:         name,
 		Enabled:      enabled,
 		DisplayName:  strings.TrimSpace(agent.DisplayName),
@@ -461,7 +440,17 @@ func normalizeAgent(name string, agent AgentSpec, options NormalizeOptions, proj
 		Policy:       policy,
 		Scheduler:    scheduler,
 		Jupyter:      jupyter,
-	}, nil
+	}
+	// A declared driver is the effective driver, so its runtime constraints are
+	// checked here. When the agent omits its driver, the effective driver comes
+	// from the deployment and is only known to the daemon, which validates the
+	// normalized agent through ValidateRuntimeDriver.
+	if driver != nil {
+		if err := normalized.validateRuntimeDriver(driver.Name, policyKey); err != nil {
+			return NormalizedAgentSpec{}, err
+		}
+	}
+	return normalized, nil
 }
 
 // normalizePolicyMap normalizes the project's policy library. An entry is a
@@ -1070,11 +1059,16 @@ func normalizeProjectVolumes(values map[string]VolumeSpec) (map[string]Normalize
 		}
 		value := values[key]
 		driver := strings.ToLower(strings.TrimSpace(value.Driver))
-		if driver == "" {
-			driver = "local"
-		}
-		if driver != "local" && driver != "k8s" {
-			return nil, &ValidationError{Path: joinPath(joinPath("volumes", key), "driver"), Message: "volume driver must be local or k8s"}
+		// An omitted driver inherits the deployment default (local for a Docker
+		// deployment, k8s for a Kubernetes deployment), so it is preserved as
+		// empty rather than resolved here. Which drivers exist is owned by the
+		// deployment policy and volume manager, so only the name's syntax is
+		// checked here.
+		if driver != "" && !volumeDriverPattern.MatchString(driver) {
+			return nil, &ValidationError{
+				Path:    joinPath(joinPath("volumes", key), "driver"),
+				Message: "volume driver must start with a letter and contain only lowercase letters, digits, dots, underscores, or hyphens",
+			}
 		}
 		normalized[key] = NormalizedVolumeSpec{
 			Name:     strings.TrimSpace(value.Name),
@@ -1281,12 +1275,51 @@ func normalizeStringList(values []string) []string {
 	return normalized
 }
 
+// ValidateRuntimeDriver reports the first constraint the agent's normalized
+// declaration violates for the effective runtime driver. Normalization cannot
+// apply these checks when the agent omits its driver, because the effective
+// driver then comes from the deployment. A Kubernetes runtime returns nil:
+// Kubernetes restrictions (bind mounts, retained runtimes) are deployment
+// policy, not compose schema constraints.
+func (n NormalizedAgentSpec) ValidateRuntimeDriver(driver string) *ValidationError {
+	return n.validateRuntimeDriver(driver, "policy")
+}
+
+// validateRuntimeDriver is ValidateRuntimeDriver with the declared policy key
+// kept for error paths, so an explicit driver's errors point at the legacy
+// `sandbox` spelling when that is what the agent declared.
+func (n NormalizedAgentSpec) validateRuntimeDriver(driver, policyKey string) *ValidationError {
+	driver = strings.ToLower(strings.TrimSpace(driver))
+	if driver == DriverK8s {
+		return nil
+	}
+	path := joinPath("agents", n.Name)
+	if n.Workspace != nil && n.Workspace.Mode == domain.WorkspaceModeMount && driver != DriverDocker {
+		return &ValidationError{Path: path + ".workspace.mode", Message: "workspace mount mode is only supported by the docker driver"}
+	}
+	policy := n.PolicyBlock()
+	if policy == nil {
+		return nil
+	}
+	return validateSandboxResourcesForDriver(path+"."+policyKey+".resources", driver, policy.Resources)
+}
+
 func normalizeDriverSpec(path string, driver *DriverSpec) (*NormalizedDriverSpec, error) {
 	if driver == nil {
-		return &NormalizedDriverSpec{Name: DriverDocker, Docker: &DockerDriverSpec{}}, nil
+		return nil, nil
+	}
+	// K8s is a deployment mode, not an agent driver. DriverSpec.K8s and
+	// K8sDriverSpec remain as parse-only tombstones so the stable YAML contract
+	// keeps accepting the key and reports a migration message instead of an
+	// unknown-field parse error.
+	if driver.K8s != nil {
+		return nil, &ValidationError{
+			Path:    path + ".k8s",
+			Message: fmt.Sprintf("k8s is a deployment mode, not an agent driver; remove %s and set DEPLOYMENT_MODE=k8s to run on Kubernetes", path),
+		}
 	}
 
-	enabled := make([]string, 0, 5)
+	enabled := make([]string, 0, 4)
 	if driver.Boxlite != nil {
 		enabled = append(enabled, DriverBoxlite)
 	}
@@ -1298,9 +1331,6 @@ func normalizeDriverSpec(path string, driver *DriverSpec) (*NormalizedDriverSpec
 	}
 	if driver.Firecracker != nil {
 		enabled = append(enabled, DriverFirecracker)
-	}
-	if driver.K8s != nil {
-		enabled = append(enabled, DriverK8s)
 	}
 	if len(enabled) == 0 {
 		return nil, &ValidationError{Path: path, Message: "driver requires exactly one runtime"}
@@ -1320,8 +1350,6 @@ func normalizeDriverSpec(path string, driver *DriverSpec) (*NormalizedDriverSpec
 		normalized.Docker = cloneDockerDriverSpec(driver.Docker)
 	case DriverMicrosandbox:
 		normalized.Microsandbox = cloneMicrosandboxDriverSpec(driver.Microsandbox)
-	case DriverK8s:
-		normalized.K8s = cloneK8sDriverSpec(driver.K8s)
 	}
 	return normalized, nil
 }

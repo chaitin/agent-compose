@@ -119,8 +119,8 @@ func (r *SchedulerSandboxRunner) reuseWinningSchedulerBinding(ctx context.Contex
 	return nil, "", false, fmt.Errorf("scheduler sticky sandbox binding changed concurrently")
 }
 
-func schedulerSandboxConfigHash(scheduler domain.Scheduler) (string, error) {
-	return schedulers.SchedulerSandboxConfigHash(scheduler)
+func schedulerSandboxConfigHash(scheduler domain.Scheduler, defaultDriver string) (string, error) {
+	return schedulers.SchedulerSandboxConfigHash(scheduler, defaultDriver)
 }
 
 type schedulerEffectiveSandboxConfig struct {

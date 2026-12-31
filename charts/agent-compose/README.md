@@ -5,6 +5,32 @@ permissions. The daemon is intentionally deployed as one replica. SQLite is
 single-writer, and PostgreSQL mode also holds a single-daemon advisory lock;
 multi-replica operation is not supported by either backend yet.
 
+## Deployment mode and runtime
+
+This chart is Kubernetes-only. It sets `DEPLOYMENT_MODE=k8s` on the daemon and
+does not set `RUNTIME_DRIVER`; in Kubernetes deployment mode the sandbox
+runtime is fixed to the Kubernetes driver, and setting `RUNTIME_DRIVER` makes
+the daemon reject startup. The old `runtime.driver` value is removed: the
+schema rejects it, so delete any `runtime.driver: k8s` entry from existing
+values files before upgrading.
+
+When upgrading an existing Kubernetes deployment, also remove every
+`agents.<name>.driver` block (including `driver.k8s.context` and
+`driver.k8s.namespace`) from the projects you apply, and upgrade the CLI and
+daemon together. Legacy per-agent Kubernetes driver configuration and data are
+not migrated; this release does not preserve compatibility for them.
+
+Agents inherit the Kubernetes runtime and must not declare
+`agents.<name>.driver`. Local-only inputs are rejected during project
+validation: bind mounts, file-backed workspaces and skills, local Git URLs,
+local agent builds, `stopped_runtime_policy: retain`, and the local volume
+driver. Project volumes default to the Kubernetes volume driver and may not
+select `local`.
+
+Sandbox Pods are created in `runtime.sandboxNamespace`. The Kubernetes client
+uses the chart's in-cluster ServiceAccount configuration; `K8S_KUBECONFIG` is
+not managed by this chart.
+
 ## PostgreSQL backend
 
 The chart still deploys one daemon replica. To use an external PostgreSQL
@@ -81,7 +107,9 @@ By default both runtime URLs use the Service DNS name on the workload port.
 Use `runtime.runtimeBaseURL` to change the common address or set
 `K8S_RUNTIME_BASE_URL` in `extraEnv` for a Pod-specific address. In split mode
 both must be non-loopback HTTP origins on the workload port. Test reachability
-from the sandbox namespace and recreate sandboxes retaining the old URL.
+from the sandbox namespace and recreate sandboxes retaining the old URL. When
+the listeners are shared, an explicit `K8S_RUNTIME_BASE_URL` must still be a
+concrete non-loopback HTTP origin or the daemon rejects startup.
 
 For split deployments with `rbac.create`, the chart grants the daemon
 `get`, `create` and `update` on NetworkPolicies in the configured sandbox
@@ -127,11 +155,16 @@ raw values never pass through `--set`/values files/`helm get values` history,
 only the Secret's name does.
 
 If you already import a full Compose `.env` file, Kubernetes gives explicit
-`env` entries precedence over `envFrom`. The chart always sets `HTTP_LISTEN`,
-`AGENT_COMPOSE_RUNTIME_LISTEN_ADDR` (empty by default),
+`env` entries precedence over `envFrom`. The chart always sets
+`DEPLOYMENT_MODE`, `K8S_NAMESPACE`, `DATA_ROOT`, `DEFAULT_IMAGE`,
+`HTTP_LISTEN`, `AGENT_COMPOSE_RUNTIME_LISTEN_ADDR` (empty by default),
 `AGENT_COMPOSE_RUNTIME_BASE_URL` and `K8S_RUNTIME_BASE_URL`. Listener settings
-from the Secret cannot enable split mode or redirect Pod callbacks. Other
-unmanaged keys are still imported.
+from the Secret cannot enable split mode or redirect Pod callbacks. Do not
+import `RUNTIME_DRIVER` through the Secret: Kubernetes deployment mode requires
+it to be unset. The template rejects `extraEnv` entries that would override
+these chart-managed names, except `K8S_RUNTIME_BASE_URL`, which may be set in
+`extraEnv` for a Pod-specific callback address; configure the other settings
+through chart values. Other unmanaged keys are still imported.
 
 For multiple providers or per-model metadata, use `$DATA_ROOT/models.json`
 instead (see the [agent-compose.yml manual's "Daemon `models.json`"

@@ -400,6 +400,9 @@ func (w *WorkspaceFiles) resolveDriver(sandbox *domain.Sandbox) (string, error) 
 	if err != nil {
 		return "", domain.ClassifyError(domain.ErrUnsupported, "resolve sandbox runtime driver", err)
 	}
+	if err := w.config.RuntimeDriverAllowed(driver); err != nil {
+		return "", domain.ClassifyError(domain.ErrUnsupported, "resolve sandbox runtime driver", err)
+	}
 	return driver, nil
 }
 

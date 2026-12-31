@@ -3,10 +3,13 @@ package images
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
+	"github.com/chaitin/agent-compose/pkg/deployment"
 	"github.com/chaitin/agent-compose/pkg/imagecache"
+	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
 func TestEnsureDriverImageUsesDockerBackendFromAutoBackend(t *testing.T) {
@@ -92,6 +95,53 @@ func TestEnsureDriverImageCarriesFailureSentinels(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEnsureProjectAgentImagesSelectsDriverByDeploymentMode(t *testing.T) {
+	t.Run("docker deployment rejects explicit k8s agent driver", func(t *testing.T) {
+		backend := &ensureBackend{}
+		err := EnsureProjectAgentImages(context.Background(),
+			&appconfig.Config{RuntimeDriver: "docker"}, backend,
+			ProjectAgentImagesRequest{ProjectName: "project", Agents: []domain.ProjectAgentRecord{{
+				AgentName: "agent", Driver: "k8s", Image: "guest:latest",
+			}}})
+		if err == nil || !strings.Contains(err.Error(), "k8s is a deployment mode") {
+			t.Fatalf("EnsureProjectAgentImages() error = %v, want k8s deployment-mode rejection", err)
+		}
+		if backend.inspectCalls != 0 || backend.pullCalls != 0 {
+			t.Fatalf("backend calls inspect=%d pull=%d, want none", backend.inspectCalls, backend.pullCalls)
+		}
+	})
+
+	t.Run("k8s deployment rejects explicit local agent driver", func(t *testing.T) {
+		backend := &ensureBackend{}
+		err := EnsureProjectAgentImages(context.Background(),
+			&appconfig.Config{DeploymentMode: deployment.ModeK8s, RuntimeDriver: "k8s"}, backend,
+			ProjectAgentImagesRequest{ProjectName: "project", Agents: []domain.ProjectAgentRecord{{
+				AgentName: "agent", Driver: "docker", Image: "guest:latest",
+			}}})
+		if err == nil || !strings.Contains(err.Error(), "not supported in k8s deployment mode") {
+			t.Fatalf("EnsureProjectAgentImages() error = %v, want k8s deployment-mode rejection", err)
+		}
+		if backend.inspectCalls != 0 || backend.pullCalls != 0 {
+			t.Fatalf("backend calls inspect=%d pull=%d, want none", backend.inspectCalls, backend.pullCalls)
+		}
+	})
+
+	t.Run("k8s deployment defaults omitted agent driver to k8s", func(t *testing.T) {
+		backend := &ensureBackend{}
+		err := EnsureProjectAgentImages(context.Background(),
+			&appconfig.Config{DeploymentMode: deployment.ModeK8s, RuntimeDriver: "k8s"}, backend,
+			ProjectAgentImagesRequest{ProjectName: "project", Agents: []domain.ProjectAgentRecord{{
+				AgentName: "agent", Image: "guest:latest",
+			}}})
+		if err != nil {
+			t.Fatalf("EnsureProjectAgentImages() error = %v", err)
+		}
+		if backend.inspectCalls != 0 || backend.pullCalls != 0 {
+			t.Fatalf("backend calls inspect=%d pull=%d, want none for k8s runtime", backend.inspectCalls, backend.pullCalls)
+		}
+	})
 }
 
 type ensureBackend struct {

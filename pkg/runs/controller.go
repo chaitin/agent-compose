@@ -218,7 +218,7 @@ func NewController(deps ControllerDependencies) *Controller {
 }
 
 func (c *Controller) newCoordinator() *Coordinator {
-	coordinator := NewCoordinator(c.configDB, projects.StableProjectRunID)
+	coordinator := NewCoordinator(c.configDB, projects.StableProjectRunID).WithConfig(c.config)
 	coordinator.WithObserver(c.observer)
 	return coordinator
 }

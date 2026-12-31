@@ -68,7 +68,7 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 	}
 	stickySchedulerID := strings.TrimSpace(req.StickyBindingSchedulerID)
 	stickyTriggerID := strings.TrimSpace(req.StickyBindingTriggerID)
-	driver, err := driverpkg.ResolveSandboxRuntimeDriver(run.Driver, c.config.RuntimeDriver)
+	driver, err := c.effectiveRunRuntimeDriver(run.Driver)
 	if err != nil {
 		return SandboxResult{}, err
 	}
@@ -196,7 +196,7 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 				if err := c.applyJupyterOptionsToSandbox(sandbox, jupyterOptions); err != nil {
 					return SandboxResult{Sandbox: sandbox}, err
 				}
-				driver, err := driverpkg.ResolveSandboxRuntimeDriver(sandbox.Summary.Driver, c.config.RuntimeDriver)
+				driver, err := c.effectiveRunRuntimeDriver(sandbox.Summary.Driver)
 				if err != nil {
 					return SandboxResult{}, err
 				}
@@ -266,15 +266,10 @@ func (c *Controller) ensureProjectRunSandbox(ctx context.Context, run domain.Pro
 	}); err != nil {
 		return SandboxResult{}, err
 	}
-	driverK8s := driverK8sOptionsFromAgentDefinition(prepared.AgentDefinition)
-	if driverK8s != nil {
-		jupyterOptions.DriverK8sContext = driverK8s.Context
-		jupyterOptions.DriverK8sNamespace = driverK8s.Namespace
-	}
 	// Reject an unusable runtime before this controller creates the sandbox
 	// record: a run that cannot start must not leave a sandbox behind for the
 	// removal path to clean up.
-	if err := c.preflightSandboxRuntime(ctx, run, driver, guestImage, driverK8s); err != nil {
+	if err := c.preflightSandboxRuntime(ctx, run, driver, guestImage); err != nil {
 		return SandboxResult{}, err
 	}
 	lifecycle, err := c.requireLifecycle()
@@ -378,11 +373,32 @@ func (c *Controller) pendingCompletionForSandbox(ctx context.Context, sandboxID 
 }
 
 func (c *Controller) validateSandboxRuntimeDriver(driver string) error {
+	if err := c.config.RuntimeDriverAllowed(driver); err != nil {
+		return domain.ClassifyError(domain.ErrFailedPrecondition, "", err)
+	}
 	err := driverpkg.ValidateCompiledRuntimeDriver(driver)
 	if errors.Is(err, driverpkg.ErrRuntimeDriverNotCompiled) {
 		return domain.ClassifyError(domain.ErrUnsupported, "", err)
 	}
 	return err
+}
+
+// effectiveRunRuntimeDriver resolves the runtime driver a run or sandbox uses.
+// New runs persist the resolved driver when they are created; a legacy run
+// without one inherits the daemon default. Both paths apply the deployment mode
+// boundary so a persisted driver cannot cross the deployment's runtime policy.
+func (c *Controller) effectiveRunRuntimeDriver(recorded string) (string, error) {
+	if value := strings.TrimSpace(recorded); value != "" {
+		driver, err := driverpkg.ResolveSandboxRuntimeDriver(value, "")
+		if err != nil {
+			return "", err
+		}
+		if err := c.config.RuntimeDriverAllowed(driver); err != nil {
+			return "", domain.ClassifyError(domain.ErrFailedPrecondition, "", err)
+		}
+		return driver, nil
+	}
+	return c.config.SelectRuntimeDriver("")
 }
 
 func (c *Controller) resolveProjectRunVolumeMounts(ctx context.Context, driver string, prepared Preparation, req RunAgentRequest) ([]domain.SandboxVolumeMount, []string, error) {
@@ -429,7 +445,7 @@ func (c *Controller) applyJupyterOptionsToSandbox(sandbox *domain.Sandbox, optio
 		if proxyState.GuestPort == 0 {
 			proxyState.GuestPort = c.config.JupyterGuestPort
 		}
-		driver, err := driverpkg.ResolveSandboxRuntimeDriver(sandbox.Summary.Driver, c.config.RuntimeDriver)
+		driver, err := c.effectiveRunRuntimeDriver(sandbox.Summary.Driver)
 		if err != nil {
 			return err
 		}

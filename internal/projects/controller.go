@@ -93,6 +93,7 @@ type SchedulerValidator interface {
 }
 
 type VolumeManager interface {
+	Lookup(ctx context.Context, nameOrID string) (domain.VolumeRecord, bool, error)
 	Ensure(ctx context.Context, item domain.VolumeRecord) (domain.VolumeRecord, bool, error)
 	Inspect(ctx context.Context, nameOrID string) (domain.VolumeRecord, error)
 	ListProjectVolumes(ctx context.Context, projectID string) (map[string]domain.VolumeRecord, error)
@@ -109,7 +110,6 @@ type Controller struct {
 	gateway    CapabilityGatewaySource
 	stop       func(context.Context, *domain.Sandbox) error
 	admit      func(context.Context, *compose.NormalizedProjectSpec) error
-	defaultDR  string
 	lifecycle  projectLifecycleGates
 }
 
@@ -130,10 +130,6 @@ type ControllerDependencies struct {
 }
 
 func NewController(deps ControllerDependencies) *Controller {
-	defaultDriver := driverpkg.RuntimeDriverDocker
-	if deps.Config != nil && strings.TrimSpace(deps.Config.RuntimeDriver) != "" {
-		defaultDriver = deps.Config.RuntimeDriver
-	}
 	return &Controller{
 		config:     deps.Config,
 		store:      deps.Store,
@@ -144,7 +140,6 @@ func NewController(deps ControllerDependencies) *Controller {
 		gateway:    deps.Gateway,
 		stop:       deps.StopSandbox,
 		admit:      deps.Admit,
-		defaultDR:  defaultDriver,
 	}
 }
 
@@ -161,18 +156,38 @@ func (c *Controller) ValidateProject(ctx context.Context, normalized NormalizedP
 	if normalized.Spec == nil {
 		return ValidateResult{Valid: false, Issues: []ValidationIssue{{Path: "spec", Message: "project spec is required"}}}, nil
 	}
-	if issues := c.validateProjectAgentDefinitions(normalized); len(issues) > 0 {
-		return ValidateResult{Valid: false, Issues: issues, SpecHash: normalized.SpecHash}, nil
+	deploymentIssues := c.validateDeploymentPolicy(normalized)
+	deploymentIssues = append(deploymentIssues, c.validateProjectAgentDefinitions(normalized)...)
+	if HasValidationErrors(deploymentIssues) {
+		return ValidateResult{Valid: false, Issues: appendValidationIssues(issues, deploymentIssues...), SpecHash: normalized.SpecHash}, nil
 	}
-	if issues := c.validateSchedulers(ctx, normalized); len(issues) > 0 {
-		return ValidateResult{Valid: false, Issues: issues, SpecHash: normalized.SpecHash}, nil
+	volumeIssues, err := c.validateProjectVolumes(ctx, normalized)
+	if err != nil {
+		return ValidateResult{}, err
+	}
+	if HasValidationErrors(volumeIssues) {
+		return ValidateResult{Valid: false, Issues: appendValidationIssues(issues, append(deploymentIssues, volumeIssues...)...), SpecHash: normalized.SpecHash}, nil
+	}
+	schedulerIssues := c.validateSchedulers(ctx, normalized)
+	if HasValidationErrors(schedulerIssues) {
+		return ValidateResult{Valid: false, Issues: appendValidationIssues(issues, append(deploymentIssues, schedulerIssues...)...), SpecHash: normalized.SpecHash}, nil
 	}
 	warnings, err := c.capabilityGatewayWarnings(ctx, normalized.Spec)
 	if err != nil {
 		return ValidateResult{}, err
 	}
 	warnings = append(warnings, llmCredentialWarnings(normalized.Spec)...)
-	return ValidateResult{Valid: true, Issues: append(issues, warnings...), SpecHash: normalized.SpecHash}, nil
+	allIssues := appendValidationIssues(issues, deploymentIssues...)
+	allIssues = append(allIssues, warnings...)
+	return ValidateResult{Valid: true, Issues: allIssues, SpecHash: normalized.SpecHash}, nil
+}
+
+// appendValidationIssues returns a new slice so callers never mutate the
+// caller-owned issues slice or another result's issue list.
+func appendValidationIssues(issues []ValidationIssue, more ...ValidationIssue) []ValidationIssue {
+	combined := make([]ValidationIssue, 0, len(issues)+len(more))
+	combined = append(combined, issues...)
+	return append(combined, more...)
 }
 
 type ApplyRequest struct {
@@ -295,9 +310,12 @@ func (c *Controller) applyProject(ctx context.Context, req ApplyRequest, lifecyc
 	if err != nil {
 		return ApplyResult{}, apierror.NotApplied(fmt.Errorf("%w: apply project: %w", ErrInvalidRequest, err))
 	}
-	if issues := c.validateProjectAgentDefinitions(normalized); len(issues) > 0 {
-		return ApplyResult{Issues: issues, RevisionSpec: normalized.Spec, Effect: apierror.EffectNotApplied}, nil
+	deploymentIssues := c.validateDeploymentPolicy(normalized)
+	deploymentIssues = append(deploymentIssues, c.validateProjectAgentDefinitions(normalized)...)
+	if HasValidationErrors(deploymentIssues) {
+		return ApplyResult{Issues: appendValidationIssues(req.Issues, deploymentIssues...), RevisionSpec: normalized.Spec, Effect: apierror.EffectNotApplied}, nil
 	}
+	baseIssues := appendValidationIssues(req.Issues, deploymentIssues...)
 	// Admit before any write: a candidate the daemon-wide policy refuses must
 	// not leave a project or revision behind.
 	if c.admit != nil {
@@ -321,8 +339,15 @@ func (c *Controller) applyProject(ctx context.Context, req ApplyRequest, lifecyc
 		project.ID = existingByName.ID
 		project.ShortID = existingByName.ShortID
 	}
+	volumePlans, err := c.planProjectVolumes(ctx, project, normalized.Spec)
+	if err != nil {
+		if issue, ok := projectVolumeValidationIssue(err); ok {
+			return ApplyResult{Issues: appendValidationIssues(baseIssues, issue), RevisionSpec: normalized.Spec, Effect: apierror.EffectNotApplied}, nil
+		}
+		return ApplyResult{}, apierror.NotApplied(fmt.Errorf("apply project %s: %w", normalized.Spec.Name, err))
+	}
 	if issues := c.validateSchedulers(ctx, normalized); len(issues) > 0 {
-		return ApplyResult{Issues: issues, RevisionSpec: normalized.Spec, Effect: apierror.EffectNotApplied}, nil
+		return ApplyResult{Issues: appendValidationIssues(baseIssues, issues...), RevisionSpec: normalized.Spec, Effect: apierror.EffectNotApplied}, nil
 	}
 	warnings, err := c.capabilityGatewayWarnings(ctx, normalized.Spec)
 	if err != nil {
@@ -341,7 +366,7 @@ func (c *Controller) applyProject(ctx context.Context, req ApplyRequest, lifecyc
 			Schedulers:   schedulerRecords,
 			Changes:      dryRunChanges(project, agentRecords, agentDefinitions, schedulerRecords),
 			Applied:      false,
-			Issues:       append(req.Issues, warnings...),
+			Issues:       append(appendValidationIssues(baseIssues), warnings...),
 			RevisionSpec: normalized.Spec,
 			Effect:       apierror.EffectNotApplied,
 		}, nil
@@ -364,7 +389,7 @@ func (c *Controller) applyProject(ctx context.Context, req ApplyRequest, lifecyc
 		}
 		return ApplyResult{}, applyErr
 	}
-	volumeLinks, err := c.prepareProjectVolumes(ctx, project, normalized.Spec)
+	volumeLinks, err := c.prepareProjectVolumes(ctx, project.ID, volumePlans)
 	if err != nil {
 		// A volume may already have been created before the failure, so this
 		// is not proof that nothing happened: no NotApplied marker.
@@ -498,7 +523,7 @@ func (c *Controller) applyProject(ctx context.Context, req ApplyRequest, lifecyc
 			Agents:       committed.Agents,
 			Schedulers:   committed.Schedulers,
 			Changes:      changes,
-			Issues:       append(append(req.Issues, warnings...), ValidationIssue{Path: "reconcile.schedulers", Message: fmt.Sprintf("apply project %s: %v", normalized.Spec.Name, err), Reason: apierror.ReasonSchedulerReconcileFailed}),
+			Issues:       append(append(appendValidationIssues(baseIssues), warnings...), ValidationIssue{Path: "reconcile.schedulers", Message: fmt.Sprintf("apply project %s: %v", normalized.Spec.Name, err), Reason: apierror.ReasonSchedulerReconcileFailed}),
 			Applied:      true,
 			Unchanged:    false,
 			RevisionSpec: normalized.Spec,
@@ -511,7 +536,7 @@ func (c *Controller) applyProject(ctx context.Context, req ApplyRequest, lifecyc
 		Agents:       committed.Agents,
 		Schedulers:   committed.Schedulers,
 		Changes:      changes,
-		Issues:       append(req.Issues, warnings...),
+		Issues:       append(appendValidationIssues(baseIssues), warnings...),
 		Applied:      true,
 		Unchanged:    projectFound && !revisionCreated && ProjectRecordUnchanged(existingProject, committed.Project) && agentsUnchanged,
 		RevisionSpec: normalized.Spec,
@@ -830,20 +855,40 @@ func (c *Controller) validateProjectAgentDefinitions(normalized NormalizedProjec
 	if err != nil {
 		return []ValidationIssue{{Path: "spec", Message: err.Error(), Reason: apierror.ReasonProjectSpecInvalid}}
 	}
-	agents, err := NewAgentDefinitionsFromSpec(project, 0, normalized.Spec)
-	if err != nil {
-		return []ValidationIssue{{Path: "agents", Message: err.Error(), Reason: apierror.ReasonAgentDefinitionInvalid}}
+	projectRefs := AgentDefinitionProjectRefs{
+		MCPServers:     normalized.Spec.MCPServers,
+		OctoBusServers: normalized.Spec.OctoBusServers,
 	}
 	var issues []ValidationIssue
-	for _, agent := range agents {
-		path := "agents." + agent.AgentName
+	for _, agentSpec := range normalized.Spec.Agents {
+		path := "agents." + agentSpec.Name
+		agent, err := NewAgentDefinitionFromSpec(project, 0, agentSpec, projectRefs)
+		if err != nil {
+			issues = append(issues, ValidationIssue{Path: path, Message: err.Error(), Reason: apierror.ReasonAgentDefinitionInvalid})
+			continue
+		}
 		if _, err := NormalizeAgentDefinition(agent, true); err != nil {
 			issues = append(issues, ValidationIssue{Path: path, Message: err.Error(), Reason: apierror.ReasonAgentDefinitionInvalid})
 			continue
 		}
-		driver, err := driverpkg.ResolveSandboxRuntimeDriver(agent.Driver, c.defaultDR)
+		requested := ""
+		if agentSpec.Driver != nil {
+			requested = agentSpec.Driver.Name
+		}
+		driver, err := c.config.SelectRuntimeDriver(requested)
 		if err != nil {
-			issues = append(issues, ValidationIssue{Path: path + ".driver", Message: err.Error(), Reason: apierror.ReasonAgentDefinitionInvalid})
+			if c.deploymentMode().IsKubernetes() && requested != "" {
+				// Kubernetes deployment policy reports an explicit driver
+				// declaration once; still check the effective Kubernetes
+				// runtime's constraints and compilation.
+				driver = driverpkg.RuntimeDriverK8s
+			} else {
+				issues = append(issues, ValidationIssue{Path: path + ".driver", Message: err.Error(), Reason: apierror.ReasonAgentDefinitionInvalid})
+				continue
+			}
+		}
+		if invalid := agentSpec.ValidateRuntimeDriver(driver); invalid != nil {
+			issues = append(issues, ValidationIssue{Path: invalid.Path, Message: invalid.Message, Reason: apierror.ReasonProjectSpecInvalid})
 			continue
 		}
 		if err := driverpkg.ValidateCompiledRuntimeDriver(driver); err != nil {

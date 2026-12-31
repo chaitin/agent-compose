@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
+	"github.com/chaitin/agent-compose/pkg/deployment"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"net/url"
 	"os/exec"
@@ -57,18 +58,17 @@ func newTestK8sRuntime(objects ...runtime.Object) (*k8sRuntime, *fake.Clientset)
 	})
 	r := &k8sRuntime{
 		config: &appconfig.Config{
+			DeploymentMode:      deployment.ModeK8s,
 			GuestWorkspacePath:  "/workspace",
 			GuestHomePath:       "/root",
 			GuestStateRoot:      "/data/state",
 			GuestRuntimeRoot:    "/data/runtime",
 			GuestLogRoot:        "/data/logs",
+			K8sNamespace:        "default",
 			SandboxStartTimeout: 5 * time.Second,
 			JupyterReadyTimeout: 5 * time.Second,
 		},
-		defaultNamespace: "default",
-		clients: map[string]*k8sClientEntry{
-			"": {clientset: clientset, restConfig: &rest.Config{Host: "https://k8s-runtime-test.invalid"}},
-		},
+		cachedClient: &k8sClientEntry{clientset: clientset, restConfig: &rest.Config{Host: "https://k8s-runtime-test.invalid"}},
 	}
 	return r, clientset
 }
@@ -81,17 +81,16 @@ func newTestK8sRuntimeNoAutoRunning(objects ...runtime.Object) (*k8sRuntime, *fa
 	clientset := fake.NewClientset(objects...)
 	r := &k8sRuntime{
 		config: &appconfig.Config{
+			DeploymentMode:      deployment.ModeK8s,
 			GuestWorkspacePath:  "/workspace",
 			GuestHomePath:       "/root",
 			GuestStateRoot:      "/data/state",
 			GuestRuntimeRoot:    "/data/runtime",
 			GuestLogRoot:        "/data/logs",
+			K8sNamespace:        "default",
 			SandboxStartTimeout: 500 * time.Millisecond,
 		},
-		defaultNamespace: "default",
-		clients: map[string]*k8sClientEntry{
-			"": {clientset: clientset, restConfig: &rest.Config{Host: "https://k8s-runtime-test.invalid"}},
-		},
+		cachedClient: &k8sClientEntry{clientset: clientset, restConfig: &rest.Config{Host: "https://k8s-runtime-test.invalid"}},
 	}
 	return r, clientset
 }
@@ -360,7 +359,7 @@ func TestK8sJupyterProxyStateForPodSetsGuestHostFromPodIP(t *testing.T) {
 }
 
 func TestK8sPodVolumeSpecsMapsPVCMounts(t *testing.T) {
-	r := &k8sRuntime{config: &appconfig.Config{}, defaultNamespace: "agent-compose"}
+	r := &k8sRuntime{config: &appconfig.Config{K8sNamespace: "agent-compose"}}
 	sandbox := testSandbox(t, "sandbox-volume")
 	sandbox.VolumeMounts = []SandboxVolumeMount{
 		{ID: "mount-cache", Type: "volume", Source: "cache", Target: "/cache", Driver: RuntimeDriverK8s, HostPath: "agent-compose/claim-cache", ReadOnly: true},
@@ -379,7 +378,7 @@ func TestK8sPodVolumeSpecsMapsPVCMounts(t *testing.T) {
 }
 
 func TestK8sPodVolumeSpecsRejectsBindAndCrossNamespaceMounts(t *testing.T) {
-	r := &k8sRuntime{config: &appconfig.Config{}, defaultNamespace: "agent-compose"}
+	r := &k8sRuntime{config: &appconfig.Config{K8sNamespace: "agent-compose"}}
 	for name, mount := range map[string]SandboxVolumeMount{
 		"bind":      {Type: "bind", Source: "/host", Target: "/data", HostPath: "/host"},
 		"namespace": {Type: "volume", Source: "cache", Target: "/data", Driver: RuntimeDriverK8s, HostPath: "other/claim"},
@@ -398,7 +397,7 @@ func TestK8sPodVolumeSpecsRejectsBindAndCrossNamespaceMounts(t *testing.T) {
 }
 
 func TestK8sPodVolumeSpecsAllowsWholeWorkspaceOrHomeAsAVolume(t *testing.T) {
-	r := &k8sRuntime{config: &appconfig.Config{}, defaultNamespace: "agent-compose"}
+	r := &k8sRuntime{config: &appconfig.Config{K8sNamespace: "agent-compose"}}
 	for name, target := range map[string]string{"workspace": "/workspace", "home": "/root"} {
 		t.Run(name, func(t *testing.T) {
 			sandbox := testSandbox(t, "sandbox-"+name)
@@ -492,6 +491,83 @@ func TestK8sEnsureSandboxFindsExistingPod(t *testing.T) {
 	}
 	if len(pods.Items) != 1 {
 		t.Fatalf("EnsureSandbox() on an existing pod created %d pods, want 1", len(pods.Items))
+	}
+}
+
+// TestK8sEnsureSandboxRecreatesTerminatingPod is the regression test for an
+// immediate resume after StopSandbox: the old Pod is still Running with a
+// deletionTimestamp while kubelet terminates it. EnsureSandbox must not treat
+// that Pod as usable and report a running sandbox that no longer exists; it
+// must wait for deletion and create a fresh Pod under the same name.
+func TestK8sEnsureSandboxRecreatesTerminatingPod(t *testing.T) {
+	sandbox := testSandbox(t, "sandbox-terminating")
+	name := (&k8sRuntime{}).podName(sandbox, VMState{})
+	now := metav1.Now()
+	terminating := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              name,
+			Namespace:         "default",
+			DeletionTimestamp: &now,
+			Labels: map[string]string{
+				k8sSandboxLabelID:      sandbox.Summary.ID,
+				k8sSandboxLabelDriver:  RuntimeDriverK8s,
+				k8sSandboxLabelJupyter: "false",
+			},
+		},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+	r, clientset := newTestK8sRuntime(terminating)
+	var deleted []string
+	clientset.PrependReactor("delete", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		deleteAction, ok := action.(k8stesting.DeleteAction)
+		if ok {
+			deleted = append(deleted, deleteAction.GetName())
+		}
+		return false, nil, nil
+	})
+
+	info, err := r.EnsureSandbox(context.Background(), sandbox, VMState{}, ProxyState{})
+	if err != nil {
+		t.Fatalf("EnsureSandbox() error = %v", err)
+	}
+	if info.BoxID != name {
+		t.Fatalf("EnsureSandbox() BoxID = %q, want %q", info.BoxID, name)
+	}
+	if len(deleted) != 1 || deleted[0] != name {
+		t.Fatalf("EnsureSandbox() deleted pods %v, want the terminating pod %q deleted", deleted, name)
+	}
+	pod, err := clientset.CoreV1().Pods("default").Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get recreated pod: %v", err)
+	}
+	if !pod.DeletionTimestamp.IsZero() {
+		t.Fatalf("EnsureSandbox() kept the terminating pod: %+v", pod.ObjectMeta)
+	}
+}
+
+func TestK8sIsSandboxAliveTreatsTerminatingPodAsNotAlive(t *testing.T) {
+	sandbox := testSandbox(t, "sandbox-alive-terminating")
+	name := (&k8sRuntime{}).podName(sandbox, VMState{})
+	now := metav1.Now()
+	terminating := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              name,
+			Namespace:         "default",
+			DeletionTimestamp: &now,
+			Labels: map[string]string{
+				k8sSandboxLabelID:     sandbox.Summary.ID,
+				k8sSandboxLabelDriver: RuntimeDriverK8s,
+			},
+		},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+	r, _ := newTestK8sRuntime(terminating)
+	alive, err := r.IsSandboxAlive(context.Background(), sandbox, VMState{})
+	if err != nil {
+		t.Fatalf("IsSandboxAlive() error = %v", err)
+	}
+	if alive {
+		t.Fatal("IsSandboxAlive() = true for a terminating pod")
 	}
 }
 
@@ -774,18 +850,17 @@ func TestK8sClientDoesNotCacheBuildFailure(t *testing.T) {
 	// immediately (no in-cluster fallback once an explicit path is set), so
 	// this exercises client()'s error path without touching the network.
 	r := &k8sRuntime{
-		config:  &appconfig.Config{K8sKubeconfigPath: filepath.Join(t.TempDir(), "does-not-exist")},
-		clients: map[string]*k8sClientEntry{},
+		config: &appconfig.Config{K8sKubeconfigPath: filepath.Join(t.TempDir(), "does-not-exist")},
 	}
 
-	if _, _, err := r.client(""); err == nil {
+	if _, _, err := r.client(); err == nil {
 		t.Fatal("client() error = nil, want a load-config failure")
 	}
-	if len(r.clients) != 0 {
-		t.Fatalf("client() cached a failed build: r.clients = %#v, want empty (a transient failure must not permanently poison this context for the rest of the daemon's process lifetime)", r.clients)
+	if r.cachedClient != nil {
+		t.Fatalf("client() cached a failed build: r.cachedClient = %#v, want nil (a transient failure must not permanently poison the client for the rest of the daemon's process lifetime)", r.cachedClient)
 	}
 	// A second call must retry from scratch, not return a cached error.
-	if _, _, err := r.client(""); err == nil {
+	if _, _, err := r.client(); err == nil {
 		t.Fatal("client() (second call) error = nil, want the same load-config failure retried, not a cached success")
 	}
 }
@@ -796,11 +871,10 @@ func TestK8sClientDoesNotCacheBuildFailure(t *testing.T) {
 // an internal error (agent-compose issues #771 and #772).
 func TestK8sClientConfigFailureIsClassified(t *testing.T) {
 	r := &k8sRuntime{
-		config:  &appconfig.Config{K8sKubeconfigPath: filepath.Join(t.TempDir(), "does-not-exist")},
-		clients: map[string]*k8sClientEntry{},
+		config: &appconfig.Config{K8sKubeconfigPath: filepath.Join(t.TempDir(), "does-not-exist")},
 	}
 
-	_, _, err := r.client("")
+	_, _, err := r.client()
 	if err == nil {
 		t.Fatal("client() error = nil, want a load-config failure")
 	}
@@ -1114,7 +1188,7 @@ func TestK8sWaitForPodRunningFailsFastOnImagePullBackOff(t *testing.T) {
 	r.config.SandboxStartTimeout = time.Minute
 
 	start := time.Now()
-	_, err := r.waitForPodRunning(context.Background(), r.clients[""].clientset, "default", pod.Name)
+	_, err := r.waitForPodRunning(context.Background(), r.cachedClient.clientset, "default", pod.Name)
 	elapsed := time.Since(start)
 
 	if err == nil {

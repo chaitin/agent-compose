@@ -416,7 +416,7 @@ func TestIntegrationCLISandboxPruneRejectsInvalidDriver(t *testing.T) {
 	if exitCode != exitCodeUsage {
 		t.Fatalf("sandbox prune --driver invalid exit code = %d, want usage; stderr=%q", exitCode, stderr)
 	}
-	if stdout != "" || !strings.Contains(stderr, `invalid --driver "micro-sandbox": expected docker, boxlite, or microsandbox`) {
+	if stdout != "" || !strings.Contains(stderr, `invalid --driver "micro-sandbox": expected docker, boxlite, microsandbox, or k8s`) {
 		t.Fatalf("sandbox prune --driver invalid stdout/stderr = %q / %q", stdout, stderr)
 	}
 }

@@ -68,7 +68,6 @@ func startE2EDaemonWithEnv(t *testing.T, binary, repoRoot, testRoot, listenAddre
 		"LLM_API_ENDPOINT":         "",
 		"LLM_API_KEY":              "",
 		"OPENAI_API_KEY":           "",
-		"RUNTIME_DRIVER":           "docker",
 		"SANDBOX_ROOT":             filepath.Join(testRoot, "sandboxes"),
 		"SANDBOX_START_TIMEOUT":    "3m",
 	}
@@ -259,11 +258,21 @@ func dockerDesktopRuntimeBaseURL(t *testing.T, listenAddress string) string {
 	return "http://host.docker.internal:" + port
 }
 
+// e2eDeploymentSelectors are the daemon deployment selectors a test owns
+// explicitly. Values inherited from the developer's shell must not decide a
+// fixture's deployment mode: Kubernetes fixtures set DEPLOYMENT_MODE=k8s and
+// must not inherit RUNTIME_DRIVER, while Docker fixtures use the default
+// deployment and either rely on the default Docker runtime or set their own.
+var e2eDeploymentSelectors = map[string]bool{
+	"DEPLOYMENT_MODE": true,
+	"RUNTIME_DRIVER":  true,
+}
+
 func overrideE2EEnv(environ []string, overrides map[string]string) []string {
 	values := make(map[string]string, len(environ)+len(overrides))
 	for _, item := range environ {
 		name, value, ok := strings.Cut(item, "=")
-		if ok {
+		if ok && !e2eDeploymentSelectors[name] {
 			values[name] = value
 		}
 	}

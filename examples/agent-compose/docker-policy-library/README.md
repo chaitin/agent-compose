@@ -4,7 +4,7 @@ Languages: English | [中文](README.zh-CN.md)
 
 This example shows the project-level `policies` library: one policy block per
 audience, selected by name from each agent, plus one agent that declares its
-policy inline. It runs on the Docker runtime driver.
+policy inline. It runs on the default Docker deployment mode.
 
 `config`, `up`, and `ls` exercise only the control plane and do not require a
 model or API key.
@@ -155,7 +155,7 @@ agents:
                   port: 443
 ```
 
-## Docker driver and `default: deny-all`
+## Docker mode and `default: deny-all`
 
 `reviewer` declares `default: deny-all`. The Docker driver cannot install that
 filter itself, but the daemon's forward proxy is in the sandbox's traffic path:

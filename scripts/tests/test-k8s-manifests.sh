@@ -15,6 +15,14 @@ assert_contains() {
   grep -Fq -- "$pattern" "$file" || fail "$file does not contain: $pattern"
 }
 
+assert_not_contains() {
+  local file=$1
+  local pattern=$2
+  if grep -Fq -- "$pattern" "$file"; then
+    fail "$file must not contain: $pattern"
+  fi
+}
+
 for file in \
   Chart.yaml values.yaml values.schema.json README.md \
   templates/_helpers.tpl templates/serviceaccount.yaml \
@@ -32,6 +40,17 @@ assert_contains "$CHART_DIR/templates/_helpers.tpl" '.Release.Namespace'
 assert_contains "$CHART_DIR/templates/clusterrolebinding.yaml" 'namespace: {{ .Release.Namespace }}'
 assert_contains "$CHART_DIR/templates/pvc.yaml" 'helm.sh/resource-policy: keep'
 assert_contains "$CHART_DIR/README.md" '--kube-context prod-cluster'
+assert_contains "$CHART_DIR/templates/deployment.yaml" 'name: DEPLOYMENT_MODE'
+assert_contains "$CHART_DIR/templates/deployment.yaml" 'value: "k8s"'
+assert_not_contains "$CHART_DIR/templates/deployment.yaml" 'RUNTIME_DRIVER'
+assert_not_contains "$CHART_DIR/values.yaml" 'driver:'
+assert_not_contains "$CHART_DIR/values.schema.json" '"driver"'
+assert_contains "$CHART_DIR/values.schema.json" '"additionalProperties": false'
+assert_not_contains "$CHART_DIR/templates/NOTES.txt" 'driver.k8s.namespace'
+assert_contains "$CHART_DIR/templates/NOTES.txt" 'runtime.sandboxNamespace'
+assert_contains "$CHART_DIR/templates/NOTES.txt" 'DEPLOYMENT_MODE=k8s'
+assert_contains "$CHART_DIR/README.md" 'DEPLOYMENT_MODE=k8s'
+assert_contains "$CHART_DIR/README.md" 'runtime.driver'
 
 if grep -R -n -E 'hostPath:|privileged:|/dev/kvm' "$CHART_DIR/templates" >/dev/null; then
   fail 'in-cluster daemon chart templates must not add sandbox hostPath, privilege, or KVM requirements'
@@ -58,6 +77,10 @@ if command -v helm >/dev/null 2>&1; then
     || fail 'helm template rejected charts/agent-compose'
   assert_contains "$rendered" 'value: "team-a"'
   assert_contains "$rendered" 'namespace: team-a'
+  assert_env DEPLOYMENT_MODE k8s
+  if grep -Fq 'name: RUNTIME_DRIVER' "$rendered"; then
+    fail 'the Kubernetes deployment must not set RUNTIME_DRIVER'
+  fi
   assert_env AGENT_COMPOSE_RUNTIME_LISTEN_ADDR ''
   assert_env AGENT_COMPOSE_RUNTIME_BASE_URL 'http://agent-compose.team-a.svc.cluster.local:7410'
   if grep -Eq 'name: runtime$|targetPort: runtime$|resources: \["networkpolicies"\]' "$rendered"; then
@@ -94,8 +117,17 @@ if command -v helm >/dev/null 2>&1; then
   if grep -Fq 'resources: ["networkpolicies"]' "$rendered"; then
     fail 'rbac.create=false must not grant NetworkPolicy permissions'
   fi
+  for managed in DEPLOYMENT_MODE K8S_NAMESPACE DATA_ROOT HTTP_LISTEN AGENT_COMPOSE_RUNTIME_LISTEN_ADDR AGENT_COMPOSE_RUNTIME_BASE_URL DEFAULT_IMAGE; do
+    if helm template agent-compose "$CHART_DIR" --namespace team-a \
+      --set "extraEnv[0].name=$managed" --set 'extraEnv[0].value=override' >/dev/null 2>&1; then
+      fail "extraEnv must not override the chart-managed $managed"
+    fi
+  done
   if helm template agent-compose "$CHART_DIR" --set runtime.listenerPort=7410 >/dev/null 2>&1; then
     fail 'workload and management ports must differ'
+  fi
+  if helm template agent-compose "$CHART_DIR" --set runtime.driver=k8s >/dev/null 2>&1; then
+    fail 'runtime.driver must be rejected now that the chart always uses Kubernetes deployment mode'
   fi
 fi
 

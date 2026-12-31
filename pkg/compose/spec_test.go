@@ -163,6 +163,32 @@ agents:
 	}
 }
 
+// The k8s driver key stays in the stable YAML contract as a parse-only
+// tombstone: parsing preserves it so normalization can report the deployment
+// mode migration error instead of an unknown-field error.
+func TestParseK8sDriverTombstone(t *testing.T) {
+	spec, err := Parse([]byte(`
+name: k8s-tombstone
+agents:
+  worker:
+    provider: codex
+    driver:
+      k8s:
+        context: production
+        namespace: agents
+`))
+	if err != nil {
+		t.Fatalf("Parse returned error: %v", err)
+	}
+	driver := spec.Agents["worker"].Driver
+	if driver == nil || driver.K8s == nil || driver.K8s.Context != "production" || driver.K8s.Namespace != "agents" {
+		t.Fatalf("driver = %#v, want the k8s tombstone fields preserved", driver)
+	}
+	if _, err := Normalize(spec, NormalizeOptions{}); err == nil || !strings.Contains(err.Error(), "k8s is a deployment mode, not an agent driver") {
+		t.Fatalf("Normalize error = %v, want the k8s deployment mode migration error", err)
+	}
+}
+
 func TestParseSchedulerScript(t *testing.T) {
 	spec, err := Parse([]byte(`
 name: qjs-project

@@ -119,10 +119,13 @@ func TestIntegrationSchedulerWorkspaceMountRejectsEffectiveNonDockerDriverBefore
 		requestDriver string
 		defaultDriver string
 		path          string
+		wantErr       string
 	}{
 		{name: "boxlite-agent", driver: "boxlite"},
 		{name: "microsandbox-agent", driver: "microsandbox"},
-		{name: "k8s-agent", driver: "k8s"},
+		// k8s is a deployment mode, not a selectable agent driver, so the
+		// runner rejects it at driver selection before workspace resolution.
+		{name: "k8s-agent", driver: "k8s", wantErr: "k8s is a deployment mode"},
 		{name: "request-override", driver: "docker", requestDriver: "boxlite"},
 		{name: "daemon-default", defaultDriver: "microsandbox"},
 		{name: "driver-before-missing-source", driver: "boxlite", path: "missing"},
@@ -142,7 +145,11 @@ func TestIntegrationSchedulerWorkspaceMountRejectsEffectiveNonDockerDriverBefore
 				ID: "invalid-mount", Name: "Invalid Mount", Driver: test.driver,
 			}}, projectRoot, &compose.WorkspaceSpec{Provider: "file", Path: path, Mode: "mount"})
 			_, _, err := newWorkspaceMountSchedulerRunner(bridge, driver).Ensure(ctx, scheduler, domain.SchedulerAgentRequest{Driver: test.requestDriver}, false)
-			if err == nil || !strings.Contains(err.Error(), "docker") {
+			wantErr := test.wantErr
+			if wantErr == "" {
+				wantErr = "docker"
+			}
+			if err == nil || !strings.Contains(err.Error(), wantErr) {
 				t.Fatalf("effective non-docker mount error = %v", err)
 			}
 			sandboxes, err := bridge.store.ListSandboxes(ctx, domain.SandboxListOptions{})

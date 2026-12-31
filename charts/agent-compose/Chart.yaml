@@ -1,6 +1,6 @@
 apiVersion: v2
 name: agent-compose
-description: Agent-Compose daemon and Kubernetes runtime driver
+description: Agent-Compose daemon for Kubernetes deployments (DEPLOYMENT_MODE=k8s)
 type: application
 version: 0.1.0
 appVersion: "dev"

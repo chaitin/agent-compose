@@ -16,8 +16,8 @@ import (
 // cleanup that could never converge.
 func TestRunProjectAgentRejectsAnUnusableRuntimeBeforeCreatingASandbox(t *testing.T) {
 	fixture := newControllerRunFixture(t)
-	fixture.configDB.revision.SpecJSON = `{"agents":[{"name":"worker","provider":"codex","driver":{"k8s":{"context":"cluster-a","namespace":"namespace-a"}}}]}`
-	fixture.driver.preflightErr = domain.ClassifyError(domain.ErrFailedPrecondition, "kubernetes runtime is not usable", errors.New("no kubeconfig"))
+	fixture.configDB.revision.SpecJSON = `{"agents":[{"name":"worker","provider":"codex"}]}`
+	fixture.driver.preflightErr = domain.ClassifyError(domain.ErrFailedPrecondition, "sandbox runtime is not usable", errors.New("runtime unavailable"))
 
 	run, execErr, err := runAgentWithRemoveOnCompletion(t, fixture, nil)
 	if err != nil {
@@ -45,8 +45,8 @@ func TestRunProjectAgentRejectsAnUnusableRuntimeBeforeCreatingASandbox(t *testin
 	if fixture.driver.preflightState.Driver != driver.RuntimeDriverDocker {
 		t.Fatalf("preflight driver = %q, want %q", fixture.driver.preflightState.Driver, driver.RuntimeDriverDocker)
 	}
-	if fixture.driver.preflightState.K8sContext != "cluster-a" || fixture.driver.preflightState.K8sNamespace != "namespace-a" {
-		t.Fatalf("preflight state = %#v, want the agent's driver.k8s context and namespace", fixture.driver.preflightState)
+	if fixture.driver.preflightState.Image != "guest:latest" {
+		t.Fatalf("preflight state = %#v, want the run's effective guest image", fixture.driver.preflightState)
 	}
 }
 

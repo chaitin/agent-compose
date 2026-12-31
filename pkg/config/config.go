@@ -14,6 +14,7 @@ import (
 
 	"github.com/samber/do/v2"
 
+	"github.com/chaitin/agent-compose/pkg/deployment"
 	"github.com/chaitin/agent-compose/pkg/egress"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/sandboxinit"
@@ -131,7 +132,13 @@ type Config struct {
 	// EventMaxHopDepth bounds vertical event-trigger chaining depth before an
 	// event is dead-lettered as max_hop_depth_exceeded.
 	EventMaxHopDepth int
-	RuntimeDriver    string
+	// DeploymentMode selects the top-level deployment policy (Docker or
+	// Kubernetes). Docker is the default and allows a selectable runtime driver;
+	// Kubernetes fixes the runtime to k8s and forbids driver configuration.
+	DeploymentMode deployment.Mode
+	// RuntimeDriver is the effective default runtime driver for new sandboxes:
+	// k8s in Kubernetes deployment mode, otherwise RUNTIME_DRIVER (default docker).
+	RuntimeDriver string
 	// EgressUnenforceablePolicy decides whether a declared network policy the
 	// selected driver cannot apply warns and runs or refuses the sandbox.
 	EgressUnenforceablePolicy EgressUnenforceablePolicy
@@ -307,6 +314,9 @@ func NewConfig(di do.Injector) (*Config, error) {
 
 	sources, err := loadConfigSources(logger, dataRoot)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateDeploymentRuntimeBaseURL(sources.Drivers.DeploymentMode, sources.DaemonHTTP); err != nil {
 		return nil, err
 	}
 	warnPublicHTTPListen(logger, sources.DaemonHTTP.HttpListen)
@@ -562,6 +572,7 @@ func buildConfig(sources configSources, normalized configPathsToNormalize) *Conf
 		EventStream:                     sources.EventStream,
 		EventRetry:                      sources.EventRetry,
 		EventMaxHopDepth:                sources.EventMaxHopDepth,
+		DeploymentMode:                  drivers.DeploymentMode,
 		RuntimeDriver:                   drivers.RuntimeDriver,
 		EgressUnenforceablePolicy:       sources.EgressEnforce,
 		GlobalNetworkPolicy:             sources.GlobalPolicy,
@@ -915,6 +926,7 @@ func loadRuntimeTimeoutsConfig(logger *slog.Logger) runtimeTimeoutsConfig {
 // driverHomesConfig holds the selected runtime driver and each backend's
 // home/lib paths before path normalization.
 type driverHomesConfig struct {
+	DeploymentMode             deployment.Mode
 	RuntimeDriver              string
 	BoxliteHome                string
 	BoxliteRuntimeDir          string
@@ -935,11 +947,30 @@ type driverHomesConfig struct {
 }
 
 func loadDriverHomesConfig(logger *slog.Logger, dataRoot string) (driverHomesConfig, error) {
-	runtimeDriver := os.Getenv("RUNTIME_DRIVER")
-	if runtimeDriver == "" {
-		runtimeDriver = RuntimeDriverDocker
+	deploymentMode, err := deployment.ResolveMode(os.Getenv(deployment.ModeEnv))
+	if err != nil {
+		return driverHomesConfig{}, err
 	}
-	runtimeDriver = ResolveRuntimeDriver(runtimeDriver)
+	rawRuntimeDriver := strings.TrimSpace(os.Getenv("RUNTIME_DRIVER"))
+	var runtimeDriver string
+	if deploymentMode.IsKubernetes() {
+		if rawRuntimeDriver != "" {
+			return driverHomesConfig{}, fmt.Errorf("%s is not supported in k8s deployment mode; remove %s (the sandbox runtime is fixed to Kubernetes)", "RUNTIME_DRIVER", "RUNTIME_DRIVER")
+		}
+		runtimeDriver = RuntimeDriverK8s
+	} else {
+		if rawRuntimeDriver == "" {
+			rawRuntimeDriver = RuntimeDriverDocker
+		}
+		selected, err := SelectableRuntimeDriver(rawRuntimeDriver)
+		if err != nil {
+			if ResolveRuntimeDriver(rawRuntimeDriver) == RuntimeDriverK8s {
+				return driverHomesConfig{}, fmt.Errorf("RUNTIME_DRIVER=%s is not supported: k8s is a deployment mode, not a runtime driver; set %s=k8s and remove RUNTIME_DRIVER", strings.TrimSpace(rawRuntimeDriver), deployment.ModeEnv)
+			}
+			return driverHomesConfig{}, err
+		}
+		runtimeDriver = selected
+	}
 	if err := ValidateRuntimeDriver(runtimeDriver); err != nil {
 		return driverHomesConfig{}, err
 	}
@@ -1011,6 +1042,7 @@ func loadDriverHomesConfig(logger *slog.Logger, dataRoot string) (driverHomesCon
 		k8sNamespace = "default"
 	}
 	return driverHomesConfig{
+		DeploymentMode:             deploymentMode,
 		RuntimeDriver:              runtimeDriver,
 		BoxliteHome:                boxliteHome,
 		BoxliteRuntimeDir:          boxliteRuntimeDir,

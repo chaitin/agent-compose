@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/pkg/sources"
 )
 
 // FileWorkspaceMountConfig records an external directory without transferring
@@ -164,6 +165,27 @@ func ValidateWorkspaceRuntimeDriver(workspace *domain.SandboxWorkspace, driver s
 	if workspace == nil {
 		return nil
 	}
+	driver = strings.ToLower(strings.TrimSpace(driver))
+	workspaceType := strings.ToLower(strings.TrimSpace(workspace.Type))
+	// Kubernetes deployment mode rejects local workspace sources. The project
+	// admission policy already refuses them for new revisions; this runtime
+	// check also covers Settings workspace presets, scheduler requests, and
+	// revisions that were admitted while a different deployment mode was in
+	// effect.
+	if driver == "k8s" {
+		switch workspaceType {
+		case "file":
+			return fmt.Errorf("%w: file workspaces read daemon-local paths and are not available in k8s deployment mode; use a git or http workspace", domain.ErrInvalidArgument)
+		case "git":
+			config, err := DecodeGitWorkspaceConfig(workspace.ConfigJSON)
+			if err != nil {
+				return fmt.Errorf("%w: decode git workspace: %w", domain.ErrInvalidArgument, err)
+			}
+			if sources.IsLocalGitURL(config.URL) {
+				return fmt.Errorf("%w: local Git workspace URLs are not available in k8s deployment mode (%s); use a remote git or http URL", domain.ErrInvalidArgument, config.URL)
+			}
+		}
+	}
 	config, err := DecodeFileWorkspaceMount(workspace.ConfigJSON)
 	if err != nil {
 		return err
@@ -171,10 +193,10 @@ func ValidateWorkspaceRuntimeDriver(workspace *domain.SandboxWorkspace, driver s
 	if config == nil {
 		return nil
 	}
-	if !strings.EqualFold(strings.TrimSpace(workspace.Type), "file") {
+	if workspaceType != "file" {
 		return fmt.Errorf("%w: workspace mount mode requires provider file", domain.ErrInvalidArgument)
 	}
-	if driver = strings.ToLower(strings.TrimSpace(driver)); driver != "" && driver != "docker" {
+	if driver != "" && driver != "docker" {
 		return fmt.Errorf("%w: workspace mount mode only supports the docker driver", domain.ErrInvalidArgument)
 	}
 	return nil

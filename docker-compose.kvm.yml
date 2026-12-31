@@ -32,6 +32,13 @@ services:
       default:
         aliases:
           - agent-compose
+    # Docker gives a container that joins `network_mode: service:netns` the
+    # netns container's hostname, so the daemon's own bind-source mapping
+    # inspects this container. It must expose the same /data mount as the
+    # daemon, or an explicit Docker sandbox cannot map /data/sandboxes paths
+    # back to host paths.
+    volumes:
+      - ${AGENT_COMPOSE_DATA_DIR:-./data}:/data
 
   sandbox-host:
     # The host image is independent of AGENT_COMPOSE_IMAGE: falling back to the

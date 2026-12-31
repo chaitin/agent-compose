@@ -256,8 +256,6 @@ func marshalVMState(s VMState) *sandboxhost.VMState {
 		StoppedAt:        timeToNanos(s.StoppedAt),
 		LastError:        s.LastError,
 		BootstrapRef:     s.BootstrapRef,
-		K8SContext:       s.K8sContext,
-		K8SNamespace:     s.K8sNamespace,
 		SandboxInitState: s.SandboxInitState,
 	}
 }
@@ -279,8 +277,6 @@ func unmarshalVMState(s *sandboxhost.VMState) VMState {
 		StoppedAt:        nanosToTime(s.GetStoppedAt()),
 		LastError:        s.GetLastError(),
 		BootstrapRef:     s.GetBootstrapRef(),
-		K8sContext:       s.GetK8SContext(),
-		K8sNamespace:     s.GetK8SNamespace(),
 		SandboxInitState: s.GetSandboxInitState(),
 	}
 }

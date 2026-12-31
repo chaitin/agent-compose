@@ -85,11 +85,13 @@ type commandSandboxConfig struct {
 //
 // The request is hashed whole after those adjustments, so a sandbox option
 // added to SchedulerAgentRequest later participates without editing this
-// function. Defaults the host cannot see (the daemon default driver or image,
+// function. defaultDriver is the daemon's effective runtime driver, so a step
+// that omits the driver and one that repeats the inherited effective driver
+// share a sandbox. Defaults the host cannot see (the daemon default guest image
 // or an agent-definition-only fallback) are run-level: an explicit value equal
 // to such a default can still split the cache, which costs one extra sandbox
 // and never reuses a different configuration.
-func commandSandboxConfigKey(scheduler domain.Scheduler, request domain.SchedulerAgentRequest) (string, error) {
+func commandSandboxConfigKey(scheduler domain.Scheduler, request domain.SchedulerAgentRequest, defaultDriver string) (string, error) {
 	key := request
 	workspaceExplicit := strings.TrimSpace(request.WorkspaceID) != ""
 	key.Title, key.Timeout, key.OutputSchema = "", 0, ""
@@ -97,13 +99,11 @@ func commandSandboxConfigKey(scheduler domain.Scheduler, request domain.Schedule
 	key.Agent = domain.NormalizeAgentKind(key.Agent)
 	key.PullPolicy = strings.TrimSpace(key.PullPolicy)
 	key.Driver = firstNonEmpty(strings.TrimSpace(request.Driver), strings.TrimSpace(scheduler.Summary.Driver))
-	if key.Driver != "" {
-		driver, err := driverpkg.ResolveSandboxRuntimeDriver(key.Driver, key.Driver)
-		if err != nil {
-			return "", err
-		}
-		key.Driver = driver
+	driver, err := driverpkg.ResolveSandboxRuntimeDriver(key.Driver, defaultDriver)
+	if err != nil {
+		return "", err
 	}
+	key.Driver = driver
 	key.GuestImage = firstNonEmpty(strings.TrimSpace(request.GuestImage), strings.TrimSpace(scheduler.Summary.GuestImage))
 	key.WorkspaceID = firstNonEmpty(strings.TrimSpace(request.WorkspaceID), strings.TrimSpace(scheduler.Summary.WorkspaceID))
 	key.SandboxEnv = domain.MergeEnvItems(scheduler.EnvItems, request.SandboxEnv)

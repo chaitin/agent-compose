@@ -193,7 +193,7 @@ tasks:
       - ./scripts/build-agent-compose-guest.sh
 
   image:workspace-test:
-    desc: Build the minimal amd64 guest for workspace and skills file-delivery tests
+    desc: Build the minimal amd64 guest for workspace, skills, and run-log file-delivery tests
     dir: '{{.TASKFILE_DIR}}'
     cmds:
       - docker build --platform linux/amd64 --file guest-images/Dockerfile.workspace-test --build-arg 'REVISION={{.VERSION}}' --tag agent-compose-guest:workspace-test .
@@ -377,7 +377,7 @@ tasks:
       - AGENT_COMPOSE_E2E_BINARY="$PWD/build/agent-compose" GOCACHE={{.GO_BUILD_CACHE_DIR}} {{.GO_TOOLCHAIN_ENV}} go test ./test/e2e -run '^TestE2ESandboxHostSurvivesClientRestart$' -count=1 -timeout 5m -v
 
   test:e2e:network-policy:
-    desc: Run the opt-in host-daemon declared-network-policy execution matrix E2E test (driver from AGENT_COMPOSE_E2E_NETWORK_POLICY_DRIVER, default docker)
+    desc: Run the opt-in host-daemon declared-network-policy execution matrix E2E test (driver from AGENT_COMPOSE_E2E_NETWORK_POLICY_DRIVER, default docker; k8s runs in Kubernetes deployment mode)
     dir: '{{.TASKFILE_DIR}}'
     deps: ['build:agent-compose']
     cmds:
@@ -387,6 +387,8 @@ tasks:
           echo "Network-policy guest image $image is unavailable; run 'task image:agent-compose-guest' or set AGENT_COMPOSE_E2E_NETWORK_POLICY_IMAGE" >&2
           exit 1
         fi
+        # k8s runs the daemon in Kubernetes deployment mode; every other driver
+        # runs in the default Docker deployment.
         # The address rows need a host address a sandbox reaches that the proxy's
         # bypass list does not cover: a fixture on the proxy's own address would
         # never reach the proxy.

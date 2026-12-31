@@ -32,7 +32,7 @@ type guestAgentSkillsProjection struct {
 
 func (r *AgentRunner) guestSkillsWriterFor(session *domain.Sandbox) execution.GuestSkillsWriterFunc {
 	if r == nil || r.runtimes == nil || r.store == nil {
-		if session != nil && session.Summary.Driver == "k8s" {
+		if session != nil && !driverpkg.RuntimeDriverSharesHostFilesystem(session.Summary.Driver) {
 			return guestSkillsWriteError(fmt.Errorf("guest skills runtime dependencies are unavailable"))
 		}
 		return nil
@@ -42,7 +42,7 @@ func (r *AgentRunner) guestSkillsWriterFor(session *domain.Sandbox) execution.Gu
 		return guestSkillsWriteError(fmt.Errorf("resolve guest skills runtime: %w", err))
 	}
 	if _, writesDirectories := runtime.(GuestDirWriter); !writesDirectories {
-		if session != nil && session.Summary.Driver == "k8s" {
+		if session != nil && !driverpkg.RuntimeDriverSharesHostFilesystem(session.Summary.Driver) {
 			return guestSkillsWriteError(fmt.Errorf("runtime does not support guest directory transfer"))
 		}
 		return nil

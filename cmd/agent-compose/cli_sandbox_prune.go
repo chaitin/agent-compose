@@ -28,7 +28,7 @@ type composeSandboxPruneOptions struct {
 func addSandboxPruneFlags(cmd *cobra.Command, options *composeSandboxPruneOptions) {
 	cmd.Flags().StringVar(&options.Status, "status", "", "Filter sandboxes by status: stopped, failed, or deleting (comma-separated)")
 	cmd.Flags().StringVar(&options.Agent, "agent", "", "Filter sandboxes by agent name")
-	cmd.Flags().StringVar(&options.Driver, "driver", "", "Filter sandboxes by driver: docker, boxlite, or microsandbox")
+	cmd.Flags().StringVar(&options.Driver, "driver", "", "Filter sandboxes by driver: docker, boxlite, microsandbox, or k8s")
 	cmd.Flags().StringVar(&options.OlderThan, "older-than", "", "Only match sandboxes older than a duration such as 7d or 24h")
 	cmd.Flags().BoolVar(&options.IncludeOrphans, "include-orphans", false, "Include daemon-wide runtime residues without sandbox records")
 	cmd.Flags().BoolVar(&options.Force, "force", false, "Actually remove matched sandboxes")
@@ -216,10 +216,10 @@ func sandboxPruneDriverFilterValue(value string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "":
 		return "", nil
-	case "docker", "boxlite", "microsandbox":
+	case "docker", "boxlite", "microsandbox", "k8s":
 		return strings.ToLower(strings.TrimSpace(value)), nil
 	default:
-		return "", fmt.Errorf("invalid --driver %q: expected docker, boxlite, or microsandbox", value)
+		return "", fmt.Errorf("invalid --driver %q: expected docker, boxlite, microsandbox, or k8s", value)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
+	"github.com/chaitin/agent-compose/pkg/deployment"
 )
 
 func TestEngineInputLimitsReportUploadSource(t *testing.T) {
@@ -17,6 +18,7 @@ func TestEngineInputLimitsReportUploadSource(t *testing.T) {
 		t.Fatalf("limits = %+v, want upload limits reported", limits)
 	}
 
+	config.DeploymentMode = deployment.ModeK8s
 	config.RuntimeDriver = appconfig.RuntimeDriverK8s
 	limits = engineInputLimitsV2(config)
 	if limits.GetMaxUploadFileBytes() != 0 || limits.GetMaxUploadTurnBytes() != 0 || limits.GetMaxUploadChunkBytes() != 0 {

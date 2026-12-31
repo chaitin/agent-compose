@@ -14,6 +14,12 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	// Deployment selectors are process-level inputs that change NewConfig's
+	// behavior across almost every case. Clear inherited values so a developer
+	// shell exported for a real deployment cannot decide what these unit tests
+	// exercise; individual cases set what they need with t.Setenv.
+	_ = os.Unsetenv("DEPLOYMENT_MODE")
+	_ = os.Unsetenv("RUNTIME_DRIVER")
 	clearConfigTestEnv()
 	os.Exit(m.Run())
 }

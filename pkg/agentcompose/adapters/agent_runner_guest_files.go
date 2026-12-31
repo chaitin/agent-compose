@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	"github.com/chaitin/agent-compose/pkg/execution"
 	"github.com/chaitin/agent-compose/pkg/llms"
 	domain "github.com/chaitin/agent-compose/pkg/model"
@@ -29,7 +30,7 @@ func (r *AgentRunner) syncPiRuntimeConfigToGuest(ctx context.Context, session *d
 	}
 	guestWriter, ok := runtime.(GuestFileWriter)
 	if !ok {
-		if session != nil && session.Summary.Driver == "k8s" {
+		if session != nil && !driverpkg.RuntimeDriverSharesHostFilesystem(session.Summary.Driver) {
 			return fmt.Errorf("runtime does not support Pi guest file transfer")
 		}
 		return nil

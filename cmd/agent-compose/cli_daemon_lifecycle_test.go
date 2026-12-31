@@ -244,8 +244,8 @@ agents:
 	if len(decoded.Variables) != 1 || decoded.Variables[0].Name != "TOKEN" || decoded.Variables[0].Value != "********" || !decoded.Variables[0].Secret {
 		t.Fatalf("decoded variables = %#v", decoded.Variables)
 	}
-	if len(decoded.Agents) != 1 || decoded.Agents[0].Name != "reviewer" || decoded.Agents[0].Driver.Name != "docker" {
-		t.Fatalf("decoded agents = %#v", decoded.Agents)
+	if len(decoded.Agents) != 1 || decoded.Agents[0].Name != "reviewer" || decoded.Agents[0].Driver.Name != "" {
+		t.Fatalf("decoded agents = %#v, want omitted driver to stay empty for inheritance", decoded.Agents)
 	}
 }
 
