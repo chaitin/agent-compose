@@ -494,6 +494,83 @@ func TestK8sEnsureSandboxFindsExistingPod(t *testing.T) {
 	}
 }
 
+// TestK8sEnsureSandboxRecreatesTerminatingPod is the regression test for an
+// immediate resume after StopSandbox: the old Pod is still Running with a
+// deletionTimestamp while kubelet terminates it. EnsureSandbox must not treat
+// that Pod as usable and report a running sandbox that no longer exists; it
+// must wait for deletion and create a fresh Pod under the same name.
+func TestK8sEnsureSandboxRecreatesTerminatingPod(t *testing.T) {
+	sandbox := testSandbox(t, "sandbox-terminating")
+	name := (&k8sRuntime{}).podName(sandbox, VMState{})
+	now := metav1.Now()
+	terminating := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              name,
+			Namespace:         "default",
+			DeletionTimestamp: &now,
+			Labels: map[string]string{
+				k8sSandboxLabelID:      sandbox.Summary.ID,
+				k8sSandboxLabelDriver:  RuntimeDriverK8s,
+				k8sSandboxLabelJupyter: "false",
+			},
+		},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+	r, clientset := newTestK8sRuntime(terminating)
+	var deleted []string
+	clientset.PrependReactor("delete", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		deleteAction, ok := action.(k8stesting.DeleteAction)
+		if ok {
+			deleted = append(deleted, deleteAction.GetName())
+		}
+		return false, nil, nil
+	})
+
+	info, err := r.EnsureSandbox(context.Background(), sandbox, VMState{}, ProxyState{})
+	if err != nil {
+		t.Fatalf("EnsureSandbox() error = %v", err)
+	}
+	if info.BoxID != name {
+		t.Fatalf("EnsureSandbox() BoxID = %q, want %q", info.BoxID, name)
+	}
+	if len(deleted) != 1 || deleted[0] != name {
+		t.Fatalf("EnsureSandbox() deleted pods %v, want the terminating pod %q deleted", deleted, name)
+	}
+	pod, err := clientset.CoreV1().Pods("default").Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get recreated pod: %v", err)
+	}
+	if !pod.DeletionTimestamp.IsZero() {
+		t.Fatalf("EnsureSandbox() kept the terminating pod: %+v", pod.ObjectMeta)
+	}
+}
+
+func TestK8sIsSandboxAliveTreatsTerminatingPodAsNotAlive(t *testing.T) {
+	sandbox := testSandbox(t, "sandbox-alive-terminating")
+	name := (&k8sRuntime{}).podName(sandbox, VMState{})
+	now := metav1.Now()
+	terminating := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              name,
+			Namespace:         "default",
+			DeletionTimestamp: &now,
+			Labels: map[string]string{
+				k8sSandboxLabelID:     sandbox.Summary.ID,
+				k8sSandboxLabelDriver: RuntimeDriverK8s,
+			},
+		},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+	r, _ := newTestK8sRuntime(terminating)
+	alive, err := r.IsSandboxAlive(context.Background(), sandbox, VMState{})
+	if err != nil {
+		t.Fatalf("IsSandboxAlive() error = %v", err)
+	}
+	if alive {
+		t.Fatal("IsSandboxAlive() = true for a terminating pod")
+	}
+}
+
 // TestK8sEnsureSandboxSelfHealsWhenReusedPodsJupyterNeverBecomesReady is the
 // regression test for the k8s-runtime PR's #9 finding: a Pod whose jupyter
 // label already matches the requested state (so k8sPodNeedsRecreate finds

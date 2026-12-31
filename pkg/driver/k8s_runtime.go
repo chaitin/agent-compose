@@ -304,12 +304,21 @@ func (r *k8sRuntime) EnsureSandbox(ctx context.Context, sandbox *Sandbox, vmStat
 }
 
 // k8sPodNeedsRecreate reports whether pod cannot serve as-is and must be
-// deleted and recreated: it's in a terminal phase, or its baked-in Command
-// no longer matches whether jupyter should be running (see the
-// k8sSandboxLabelJupyter doc comment - a Pod's Command can't be changed in
-// place). reason is a short human-readable cause for the delete-failure
-// error message.
+// deleted and recreated: it's already being deleted, it's in a terminal
+// phase, or its baked-in Command no longer matches whether jupyter should be
+// running (see the k8sSandboxLabelJupyter doc comment - a Pod's Command can't
+// be changed in place). reason is a short human-readable cause for the
+// delete-failure error message.
 func k8sPodNeedsRecreate(pod *corev1.Pod, effective ProxyState) (reason string, stale bool) {
+	// A Pod that is still Running but already has a deletionTimestamp is
+	// being terminated (for example StopSandbox just requested deletion).
+	// Returning it as usable would let an immediate ResumeSandbox report
+	// success with no Pod left once the old one finishes deleting; treat it
+	// as stale so EnsureSandbox waits for the name to free and creates a new
+	// Pod instead.
+	if !pod.DeletionTimestamp.IsZero() {
+		return "pod is being deleted", true
+	}
 	if k8sPodIsTerminal(pod) {
 		return "terminal phase", true
 	}
@@ -844,6 +853,11 @@ func (r *k8sRuntime) IsSandboxAlive(ctx context.Context, sandbox *Sandbox, vmSta
 	pod, ok, err := r.findPod(ctx, clientset, sandbox, vmState)
 	if err != nil || !ok {
 		return false, err
+	}
+	if !pod.DeletionTimestamp.IsZero() {
+		// A terminating Pod is not a live runtime even if its phase still
+		// reads Running until kubelet finishes stopping the container.
+		return false, nil
 	}
 	return pod.Status.Phase == corev1.PodRunning, nil
 }
