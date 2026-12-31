@@ -213,8 +213,11 @@ func TestDockerComposeKVMOverlayContract(t *testing.T) {
 	if netnsService.Restart != "always" {
 		t.Fatalf("netns restart = %q, want always", netnsService.Restart)
 	}
-	if netnsService.Privileged != nil || len(netnsService.Devices) != 0 || len(netnsService.Volumes) != 0 {
-		t.Fatalf("netns must hold only the network namespace: privileged=%v devices=%#v volumes=%#v", netnsService.Privileged, netnsService.Devices, netnsService.Volumes)
+	if netnsService.Privileged != nil || len(netnsService.Devices) != 0 {
+		t.Fatalf("netns must hold only the network namespace and the shared data mount: privileged=%v devices=%#v", netnsService.Privileged, netnsService.Devices)
+	}
+	if len(netnsService.Volumes) != 1 || netnsService.Volumes[0] != "${AGENT_COMPOSE_DATA_DIR:-./data}:/data" {
+		t.Fatalf("netns volumes = %#v, want the daemon's /data mount so bind-source mapping can resolve host paths", netnsService.Volumes)
 	}
 	if !stringSliceContains(netnsService.Ports, "127.0.0.1:7410:7410") {
 		t.Fatalf("netns ports = %#v, want loopback daemon port", netnsService.Ports)
@@ -272,7 +275,7 @@ func assertComposeKVMOverlayKeys(t *testing.T, data []byte) {
 		t.Fatalf("KVM overlay services = %#v, want netns, sandbox-host, and agent-compose", document["services"])
 	}
 	netnsKeys := composeContractServiceKeys(t, data, "docker-compose.kvm.yml", "netns")
-	for _, key := range []string{"image", "entrypoint", "restart", "ports", "networks"} {
+	for _, key := range []string{"image", "entrypoint", "restart", "ports", "networks", "volumes"} {
 		if _, ok := netnsKeys[key]; !ok {
 			t.Fatalf("KVM overlay netns missing %q", key)
 		}
