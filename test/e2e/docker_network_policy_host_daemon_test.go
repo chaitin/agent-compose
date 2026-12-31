@@ -25,7 +25,9 @@ const dockerNetworkPolicyE2EImageEnv = "AGENT_COMPOSE_E2E_NETWORK_POLICY_IMAGE"
 
 // networkPolicyE2EDriverEnv selects the runtime driver the whole matrix runs
 // against. The rows are the same for every driver; what differs is which
-// mechanism enforces them, which is why the matrix runs per driver.
+// mechanism enforces them, which is why the matrix runs per driver. "k8s" runs
+// the daemon in Kubernetes deployment mode; every other value runs in the
+// default Docker deployment.
 const networkPolicyE2EDriverEnv = "AGENT_COMPOSE_E2E_NETWORK_POLICY_DRIVER"
 
 // networkPolicyE2EFixtureHostEnv names a host address the sandbox can reach but
@@ -109,9 +111,16 @@ func TestE2EDockerNetworkPolicyExecutionMatrix(t *testing.T) {
 	extraEnv := map[string]string{
 		"AGENT_COMPOSE_RUNTIME_BASE_URL": baseURL,
 		"AGENT_COMPOSE_SOCKET":           socketPath,
-		"RUNTIME_DRIVER":                 driver,
 	}
-	if driver != "docker" {
+	if driver == "k8s" {
+		// Kubernetes is a deployment mode, not an agent driver. The deployment
+		// fixes the runtime and RUNTIME_DRIVER must stay unset.
+		extraEnv["DEPLOYMENT_MODE"] = "k8s"
+		extraEnv["K8S_DEFAULT_IMAGE"] = image
+	} else if driver != "docker" {
+		// Docker is the default runtime driver; the matrix selects a non-default
+		// local driver as the Docker deployment's default.
+		extraEnv["RUNTIME_DRIVER"] = driver
 		extraEnv[strings.ToUpper(driver)+"_DEFAULT_IMAGE"] = image
 		// VM drivers live in the sandbox-host, which the native test daemon must
 		// spawn itself (managed) on a socket under the temp dir rather than the
@@ -434,7 +443,12 @@ func (p networkPolicyE2EProject) agent(name, network string) string {
 	if network != "" {
 		block += "    policy:\n      network:\n" + network
 	}
-	return block + "    driver:\n      " + p.driver + ": {}\n"
+	// A Kubernetes deployment fixes the runtime, so its agents omit the driver
+	// configuration and inherit the deployment runtime.
+	if p.driver != "k8s" {
+		block += "    driver:\n      " + p.driver + ": {}\n"
+	}
+	return block
 }
 
 // allow renders one allow entry, with the address constraint when the row
@@ -512,7 +526,6 @@ func TestE2EDockerDeclaredPolicyFailsClosedWithoutAReachableProxy(t *testing.T) 
 		"AGENT_COMPOSE_RUNTIME_BASE_URL": baseURL,
 		"AGENT_COMPOSE_SOCKET":           socketPath,
 		"EGRESS_UNENFORCEABLE_POLICY":    "refuse",
-		"RUNTIME_DRIVER":                 "docker",
 	})
 	waitForE2EDaemon(t, ctx, daemon, baseURL)
 	t.Cleanup(func() { t.Logf("fail-closed daemon log:\n%s", daemon.logs.String()) })

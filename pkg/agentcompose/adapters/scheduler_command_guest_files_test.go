@@ -10,6 +10,7 @@ import (
 
 	"github.com/chaitin/agent-compose/pkg/capabilities"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
+	"github.com/chaitin/agent-compose/pkg/deployment"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/sandboxes"
@@ -73,6 +74,7 @@ func TestSchedulerCommandExecutorTransfersGuestRequestAndArtifacts(t *testing.T)
 	config := &appconfig.Config{
 		DataRoot:            root,
 		SandboxRoot:         filepath.Join(root, "sandboxes"),
+		DeploymentMode:      deployment.ModeK8s,
 		RuntimeDriver:       driverpkg.RuntimeDriverK8s,
 		DefaultImage:        "guest:latest",
 		GuestWorkspacePath:  "/workspace",

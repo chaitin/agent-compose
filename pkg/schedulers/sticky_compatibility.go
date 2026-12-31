@@ -68,14 +68,16 @@ func NormalizeStickySandboxVolumeMounts(items []domain.SandboxVolumeMount) []dom
 // SchedulerSandboxConfigHash identifies the Scheduler configuration that is baked
 // into a sticky sandbox. Scheduling and presentation fields are deliberately
 // excluded because changing them does not require replacing the sandbox.
-func SchedulerSandboxConfigHash(scheduler domain.Scheduler) (string, error) {
-	driver := strings.TrimSpace(scheduler.Summary.Driver)
-	if driver != "" {
-		var err error
-		driver, err = driverpkg.ResolveSandboxRuntimeDriver(driver, driver)
-		if err != nil {
-			return "", err
-		}
+//
+// defaultDriver is the daemon's effective runtime driver (RUNTIME_DRIVER in
+// Docker deployment mode, Kubernetes in Kubernetes deployment mode). Scheduler
+// records may omit their driver to inherit it, so the hash records the resolved
+// driver: changing the daemon default must not reuse a sticky sandbox created
+// with another driver.
+func SchedulerSandboxConfigHash(scheduler domain.Scheduler, defaultDriver string) (string, error) {
+	driver, err := driverpkg.ResolveSandboxRuntimeDriver(scheduler.Summary.Driver, defaultDriver)
+	if err != nil {
+		return "", err
 	}
 	mounts, err := volumes.NormalizeMountSpecs(scheduler.Volumes)
 	if err != nil {

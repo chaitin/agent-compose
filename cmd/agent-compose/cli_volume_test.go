@@ -34,7 +34,7 @@ func TestIntegrationCLIVolumeCommands(t *testing.T) {
 				return connect.NewResponse(&agentcomposev2.ListVolumesResponse{Volumes: []*agentcomposev2.Volume{testCLIVolume("cache")}}), nil
 			},
 			createVolume: func(ctx context.Context, req *connect.Request[agentcomposev2.CreateVolumeRequest]) (*connect.Response[agentcomposev2.CreateVolumeResponse], error) {
-				if req.Msg.GetName() != "cache" || req.Msg.GetDriver() != "local" || req.Msg.GetLabels()["purpose"] != "cache" || req.Msg.GetOptions()["quota"] != "1g" {
+				if req.Msg.GetName() != "cache" || req.Msg.GetDriver() != "" || req.Msg.GetLabels()["purpose"] != "cache" || req.Msg.GetOptions()["quota"] != "1g" {
 					t.Fatalf("CreateVolume request = %#v", req.Msg)
 				}
 				createdLabel = req.Msg.GetLabels()["purpose"]

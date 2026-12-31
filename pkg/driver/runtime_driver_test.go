@@ -64,6 +64,24 @@ func TestRuntimeDriverSupportsStoppedRuntimeRetention(t *testing.T) {
 	}
 }
 
+func TestRuntimeDriverSharesHostFilesystem(t *testing.T) {
+	for _, test := range []struct {
+		driver string
+		want   bool
+	}{
+		{driver: RuntimeDriverDocker, want: true},
+		{driver: RuntimeDriverBoxlite, want: true},
+		{driver: RuntimeDriverMicrosandbox, want: true},
+		{driver: RuntimeDriverK8s, want: false},
+		{driver: "kubernetes", want: false},
+		{driver: "pod", want: false},
+	} {
+		if got := RuntimeDriverSharesHostFilesystem(test.driver); got != test.want {
+			t.Fatalf("RuntimeDriverSharesHostFilesystem(%q) = %v, want %v", test.driver, got, test.want)
+		}
+	}
+}
+
 func TestDriverDefaultsForDocker(t *testing.T) {
 	config := &appconfig.Config{
 		DefaultImage:       "box-image:latest",

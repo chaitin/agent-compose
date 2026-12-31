@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
+	"github.com/chaitin/agent-compose/pkg/deployment"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
@@ -58,8 +59,8 @@ func TestNewRuntimeProviderConstructionIsLazy(t *testing.T) {
 	if !ok {
 		t.Fatalf("NewRuntimeProvider() = %T, want *runtimeProvider", provider)
 	}
-	if len(resolved.runtimes) != 4 {
-		t.Fatalf("registered runtimes = %d, want 4 lazy wrappers", len(resolved.runtimes))
+	if len(resolved.runtimes) != 3 {
+		t.Fatalf("registered runtimes = %d, want the 3 Docker-deployment lazy wrappers", len(resolved.runtimes))
 	}
 	if _, err := provider.ForDriver(driverpkg.RuntimeDriverDocker); err != nil {
 		t.Fatalf("ForDriver(docker) after lazy construction returned error: %v", err)
@@ -67,12 +68,112 @@ func TestNewRuntimeProviderConstructionIsLazy(t *testing.T) {
 	if _, ok := resolved.runtimes[driverpkg.RuntimeDriverDocker].(GuestFileWriter); ok {
 		t.Fatal("Docker runtime unexpectedly exposes direct guest file writes")
 	}
-	if _, ok := resolved.runtimes[driverpkg.RuntimeDriverK8s].(GuestFileWriter); !ok {
+	if _, ok := resolved.runtimes[driverpkg.RuntimeDriverK8s]; ok {
+		t.Fatal("Docker deployment registered the Kubernetes runtime")
+	}
+	if _, err := provider.ForDriver(driverpkg.RuntimeDriverK8s); err == nil || !strings.Contains(err.Error(), "not allowed in docker deployment mode") {
+		t.Fatalf("ForDriver(k8s) in Docker deployment = %v, want deployment mode rejection", err)
+	}
+}
+
+func TestNewRuntimeProviderKubernetesDeploymentAssemblesOnlyKubernetesRuntime(t *testing.T) {
+	config := &appconfig.Config{DeploymentMode: deployment.ModeK8s, RuntimeDriver: driverpkg.RuntimeDriverK8s}
+	provider, err := NewRuntimeProvider(config, nil, nil)
+	if !driverpkg.IsRuntimeDriverCompiled(driverpkg.RuntimeDriverK8s) {
+		if provider != nil || !errors.Is(err, driverpkg.ErrRuntimeDriverNotCompiled) || !errors.Is(err, domain.ErrUnsupported) {
+			t.Fatalf("NewRuntimeProvider(k8s mode, uncompiled k8s runtime) = %T, %v; want nil and not-compiled ErrUnsupported", provider, err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("NewRuntimeProvider(k8s mode) returned error: %v", err)
+	}
+	resolved, ok := provider.(*runtimeProvider)
+	if !ok {
+		t.Fatalf("NewRuntimeProvider() = %T, want *runtimeProvider", provider)
+	}
+	if len(resolved.runtimes) != 1 {
+		t.Fatalf("registered runtimes = %d, want only the Kubernetes runtime", len(resolved.runtimes))
+	}
+	runtime, ok := resolved.runtimes[driverpkg.RuntimeDriverK8s]
+	if !ok {
+		t.Fatal("Kubernetes deployment did not register the k8s runtime")
+	}
+	if _, ok := runtime.(GuestFileWriter); !ok {
 		t.Fatal("k8s runtime does not expose direct guest file writes")
 	}
-	if _, ok := resolved.runtimes[driverpkg.RuntimeDriverK8s].(GuestDirWriter); !ok {
+	if _, ok := runtime.(GuestDirWriter); !ok {
 		t.Fatal("k8s runtime does not expose direct guest directory writes")
 	}
+	if got, err := provider.ForDriver(driverpkg.RuntimeDriverK8s); err != nil || got != runtime {
+		t.Fatalf("ForDriver(k8s) = %T, %v; want registered k8s runtime", got, err)
+	}
+	if _, err := provider.ForDriver(driverpkg.RuntimeDriverDocker); err == nil || !strings.Contains(err.Error(), "not allowed in k8s deployment mode") {
+		t.Fatalf("ForDriver(docker) in k8s deployment = %v, want deployment mode rejection", err)
+	}
+}
+
+func TestNewRuntimeProviderRejectsConfiguredDriverOutsideDeploymentMode(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		mode          deployment.Mode
+		runtimeDriver string
+		wantSubstring string
+	}{
+		{
+			name:          "docker deployment rejects k8s default driver",
+			mode:          deployment.ModeDocker,
+			runtimeDriver: driverpkg.RuntimeDriverK8s,
+			wantSubstring: "not allowed in docker deployment mode",
+		},
+		{
+			name:          "k8s deployment rejects docker default driver",
+			mode:          deployment.ModeK8s,
+			runtimeDriver: driverpkg.RuntimeDriverDocker,
+			wantSubstring: "not allowed in k8s deployment mode",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider, err := NewRuntimeProvider(&appconfig.Config{DeploymentMode: tc.mode, RuntimeDriver: tc.runtimeDriver}, nil, nil)
+			if provider != nil || err == nil || !strings.Contains(err.Error(), tc.wantSubstring) {
+				t.Fatalf("NewRuntimeProvider(%s, %s) = %T, %v; want nil provider with %q", tc.mode, tc.runtimeDriver, provider, err, tc.wantSubstring)
+			}
+		})
+	}
+}
+
+func TestRuntimeProviderForDriverAndForSessionEnforceDeploymentMode(t *testing.T) {
+	runtime := &runtimeProviderTestRuntime{}
+	t.Run("docker deployment rejects k8s driver", func(t *testing.T) {
+		provider := &runtimeProvider{
+			config:   &appconfig.Config{DeploymentMode: deployment.ModeDocker, RuntimeDriver: driverpkg.RuntimeDriverDocker},
+			runtimes: map[string]SandboxRuntime{driverpkg.RuntimeDriverK8s: runtime},
+		}
+		got, err := provider.ForDriver(driverpkg.RuntimeDriverK8s)
+		if got != nil || err == nil || !strings.Contains(err.Error(), "not allowed in docker deployment mode") || !errors.Is(err, domain.ErrFailedPrecondition) {
+			t.Fatalf("ForDriver(k8s) = %T, %v; want failed-precondition deployment mode rejection", got, err)
+		}
+		session := &domain.Sandbox{Summary: domain.SandboxSummary{ID: "sandbox-k8s", Driver: driverpkg.RuntimeDriverK8s}}
+		got, err = provider.ForSession(session)
+		if got != nil || err == nil || !strings.Contains(err.Error(), "not allowed in docker deployment mode") {
+			t.Fatalf("ForSession(k8s) = %T, %v; want deployment mode rejection", got, err)
+		}
+	})
+	t.Run("k8s deployment rejects docker driver", func(t *testing.T) {
+		provider := &runtimeProvider{
+			config:   &appconfig.Config{DeploymentMode: deployment.ModeK8s, RuntimeDriver: driverpkg.RuntimeDriverK8s},
+			runtimes: map[string]SandboxRuntime{driverpkg.RuntimeDriverDocker: runtime},
+		}
+		got, err := provider.ForDriver(driverpkg.RuntimeDriverDocker)
+		if got != nil || err == nil || !strings.Contains(err.Error(), "not allowed in k8s deployment mode") || !errors.Is(err, domain.ErrFailedPrecondition) {
+			t.Fatalf("ForDriver(docker) = %T, %v; want failed-precondition deployment mode rejection", got, err)
+		}
+		session := &domain.Sandbox{Summary: domain.SandboxSummary{ID: "sandbox-docker", Driver: driverpkg.RuntimeDriverDocker}}
+		got, err = provider.ForSession(session)
+		if got != nil || err == nil || !strings.Contains(err.Error(), "not allowed in k8s deployment mode") {
+			t.Fatalf("ForSession(docker) = %T, %v; want deployment mode rejection", got, err)
+		}
+	})
 }
 
 func TestRuntimeProviderForDriverValidationOrdering(t *testing.T) {
@@ -105,6 +206,20 @@ func TestRuntimeProviderForDriverValidationOrdering(t *testing.T) {
 		var notCompiled *driverpkg.RuntimeDriverNotCompiledError
 		if !errors.As(err, &notCompiled) || notCompiled.Driver != uncompiledDriver {
 			t.Fatalf("ForDriver(%q) typed error = %#v, want preserved driver error", uncompiledDriver, notCompiled)
+		}
+	})
+
+	t.Run("deployment mode boundary before compiled capability", func(t *testing.T) {
+		provider := &runtimeProvider{
+			config:   &appconfig.Config{DeploymentMode: deployment.ModeDocker, RuntimeDriver: driverpkg.RuntimeDriverDocker},
+			runtimes: map[string]SandboxRuntime{driverpkg.RuntimeDriverK8s: runtime},
+		}
+		_, err := provider.ForDriver(driverpkg.RuntimeDriverK8s)
+		if err == nil || !strings.Contains(err.Error(), "not allowed in docker deployment mode") {
+			t.Fatalf("ForDriver(k8s) error = %v, want deployment mode rejection", err)
+		}
+		if errors.Is(err, driverpkg.ErrRuntimeDriverNotCompiled) || !errors.Is(err, domain.ErrFailedPrecondition) {
+			t.Fatalf("ForDriver(k8s) error = %v, want deployment-mode classification before compiled capability", err)
 		}
 	})
 

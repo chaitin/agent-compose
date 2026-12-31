@@ -36,6 +36,15 @@ func RuntimeDriverSupportsStoppedRuntimeRetention(driver string) bool {
 	return resolveRuntimeDriver(driver) != RuntimeDriverK8s
 }
 
+// RuntimeDriverSharesHostFilesystem reports whether a driver makes the
+// sandbox's workspace and home visible to the daemon through a shared mount.
+// The k8s Pod has no shared filesystem: guest files and directories reach it
+// only through the GuestFileWriter/GuestDirWriter capabilities, so a k8s
+// runtime that does not expose them cannot transfer data at all.
+func RuntimeDriverSharesHostFilesystem(driver string) bool {
+	return resolveRuntimeDriver(driver) != RuntimeDriverK8s
+}
+
 // RuntimeRefPrefix returns the prefix sandboxstore uses to precompute a new
 // sandbox's RuntimeRef (and, for every driver, the resulting container/Pod
 // name each driver's own naming fallback would otherwise compute) before the

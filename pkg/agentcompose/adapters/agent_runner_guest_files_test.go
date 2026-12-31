@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
+	"github.com/chaitin/agent-compose/pkg/deployment"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	"github.com/chaitin/agent-compose/pkg/execution"
 	domain "github.com/chaitin/agent-compose/pkg/model"
@@ -38,6 +39,7 @@ func TestAgentRunnerSyncsWorkspaceAndHomeForGuestDirRuntime(t *testing.T) {
 	config := &appconfig.Config{
 		DataRoot:           root,
 		SandboxRoot:        filepath.Join(root, "sandboxes"),
+		DeploymentMode:     deployment.ModeK8s,
 		RuntimeDriver:      driverpkg.RuntimeDriverK8s,
 		GuestWorkspacePath: "/workspace",
 		GuestHomePath:      "/root",
@@ -80,5 +82,53 @@ func TestAgentRunnerSyncsWorkspaceAndHomeForGuestDirRuntime(t *testing.T) {
 	err = runner.syncSandboxGuestDirectories(ctx, session)
 	if err == nil || !strings.Contains(err.Error(), "push sandbox workspace to guest") || !errors.Is(err, runtime.err) {
 		t.Fatalf("sync error = %v, want contextual workspace push error", err)
+	}
+}
+
+func TestAgentRunnerPiGuestConfigTransferDependsOnSharedFilesystemCapability(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name          string
+		mode          deployment.Mode
+		driver        string
+		wantErrString string
+	}{
+		{name: "shared filesystem skips guest push", mode: deployment.ModeDocker, driver: driverpkg.RuntimeDriverDocker},
+		{name: "no shared filesystem fails closed", mode: deployment.ModeK8s, driver: driverpkg.RuntimeDriverK8s, wantErrString: "runtime does not support Pi guest file transfer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			config := &appconfig.Config{
+				DataRoot:           root,
+				SandboxRoot:        filepath.Join(root, "sandboxes"),
+				DeploymentMode:     tc.mode,
+				RuntimeDriver:      tc.driver,
+				GuestWorkspacePath: "/workspace",
+				GuestHomePath:      "/root",
+			}
+			store, err := sandboxstore.NewWithConfig(config)
+			if err != nil {
+				t.Fatalf("NewWithConfig returned error: %v", err)
+			}
+			session, err := store.CreateSandbox(ctx, "pi guest config", "", tc.driver, "guest:latest", "", domain.SandboxTypeManual, nil, nil, nil)
+			if err != nil {
+				t.Fatalf("CreateSandbox returned error: %v", err)
+			}
+			runner := NewAgentRunner(AgentRunnerDeps{
+				Config:   config,
+				Store:    store,
+				Runtimes: fakeRuntimeProvider{runtime: &fakeAgentRuntime{}},
+			})
+			err = runner.syncPiRuntimeConfigToGuest(ctx, session, "pi")
+			if tc.wantErrString == "" {
+				if err != nil {
+					t.Fatalf("syncPiRuntimeConfigToGuest returned error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErrString) {
+				t.Fatalf("syncPiRuntimeConfigToGuest error = %v, want %q", err, tc.wantErrString)
+			}
+		})
 	}
 }

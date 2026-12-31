@@ -8,6 +8,7 @@ import (
 	"connectrpc.com/connect"
 
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
+	"github.com/chaitin/agent-compose/pkg/deployment"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 )
@@ -18,6 +19,28 @@ func TestWorkspaceContentErrorsRemainInternal(t *testing.T) {
 	}
 	if code := workspaceErrorCode(domain.ErrReferenced); code != connect.CodeFailedPrecondition {
 		t.Fatalf("referenced workspace code = %v", code)
+	}
+}
+
+func TestWorkspacePresetsRejectLocalSourcesInKubernetesDeployment(t *testing.T) {
+	ctx := context.Background()
+	store := &settingsStoreFake{}
+	handler := NewSettingsV2Handler(&appconfig.Config{DataRoot: t.TempDir(), DeploymentMode: deployment.ModeK8s}, store)
+
+	if _, err := handler.CreateWorkspacePreset(ctx, connect.NewRequest(&agentcomposev2.CreateWorkspacePresetRequest{
+		Name: "local", Type: "file",
+	})); err == nil || connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("file preset in k8s deployment: code=%v err=%v", connect.CodeOf(err), err)
+	}
+	if _, err := handler.CreateWorkspacePreset(ctx, connect.NewRequest(&agentcomposev2.CreateWorkspacePresetRequest{
+		Name: "local-git", Type: "git", ConfigJson: `{"provider":"git","url":"/local/repo"}`,
+	})); err == nil || connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("local git preset in k8s deployment: code=%v err=%v", connect.CodeOf(err), err)
+	}
+	if _, err := handler.CreateWorkspacePreset(ctx, connect.NewRequest(&agentcomposev2.CreateWorkspacePresetRequest{
+		Name: "remote-git", Type: "git", ConfigJson: `{"provider":"git","url":"https://example.com/repo.git"}`,
+	})); err != nil {
+		t.Fatalf("remote git preset in k8s deployment: %v", err)
 	}
 }
 

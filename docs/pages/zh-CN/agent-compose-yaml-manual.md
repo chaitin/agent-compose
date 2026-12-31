@@ -25,6 +25,10 @@ agent-compose -f ./path/to/agent-compose.yml config
 
 下面的配置用于展示字段所在位置。它刻意包含了较多能力，实际项目只需保留需要的部分。
 
+这份结构面向默认的 Docker 部署模式。Kubernetes 部署模式会拒绝其中的本地输入
+（file workspace、本地 file skill、bind mount、本地 build、local volume driver
+以及保留已停止 runtime）；见下文的部署模式。
+
 ```yaml
 name: review-pipeline
 
@@ -171,6 +175,51 @@ agents:
 
 ```
 
+## 部署模式
+
+daemon 运行在两种部署模式之一，由 `DEPLOYMENT_MODE` 选择：`docker`（默认）或
+`k8s`。部署模式决定 daemon 执行哪些 runtime driver 与本地路径约束，它不同于
+agent 的 `driver` 字段。
+
+| 部署模式 | 部署方式 | sandbox runtime | Agent `driver` | 项目 Volume | 本地路径 |
+| --- | --- | --- | --- | --- | --- |
+| `docker`（默认） | Docker Compose 或原生宿主机 daemon | 默认 `RUNTIME_DRIVER`（`docker`、`boxlite` 或 `microsandbox`） | 可选；省略则继承 daemon 默认值 | 默认 `local` | 允许 |
+| `k8s` | `charts/agent-compose` Helm Chart，由 Chart 设置 `DEPLOYMENT_MODE=k8s` | 固定为 `k8s`（Kubernetes Pod） | 必须省略 | 默认 `k8s` | 拒绝 |
+
+`DEPLOYMENT_MODE=k8s` 是运行在 Kubernetes 上的唯一方式。`k8s` 不是通过
+`RUNTIME_DRIVER` 或 `agents.<name>.driver` 选择的 runtime driver：Docker 部署
+模式中不存在 `RUNTIME_DRIVER=k8s` 兼容别名，Kubernetes 部署模式中设置
+`RUNTIME_DRIVER` 会使 daemon 启动失败。
+
+Kubernetes 部署模式会拒绝依赖 daemon 宿主机文件系统或本地 runtime 的配置：
+
+- `agents.<name>.volumes` 的 bind mount（`type: bind`）和 `agents.<name>.build`。
+- `workspaces.<key>.provider: file` 以及 Agent 内联的 `provider: file` workspace，
+  无论 `mode: copy` 还是 `mode: mount`。未被使用的顶层本地 workspace 定义只产生
+  warning。
+- `skills` 中 `provider: file` 的条目，以及 workspace/skills 的本地 Git URL
+  （包括 `file://`）。
+- `driver: local` 的项目 Volume。
+- `policy.stopped_runtime_policy: retain`。
+
+这些规则也适用于 Settings 中的 workspace preset：在 Kubernetes 部署模式下，
+创建或更新 `file` preset 或使用本地 Git URL 的 preset 会被拒绝；之前已保存的
+本地 preset 也不能被 scheduler 或 sandbox 请求使用。
+
+以下配置在 Kubernetes 部署模式中仍然有效：`env_file`、内联 `variables`、项目
+来源路径、guest 的 `target` 路径、MCP 与 OctoBus 配置（包括 MCP guest command），
+以及 CLI 从 `provider: file` 加载或内联 `script` 的 scheduler 脚本（CLI 会把
+脚本文本发送给 daemon，因此 `scheduler.script` 的 file 来源不属于本地路径拒绝）。
+
+Kubernetes context 和 namespace 属于部署级设置，不是 Agent 级设置：daemon 使用
+`K8S_KUBECONFIG`/`KUBECONFIG`（或集群内配置）与 `K8S_NAMESPACE`（Helm Chart 的
+`runtime.sandboxNamespace`）。Agent 不得声明 `agents.<name>.driver.k8s`；该旧结构
+仍会被解析，以便校验时报告迁移错误。
+
+运行记录和 sandbox 记录会返回实际使用的 driver，在 Kubernetes 部署模式下可以是
+`k8s`。省略的 Agent `driver` 在规范化输出和项目 API 中保持为空（表示继承），
+`agent ls` 会在该列显示 `inherit`。
+
 ## 通用规则
 
 ### 严格解析
@@ -312,6 +361,10 @@ workspace:
 
 本地 Workspace 默认为 `mode: copy`：每次项目 run 创建时复制为隔离快照，Agent 的修改不会写回源目录。省略 `mode` 与显式设置 `copy` 的行为相同。
 
+Kubernetes 部署模式拒绝 `provider: file` workspace（`copy` 和 `mount` 都拒绝，
+包括 Agent 内联 workspace）；请改用 `git` 或 `http` workspace。没有被任何 Agent
+选中的顶层本地 workspace 定义只会产生 warning，而不是错误。
+
 ```yaml
 workspaces:
   source:
@@ -384,7 +437,11 @@ agents:
 
 使用默认 guest 路径时，该示例把来源映射到 `/workspace/inputs`，其余工作区仍可写入输出。`target: .` 会挂载整个工作区根目录；如果设为只读，程序需要把输出写到其他可写位置。目标必须位于工作区内，且不可与 Agent 的 Volume 挂载目标重叠。Guest 镜像额外声明的 Volume 也不得覆盖挂载子树；重叠时启动会失败，不相关的镜像 Volume 仍受支持。
 
-挂载模式仅支持 `provider: file` 和 Docker runtime。Git 来源及 BoxLite、Microsandbox、Kubernetes runtime 会被拒绝，不会静默回退到复制。项目记录中的来源路径必须指向已存在的目录或 Compose 配置文件。来源必须是项目来源目录内已存在的目录，且在 agent-compose daemon 文件系统中可见。远程 CLI 客户端上的路径不会自动上传。
+挂载模式仅支持 Docker 部署模式下使用 Docker runtime driver 的
+`provider: file`。Git 来源、BoxLite 和 Microsandbox runtime 以及 Kubernetes
+部署模式都会被拒绝，不会静默回退到复制。项目记录中的来源路径必须指向已存在的
+目录或 Compose 配置文件。来源必须是项目来源目录内已存在的目录，且在
+agent-compose daemon 文件系统中可见。远程 CLI 客户端上的路径不会自动上传。
 
 原生运行 agent-compose daemon 时，支持通过本地 Unix socket 连接运行 Linux 容器的 Docker：Linux 上要求 Docker Engine 名称与本机主机名一致；macOS 上要求 Engine 标识为 Docker Desktop 或 OrbStack。原生进程通过 TCP（包括 localhost）或 SSH 连接、转发 socket，以及其他虚拟机集成都不受支持。agent-compose daemon 运行在容器内时，所连接的 Engine 必须能通过该容器的主机名查询它，来源也必须位于该容器已有的 bind 或 volume 挂载内；包含来源的最深层挂载决定宿主来源路径；tmpfs 等不可分享的嵌套挂载会阻止继续按父目录换算。仅存在于 daemon 容器可写层中的来源会被拒绝。`DOCKER_HOST_SANDBOX_ROOT` 显式转换 `SANDBOX_ROOT` 内的来源，包括位于其中的工作区，对其他路径不提供任何映射。workspace mount、bind volume 和 `local` 项目级 volume 共用该路径解析实现：设置了 `DOCKER_HOST_SANDBOX_ROOT` 时，它们中位于 `SANDBOX_ROOT` 之外的来源都必须按上述规则通过 daemon 容器的共享挂载（原生 daemon 则需已验证的本地 Engine）映射，否则会被拒绝。`local` 项目级 volume 存放在 `DATA_ROOT` 下、与 `SANDBOX_ROOT` 并列，因此在发布的 Compose 部署中通过 daemon 的数据挂载映射。未设置 `DOCKER_HOST_SANDBOX_ROOT` 时，bind volume 和项目级 volume 保留配置宿主路径的行为；workspace mount 额外要求满足上述来源共享保证。
 
@@ -507,12 +564,19 @@ volumes:
 | 字段 | 类型 | 默认值 | 作用 |
 | --- | --- | --- | --- |
 | `name` | string | 由项目和 key 派生 | 指定底层 Volume 名。 |
-| `driver` | string | `local` | Volume driver。`local` 使用 daemon 所在主机目录；agent 使用 k8s runtime 时，`k8s` 会创建 Kubernetes PersistentVolumeClaim。 |
+| `driver` | string | 部署默认值：Docker 部署模式为 `local`，Kubernetes 部署模式为 `k8s` | Volume driver。`local` 使用 daemon 所在主机目录；`k8s` 会创建 Kubernetes PersistentVolumeClaim。省略时继承部署默认值。 |
 | `external` | bool | `false` | 为 `true` 时引用已经存在的 Volume，而不是由项目创建。 |
 | `labels` | map[string]string | 空 | 附加标签。key/value 会去除首尾空白。 |
 | `options` | map[string]string | 空 | Driver 选项。`k8s` 支持 `size`（默认 `1Gi`）、`storage_class`、`access_mode`（默认 `ReadWriteOnce`）和 `namespace`（默认 `K8S_NAMESPACE`/`default`）。PVC 使用 daemon 所在的 Kubernetes 集群。 |
 
 Volume map key 必须符合稳定标识符格式。Agent 通过 `agents.<name>.volumes` 挂载项目 Volume。
+
+Volume driver 由部署模式决定。Docker 部署模式只允许 `local`，显式的 `k8s` volume
+driver 会被拒绝；Kubernetes 部署模式只允许 `k8s`，`local` 会被拒绝。省略 volume
+driver 时继承部署默认值（Docker 为 `local`，Kubernetes 为 `k8s`）。Kubernetes
+允许的 volume driver 集合已按可扩展方式定义，以便未来加入新的 Pod 支持类型；目前
+唯一成员是 `k8s`。volume driver 与部署模式不匹配的项目会在 apply 前被拒绝，包括
+daemon 中已有 volume 记录的 driver 属于另一种部署模式的情况。
 
 ## `policies`：项目级策略
 
@@ -575,7 +639,7 @@ agents:
 | `system_prompt` | string | 空 | 附加的系统提示，适合使用 YAML `|` 多行标量。 |
 | `image` | string | daemon 默认镜像 | Guest 镜像引用，也会作为 `build` 的一个输出 tag。 |
 | `build` | string/object | 无 | `agent-compose build` 使用的镜像构建配置。 |
-| `driver` | object | Docker | 运行时 driver，必须且只能选择一个 key。 |
+| `driver` | object | 继承 daemon 默认值 | 运行时 driver。省略时继承部署默认 driver；声明时必须且只能选择一个 key。见下文 `driver`。 |
 | `env` | map | 空 | 注入 sandbox 的环境变量。 |
 | `mcp_servers` | scalar/object/list | 空 | 引用项目级 MCP，或声明 Agent 专属 MCP。 |
 | `capset_ids` | string[] | 空 | 允许该 Agent sandbox 使用的 OctoBus capability set 声明；可用 `<server>/<capset>` 选择项目 Server。 |
@@ -814,14 +878,21 @@ build:
 
 ### `driver`
 
-省略 `driver` 时默认为：
+`driver` 是可选字段。省略它表示 Agent 继承 daemon 的部署默认 runtime driver，
+而不是写死为某个 driver：
 
-```yaml
-driver:
-  docker: {}
-```
+- Docker 部署模式（`DEPLOYMENT_MODE` 未设置或为 `docker`）：默认值为
+  `RUNTIME_DRIVER`；daemon 未设置时是 `docker`，也可以设为 `boxlite` 或
+  `microsandbox`。省略的 `driver` 继承该 daemon 默认值。
+- Kubernetes 部署模式（`DEPLOYMENT_MODE=k8s`）：runtime 固定为 Kubernetes，Agent
+  必须省略 `driver`；声明任何 driver 都会被拒绝。
 
-必须且只能选择一个 runtime：
+省略的 `driver` 在规范化输出和项目 API 中保持为空，`agent ls` 将该列显示为
+`inherit`。运行记录和 sandbox 记录返回实际使用的 driver（`docker`、`boxlite`、
+`microsandbox` 或 `k8s`）。
+
+声明时，必须且只能选择一个可选 runtime driver：`docker`、`boxlite` 或
+`microsandbox`。
 
 ```yaml
 driver:
@@ -846,28 +917,24 @@ driver:
     profile: secure
 ```
 
-或：
-
-```yaml
-driver:
-  k8s:
-    context: production
-    namespace: agent-compose
-```
-
 | Driver | 子字段 | 当前状态 |
 | --- | --- | --- |
 | `docker` | `host` | 支持的稳定 driver。`host` 被解析和保留；daemon 的 Docker 边界仍由部署配置决定。 |
 | `boxlite` | `kernel`, `rootfs` | Linux 构建可编译支持；运行时初始化是惰性的。子字段会去除首尾空白。 |
 | `microsandbox` | `profile` | Linux 构建可编译支持；运行时初始化是惰性的。`profile` 会去除首尾空白。 |
-| `k8s` | `context`, `namespace` | 通过 Kubernetes 创建 sandbox Pod。`context` 选择 kubeconfig context；省略时由 client-go 使用 kubeconfig 当前 context 或集群内配置。`namespace` 覆盖 `K8S_NAMESPACE`，最终回退到 `default`。 |
+| `k8s` | `context`, `namespace` | 仅作为解析占位保留。`k8s` 是部署模式而不是 Agent driver：规范化会拒绝该结构，并提示删除 `agents.<name>.driver`、改为设置 `DEPLOYMENT_MODE=k8s`。旧 `context`/`namespace` 字段仍被解析器接受，只是为了让旧文件得到迁移错误而不是未知字段错误。 |
 | `firecracker` | `kernel`, `rootfs` | 仅保留在解析 schema 中；当前规范化会明确报 `unsupported runtime driver firecracker`，不可使用。 |
 
-k8s driver 通过 kubeconfig 构建 client：设置了显式的 `K8S_KUBECONFIG`/`KUBECONFIG`
-路径时使用该路径，否则使用 `~/.kube/config` 的加载规则；只有两者都解析不到配置时才回退到
-集群内配置。Sandbox Pod 通过 `K8S_RUNTIME_BASE_URL`（会覆盖
-`AGENT_COMPOSE_RUNTIME_BASE_URL`）配置的地址访问 daemon。对外支持的安装入口是
-`charts/agent-compose` Helm Chart：
+在 Kubernetes 上运行由部署模式选择，不由 driver 块选择。Kubernetes runtime 通过
+kubeconfig 构建 client：设置了显式的 `K8S_KUBECONFIG`/`KUBECONFIG` 路径时使用该
+路径，否则使用 `~/.kube/config` 的加载规则；只有两者都解析不到配置时才回退到集群内
+配置。Sandbox Pod 使用部署级 namespace：`K8S_NAMESPACE`，Helm Chart 从
+`runtime.sandboxNamespace` 设置它并默认取 release namespace，最终回退到
+`default`。Pod 通过 `K8S_RUNTIME_BASE_URL`（会覆盖
+`AGENT_COMPOSE_RUNTIME_BASE_URL`）配置的地址访问 daemon。Agent 级
+`driver.k8s.context` 和 `driver.k8s.namespace` 已移除，二者都由 daemon 的部署配置
+决定。`RUNTIME_DRIVER=k8s` 不保留兼容别名并会被拒绝；请改用
+`DEPLOYMENT_MODE=k8s`。对外支持的安装入口是 `charts/agent-compose` Helm Chart：
 
 ```bash
 helm install agent-compose ./charts/agent-compose \
@@ -876,10 +943,12 @@ helm install agent-compose ./charts/agent-compose \
   --create-namespace
 ```
 
-Helm release 的 namespace 会作为默认 `K8S_NAMESPACE`；Chart 也会根据这个
-namespace 渲染 daemon Service DNS 回调地址和 ClusterRoleBinding subject。Sandbox
-Pod 不会挂载 daemon 的数据 PVC，也不使用 `hostPath`；provision 好的 workspace 和
-provider home 配置通过 Kubernetes Exec 流式传入 Pod。
+Chart 设置 `DEPLOYMENT_MODE=k8s`，不设置 `RUNTIME_DRIVER`（Kubernetes 部署模式中
+该变量必须保持未设置）。Helm release 的 namespace 会作为默认 `K8S_NAMESPACE`；
+Chart 也会根据这个 namespace 渲染 daemon Service DNS 回调地址和
+ClusterRoleBinding subject。Sandbox Pod 不会挂载 daemon 的数据 PVC，也不使用
+`hostPath`；provision 好的 workspace 和 provider home 配置通过 Kubernetes Exec
+流式传入 Pod。
 
 为完整说明 schema，下面的结构可以被解析器识别，但当前会在规范化阶段失败：
 
@@ -1042,8 +1111,8 @@ volumes:
 
 同一 Agent 不能将多个条目挂到相同 `target`。短写使用 `:` 分隔，因此不适合包含冒号的 source/target，此时应使用长写。
 
-Kubernetes（`k8s`）driver 不支持本地 `bind` 挂载。bind 的 source 指向 daemon
-所在机器上的路径，而该路径在 Pod 内不可用。请改用 `driver: k8s` 的顶层命名
+Kubernetes 部署模式拒绝本地 `bind` 挂载。bind 的 source 指向 daemon 所在机器上
+的路径，而该路径在 Pod 内不可用。请改用 `driver: k8s` 的顶层命名
 Volume（由 PVC 提供）；配置校验阶段会直接拒绝 bind 挂载。
 
 ### `workspace`：Agent 选择或内联工作区
@@ -1110,7 +1179,7 @@ policy:
 - `retain` 保留已停止的 runtime 和私有可写层。Resume 必须使用同一个 runtime；runtime 意外丢失时不会静默重建。
 - `remove` 显式删除已停止的 Docker 容器、BoxLite box/私有磁盘，或 Microsandbox sandbox/私有 qcow2 overlay。Sandbox 元数据、事件、日志、workspace 和声明的持久挂载仍会保留。Resume 会创建新 runtime，因此只存在于私有可写层中的数据会丢失。
 
-Kubernetes driver 不接受 `retain`：Kubernetes Pod 没有“已停止但仍保留”的状态，停止 sandbox 会删除 Pod。请使用 `remove`，让 resume 根据镜像和持久挂载重新创建 Pod。若后续调度任务需要复用同一个运行中的 Pod，请使用 `sandbox_policy: sticky`；sticky 完成后会保持 Pod 运行，它与 stopped-runtime retention 是两种不同的生命周期策略。
+Kubernetes 部署模式不接受 `retain`：Kubernetes Pod 没有“已停止但仍保留”的状态，停止 sandbox 会删除 Pod。请使用 `remove`，让 resume 根据镜像和持久挂载重新创建 Pod。若后续调度任务需要复用同一个运行中的 Pod，请使用 `sandbox_policy: sticky`；sticky 完成后会保持 Pod 运行，它与 stopped-runtime retention 是两种不同的生命周期策略。
 
 有效策略会在 sandbox 创建时生成快照；之后修改项目配置只影响新 sandbox。
 
@@ -1658,9 +1727,38 @@ agents:
 
 顶层 `workspaces` 不会被自动选择。Agent 省略 `workspace` 时，即使项目只定义了一个条目，也不会配置 Workspace。需要使用时应设置 `workspace.name` 或内联 Workspace；不使用时应省略该 key，而不是写 `workspace: {}`。
 
+### 升级后省略 `driver` 的 Agent
+
+省略 `agents.<name>.driver` 不再被规范化成显式的 `driver: docker`。规范化结果
+中该字段保持为空，Agent 因此继承 daemon 的默认 driver：Docker 部署模式为
+`RUNTIME_DRIVER`，Kubernetes 部署模式为 Kubernetes runtime。由于 canonical
+spec 不再包含合成的默认 driver，YAML 中省略 `driver` 的项目重新 apply 时 spec
+hash 会变化一次并产生一次新的 revision。显式声明 `driver` 的项目保持原有的
+canonical 输出和 hash。`RUNTIME_DRIVER` 现在会真正作用于省略 `driver` 的 Agent；
+显式的 Agent `driver` 仍然覆盖它。已经 apply 的项目会保留其 revision 中记录的
+driver；要继承新的 `RUNTIME_DRIVER`，需要重新 apply。在已有数据目录上切换
+`DEPLOYMENT_MODE` 不属于迁移：请重新 apply 项目，让它们按新的部署模式重新校验。
+Volume 记录保留已存储的 driver，当前部署模式只列出并管理它允许的 volume
+driver；在另一种模式下创建的 volume 在切回对应模式前不会显示。
+
+### 移除 Agent 级 Kubernetes driver 配置
+
+`k8s` 是部署模式，不是 Agent driver。用于 Kubernetes 部署的项目需要删除所有
+`agents.<name>.driver` 块（包括带有旧 `context` 和 `namespace` 字段的
+`driver.k8s`），并在 daemon 上设置 `DEPLOYMENT_MODE=k8s`（Helm Chart 会设置）。
+Kubernetes context 和 namespace 现在只来自部署配置
+（`K8S_KUBECONFIG`/`KUBECONFIG` 与 `K8S_NAMESPACE`，或 Chart 的
+`runtime.sandboxNamespace`）。旧的 Agent 级 Kubernetes driver 配置不做迁移。
+升级 Kubernetes 部署时还需要同步升级 CLI：旧 CLI 仍会为省略 driver 的 Agent 补上
+默认 `docker`，从而发送 Kubernetes daemon 会拒绝的 driver。
+
 ### 选择未编译或运行条件不满足的 driver
 
-配置 schema 通过不代表 runtime 一定可启动。BoxLite/Microsandbox 只在 Linux 完整构建中编译，并依赖 KVM 和对应运行时制品；Docker 需要可达的 Docker daemon。
+配置 schema 通过不代表 runtime 一定可启动。在 Docker 部署模式下，
+BoxLite/Microsandbox 只在 Linux 完整构建中编译，并依赖 KVM 和对应运行时制品；
+Docker 需要可达的 Docker daemon；`k8s` 不能作为 Agent driver 选择。在 Kubernetes
+部署模式下，runtime 固定为 `k8s`，需要可达的 Kubernetes API 以及 Chart 配置的
+RBAC。
 
 ## 最小配置示例
 

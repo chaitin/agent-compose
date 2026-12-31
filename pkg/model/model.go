@@ -533,8 +533,6 @@ type VMState struct {
 	StoppedAt        time.Time `json:"stopped_at,omitempty"`
 	LastError        string    `json:"last_error,omitempty"`
 	BootstrapRef     string    `json:"bootstrap_ref,omitempty"`
-	K8sContext       string    `json:"k8s_context,omitempty"`
-	K8sNamespace     string    `json:"k8s_namespace,omitempty"`
 	// EgressPolicy is what the engine knew about this sandbox's outbound network
 	// policy when it created the runtime that is running now. It is recorded at
 	// creation because the answer cannot be recovered afterwards: a runtime

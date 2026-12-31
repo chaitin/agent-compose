@@ -87,6 +87,11 @@ type RunHostDependencies struct {
 	Publisher               HostPublisher
 	CommandRequiresCleanup  func(scheduler domain.Scheduler, request domain.SchedulerCommandRequest) bool
 	LinkedSandboxIDFromJSON func(method, requestJSON, responseJSON string) string
+	// DefaultRuntimeDriver is the daemon's effective runtime driver
+	// (RUNTIME_DRIVER, or Kubernetes in Kubernetes deployment mode). Command
+	// sandbox reuse resolves an omitted driver to it so steps asking for the
+	// same effective configuration share one sandbox.
+	DefaultRuntimeDriver string
 }
 
 type RuntimeHost struct {
@@ -406,7 +411,7 @@ func (h *RuntimeHost) ensureCommandSession(ctx context.Context, request domain.S
 	if !cleanupSession {
 		return h.deps.Sessions.Ensure(ctx, h.scheduler, request, false)
 	}
-	configKey, err := commandSandboxConfigKey(h.scheduler, request)
+	configKey, err := commandSandboxConfigKey(h.scheduler, request, h.deps.DefaultRuntimeDriver)
 	if err != nil {
 		return nil, "", fmt.Errorf("resolve command sandbox configuration: %w", err)
 	}

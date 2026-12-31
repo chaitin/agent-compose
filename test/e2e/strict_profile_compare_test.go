@@ -83,7 +83,6 @@ func TestE2EStrictProfileCompare(t *testing.T) {
 			extraEnv := map[string]string{
 				"AGENT_COMPOSE_RUNTIME_BASE_URL": baseURL,
 				"AGENT_COMPOSE_SOCKET":           filepath.Join(root, "agent-compose.sock"),
-				"RUNTIME_DRIVER":                 driver,
 				"NO_PROXY":                       "127.0.0.1,localhost",
 				"no_proxy":                       "127.0.0.1,localhost",
 				"STRICT_TEST_TOKEN":              "strict-secret-token",
@@ -100,10 +99,14 @@ func TestE2EStrictProfileCompare(t *testing.T) {
 			switch driver {
 			case "docker":
 			case "microsandbox":
+				extraEnv["RUNTIME_DRIVER"] = driver
 				extraEnv["MICROSANDBOX_DEFAULT_IMAGE"] = image
 				extraEnv["AGENT_COMPOSE_SANDBOX_HOST_MODE"] = "managed"
 				extraEnv["AGENT_COMPOSE_SANDBOX_HOST_SOCKET"] = filepath.Join(os.TempDir(), fmt.Sprintf("strict-host-%d.sock", time.Now().UnixNano()))
 			case "k8s":
+				// Kubernetes is a deployment mode, not an agent driver. The
+				// deployment fixes the runtime and RUNTIME_DRIVER must stay unset.
+				extraEnv["DEPLOYMENT_MODE"] = "k8s"
 				kubeconfig := strings.TrimSpace(os.Getenv("AGENT_COMPOSE_E2E_STRICT_COMPARE_KUBECONFIG"))
 				if kubeconfig == "" {
 					kubeconfig = strings.TrimSpace(os.Getenv("KUBECONFIG"))
@@ -295,7 +298,12 @@ func strictCompareAgent(driver, name, allowBody string) string {
 	if allowBody != "" {
 		block += "    policy:\n      network:\n        default: deny-all\n        allow:\n" + allowBody
 	}
-	return block + "    driver:\n      " + driver + ": {}\n"
+	// A Kubernetes deployment fixes the runtime, so its agents omit the driver
+	// configuration and inherit the deployment runtime.
+	if driver != "k8s" {
+		block += "    driver:\n      " + driver + ": {}\n"
+	}
+	return block
 }
 
 func startStrictCompareSandbox(t *testing.T, ctx context.Context, binary, baseURL, projectRoot, agent string) string {

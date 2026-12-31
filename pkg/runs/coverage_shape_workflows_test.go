@@ -2176,7 +2176,7 @@ func testProjectRunStickyReplacement(t *testing.T, inUse bool) {
 	}
 
 	fixture.configDB.revision.SpecJSON = `{"agents":[{"name":"worker","env":[{"name":"BUG_VALUE","value":"A"}]}]}`
-	firstHash, err := schedulers.SchedulerSandboxConfigHash(scheduler)
+	firstHash, err := schedulers.SchedulerSandboxConfigHash(scheduler, fixture.config.RuntimeDriver)
 	if err != nil {
 		t.Fatalf("SchedulerSandboxConfigHash(A) returned error: %v", err)
 	}
@@ -2196,7 +2196,7 @@ func testProjectRunStickyReplacement(t *testing.T, inUse bool) {
 	scheduler.Summary.ProjectRevision = 2
 	fixture.configDB.revision = domain.ProjectRevisionRecord{ProjectID: "project-1", Revision: 2, SpecJSON: `{"agents":[{"name":"worker","env":[{"name":"BUG_VALUE","value":"B"}]}]}`}
 	fixture.configDB.project.CurrentRevision = 2
-	secondHash, err := schedulers.SchedulerSandboxConfigHash(scheduler)
+	secondHash, err := schedulers.SchedulerSandboxConfigHash(scheduler, fixture.config.RuntimeDriver)
 	if err != nil {
 		t.Fatalf("SchedulerSandboxConfigHash(B) returned error: %v", err)
 	}

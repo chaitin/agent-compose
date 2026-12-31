@@ -110,7 +110,7 @@ func (r *k8sRuntime) WriteGuestFile(ctx context.Context, sandbox *Sandbox, vmSta
 	if content == nil {
 		// Execution cleanup can race an explicit stop. An absent Pod already
 		// has no guest files; deleting a catalog must never recreate it.
-		client, _, err := r.client(vmState.K8sContext)
+		client, _, err := r.client()
 		if err != nil {
 			return err
 		}

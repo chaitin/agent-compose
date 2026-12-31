@@ -622,6 +622,97 @@ agents:
 	if !strings.Contains(string(data), `"volumes"`) || !strings.Contains(string(data), `"cache"`) {
 		t.Fatalf("canonical JSON missing volumes: %s", data)
 	}
+	if !strings.Contains(string(data), `"driver":"local"`) {
+		t.Fatalf("declared volume driver missing from canonical JSON: %s", data)
+	}
+}
+
+func TestNormalizeVolumeDriverInheritsDeploymentDefault(t *testing.T) {
+	normalized := mustNormalizeCompose(t, `
+name: volume-driver-default
+volumes:
+  cache:
+    labels:
+      purpose: cache
+agents:
+  worker:
+    provider: codex
+`, nil)
+	if got := normalized.Volumes["cache"].Driver; got != "" {
+		t.Fatalf("volume driver = %q, want empty to inherit the deployment default", got)
+	}
+	data, err := normalized.MarshalCanonicalJSON(false)
+	if err != nil {
+		t.Fatalf("MarshalCanonicalJSON returned error: %v", err)
+	}
+	if strings.Contains(string(data), `"driver"`) {
+		t.Fatalf("omitted volume driver leaked into canonical JSON: %s", data)
+	}
+	parsed, err := ParseCanonicalJSON(data)
+	if err != nil {
+		t.Fatalf("ParseCanonicalJSON returned error: %v", err)
+	}
+	if got := parsed.Volumes["cache"].Driver; got != "" {
+		t.Fatalf("parsed volume driver = %q, want empty inherited driver", got)
+	}
+	roundTrip, err := parsed.MarshalCanonicalJSON(false)
+	if err != nil {
+		t.Fatalf("round-trip MarshalCanonicalJSON returned error: %v", err)
+	}
+	if string(roundTrip) != string(data) {
+		t.Fatalf("round-trip canonical JSON differs:\n got: %s\nwant: %s", roundTrip, data)
+	}
+	// An omitted driver is not the same declaration as an explicit local
+	// driver: the deployment decides which driver the empty declaration means.
+	explicitLocal := mustNormalizeCompose(t, `
+name: volume-driver-default
+volumes:
+  cache:
+    driver: local
+    labels:
+      purpose: cache
+agents:
+  worker:
+    provider: codex
+`, nil)
+	if mustHash(t, normalized) == mustHash(t, explicitLocal) {
+		t.Fatal("omitted volume driver must keep a different hash from explicit local")
+	}
+}
+
+func TestNormalizeVolumeDriverSyntax(t *testing.T) {
+	tests := []struct {
+		name    string
+		driver  string
+		want    string
+		wantErr bool
+	}{
+		{name: "trimmed and lowercased", driver: " LOCAL ", want: "local"},
+		{name: "k8s accepted", driver: "k8s", want: "k8s"},
+		{name: "deployment defined driver accepted", driver: "ebs.csi.aws.com", want: "ebs.csi.aws.com"},
+		{name: "driver value is not restricted to built-ins", driver: "custom_storage", want: "custom_storage"},
+		{name: "whitespace rejected", driver: "bad driver", wantErr: true},
+		{name: "leading digit rejected", driver: "1nfs", wantErr: true},
+		{name: "path separator rejected", driver: "nfs/foo", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spec := mustParseCompose(t, "name: volume-driver-syntax\nvolumes:\n  cache:\n    driver: \""+tt.driver+"\"\nagents: {}\n")
+			normalized, err := Normalize(spec, NormalizeOptions{})
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "volumes.cache.driver") {
+					t.Fatalf("Normalize error = %v, want a volume driver syntax error", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Normalize returned error: %v", err)
+			}
+			if got := normalized.Volumes["cache"].Driver; got != tt.want {
+				t.Fatalf("volume driver = %q, want %q", got, tt.want)
+			}
+		})
+	}
 }
 
 func TestNormalizePreservesValidAgentNames(t *testing.T) {
@@ -681,7 +772,7 @@ func TestNormalizeRejectsInvalidAgentName(t *testing.T) {
 	}
 }
 
-func TestNormalizeDefaultsDriver(t *testing.T) {
+func TestNormalizeOmitsDriverByDefault(t *testing.T) {
 	spec := mustParseCompose(t, `
 name: defaults
 agents:
@@ -693,8 +784,15 @@ agents:
 	if err != nil {
 		t.Fatalf("Normalize returned error: %v", err)
 	}
-	if got := normalized.Agents[0].Driver; got == nil || got.Name != DriverDocker || got.Docker == nil {
-		t.Fatalf("driver = %#v, want default docker", got)
+	if got := normalized.Agents[0].Driver; got != nil {
+		t.Fatalf("driver = %#v, want nil for an omitted driver", got)
+	}
+	data, err := normalized.MarshalCanonicalJSON(false)
+	if err != nil {
+		t.Fatalf("MarshalCanonicalJSON returned error: %v", err)
+	}
+	if strings.Contains(string(data), `"driver"`) {
+		t.Fatalf("omitted driver leaked into canonical JSON: %s", data)
 	}
 }
 
@@ -827,23 +925,31 @@ agents:
 	}
 }
 
-func TestNormalizeRejectsK8sLocalBindMount(t *testing.T) {
+func TestNormalizeRejectsK8sAgentDriver(t *testing.T) {
 	spec := mustParseCompose(t, `
-name: k8s-bind
+name: k8s-driver
 agents:
   worker:
     provider: codex
     driver:
-      k8s: {}
-    volumes:
-      - type: bind
-        source: ./fixtures
-        target: /fixtures
+      k8s:
+        context: production
+        namespace: agents
 `)
 
 	_, err := Normalize(spec, NormalizeOptions{})
-	if err == nil || !strings.Contains(err.Error(), "agents.worker.volumes[0].type") || !strings.Contains(err.Error(), "does not support local bind mounts") {
-		t.Fatalf("Normalize error = %v", err)
+	if err == nil {
+		t.Fatalf("expected Normalize to fail for a k8s agent driver")
+	}
+	for _, want := range []string{
+		"agents.worker.driver.k8s",
+		"k8s is a deployment mode, not an agent driver",
+		"remove agents.worker.driver",
+		"DEPLOYMENT_MODE=k8s",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("Normalize error = %q, want %q", err, want)
+		}
 	}
 }
 

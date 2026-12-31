@@ -10,6 +10,7 @@ import (
 	"github.com/chaitin/agent-compose/pkg/apierror"
 	"github.com/chaitin/agent-compose/pkg/compose"
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
+	"github.com/chaitin/agent-compose/pkg/deployment"
 	"github.com/chaitin/agent-compose/pkg/egress"
 	"github.com/chaitin/agent-compose/proto/agentcompose/v2/errdetail"
 )
@@ -142,6 +143,58 @@ func TestAgentNetworkPolicyReportsRejectADeclarationTheEngineCannotRead(t *testi
 	}}
 	if _, err := agentNetworkPolicyReports(spec, nil, nil); err == nil {
 		t.Fatal("agentNetworkPolicyReports() error = nil, want a rejection of the unknown default")
+	}
+}
+
+// TestAgentNetworkPolicyReportsResolveOmittedDriverFromDaemonDefault pins that
+// an agent without an explicit driver is reported for the daemon's effective
+// runtime driver: the Kubernetes runtime in Kubernetes deployment mode, and
+// RUNTIME_DRIVER (default docker) in Docker deployment mode.
+func TestAgentNetworkPolicyReportsResolveOmittedDriverFromDaemonDefault(t *testing.T) {
+	spec := &compose.NormalizedProjectSpec{Agents: []compose.NormalizedAgentSpec{
+		normalizedAgentWithNetwork("worker", "", &compose.NormalizedSandboxNetworkSpec{Default: compose.SandboxNetworkDefaultDenyAll}),
+	}}
+	tests := []struct {
+		name                 string
+		config               *appconfig.Config
+		wantDriver           string
+		wantK8sNetworkPolicy bool
+	}{
+		{name: "nil config defaults to docker", config: nil, wantDriver: "docker"},
+		{name: "empty config defaults to docker", config: &appconfig.Config{}, wantDriver: "docker"},
+		{name: "runtime driver default", config: &appconfig.Config{RuntimeDriver: "boxlite"}, wantDriver: "boxlite"},
+		{name: "runtime driver default changes attribution", config: &appconfig.Config{RuntimeDriver: "microsandbox"}, wantDriver: "microsandbox"},
+		{
+			name: "k8s deployment mode defaults to the kubernetes runtime",
+			config: &appconfig.Config{
+				DeploymentMode:     deployment.ModeK8s,
+				RuntimeDriver:      appconfig.RuntimeDriverK8s,
+				SandboxInitEnabled: true,
+				SandboxInitEgress:  "enforce",
+			},
+			wantDriver:           appconfig.RuntimeDriverK8s,
+			wantK8sNetworkPolicy: true,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			reports, err := agentNetworkPolicyReports(spec, staticMediation{drivers: map[string]bool{test.wantDriver: true}}, test.config)
+			if err != nil {
+				t.Fatalf("agentNetworkPolicyReports() error = %v", err)
+			}
+			if len(reports) != 1 || reports[0].Driver != test.wantDriver {
+				t.Fatalf("reports = %+v, want one report for driver %q", reports, test.wantDriver)
+			}
+			found := false
+			for _, mechanism := range reports[0].Mechanisms {
+				if mechanism == "kubernetes_network_policy" {
+					found = true
+				}
+			}
+			if found != test.wantK8sNetworkPolicy {
+				t.Fatalf("mechanisms = %v, want kubernetes_network_policy = %t", reports[0].Mechanisms, test.wantK8sNetworkPolicy)
+			}
+		})
 	}
 }
 

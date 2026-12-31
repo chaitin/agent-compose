@@ -134,7 +134,7 @@ func TestSandboxDriverPreflightAsksTheRuntimeForTheSandboxsDriver(t *testing.T) 
 	driver, session := newPreflightSandboxDriverFixture(t, provider)
 	session.Summary.Driver = ""
 
-	err := driver.PreflightSandboxRuntime(ctx, session, domain.VMState{Driver: driverpkg.RuntimeDriverBoxlite, K8sContext: "cluster-a"})
+	err := driver.PreflightSandboxRuntime(ctx, session, domain.VMState{Driver: driverpkg.RuntimeDriverBoxlite})
 	if !errors.Is(err, preflightErr) {
 		t.Fatalf("PreflightSandboxRuntime error = %v, want the runtime's own refusal", err)
 	}

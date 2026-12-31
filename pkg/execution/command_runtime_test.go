@@ -10,6 +10,7 @@ import (
 	"time"
 
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
+	"github.com/chaitin/agent-compose/pkg/deployment"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
@@ -87,15 +88,27 @@ func TestCommandRuntimeHelperWorkflows(t *testing.T) {
 }
 
 func TestBuildSandboxExecEnvK8sRuntimeBaseURL(t *testing.T) {
-	cfg := &appconfig.Config{
-		RuntimeBaseURL:    "http://engine.example:7412",
-		K8sRuntimeBaseURL: "http://pods.example:7412",
+	tests := []struct {
+		name   string
+		mode   deployment.Mode
+		driver string
+		want   string
+	}{
+		{name: "docker deployment", mode: deployment.ModeDocker, driver: "docker", want: "http://engine.example:7412"},
+		{name: "kubernetes deployment", mode: deployment.ModeK8s, driver: "k8s", want: "http://pods.example:7412"},
 	}
-	for driver, want := range map[string]string{"k8s": cfg.K8sRuntimeBaseURL, "docker": cfg.RuntimeBaseURL} {
-		session := &domain.Sandbox{Summary: domain.SandboxSummary{Driver: driver}}
-		env := BuildSandboxExecEnv(t.Context(), cfg, session, "/root")
-		if got := env["AGENT_COMPOSE_RUNTIME_BASE_URL"]; got != want {
-			t.Errorf("%s exec runtime URL = %q, want %q", driver, got, want)
-		}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &appconfig.Config{
+				DeploymentMode:    tc.mode,
+				RuntimeBaseURL:    "http://engine.example:7412",
+				K8sRuntimeBaseURL: "http://pods.example:7412",
+			}
+			session := &domain.Sandbox{Summary: domain.SandboxSummary{Driver: tc.driver}}
+			env := BuildSandboxExecEnv(t.Context(), cfg, session, "/root")
+			if got := env["AGENT_COMPOSE_RUNTIME_BASE_URL"]; got != tc.want {
+				t.Errorf("exec runtime URL = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

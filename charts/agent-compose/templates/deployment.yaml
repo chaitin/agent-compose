@@ -56,8 +56,8 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           env:
-            - name: RUNTIME_DRIVER
-              value: {{ .Values.runtime.driver | quote }}
+            - name: DEPLOYMENT_MODE
+              value: "k8s"
             - name: K8S_NAMESPACE
               value: {{ include "agent-compose.sandboxNamespace" . | quote }}
             - name: DATA_ROOT

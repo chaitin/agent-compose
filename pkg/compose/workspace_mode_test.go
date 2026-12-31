@@ -37,7 +37,13 @@ func TestWorkspaceDeliveryAuthoringMatrix(t *testing.T) {
 							}
 							normalized, err := Normalize(spec, NormalizeOptions{})
 							mount := strings.EqualFold(strings.TrimSpace(mode), "mount")
-							valid := mode != "map" && (!readonly || mount) && (!mount || provider == "file" && (driverName == "default" || driverName == "docker"))
+							// Normalize enforces the declaration's own shape plus the
+							// constraints of an explicit driver. Whether a mount is
+							// allowed for an omitted driver depends on the deployment's
+							// effective runtime and is checked by ValidateRuntimeDriver.
+							// A k8s agent driver is rejected outright as a deployment mode.
+							valid := mode != "map" && (!readonly || mount) && (!mount || provider == "file") &&
+								driverName != "k8s" && (!mount || driverName == "default" || driverName == "docker")
 							if (err == nil) != valid {
 								t.Fatalf("Normalize error = %v, valid = %t", err, valid)
 							}
@@ -56,6 +62,39 @@ func TestWorkspaceDeliveryAuthoringMatrix(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+func TestWorkspaceMountDefersEffectiveDriverValidation(t *testing.T) {
+	spec := mustParseCompose(t, `
+name: mount-effective-driver
+agents:
+  worker:
+    provider: codex
+    workspace:
+      provider: file
+      path: .
+      mode: mount
+`)
+	normalized, err := Normalize(spec, NormalizeOptions{})
+	if err != nil {
+		t.Fatalf("Normalize returned error: %v", err)
+	}
+	agent := normalized.Agents[0]
+	if agent.Driver != nil {
+		t.Fatalf("driver = %#v, want nil for an omitted driver", agent.Driver)
+	}
+	if err := agent.ValidateRuntimeDriver(DriverDocker); err != nil {
+		t.Fatalf("docker effective driver rejected the mount: %v", err)
+	}
+	if err := agent.ValidateRuntimeDriver(DriverK8s); err != nil {
+		t.Fatalf("k8s effective driver must defer mount policy to the deployment: %v", err)
+	}
+	for _, driver := range []string{DriverBoxlite, DriverMicrosandbox} {
+		err := agent.ValidateRuntimeDriver(driver)
+		if err == nil || err.Path != "agents.worker.workspace.mode" || !strings.Contains(err.Message, "only supported by the docker driver") {
+			t.Fatalf("%s: ValidateRuntimeDriver error = %v, want workspace mount rejection", driver, err)
 		}
 	}
 }

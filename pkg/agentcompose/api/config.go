@@ -52,6 +52,11 @@ func (h *workspaceSettings) createWorkspaceConfig(ctx context.Context, item doma
 		if _, err := workspaces.ValidateFileWorkspaceConfig(h.config, workspaceID, configJSON); err != nil {
 			return domain.WorkspaceConfig{}, err
 		}
+	}
+	if err := h.validateWorkspacePresetForDeployment(workspaceType, configJSON); err != nil {
+		return domain.WorkspaceConfig{}, err
+	}
+	if workspaceType == "file" {
 		if err := h.checkFileWorkspaceContentCreatable(workspaceID); err != nil {
 			return domain.WorkspaceConfig{}, workspaceContentError(err)
 		}
@@ -91,6 +96,9 @@ func (h *workspaceSettings) updateWorkspaceConfig(ctx context.Context, requested
 			return domain.WorkspaceConfig{}, err
 		}
 	}
+	if err := h.validateWorkspacePresetForDeployment(workspaceType, configJSON); err != nil {
+		return domain.WorkspaceConfig{}, err
+	}
 	wasFile := strings.EqualFold(strings.TrimSpace(previous.Type), "file")
 	if workspaceType == "file" {
 		if err := h.checkFileWorkspaceContentCreatable(requested.ID); err != nil {
@@ -129,6 +137,20 @@ func (h *workspaceSettings) updateWorkspaceConfig(ctx context.Context, requested
 		}
 	}
 	return item, nil
+}
+
+// validateWorkspacePresetForDeployment keeps selectable workspace presets
+// consistent with the deployment policy. The same runtime check gates using an
+// already stored preset, so a preset created before a deployment mode change
+// cannot bypass the policy either.
+func (h *workspaceSettings) validateWorkspacePresetForDeployment(workspaceType, configJSON string) error {
+	if h == nil || h.config == nil || !h.config.IsKubernetesDeployment() {
+		return nil
+	}
+	return workspaces.ValidateWorkspaceRuntimeDriver(&domain.SandboxWorkspace{
+		Type:       workspaceType,
+		ConfigJSON: configJSON,
+	}, "k8s")
 }
 
 func (h *workspaceSettings) deleteWorkspaceConfig(ctx context.Context, workspaceID string) error {

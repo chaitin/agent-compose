@@ -390,7 +390,11 @@ type DriverSpec struct {
 	Docker       *DockerDriverSpec       `yaml:"docker,omitempty" json:"docker,omitempty"`
 	Microsandbox *MicrosandboxDriverSpec `yaml:"microsandbox,omitempty" json:"microsandbox,omitempty"`
 	Firecracker  *FirecrackerDriverSpec  `yaml:"firecracker,omitempty" json:"firecracker,omitempty"`
-	K8s          *K8sDriverSpec          `yaml:"k8s,omitempty" json:"k8s,omitempty"`
+	// K8s is a parse-only tombstone: Kubernetes is a deployment mode selected
+	// by DEPLOYMENT_MODE, not an agent driver. The key stays in the schema so
+	// the stable YAML contract keeps accepting it and normalization can report
+	// an actionable migration error instead of an unknown-field parse error.
+	K8s *K8sDriverSpec `yaml:"k8s,omitempty" json:"k8s,omitempty"`
 }
 
 type BoxliteDriverSpec struct {
@@ -411,10 +415,11 @@ type FirecrackerDriverSpec struct {
 	Rootfs string `yaml:"rootfs,omitempty" json:"rootfs,omitempty"`
 }
 
-// K8sDriverSpec selects which cluster and namespace an agent's sandbox Pods
-// run in. Both fields are optional overrides: an empty Context defers to the
-// kubeconfig's own current-context (or in-cluster config), and an empty
-// Namespace defers to the daemon-wide K8S_NAMESPACE default.
+// K8sDriverSpec is a parse-only tombstone carried for the stable YAML contract
+// and for reading historical persisted specs. Normalization rejects an agent's
+// k8s driver; Kubernetes is a deployment mode. The fields are never read at
+// runtime: the cluster and namespace come from the daemon's K8S_KUBECONFIG and
+// K8S_NAMESPACE deployment configuration.
 type K8sDriverSpec struct {
 	Context   string `yaml:"context,omitempty" json:"context,omitempty"`
 	Namespace string `yaml:"namespace,omitempty" json:"namespace,omitempty"`

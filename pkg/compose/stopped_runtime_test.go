@@ -78,29 +78,23 @@ func TestNormalizeAgentRejectsUnknownStoppedRuntimePolicy(t *testing.T) {
 	}
 }
 
-func TestNormalizeAgentRejectsK8sStoppedRuntimeRetention(t *testing.T) {
-	_, err := Normalize(&ProjectSpec{Name: "project", Agents: map[string]AgentSpec{
-		"worker": {
-			Driver:  &DriverSpec{K8s: &K8sDriverSpec{}},
-			Sandbox: &SandboxSpec{StoppedRuntimePolicy: domain.StoppedRuntimePolicyRetain},
-		},
-	}}, NormalizeOptions{})
-	if err == nil || !strings.Contains(err.Error(), "agents.worker.sandbox.stopped_runtime_policy") || !strings.Contains(err.Error(), "k8s does not support retain") {
-		t.Fatalf("Normalize error = %v, want k8s retain validation error", err)
-	}
-}
-
-func TestNormalizeAgentAllowsK8sStoppedRuntimeRemoval(t *testing.T) {
+// A Kubernetes deployment's restriction on retained runtimes is deployment
+// policy, not a compose schema constraint: normalization keeps the declaration,
+// and effective-driver validation defers k8s restrictions to the deployment.
+func TestNormalizeAgentDefersK8sStoppedRuntimePolicy(t *testing.T) {
 	normalized, err := Normalize(&ProjectSpec{Name: "project", Agents: map[string]AgentSpec{
 		"worker": {
-			Driver:  &DriverSpec{K8s: &K8sDriverSpec{}},
-			Sandbox: &SandboxSpec{StoppedRuntimePolicy: domain.StoppedRuntimePolicyRemove},
+			Sandbox: &SandboxSpec{StoppedRuntimePolicy: domain.StoppedRuntimePolicyRetain},
 		},
 	}}, NormalizeOptions{})
 	if err != nil {
 		t.Fatalf("Normalize returned error: %v", err)
 	}
-	if got := normalized.Agents[0].PolicyBlock().StoppedRuntimePolicy; got != domain.StoppedRuntimePolicyRemove {
-		t.Fatalf("stopped runtime policy = %q, want %q", got, domain.StoppedRuntimePolicyRemove)
+	agent := normalized.Agents[0]
+	if got := agent.PolicyBlock().StoppedRuntimePolicy; got != domain.StoppedRuntimePolicyRetain {
+		t.Fatalf("stopped runtime policy = %q, want %q", got, domain.StoppedRuntimePolicyRetain)
+	}
+	if err := agent.ValidateRuntimeDriver(DriverK8s); err != nil {
+		t.Fatalf("k8s effective driver validation = %v, want nil (deployment policy owns retain)", err)
 	}
 }

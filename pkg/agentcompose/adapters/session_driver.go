@@ -74,6 +74,9 @@ func (d *SandboxDriver) runtimeForSession(session *domain.Sandbox) (string, Sand
 	if err != nil {
 		return "", nil, err
 	}
+	if err := d.Config.RuntimeDriverAllowed(driver); err != nil {
+		return "", nil, domain.ClassifyError(domain.ErrFailedPrecondition, "", err)
+	}
 	if !driverpkg.RuntimeDriverSupportsStoppedRuntimeRetention(driver) && sandboxes.EffectiveStoppedRuntimePolicy(session) == domain.StoppedRuntimePolicyRetain {
 		return "", nil, domain.ClassifyError(
 			domain.ErrFailedPrecondition,

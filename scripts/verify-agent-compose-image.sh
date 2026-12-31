@@ -98,7 +98,7 @@ jq -e \
        end);
    .Os == "linux" and
    .Architecture == $arch and
-   (image_env.RUNTIME_DRIVER == "docker") and
+   (image_env | has("RUNTIME_DRIVER") | not) and
    (image_env.BOXLITE_RUNTIME_DIR == "/app/boxlite/runtime") and
    (image_env.MICROSANDBOX_HOME == "/data/microsandbox") and
    (image_env.MICROSANDBOX_MSB_PATH == "/app/microsandbox/bin/msb") and

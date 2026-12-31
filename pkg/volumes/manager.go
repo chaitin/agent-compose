@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/chaitin/agent-compose/pkg/deployment"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
 
@@ -40,6 +41,8 @@ type Manager struct {
 	Sandboxes SandboxStore
 	Project   ProjectVolumeStore
 	Drivers   map[string]Driver
+
+	mode deployment.Mode
 }
 
 type BindResolver struct {
@@ -59,7 +62,14 @@ type PruneResult struct {
 }
 
 func NewManager(store Store, drivers ...Driver) *Manager {
-	manager := &Manager{Store: store, Drivers: make(map[string]Driver)}
+	return NewManagerForMode(deployment.ModeDocker, store, drivers...)
+}
+
+// NewManagerForMode creates a volume manager bounded by a deployment mode.
+// The mode decides the default driver for volumes that declare none and which
+// drivers the manager may operate; the zero mode is the Docker deployment.
+func NewManagerForMode(mode deployment.Mode, store Store, drivers ...Driver) *Manager {
+	manager := &Manager{Store: store, Drivers: make(map[string]Driver), mode: mode.Effective()}
 	if project, ok := store.(ProjectVolumeStore); ok {
 		manager.Project = project
 	}
@@ -76,7 +86,11 @@ func (m *Manager) Create(ctx context.Context, item domain.VolumeRecord) (domain.
 	if m == nil || m.Store == nil {
 		return domain.VolumeRecord{}, fmt.Errorf("volume store is required")
 	}
-	item.Driver = NormalizeDriver(item.Driver)
+	driverName, err := m.resolveDriver(item.Driver)
+	if err != nil {
+		return domain.VolumeRecord{}, err
+	}
+	item.Driver = driverName
 	driver, err := m.driver(item.Driver)
 	if err != nil {
 		return domain.VolumeRecord{}, err
@@ -99,6 +113,16 @@ func (m *Manager) Create(ctx context.Context, item domain.VolumeRecord) (domain.
 	return created, nil
 }
 
+// Lookup reads volume metadata without invoking the storage backend. It is used
+// to validate a declared volume against an existing record without creating or
+// probing anything.
+func (m *Manager) Lookup(ctx context.Context, nameOrID string) (domain.VolumeRecord, bool, error) {
+	if m == nil || m.Store == nil {
+		return domain.VolumeRecord{}, false, fmt.Errorf("volume store is required")
+	}
+	return m.Store.GetVolumeIfExists(ctx, nameOrID)
+}
+
 func (m *Manager) Ensure(ctx context.Context, item domain.VolumeRecord) (domain.VolumeRecord, bool, error) {
 	if m == nil || m.Store == nil {
 		return domain.VolumeRecord{}, false, fmt.Errorf("volume store is required")
@@ -107,12 +131,24 @@ func (m *Manager) Ensure(ctx context.Context, item domain.VolumeRecord) (domain.
 	if err != nil {
 		return domain.VolumeRecord{}, false, err
 	}
-	if existing, found, err := m.Store.GetVolumeIfExists(ctx, name); err != nil {
+	requested, err := m.resolveDriver(item.Driver)
+	if err != nil {
+		return domain.VolumeRecord{}, false, err
+	}
+	if existing, found, err := m.Lookup(ctx, name); err != nil {
 		return domain.VolumeRecord{}, false, err
 	} else if found {
+		existingDriver, err := m.storedRecordDriver(existing.Driver)
+		if err != nil {
+			return domain.VolumeRecord{}, false, err
+		}
+		if strings.TrimSpace(item.Driver) != "" && existingDriver != requested {
+			return domain.VolumeRecord{}, false, fmt.Errorf("%w: existing volume %q uses driver %q, not %q; use a different volume name or migrate its data first", domain.ErrFailedPrecondition, name, existingDriver, requested)
+		}
 		return existing, false, nil
 	}
 	item.Name = name
+	item.Driver = requested
 	created, err := m.Create(ctx, item)
 	return created, true, err
 }
@@ -136,11 +172,30 @@ func (m *Manager) List(ctx context.Context, options domain.VolumeListOptions) ([
 	if m == nil || m.Store == nil {
 		return nil, fmt.Errorf("volume store is required")
 	}
-	options.Driver = NormalizeDriver(options.Driver)
-	if strings.TrimSpace(options.Driver) == domain.VolumeDriverLocal || strings.TrimSpace(options.Driver) == domain.VolumeDriverK8s || strings.TrimSpace(options.Driver) == "" {
-		return m.Store.ListVolumes(ctx, options)
+	requested := strings.ToLower(strings.TrimSpace(options.Driver))
+	if requested != "" && !deployment.VolumeDriverAllowed(m.mode, requested) {
+		return nil, fmt.Errorf("%w: volume driver %q is not available in %s deployment mode; allowed volume drivers: %s", domain.ErrInvalidArgument, options.Driver, m.mode.Effective(), strings.Join(deployment.AllowedVolumeDrivers(m.mode), ", "))
 	}
-	return nil, fmt.Errorf("volume driver %q is not configured", options.Driver)
+	options.Driver = requested
+	items, err := m.Store.ListVolumes(ctx, options)
+	if err != nil {
+		return nil, err
+	}
+	filtered := make([]domain.VolumeRecord, 0, len(items))
+	for _, item := range items {
+		driver := strings.ToLower(strings.TrimSpace(item.Driver))
+		if driver == "" {
+			driver = deployment.DefaultVolumeDriver(m.mode)
+		}
+		if !deployment.VolumeDriverAllowed(m.mode, driver) {
+			continue
+		}
+		if requested != "" && driver != requested {
+			continue
+		}
+		filtered = append(filtered, item)
+	}
+	return filtered, nil
 }
 
 func (m *Manager) ReplaceProjectVolumes(ctx context.Context, projectID string, links map[string]domain.ProjectVolumeLink) error {
@@ -320,7 +375,11 @@ func (m *Manager) ResolveMounts(ctx context.Context, specs []domain.VolumeMountS
 					return nil, nil, err
 				}
 			}
-			driver, err := m.driver(record.Driver)
+			driverName, err := m.resolveDriver(record.Driver)
+			if err != nil {
+				return nil, nil, err
+			}
+			driver, err := m.driver(driverName)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -335,7 +394,7 @@ func (m *Manager) ResolveMounts(ctx context.Context, specs []domain.VolumeMountS
 				Target:   spec.Target,
 				ReadOnly: spec.ReadOnly,
 				VolumeID: record.ID,
-				Driver:   record.Driver,
+				Driver:   driverName,
 				HostPath: hostPath,
 			}
 		default:
@@ -350,13 +409,40 @@ func (m *Manager) ResolveMounts(ctx context.Context, specs []domain.VolumeMountS
 }
 
 func (m *Manager) driver(name string) (Driver, error) {
-	name = NormalizeDriver(name)
 	if m == nil {
 		return nil, fmt.Errorf("volume manager is required")
 	}
-	driver, ok := m.Drivers[name]
+	driverName, err := m.resolveDriver(name)
+	if err != nil {
+		return nil, err
+	}
+	driver, ok := m.Drivers[driverName]
 	if !ok {
-		return nil, fmt.Errorf("volume driver %q is not configured", name)
+		return nil, fmt.Errorf("volume driver %q is not configured", driverName)
+	}
+	return driver, nil
+}
+
+func (m *Manager) resolveDriver(declared string) (string, error) {
+	if m == nil {
+		return "", fmt.Errorf("volume manager is required")
+	}
+	driver, err := deployment.ResolveVolumeDriver(m.mode, declared)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", domain.ErrInvalidArgument, err)
+	}
+	return driver, nil
+}
+
+// storedRecordDriver canonicalizes the driver stored on an existing volume and
+// rejects a record the deployment mode cannot manage.
+func (m *Manager) storedRecordDriver(driver string) (string, error) {
+	driver = strings.ToLower(strings.TrimSpace(driver))
+	if driver == "" {
+		return deployment.DefaultVolumeDriver(m.mode), nil
+	}
+	if !deployment.VolumeDriverAllowed(m.mode, driver) {
+		return "", fmt.Errorf("%w: existing volume driver %q is not available in %s deployment mode; allowed volume drivers: %s", domain.ErrInvalidArgument, driver, m.mode.Effective(), strings.Join(deployment.AllowedVolumeDrivers(m.mode), ", "))
 	}
 	return driver, nil
 }

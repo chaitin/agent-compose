@@ -10,5 +10,12 @@ Access the API locally:
   agent-compose --host http://127.0.0.1:{{ .Values.service.port }} status
 
 The default sandbox namespace is {{ include "agent-compose.sandboxNamespace" . }}.
-Set agents.<name>.driver.k8s.namespace to target another namespace; the
+Set runtime.sandboxNamespace to create sandbox Pods in another namespace; the
 namespace must already exist and the daemon ServiceAccount must have access.
+
+This release runs the daemon in Kubernetes deployment mode (DEPLOYMENT_MODE=k8s):
+sandboxes always use the Kubernetes runtime, so projects, runs, and the CLI
+cannot select another driver, and RUNTIME_DRIVER must remain unset. Agents
+inherit the runtime and must not declare agents.<name>.driver. Local bind
+mounts, local workspaces or skills, local agent builds, and local volumes are
+rejected; project volumes default to the Kubernetes volume driver.

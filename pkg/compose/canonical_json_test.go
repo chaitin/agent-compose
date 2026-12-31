@@ -62,6 +62,58 @@ agents:
 	}
 }
 
+func TestParseCanonicalJSONPreservesOmittedDriver(t *testing.T) {
+	normalized := mustNormalizeCompose(t, `
+name: omitted-driver
+volumes:
+  cache:
+    labels:
+      purpose: cache
+agents:
+  worker:
+    provider: codex
+`, nil)
+	data, err := normalized.MarshalCanonicalJSON(false)
+	if err != nil {
+		t.Fatalf("MarshalCanonicalJSON returned error: %v", err)
+	}
+	if strings.Contains(string(data), `"driver"`) {
+		t.Fatalf("omitted drivers leaked into canonical JSON: %s", data)
+	}
+	parsed, err := ParseCanonicalJSON(data)
+	if err != nil {
+		t.Fatalf("ParseCanonicalJSON returned error: %v", err)
+	}
+	if parsed.Agents[0].Driver != nil {
+		t.Fatalf("parsed agent driver = %#v, want nil", parsed.Agents[0].Driver)
+	}
+	if parsed.Volumes["cache"].Driver != "" {
+		t.Fatalf("parsed volume driver = %q, want empty", parsed.Volumes["cache"].Driver)
+	}
+	roundTrip, err := parsed.MarshalCanonicalJSON(false)
+	if err != nil {
+		t.Fatalf("round-trip MarshalCanonicalJSON returned error: %v", err)
+	}
+	if !bytes.Equal(roundTrip, data) {
+		t.Fatalf("round-trip canonical JSON differs:\n got: %s\nwant: %s", roundTrip, data)
+	}
+}
+
+// TestParseCanonicalJSONReadsHistoricalK8sDriver keeps persisted specs from
+// older releases loadable: k8s was once an agent driver, and the field remains
+// only as a parse-only tombstone for historical data. New declarations are
+// rejected by Normalize.
+func TestParseCanonicalJSONReadsHistoricalK8sDriver(t *testing.T) {
+	parsed, err := ParseCanonicalJSON([]byte(`{"name":"legacy","agents":[{"name":"worker","driver":{"name":"k8s","k8s":{"context":"production","namespace":"agents"}},"enabled":true}]}`))
+	if err != nil {
+		t.Fatalf("ParseCanonicalJSON returned error: %v", err)
+	}
+	driver := parsed.Agents[0].Driver
+	if driver == nil || driver.Name != DriverK8s || driver.K8s == nil || driver.K8s.Context != "production" || driver.K8s.Namespace != "agents" {
+		t.Fatalf("parsed driver = %#v, want the historical k8s declaration preserved", driver)
+	}
+}
+
 func TestParseCanonicalJSONDefaultsHistoricalAgentEnabled(t *testing.T) {
 	parsed, err := ParseCanonicalJSON([]byte(`{"name":"historical","agents":[{"name":"missing"},{"name":"disabled","enabled":false}]}`))
 	if err != nil {

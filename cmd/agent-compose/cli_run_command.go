@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"github.com/chaitin/agent-compose/pkg/agentcompose/api"
 	"github.com/chaitin/agent-compose/pkg/compose"
-	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
+	"github.com/chaitin/agent-compose/pkg/config"
 	"github.com/chaitin/agent-compose/pkg/identity"
 	agentcomposev2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 	"github.com/chaitin/agent-compose/proto/agentcompose/v2/agentcomposev2connect"
@@ -467,7 +467,7 @@ func normalizeComposeRunOptions(cmd *cobra.Command, options composeRunOptions) (
 		return options, commandExitError{Code: exitCodeUsage, Err: fmt.Errorf("run --rm cannot be combined with --keep-running")}
 	}
 	if options.Driver != "" {
-		driver, err := driverpkg.ResolveSandboxRuntimeDriver(options.Driver, "")
+		driver, err := config.SelectableRuntimeDriver(options.Driver)
 		if err != nil {
 			return options, commandExitError{Code: exitCodeUsage, Err: fmt.Errorf("run --driver: %w", err)}
 		}

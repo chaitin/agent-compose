@@ -97,25 +97,22 @@ func k8sPodWaitingReason(pod *corev1.Pod) (reason, message string, stuck bool) {
 	return "", "", false
 }
 
-// k8sClientEntry is one lazily-built, cached client for a single kubeconfig
-// context (see k8sRuntime.client).
+// k8sClientEntry is the lazily-built, cached client for the deployment's
+// kubeconfig (see k8sRuntime.client).
 type k8sClientEntry struct {
 	clientset  kubernetes.Interface
 	restConfig *rest.Config
 }
 
 type k8sRuntime struct {
-	config           *appconfig.Config
-	defaultNamespace string
+	config *appconfig.Config
 
-	// clients caches one client per kubeconfig context, keyed by context
-	// name ("" is the daemon-wide default: current-context / in-cluster
-	// config). Agents can override which context they run in via
-	// driver.k8s.context, so a single cached client is not enough once more
-	// than one context is in play - each distinct context needs its own
-	// client, built once and reused (see client below).
-	clientsMu sync.Mutex
-	clients   map[string]*k8sClientEntry
+	// The deployment's kubeconfig (K8S_KUBECONFIG/KUBECONFIG, otherwise the
+	// default loading rules) is the only client configuration: the Kubernetes
+	// runtime is fixed to the deployment and does not honor per-agent context
+	// overrides. A single client is built on first use and reused.
+	clientMu     sync.Mutex
+	cachedClient *k8sClientEntry
 
 	// newExecutor builds the transport for one Kubernetes exec subresource
 	// call. Defaults to remotecommand.NewSPDYExecutor; overridden in tests
@@ -131,18 +128,16 @@ type k8sRuntime struct {
 }
 
 // newK8sRuntime builds a Kubernetes Pod runtime driver. It does not touch the
-// cluster or the filesystem at construction time: agent-compose always
-// constructs every compiled driver at startup regardless of which one is
-// selected, so building the kubeconfig-backed client eagerly here would break
-// startup for anyone who compiled in k8s support but runs a different
-// driver. Clients are built lazily on first use instead.
+// cluster or the filesystem at construction time: the daemon constructs its
+// runtime provider before any sandbox is requested, so building the
+// kubeconfig-backed client eagerly here would make startup depend on a cluster
+// that may not be configured or reachable yet. Clients are built lazily on
+// first use instead.
 func newK8sRuntime(config *appconfig.Config, proxyStateReader ProxyStateReader) (SandboxRuntime, error) {
 	// config.K8sNamespace is never empty here: pkg/config already defaults it
 	// to "default" when K8S_NAMESPACE is unset.
 	return &k8sRuntime{
 		config:           config,
-		defaultNamespace: strings.TrimSpace(config.K8sNamespace),
-		clients:          make(map[string]*k8sClientEntry),
 		newExecutor:      remotecommand.NewSPDYExecutor,
 		proxyStateReader: proxyStateReader,
 	}, nil
@@ -164,29 +159,27 @@ func (r *k8sRuntime) resolveProxyState(sandboxID string, fallback ProxyState) Pr
 	return proxyState
 }
 
-// namespaceFor resolves the namespace a sandbox's Pods live in: the
-// sandbox's driver.k8s.namespace override if set, otherwise the daemon-wide
-// K8S_NAMESPACE default.
-func (r *k8sRuntime) namespaceFor(vmState VMState) string {
-	return firstNonEmpty(strings.TrimSpace(vmState.K8sNamespace), r.defaultNamespace)
+// namespace returns the namespace every sandbox Pod in this deployment lives
+// in. The deployment's K8S_NAMESPACE is the only source; per-agent namespace
+// overrides are not supported.
+func (r *k8sRuntime) namespace() string {
+	if r == nil || r.config == nil {
+		return ""
+	}
+	return strings.TrimSpace(r.config.K8sNamespace)
 }
 
-// client lazily builds and caches one Kubernetes client per kubeconfig
-// context, so agents whose driver.k8s.context differs from each other (or
-// from the daemon default) are each routed to the right cluster instead of
-// silently reusing whichever client happened to be built first. Cluster auth
-// for a given context follows kubectl's own convention: an explicit
-// K8S_KUBECONFIG/KUBECONFIG path if set, otherwise the default
-// ~/.kube/config loading rules, otherwise in-cluster config
-// (clientcmd.DeferredLoadingClientConfig falls back to in-cluster on an
-// empty merged config, same as clientcmd.BuildConfigFromFlags does).
-func (r *k8sRuntime) client(contextName string) (kubernetes.Interface, *rest.Config, error) {
-	contextName = strings.TrimSpace(contextName)
-
-	r.clientsMu.Lock()
-	defer r.clientsMu.Unlock()
-	if entry, ok := r.clients[contextName]; ok {
-		return entry.clientset, entry.restConfig, nil
+// client lazily builds and caches the Kubernetes client for the deployment's
+// kubeconfig. Cluster auth follows kubectl's own convention: an explicit
+// K8S_KUBECONFIG/KUBECONFIG path if set, otherwise the default ~/.kube/config
+// loading rules, otherwise in-cluster config (clientcmd.DeferredLoadingClientConfig
+// falls back to in-cluster on an empty merged config, same as
+// clientcmd.BuildConfigFromFlags does).
+func (r *k8sRuntime) client() (kubernetes.Interface, *rest.Config, error) {
+	r.clientMu.Lock()
+	defer r.clientMu.Unlock()
+	if r.cachedClient != nil {
+		return r.cachedClient.clientset, r.cachedClient.restConfig, nil
 	}
 
 	// NewDefaultClientConfigLoadingRules, not a bare &ClientConfigLoadingRules{}:
@@ -199,30 +192,26 @@ func (r *k8sRuntime) client(contextName string) (kubernetes.Interface, *rest.Con
 	if explicitPath := strings.TrimSpace(r.config.K8sKubeconfigPath); explicitPath != "" {
 		loadingRules.ExplicitPath = explicitPath
 	}
-	overrides := &clientcmd.ConfigOverrides{}
-	if contextName != "" {
-		overrides.CurrentContext = contextName
-	}
 	// A failed build is not cached: it's usually transient (kubeconfig
 	// mounted but not yet written, a context temporarily unreachable), and
-	// this map has no TTL/invalidation - caching the error would make a
+	// this cache has no TTL/invalidation - caching the error would make a
 	// one-time failure permanent for the rest of the daemon's process
 	// lifetime, surviving even after whatever caused it is fixed.
-	restConfig, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loadingRules, overrides).ClientConfig()
+	restConfig, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loadingRules, &clientcmd.ConfigOverrides{}).ClientConfig()
 	if err != nil {
 		// A missing or unreadable kubeconfig is a deployment fact the operator
 		// must fix, not a daemon fault. Classifying it keeps callers from
 		// reporting it as an internal error; the message text is unchanged.
 		return nil, nil, domain.ClassifyError(domain.ErrFailedPrecondition,
-			fmt.Sprintf("load kubernetes client config for context %q: verify K8S_KUBECONFIG/KUBECONFIG", contextName), err)
+			"load kubernetes client config: verify K8S_KUBECONFIG/KUBECONFIG", err)
 	}
 	clientset, err := kubernetes.NewForConfig(restConfig)
 	if err != nil {
 		return nil, nil, domain.ClassifyError(domain.ErrFailedPrecondition,
-			fmt.Sprintf("build kubernetes client for context %q", contextName), err)
+			"build kubernetes client", err)
 	}
 	entry := &k8sClientEntry{clientset: clientset, restConfig: restConfig}
-	r.clients[contextName] = entry
+	r.cachedClient = entry
 	return entry.clientset, entry.restConfig, nil
 }
 
@@ -234,7 +223,7 @@ func (r *k8sRuntime) EnsureSandbox(ctx context.Context, sandbox *Sandbox, vmStat
 	if _, err := sandboxWorkspaceMount(sandbox, RuntimeDriverK8s); err != nil {
 		return SandboxVMInfo{}, err
 	}
-	clientset, _, err := r.client(vmState.K8sContext)
+	clientset, _, err := r.client()
 	if err != nil {
 		return SandboxVMInfo{}, err
 	}
@@ -276,10 +265,10 @@ func (r *k8sRuntime) EnsureSandbox(ctx context.Context, sandbox *Sandbox, vmStat
 			// still doesn't guarantee the name is free yet, hence the
 			// explicit wait below rather than proceeding straight to
 			// createPod.
-			if err := clientset.CoreV1().Pods(r.namespaceFor(vmState)).Delete(ctx, pod.Name, metav1.DeleteOptions{GracePeriodSeconds: new(int64)}); err != nil && !apierrors.IsNotFound(err) {
+			if err := clientset.CoreV1().Pods(r.namespace()).Delete(ctx, pod.Name, metav1.DeleteOptions{GracePeriodSeconds: new(int64)}); err != nil && !apierrors.IsNotFound(err) {
 				return SandboxVMInfo{}, fmt.Errorf("delete stale k8s pod %s (%s): %w", pod.Name, reason, err)
 			}
-			if err := r.waitForPodDeleted(ctx, clientset, r.namespaceFor(vmState), pod.Name, k8sPodDeleteTimeout); err != nil {
+			if err := r.waitForPodDeleted(ctx, clientset, r.namespace(), pod.Name, k8sPodDeleteTimeout); err != nil {
 				return SandboxVMInfo{}, fmt.Errorf("wait for stale k8s pod %s (%s) deletion: %w", pod.Name, reason, err)
 			}
 			ok = false
@@ -305,13 +294,13 @@ func (r *k8sRuntime) EnsureSandbox(ctx context.Context, sandbox *Sandbox, vmStat
 		return SandboxVMInfo{}, err
 	}
 	if pod.Status.Phase != corev1.PodRunning {
-		attempt := k8sEnsureAttemptState{Namespace: r.namespaceFor(vmState), PodName: pod.Name, Created: created}
+		attempt := k8sEnsureAttemptState{Namespace: r.namespace(), PodName: pod.Name, Created: created}
 		pod, err = r.waitForPodRunning(ctx, clientset, attempt.Namespace, attempt.PodName)
 		if err != nil {
 			return SandboxVMInfo{}, r.cleanupK8sPodAfterEnsureFailure(ctx, clientset, attempt, err)
 		}
 	}
-	return r.ensureSandboxResult(ctx, clientset, r.namespaceFor(vmState), pod, vmState, effective)
+	return r.ensureSandboxResult(ctx, clientset, r.namespace(), pod, vmState, effective)
 }
 
 // k8sPodNeedsRecreate reports whether pod cannot serve as-is and must be
@@ -352,7 +341,7 @@ func k8sPodNeedsRecreate(pod *corev1.Pod, effective ProxyState) (reason string, 
 // whether this Pod's jupyter would have come up given more time, so it
 // must not be punished for a timeout that was never its own.
 func (r *k8sRuntime) k8sSandboxUsesInit(ctx context.Context, sandbox *Sandbox, vmState VMState) (bool, error) {
-	clientset, _, err := r.client(vmState.K8sContext)
+	clientset, _, err := r.client()
 	if err != nil {
 		return false, err
 	}
@@ -493,7 +482,7 @@ func (r *k8sRuntime) createPod(ctx context.Context, clientset kubernetes.Interfa
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
-			Namespace: r.namespaceFor(vmState),
+			Namespace: r.namespace(),
 			Annotations: map[string]string{
 				k8sSandboxLabelID: sandbox.Summary.ID,
 			},
@@ -557,7 +546,7 @@ func (r *k8sRuntime) createPod(ctx context.Context, clientset kubernetes.Interfa
 			}
 		}
 	}
-	created, err := clientset.CoreV1().Pods(r.namespaceFor(vmState)).Create(ctx, pod, metav1.CreateOptions{})
+	created, err := clientset.CoreV1().Pods(r.namespace()).Create(ctx, pod, metav1.CreateOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("create k8s pod for sandbox %s: %w", sandbox.Summary.ID, err)
 	}
@@ -569,7 +558,7 @@ func (r *k8sRuntime) podVolumeSpecs(sandbox *Sandbox, vmState VMState) ([]corev1
 		return nil, nil, nil
 	}
 	appconfig.ApplyDefaultGuestPaths(r.config)
-	namespace := r.namespaceFor(vmState)
+	namespace := r.namespace()
 	volumes := make([]corev1.Volume, 0, len(sandbox.VolumeMounts))
 	mounts := make([]corev1.VolumeMount, 0, len(sandbox.VolumeMounts))
 	volumeNames := make(map[string]string, len(sandbox.VolumeMounts))
@@ -795,7 +784,7 @@ func (r *k8sRuntime) podName(sandbox *Sandbox, vmState VMState) string {
 // name agent-compose would create, then by label selector — mirroring the
 // docker driver's ID -> name -> label lookup order (see findContainer).
 func (r *k8sRuntime) findPod(ctx context.Context, clientset kubernetes.Interface, sandbox *Sandbox, vmState VMState) (*corev1.Pod, bool, error) {
-	namespace := r.namespaceFor(vmState)
+	namespace := r.namespace()
 	for _, lookup := range []string{strings.TrimSpace(vmState.BoxID), r.podName(sandbox, vmState)} {
 		if lookup == "" {
 			continue
@@ -848,7 +837,7 @@ func k8sSandboxLabelValue(sandboxID string) string {
 // until some unrelated call happens to invoke findPod, which silently
 // recreates an empty Pod under the same name.
 func (r *k8sRuntime) IsSandboxAlive(ctx context.Context, sandbox *Sandbox, vmState VMState) (bool, error) {
-	clientset, _, err := r.client(vmState.K8sContext)
+	clientset, _, err := r.client()
 	if err != nil {
 		return false, err
 	}
@@ -873,7 +862,7 @@ func (r *k8sRuntime) RemoveSandbox(ctx context.Context, sandbox *Sandbox, vmStat
 // StopSandbox and RemoveSandbox resolve to the same operation for this
 // driver in v1.
 func (r *k8sRuntime) deletePod(ctx context.Context, sandbox *Sandbox, vmState VMState) (bool, error) {
-	clientset, _, err := r.client(vmState.K8sContext)
+	clientset, _, err := r.client()
 	if err != nil {
 		return false, err
 	}
@@ -884,7 +873,7 @@ func (r *k8sRuntime) deletePod(ctx context.Context, sandbox *Sandbox, vmState VM
 	if !ok {
 		return true, nil
 	}
-	if err := clientset.CoreV1().Pods(r.namespaceFor(vmState)).Delete(ctx, pod.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+	if err := clientset.CoreV1().Pods(r.namespace()).Delete(ctx, pod.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 		return false, fmt.Errorf("delete k8s pod %s: %w", pod.Name, err)
 	}
 	return false, nil
@@ -994,7 +983,7 @@ func (r *k8sRuntime) newExecutorFor(ctx context.Context, request k8sExecRequest,
 		return nil, fmt.Errorf("k8s exec command is required")
 	}
 
-	clientset, restConfig, err := r.client(vmState.K8sContext)
+	clientset, restConfig, err := r.client()
 	if err != nil {
 		return nil, err
 	}
@@ -1023,7 +1012,7 @@ func (r *k8sRuntime) newExecutorFor(ctx context.Context, request k8sExecRequest,
 	script := k8sExecScript(spec, r.config.GuestWorkspacePath)
 	req := restClient.Post().
 		Resource("pods").
-		Namespace(r.namespaceFor(vmState)).
+		Namespace(r.namespace()).
 		Name(pod.Name).
 		SubResource("exec").
 		VersionedParams(k8sPodExecOptions(script, withStdin), scheme.ParameterCodec)

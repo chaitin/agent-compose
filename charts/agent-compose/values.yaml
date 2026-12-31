@@ -12,7 +12,9 @@ nameOverride: ""
 fullnameOverride: ""
 
 runtime:
-  driver: k8s
+  # This chart always deploys the daemon in Kubernetes deployment mode
+  # (DEPLOYMENT_MODE=k8s). The sandbox runtime is fixed to Kubernetes and no
+  # agent, run, or RUNTIME_DRIVER may select a different driver.
   # Empty means the Helm release namespace. Set this only when the daemon's
   # ServiceAccount is intentionally allowed to create sandbox Pods elsewhere.
   sandboxNamespace: ""
@@ -56,8 +58,9 @@ tolerations: []
 affinity: {}
 
 # Additional daemon environment variables. Do not override the managed
-# RUNTIME_DRIVER, K8S_NAMESPACE, DATA_ROOT, HTTP_LISTEN,
-# AGENT_COMPOSE_RUNTIME_LISTEN_ADDR, AGENT_COMPOSE_RUNTIME_BASE_URL, or
-# DEFAULT_IMAGE entries.
+# DEPLOYMENT_MODE, K8S_NAMESPACE, DATA_ROOT, HTTP_LISTEN,
+# AGENT_COMPOSE_RUNTIME_LISTEN_ADDR, AGENT_COMPOSE_RUNTIME_BASE_URL,
+# K8S_RUNTIME_BASE_URL, or DEFAULT_IMAGE entries. Do not set RUNTIME_DRIVER:
+# Kubernetes deployment mode requires it to be unset.
 extraEnv: []
 extraEnvFrom: []

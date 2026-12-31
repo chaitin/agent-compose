@@ -52,7 +52,7 @@ func (c *Controller) prepareProjectRunWorkspace(ctx context.Context, run domain.
 		if c == nil || c.config == nil {
 			return nil, fmt.Errorf("config is required")
 		}
-		driver, err := driverpkg.ResolveSandboxRuntimeDriver(run.Driver, c.config.RuntimeDriver)
+		driver, err := c.effectiveRunRuntimeDriver(run.Driver)
 		if err != nil {
 			return nil, err
 		}

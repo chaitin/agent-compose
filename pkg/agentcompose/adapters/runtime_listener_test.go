@@ -10,6 +10,7 @@ import (
 	"github.com/samber/do/v2"
 
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
+	"github.com/chaitin/agent-compose/pkg/deployment"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	"github.com/chaitin/agent-compose/pkg/egress"
 	domain "github.com/chaitin/agent-compose/pkg/model"
@@ -89,10 +90,16 @@ func TestEgressProxyBypassDefaultPortAndNamedControlPort(t *testing.T) {
 }
 
 func TestRuntimeListenerProxyAndEngineUseGuestEndpoint(t *testing.T) {
-	for _, tc := range []struct{ name, driver, listen, want string }{
-		{"Pod override", "k8s", ":7412", "pods.example:7412"},
-		{"other drivers", "docker", ":7412", "engine.example:7412"},
-		{"external port without split", "docker", "", "engine.example:7412"},
+	for _, tc := range []struct {
+		name   string
+		mode   deployment.Mode
+		driver string
+		listen string
+		want   string
+	}{
+		{"Pod override", deployment.ModeK8s, "k8s", ":7412", "pods.example:7412"},
+		{"other drivers", deployment.ModeDocker, "docker", ":7412", "engine.example:7412"},
+		{"external port without split", deployment.ModeDocker, "docker", "", "engine.example:7412"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &appconfig.Config{
@@ -100,6 +107,7 @@ func TestRuntimeListenerProxyAndEngineUseGuestEndpoint(t *testing.T) {
 				RuntimeListenAddr: tc.listen,
 				RuntimeBaseURL:    "http://engine.example:7412",
 				K8sRuntimeBaseURL: "http://pods.example:7412",
+				DeploymentMode:    tc.mode,
 			}
 			session := networkPolicyTestSession()
 			session.Summary.Driver = tc.driver

@@ -152,7 +152,7 @@ func parseSandboxMemoryMiB(value string) (uint32, error) {
 // accepts only an integer, and BoxLite's fractional quota is best-effort (it
 // starts the VM with ceil(n) unthrottled vCPUs when the host cgroup write
 // fails), so a fractional declaration could run with more CPU than declared.
-func validateSandboxResourcesForDriver(path, driver string, resources *NormalizedSandboxResourcesSpec) error {
+func validateSandboxResourcesForDriver(path, driver string, resources *NormalizedSandboxResourcesSpec) *ValidationError {
 	if resources == nil || resources.CPUMillis == 0 {
 		return nil
 	}

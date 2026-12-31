@@ -15,7 +15,7 @@ func newCLIRunCommand(cli *cliOptions) *cobra.Command {
 	cmd.Flags().StringVar(&options.Prompt, "prompt", "", "Prompt to send to the agent")
 	cmd.Flags().StringVar(&options.Command, "command", "", "Bash command to execute in the agent sandbox")
 	cmd.Flags().StringVar(&options.SandboxID, "sandbox", "", "Reuse an existing sandbox")
-	cmd.Flags().StringVar(&options.Driver, "driver", "", "Runtime driver override for a new sandbox")
+	cmd.Flags().StringVar(&options.Driver, "driver", "", "Runtime driver override for a new sandbox: docker, boxlite, or microsandbox. Omit to inherit the daemon default")
 	cmd.Flags().BoolVar(&options.KeepRunning, "keep-running", false, "Keep the sandbox runtime running after completion")
 	cmd.Flags().BoolVar(&options.Remove, "rm", false, "Remove a newly created sandbox after run completion")
 	cmd.Flags().BoolVar(&options.Jupyter, "jupyter", false, "Enable Jupyter for this run")

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
+	"github.com/chaitin/agent-compose/pkg/deployment"
 	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
 	"github.com/chaitin/agent-compose/pkg/execution"
 	"github.com/chaitin/agent-compose/pkg/internal/testutil"
@@ -136,7 +137,7 @@ func (p fakeRuntimeProvider) ForSession(*domain.Sandbox) (SandboxRuntime, error)
 
 func TestSandboxDriverRejectsStoppedRuntimeRetentionForK8s(t *testing.T) {
 	driver := newTestSandboxDriver(
-		&appconfig.Config{RuntimeDriver: driverpkg.RuntimeDriverK8s},
+		&appconfig.Config{DeploymentMode: deployment.ModeK8s, RuntimeDriver: driverpkg.RuntimeDriverK8s},
 		nil,
 		nil,
 		fakeRuntimeProvider{runtime: fakeSessionRuntime{}},
@@ -154,6 +155,37 @@ func TestSandboxDriverRejectsStoppedRuntimeRetentionForK8s(t *testing.T) {
 	sandbox.StoppedRuntimePolicy = domain.StoppedRuntimePolicyRemove
 	if err := driver.ValidateSandboxRuntime(sandbox); err != nil {
 		t.Fatalf("ValidateSandboxRuntime with remove returned error: %v", err)
+	}
+}
+
+func TestSandboxDriverRejectsRecordedDriverOutsideDeploymentMode(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		config       *appconfig.Config
+		recorded     string
+		wantMismatch string
+	}{
+		{
+			name:         "docker deployment rejects recorded k8s sandbox",
+			config:       &appconfig.Config{DeploymentMode: deployment.ModeDocker, RuntimeDriver: driverpkg.RuntimeDriverDocker},
+			recorded:     driverpkg.RuntimeDriverK8s,
+			wantMismatch: "not allowed in docker deployment mode",
+		},
+		{
+			name:         "k8s deployment rejects recorded docker sandbox",
+			config:       &appconfig.Config{DeploymentMode: deployment.ModeK8s, RuntimeDriver: driverpkg.RuntimeDriverK8s},
+			recorded:     driverpkg.RuntimeDriverDocker,
+			wantMismatch: "not allowed in k8s deployment mode",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			driver := newTestSandboxDriver(tc.config, nil, nil, fakeRuntimeProvider{runtime: fakeSessionRuntime{}})
+			sandbox := &domain.Sandbox{Summary: domain.SandboxSummary{ID: "sandbox-mismatch", Driver: tc.recorded}}
+			err := driver.ValidateSandboxRuntime(sandbox)
+			if err == nil || !errors.Is(err, domain.ErrFailedPrecondition) || !strings.Contains(err.Error(), tc.wantMismatch) {
+				t.Fatalf("ValidateSandboxRuntime error = %v, want failed-precondition %q", err, tc.wantMismatch)
+			}
+		})
 	}
 }
 

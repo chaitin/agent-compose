@@ -24,7 +24,10 @@ func NormalizeName(name string) (string, error) {
 	return trimmed, nil
 }
 
-// NormalizeDriver defaults an empty driver to the local driver.
+// NormalizeDriver defaults an empty driver to the local driver for stored
+// record compatibility. Deployment-mode-aware code resolves an omitted driver
+// through deployment.ResolveVolumeDriver so a Kubernetes deployment inherits
+// the k8s driver instead.
 func NormalizeDriver(driver string) string {
 	driver = strings.ToLower(strings.TrimSpace(driver))
 	if driver == "" {

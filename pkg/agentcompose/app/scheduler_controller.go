@@ -73,6 +73,7 @@ func NewSchedulerController(di do.Injector) (*schedulers.Controller, error) {
 				Publisher:               controller,
 				CommandRequiresCleanup:  schedulers.CommandRequestRequiresCleanup,
 				LinkedSandboxIDFromJSON: adapters.SchedulerSandboxRPCLinkedSandboxID,
+				DefaultRuntimeDriver:    config.RuntimeDriver,
 			}, scheduler, execution, triggerEvent)
 		},
 	})

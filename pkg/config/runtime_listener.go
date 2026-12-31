@@ -15,11 +15,11 @@ const RuntimeListenAddrEnvName = "AGENT_COMPOSE_RUNTIME_LISTEN_ADDR"
 
 // RuntimeBaseURLForDriver keeps Pod creation, exec, the facade, the proxy and
 // engine allowances on the same address even when Pods use a different DNS name.
-func (c *Config) RuntimeBaseURLForDriver(driver string) string {
-	if strings.TrimSpace(driver) == "" {
-		driver = c.RuntimeDriver
-	}
-	if ResolveRuntimeDriver(driver) == RuntimeDriverK8s {
+// The deployment mode, not the sandbox's runtime driver, decides which address
+// guests can reach: Kubernetes Pods use K8S_RUNTIME_BASE_URL, and Docker
+// deployments use the daemon's configured runtime base URL.
+func (c *Config) RuntimeBaseURLForDriver(_ string) string {
+	if c.IsKubernetesDeployment() {
 		if base := strings.TrimRight(strings.TrimSpace(c.K8sRuntimeBaseURL), "/"); base != "" {
 			return base
 		}

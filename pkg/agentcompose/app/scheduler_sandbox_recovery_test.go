@@ -120,19 +120,20 @@ func TestReconcileOrphanedSchedulerSandboxes(t *testing.T) {
 		Summary:  domain.SchedulerSummary{ID: "sched", SandboxPolicy: domain.SchedulerSandboxPolicySticky},
 		Triggers: []domain.SchedulerTrigger{{ID: "trigger-a", SchedulerID: "sched"}},
 	}
-	stickyBaseHash := schedulerBaseHash(t, stickyScheduler)
+	stickyBaseHash := schedulerBaseHash(t, stickyScheduler, "docker")
 
 	tests := []struct {
-		name        string
-		sandboxes   []*domain.Sandbox
-		detached    map[string]bool
-		runs        map[string]domain.SchedulerRunSummary
-		batch       map[string]domain.SchedulerRunSummary
-		bindings    map[string]domain.SchedulerBinding
-		schedulers  map[string]domain.Scheduler
-		failOn      map[string]error
-		wantStopped []string
-		wantWarning string
+		name          string
+		sandboxes     []*domain.Sandbox
+		detached      map[string]bool
+		runs          map[string]domain.SchedulerRunSummary
+		batch         map[string]domain.SchedulerRunSummary
+		bindings      map[string]domain.SchedulerBinding
+		schedulers    map[string]domain.Scheduler
+		failOn        map[string]error
+		defaultDriver string
+		wantStopped   []string
+		wantWarning   string
 	}{
 		{
 			name:      "running owner is kept",
@@ -184,6 +185,15 @@ func TestReconcileOrphanedSchedulerSandboxes(t *testing.T) {
 			runs:       map[string]domain.SchedulerRunSummary{"sched/run-failed": failedRun},
 			bindings:   map[string]domain.SchedulerBinding{"sb-bound-hash": {SchedulerID: "sched", TriggerID: "trigger-a", SandboxID: "sb-bound-hash", SandboxConfigHash: "sha256:full-request", SchedulerConfigHash: stickyBaseHash}},
 			schedulers: map[string]domain.Scheduler{"sched": stickyScheduler},
+		},
+		{
+			name:          "sticky binding from another daemon default driver is reclaimed",
+			sandboxes:     []*domain.Sandbox{schedulerSandboxFixture("sb-other-default", "scheduler", "sched", "run-failed", "remove", before)},
+			runs:          map[string]domain.SchedulerRunSummary{"sched/run-failed": failedRun},
+			bindings:      map[string]domain.SchedulerBinding{"sb-other-default": {SchedulerID: "sched", TriggerID: "trigger-a", SandboxID: "sb-other-default", SandboxConfigHash: "sha256:full-request", SchedulerConfigHash: stickyBaseHash}},
+			schedulers:    map[string]domain.Scheduler{"sched": stickyScheduler},
+			defaultDriver: "boxlite",
+			wantStopped:   []string{"sb-other-default"},
 		},
 		{
 			name:        "retiring binding is reclaimed",
@@ -270,7 +280,17 @@ func TestReconcileOrphanedSchedulerSandboxes(t *testing.T) {
 			reader := &fakeSchedulerRunReader{detached: tc.detached, runs: tc.runs, batch: tc.batch, bindings: tc.bindings, schedulers: tc.schedulers}
 			stopper := &fakeSchedulerSandboxStopper{failOn: tc.failOn}
 
-			warnings := reconcileOrphanedSchedulerSandboxes(context.Background(), lister, reader, stopper, startedAt)
+			defaultDriver := tc.defaultDriver
+			if defaultDriver == "" {
+				defaultDriver = "docker"
+			}
+			warnings := reconcileOrphanedSchedulerSandboxes(context.Background(), schedulerSandboxRecoveryDeps{
+				Sandboxes:            lister,
+				Runs:                 reader,
+				Stopper:              stopper,
+				StartedAt:            startedAt,
+				DefaultRuntimeDriver: defaultDriver,
+			})
 
 			if strings.Join(stopper.stopped, ",") != strings.Join(tc.wantStopped, ",") {
 				t.Fatalf("stopped = %v, want %v (warnings: %v)", stopper.stopped, tc.wantStopped, warnings)
@@ -292,7 +312,13 @@ func TestReconcileOrphanedSchedulerSandboxesListError(t *testing.T) {
 	lister := &fakeSchedulerSandboxLister{err: errors.New("db down")}
 	reader := &fakeSchedulerRunReader{}
 	stopper := &fakeSchedulerSandboxStopper{}
-	warnings := reconcileOrphanedSchedulerSandboxes(context.Background(), lister, reader, stopper, time.Now().UTC())
+	warnings := reconcileOrphanedSchedulerSandboxes(context.Background(), schedulerSandboxRecoveryDeps{
+		Sandboxes:            lister,
+		Runs:                 reader,
+		Stopper:              stopper,
+		StartedAt:            time.Now().UTC(),
+		DefaultRuntimeDriver: "docker",
+	})
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "db down") {
 		t.Fatalf("warnings = %v, want the list error", warnings)
 	}
@@ -316,9 +342,9 @@ func containsString(values []string, want string) bool {
 	return false
 }
 
-func schedulerBaseHash(t *testing.T, scheduler domain.Scheduler) string {
+func schedulerBaseHash(t *testing.T, scheduler domain.Scheduler, defaultDriver string) string {
 	t.Helper()
-	hash, err := schedulers.SchedulerSandboxConfigHash(scheduler)
+	hash, err := schedulers.SchedulerSandboxConfigHash(scheduler, defaultDriver)
 	if err != nil {
 		t.Fatalf("SchedulerSandboxConfigHash: %v", err)
 	}

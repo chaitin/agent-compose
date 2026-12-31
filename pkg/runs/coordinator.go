@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/chaitin/agent-compose/internal/projects"
-	driverpkg "github.com/chaitin/agent-compose/pkg/driver"
+	appconfig "github.com/chaitin/agent-compose/pkg/config"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 	"github.com/chaitin/agent-compose/pkg/runlog"
 	"strings"
@@ -73,6 +73,7 @@ type StableRunIDFunc func(projectID, agentName, source, idempotencyKey string) (
 type Coordinator struct {
 	store       Store
 	stableRunID StableRunIDFunc
+	config      *appconfig.Config
 	now         func() time.Time
 	observer    RunObserver
 }
@@ -89,6 +90,14 @@ func NewCoordinator(store Store, stableRunID StableRunIDFunc) *Coordinator {
 
 func (c *Coordinator) WithObserver(observer RunObserver) *Coordinator {
 	c.observer = observer
+	return c
+}
+
+// WithConfig supplies the daemon configuration whose deployment mode and
+// default runtime driver resolve the driver a new run persists. A nil
+// configuration keeps the default Docker deployment and driver.
+func (c *Coordinator) WithConfig(config *appconfig.Config) *Coordinator {
+	c.config = config
 	return c
 }
 
@@ -173,9 +182,18 @@ func (c *Coordinator) BeginRun(ctx context.Context, req StartRequest) (domain.Pr
 	if !agent.Enabled {
 		return domain.ProjectRunRecord{}, fmt.Errorf("project agent %s is disabled", agent.ID)
 	}
-	driver := firstNonEmpty(req.Driver, agent.Driver, projectAgent.Driver)
-	if driver != "" {
-		driver, err = driverpkg.ResolveSandboxRuntimeDriver(driver, "")
+	var driver string
+	if existing, found, err := c.findRun(ctx, runID); err != nil {
+		return domain.ProjectRunRecord{}, err
+	} else if found {
+		// An idempotent retry returns the run the first attempt created. The
+		// driver policy may have changed since the accepted run, so a replay
+		// does not re-resolve its driver; the store's create path returns the
+		// existing row and still rejects a retry that switches the initiating
+		// scheduler or trigger.
+		driver = existing.Driver
+	} else {
+		driver, err = c.config.SelectRuntimeDriver(firstNonEmpty(req.Driver, agent.Driver, projectAgent.Driver))
 		if err != nil {
 			return domain.ProjectRunRecord{}, err
 		}
@@ -248,17 +266,35 @@ func (c *Coordinator) ExistingRun(ctx context.Context, req StartRequest) (domain
 	if err != nil {
 		return domain.ProjectRunRecord{}, false, err
 	}
-	run, err := c.store.GetProjectRun(ctx, identity.runID)
+	run, found, err := c.findRun(ctx, identity.runID)
+	if err != nil {
+		return domain.ProjectRunRecord{}, false, err
+	}
+	if !found {
+		return domain.ProjectRunRecord{}, false, nil
+	}
+	// The stable agent run ID predates manual trigger selection and does not
+	// include it. A retry may not switch the initiating scheduler or trigger.
+	if runRequestIdentityDiffers(run, req) {
+		return domain.ProjectRunRecord{}, false, domain.ClassifyError(domain.ErrAlreadyExists, "client_request_id belongs to another execution", nil)
+	}
+	return run, true, nil
+}
+
+// runRequestIdentityDiffers reports whether a retry would switch the
+// initiating scheduler execution or trigger of an existing run.
+func runRequestIdentityDiffers(run domain.ProjectRunRecord, req StartRequest) bool {
+	return run.SchedulerID != req.SchedulerID || run.SchedulerRunID != req.SchedulerRunID || run.TriggerID != req.TriggerID
+}
+
+// findRun loads a persisted run, reporting absence without an error.
+func (c *Coordinator) findRun(ctx context.Context, runID string) (domain.ProjectRunRecord, bool, error) {
+	run, err := c.store.GetProjectRun(ctx, runID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, domain.ErrNotFound) {
 			return domain.ProjectRunRecord{}, false, nil
 		}
 		return domain.ProjectRunRecord{}, false, err
-	}
-	// The stable agent run ID predates manual trigger selection and does not
-	// include it. A retry may not switch the initiating scheduler or trigger.
-	if run.SchedulerID != req.SchedulerID || run.SchedulerRunID != req.SchedulerRunID || run.TriggerID != req.TriggerID {
-		return domain.ProjectRunRecord{}, false, domain.ClassifyError(domain.ErrAlreadyExists, "client_request_id belongs to another execution", nil)
 	}
 	return run, true, nil
 }

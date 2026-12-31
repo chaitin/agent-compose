@@ -32,7 +32,7 @@
 
 - **声明式 compose 模型**（`agent-compose.yml`），支持 `${ENV}` 插值。
 - **多 provider guest agent**：Codex、Claude Code、OpenCode、Pi、DSH CLI。
-- **四种 runtime driver**：`docker`（默认）、`boxlite`（microVM）、`microsandbox`、`k8s`（Kubernetes Pod）。
+- **两种部署模式**：`docker`（默认；可选 `docker`、`boxlite` 或 `microsandbox` runtime driver）与 `k8s`（Kubernetes Pod）。
 - **scheduler**：`cron`、`interval`、`timeout`、`event` 四种 trigger，或内联 JavaScript scheduler 脚本。
 - **事件触发与 webhook**，支持事件驱动的 agent run。
 - **workspace** 从本地目录或 Git 仓库拉取。
@@ -82,7 +82,7 @@ cd <安装脚本打印的目录>
 docker compose --profile with-ui up -d
 ```
 
-installer 还会预先拉取 sandbox guest 镜像，避免首次运行 agent 时卡在大文件下载上；不需要时传 `--skip-guest-pull` 或在 TUI 里选「否」。基础 `docker-compose.yml` 不启用 `privileged`，也不映射 `/dev/kvm`；installer 在新安装时检测 KVM，并在可用时把 `COMPOSE_FILE=docker-compose.yml:docker-compose.kvm.yml` 持久化到安装目录的 `.env`。没有 KVM 时仍可使用默认 Docker driver。安装、升级、卸载、数据保留以及镜像/私有 registry 选项见 [deploy/README.md](deploy/README.md)。
+installer 还会预先拉取 sandbox guest 镜像，避免首次运行 agent 时卡在大文件下载上；不需要时传 `--skip-guest-pull` 或在 TUI 里选「否」。基础 `docker-compose.yml` 不启用 `privileged`，也不映射 `/dev/kvm`；installer 在新安装时检测 KVM，并在可用时把 `COMPOSE_FILE=docker-compose.yml:docker-compose.kvm.yml` 持久化到安装目录的 `.env`。没有 KVM 时仍可使用默认的 Docker 部署模式与 `docker` driver。安装、升级、卸载、数据保留以及镜像/私有 registry 选项见 [deploy/README.md](deploy/README.md)。
 
 ### 方式 B —— 直接获取发布镜像（无需 install.sh）
 
@@ -153,7 +153,7 @@ agent-compose down                                # 停止 sandbox、禁用 sche
 
 **顶层字段：** `name`、`env_file`、`variables`、`workspaces`、`agents`、`mcp_servers`、`octobus_servers`、`volumes`。
 
-**agent 常用字段：** `provider`、`model`、`system_prompt`、`image`、`driver`、
+**agent 常用字段：** `provider`、`model`、`system_prompt`、`image`、`driver`（可选；省略则继承 daemon 默认值）、
 `env`（scalar 或 `{ value, secret }`）、`workspace`、`scheduler`、`mcp_servers`、`skills`、`volumes`。
 
 为 agent 从本地路径（`provider: file`）或 Git 仓库（`provider: git`）配置 workspace：
@@ -249,15 +249,38 @@ agent-compose --host http://127.0.0.1:7410 status
 
 Bearer Token 不会加密网络流量。跨机器连接时，请使用 HTTPS、SSH 隧道、VPN 或其他受保护网络；明文 HTTP 中的 Token 可能被监听并重放。UI server 或反向代理若调用受保护的 daemon 控制面 API，也必须注入相同的 `Authorization: Bearer <token>` 请求头。
 
-## Runtime Driver
+## 部署模式与 Runtime Driver
 
-- **`k8s`**：每个 guest 运行在一个 Kubernetes Pod 中。driver 通过 kubeconfig（`K8S_KUBECONFIG`/`KUBECONFIG`，其次 `~/.kube/config`，最后才回退到集群内配置）构建 client，Pod 通过 `K8S_RUNTIME_BASE_URL` 访问 daemon；对外支持的安装入口是 `charts/agent-compose` Helm Chart。
+daemon 运行在两种部署模式之一，由 `DEPLOYMENT_MODE` 选择：`docker`（默认）或
+`k8s`；Helm Chart 会设置 `k8s`。
 
-- **`docker`**（默认）：使用 Docker 容器运行 guest，需要可用的 Docker daemon。
-- **`boxlite`**：使用 BoxLite runtime artifact 以 microVM 运行 guest。
-- **`microsandbox`**：使用 Microsandbox VM runtime 运行 guest。
+- **Docker 部署模式**通过本地 runtime driver 运行 sandbox。`RUNTIME_DRIVER` 选择
+  daemon 默认 driver：`docker`（默认）、`boxlite`（microVM）或 `microsandbox`。
+  Agent 可以声明 `driver`；省略时继承 daemon 默认值。`firecracker` 仍保留在解析
+  schema 中但不可选择。`k8s` 不是 Docker 模式的 driver，`RUNTIME_DRIVER=k8s` 会被
+  拒绝。
+- **Kubernetes 部署模式**把每个 sandbox 运行在 Kubernetes Pod 中。runtime 固定为
+  `k8s`，`RUNTIME_DRIVER` 必须保持未设置（设置任何值都会启动失败），Agent、run 和
+  CLI 都不能选择其他 driver。Agent 省略 `driver` 并继承 Kubernetes。本地路径会被
+  拒绝：bind mount、file 来源的 workspace 和 skill、本地 Git URL、本地 agent
+  build、local volume，以及 `stopped_runtime_policy: retain`。通过 Settings
+  管理的 workspace preset 同样受本地来源限制。项目 Volume 默认使用 `k8s`
+  volume driver。
 
-产物的平台能力并不相同：macOS 原生二进制只编译 `docker`；Linux 原生二进制和发布的 Linux daemon 镜像编译 `docker`、`boxlite`、`microsandbox`、`k8s`。`agent-compose --json version` 和 `/api/version` 中的 `compiled_drivers` 只表示真实 driver 实现已编入当前产物，不代表 Docker daemon、KVM、native artifact 或 runtime 本身当前可用或健康。BoxLite 和 Microsandbox 的真实运行仍要求 Linux/KVM 及对应 runtime artifact；完整 Linux 镜像可以在 macOS Docker Desktop 中以 Docker driver 运行，但不承诺在该环境运行两种 KVM driver。
+Kubernetes client 使用 `K8S_KUBECONFIG`/`KUBECONFIG`，其次 `~/.kube/config`，最后
+才回退到集群内配置。`K8S_NAMESPACE` 选择 sandbox namespace；Pod 通过
+`K8S_RUNTIME_BASE_URL` 访问 daemon。对外支持的安装入口是 `charts/agent-compose`
+Helm Chart。Agent 级 `driver.k8s` 配置已移除：该旧 YAML 结构仅作为解析占位保留，
+并会返回迁移错误。
+
+省略的 Agent `driver` 在规范化输出和 API 中保持为空，`agent ls` 将其显示为
+`inherit`。运行记录和 sandbox 记录返回实际解析出的 driver，可以是 `k8s`。
+省略 `driver` 不等同于显式写 `driver: docker`：省略 driver 的项目重新 apply 时，
+合成的默认值消失会让 spec hash 变化一次；显式写 driver 的项目保持原有 spec。
+已经 apply 的项目会保留 revision 中记录的 driver，直到重新 apply；在已有数据目录
+上切换 `DEPLOYMENT_MODE` 也不属于迁移，同样需要重新 apply 项目。
+
+四种 driver 实现描述的是产品支持的 runtime 名称，不同产物编译的能力并不相同：macOS 原生二进制只编译 `docker`；Linux 原生二进制和发布的 Linux daemon 镜像编译 `docker`、`boxlite`、`microsandbox`、`k8s`。`agent-compose --json version` 和 `/api/version` 中的 `compiled_drivers` 只表示真实 driver 实现已编入当前产物，不代表 Docker daemon、KVM、native artifact 或 runtime 本身当前可用或健康。BoxLite 和 Microsandbox 的真实运行仍要求 Linux/KVM 及对应 runtime artifact；完整 Linux 镜像可以在 macOS Docker Desktop 中以 Docker 部署模式运行（默认 driver 为 `docker`），但不承诺在该环境运行两种 KVM driver。`k8s` 实现只在 Kubernetes 部署模式下使用。
 
 镜像处理由 `IMAGE_STORE_MODE` 选择（`auto` / `docker` / `oci`，其中 `oci` 使用无 daemon 的镜像缓存）。新 sandbox 使用 `DEFAULT_IMAGE` 指定的镜像；自带的 `.env.example` 和安装脚本将其设为 `chaitin/agent-compose-guest:latest`，该镜像内置 agent runtime 和各 provider CLI。
 
@@ -308,7 +331,12 @@ helm install agent-compose ./charts/agent-compose \
 
 Helm release 的 namespace 会作为默认 sandbox namespace。Chart 会根据选定的
 namespace 渲染 Service DNS 回调地址和 RBAC subject；镜像、PVC 和升级参数见
-[`charts/agent-compose/README.md`](charts/agent-compose/README.md)。
+[`charts/agent-compose/README.md`](charts/agent-compose/README.md)。Chart 设置
+`DEPLOYMENT_MODE=k8s` 且不设置 `RUNTIME_DRIVER`：Agent 继承 Kubernetes runtime
+并省略 `driver`，项目 Volume 默认使用 `k8s` volume driver，本地 bind mount、file
+来源的 workspace 和 skill、本地 build 以及 local volume 都会被拒绝。需要把 sandbox
+Pod 放到 release namespace 之外的 namespace 时，设置 `runtime.sandboxNamespace`。
+旧的 Agent 级 `driver.k8s` 配置不做迁移；请删除这些块，并同步升级 CLI 与 daemon。
 
 使用已发布镜像部署到服务器：
 
@@ -324,12 +352,18 @@ docker compose --profile with-ui up -d   # 同时启动 Web UI
 
 Daemon 还会以只读方式挂载 Linux 宿主机的 `/etc/localtime`，因此未显式设置 `timezone` 的 cron trigger 会跟随宿主机时区。仅在需要覆盖宿主机时区时才在 `.env` 中设置 `TZ`，修改后需要重启 daemon。
 
+Docker Compose 和原生 daemon 使用默认的 `DEPLOYMENT_MODE=docker`。
+`RUNTIME_DRIVER` 设置 daemon 的默认 runtime driver（`docker`、`boxlite` 或
+`microsandbox`；未设置时为 `docker`），省略 `driver` 的 Agent 会继承它。daemon 镜像
+不再内置 `RUNTIME_DRIVER`，代码默认值是 Docker。
+
 **[`.env.example`](.env.example) 是权威的、带完整注释的配置参考。** 对外部署前至少检查这些：
 
 - `AUTH_PASSWORD`、`AUTH_SECRET` —— UI server 必需的登录 secret；请用 `openssl rand` 生成（见上），不要留空。
 - `AGENT_COMPOSE_AUTH_TOKEN` —— daemon HTTP(S) 控制面可选的共享 Bearer Token。
 - `AGENT_COMPOSE_HTTP_PORT` —— 启用 `with-ui` 时 Web UI / 反向代理的宿主机端口。
-- `RUNTIME_DRIVER` —— 默认 runtime driver。
+- `DEPLOYMENT_MODE` —— `docker`（默认）或 `k8s`；Helm Chart 会设置 `k8s`。
+- `RUNTIME_DRIVER` —— Docker 部署模式下的默认 runtime driver；Kubernetes 部署模式下必须保持未设置。
 - `DB_DRIVER`、`DB_URL` —— 可选的外置 PostgreSQL 后端；默认仍为 SQLite。
 
 ## Web UI

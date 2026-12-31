@@ -31,6 +31,17 @@ type schedulerSandboxStopper interface {
 	StopSandbox(context.Context, string) (*domain.Sandbox, error)
 }
 
+// schedulerSandboxRecoveryDeps groups the stores and startup facts
+// reconcileOrphanedSchedulerSandboxes reads. DefaultRuntimeDriver is the
+// daemon's effective runtime driver, used to re-derive sticky binding hashes.
+type schedulerSandboxRecoveryDeps struct {
+	Sandboxes            schedulerSandboxLister
+	Runs                 schedulerRunReader
+	Stopper              schedulerSandboxStopper
+	StartedAt            time.Time
+	DefaultRuntimeDriver string
+}
+
 // reconcileOrphanedSchedulerSandboxes reclaims scheduler command sandboxes
 // whose owning run is terminal or gone. It runs after interrupted scheduler
 // runs are marked failed and before schedulers accept new work, so a live
@@ -40,13 +51,9 @@ type schedulerSandboxStopper interface {
 // The returned warnings are startup diagnostics; a failure to stop one sandbox
 // never blocks the remaining ones and is retried on the next daemon start
 // because StopSandbox is idempotent.
-func reconcileOrphanedSchedulerSandboxes(
-	ctx context.Context,
-	sandboxStore schedulerSandboxLister,
-	runs schedulerRunReader,
-	stopper schedulerSandboxStopper,
-	startedAt time.Time,
-) []string {
+func reconcileOrphanedSchedulerSandboxes(ctx context.Context, deps schedulerSandboxRecoveryDeps) []string {
+	sandboxStore, runs, stopper := deps.Sandboxes, deps.Runs, deps.Stopper
+	startedAt, defaultRuntimeDriver := deps.StartedAt, deps.DefaultRuntimeDriver
 	if sandboxStore == nil || runs == nil || stopper == nil {
 		return nil
 	}
@@ -77,7 +84,7 @@ func reconcileOrphanedSchedulerSandboxes(
 			// sticky target. A removed trigger, a policy switch to new, or a
 			// changed config leaves a stale row behind and must not exempt an
 			// otherwise orphaned runtime forever.
-			valid, err := schedulerBindingStillValid(ctx, runs, binding)
+			valid, err := schedulerBindingStillValid(ctx, runs, binding, defaultRuntimeDriver)
 			if err != nil {
 				warnings = append(warnings, fmt.Sprintf("validate scheduler binding for sandbox %s: %v", sandbox.Summary.ID, err))
 				continue
@@ -171,7 +178,7 @@ func orphanedSchedulerSandbox(
 // sandbox the scheduler would reuse. Stale rows survive trigger removal, a
 // switch from sticky to new, and config changes, so the binding alone cannot
 // exempt a sandbox from reclamation.
-func schedulerBindingStillValid(ctx context.Context, runs schedulerRunReader, binding domain.SchedulerBinding) (bool, error) {
+func schedulerBindingStillValid(ctx context.Context, runs schedulerRunReader, binding domain.SchedulerBinding, defaultRuntimeDriver string) (bool, error) {
 	// A retiring binding marks a sandbox that is being replaced and is never a
 	// valid sticky target. Its sandbox must be reclaimed rather than exempted,
 	// otherwise a crash between the retirement CAS and the old sandbox's
@@ -209,9 +216,9 @@ func schedulerBindingStillValid(ctx context.Context, runs schedulerRunReader, bi
 	// carries one. The base hash — not the full request-level sandbox config
 	// hash — is the correct scope here: the full hash folds in per-request
 	// inputs unavailable at startup, while the base hash is derivable from the
-	// scheduler alone.
+	// scheduler and the daemon's effective default runtime driver.
 	if hash := strings.TrimSpace(binding.SchedulerConfigHash); hash != "" {
-		currentHash, err := schedulers.SchedulerSandboxConfigHash(scheduler)
+		currentHash, err := schedulers.SchedulerSandboxConfigHash(scheduler, defaultRuntimeDriver)
 		if err != nil {
 			return false, err
 		}

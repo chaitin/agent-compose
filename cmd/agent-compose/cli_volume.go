@@ -41,7 +41,7 @@ func addVolumeListFlags(cmd *cobra.Command, options *composeVolumeListOptions) {
 }
 
 func addVolumeCreateFlags(cmd *cobra.Command, options *composeVolumeCreateOptions) {
-	cmd.Flags().StringVar(&options.Driver, "driver", "local", "Volume driver")
+	cmd.Flags().StringVar(&options.Driver, "driver", "", "Volume driver; omit to use the daemon deployment default")
 	cmd.Flags().StringArrayVar(&options.Labels, "label", nil, "Set volume label as key=value")
 	cmd.Flags().StringArrayVar(&options.Options, "opt", nil, "Set volume driver option as key=value")
 }

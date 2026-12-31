@@ -11,9 +11,9 @@ import (
 )
 
 // runInputStore holds the UploadRunInput staging area. Store is nil when the
-// daemon cannot accept the upload source (the default driver is K8s), so the
-// RPC, run admission, and cleanup all see the same "unavailable" answer that
-// EngineInputLimits reports.
+// deployment cannot accept the upload source (Kubernetes deployment mode), so
+// the RPC, run admission, and cleanup all see the same "unavailable" answer
+// that EngineInputLimits reports.
 type runInputStore struct {
 	Store *runinputs.Store
 }

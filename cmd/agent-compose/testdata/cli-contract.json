@@ -3092,7 +3092,7 @@
         {
           "name": "driver",
           "type": "string",
-          "default": "local"
+          "default": ""
         },
         {
           "name": "file",

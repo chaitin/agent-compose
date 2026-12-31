@@ -8,12 +8,14 @@ import (
 	"github.com/samber/do/v2"
 
 	appconfig "github.com/chaitin/agent-compose/pkg/config"
+	"github.com/chaitin/agent-compose/pkg/deployment"
 )
 
-func runInputStoreFor(t *testing.T, driver string) runInputStore {
+func runInputStoreFor(t *testing.T, mode deployment.Mode, driver string) runInputStore {
 	t.Helper()
 	di := do.New()
 	do.ProvideValue(di, &appconfig.Config{
+		DeploymentMode:                  mode,
 		RuntimeDriver:                   driver,
 		DataRoot:                        t.TempDir(),
 		AgentInputUploadFileLimitBytes:  1 << 20,
@@ -30,11 +32,12 @@ func runInputStoreFor(t *testing.T, driver string) runInputStore {
 }
 
 func TestNewRunInputStoreFollowsReportedUploadLimits(t *testing.T) {
-	if runInputStoreFor(t, appconfig.RuntimeDriverDocker).Store == nil {
+	if runInputStoreFor(t, deployment.ModeDocker, appconfig.RuntimeDriverDocker).Store == nil {
 		t.Fatal("docker daemon has no staging area")
 	}
-	// K8s reports zero upload limits, so the RPC must be unavailable too.
-	if runInputStoreFor(t, appconfig.RuntimeDriverK8s).Store != nil {
+	// Kubernetes deployment mode reports zero upload limits, so the RPC must be
+	// unavailable too.
+	if runInputStoreFor(t, deployment.ModeK8s, appconfig.RuntimeDriverK8s).Store != nil {
 		t.Fatal("k8s daemon opened a staging area it cannot deliver from")
 	}
 	if runUploadResolver(nil) != nil {

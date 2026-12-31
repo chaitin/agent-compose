@@ -77,11 +77,14 @@ fixture on the proxy's own address never reaches the proxy and would report the
 driver's behavior instead of the declaration's.
 
 The same rows run against any driver that starts sandboxes in the environment:
-`AGENT_COMPOSE_E2E_NETWORK_POLICY_DRIVER` selects the driver, the daemon is
-started with it, and every agent declares it. A driver that cannot start a
-sandbox there is not covered by this matrix; its enforcement declaration and the
-mechanism that would carry it stay pinned by `TestSandboxNetworkEnforcementFor`
-and `TestBoxliteEnsureSandboxRefusesDeclaredDefaultDeny` in `pkg/driver`. A
+`AGENT_COMPOSE_E2E_NETWORK_POLICY_DRIVER` selects the driver. `k8s` starts the
+daemon in Kubernetes deployment mode (`DEPLOYMENT_MODE=k8s`, with no
+`RUNTIME_DRIVER` and no agent `driver` configuration); every other driver runs
+in the default Docker deployment and declares the driver on each agent. A driver
+that cannot start a sandbox there is not covered by this matrix; its enforcement
+declaration and the mechanism that would carry it stay pinned by
+`TestSandboxNetworkEnforcementFor` and
+`TestBoxliteEnsureSandboxRefusesDeclaredDefaultDeny` in `pkg/driver`. A
 *declared* policy this deployment cannot enforce (no guest-reachable proxy
 address) is not part of this matrix either: it is pinned at the adapter boundary
 by `TestDriverSandboxMediatesOnlyWhenTheProxyIsAvailable` in
@@ -317,8 +320,10 @@ Ordinary `task test` runs only the deterministic task contract and compiles the
 environment-gated runtime cases without contacting the Docker daemon.
 
 Run-log recovery has an opt-in host-daemon matrix against real Docker, BoxLite,
-Microsandbox, and Kubernetes drivers. Build the daemon and a guest containing
-the JavaScript runtime from the same checkout, then run:
+Microsandbox, and Kubernetes deployments. Build the daemon and a guest
+containing the JavaScript runtime from the same checkout (the
+`image:workspace-test` guest also ships the deterministic provider fixture at
+`/opt/agent-compose-e2e/runlog-codex.cjs` for the Kubernetes case), then run:
 
 ```bash
 task image:workspace-test
@@ -329,13 +334,18 @@ AGENT_COMPOSE_E2E_BINARY="$PWD/build/agent-compose" \
 ```
 
 `AGENT_COMPOSE_E2E_RUN_LOG_DRIVERS` accepts a comma-separated subset of
-`docker,boxlite,microsandbox,k8s`. VM cases require the full Linux daemon build,
-its native runtime artifacts, and usable KVM. Kubernetes requires a reachable
-cluster with the selected guest image available to its nodes; set
-`AGENT_COMPOSE_E2E_RUN_LOG_KUBECONFIG` and optionally
-`AGENT_COMPOSE_E2E_RUN_LOG_NAMESPACE` to select an isolated cluster/namespace.
-The tests own the VM sandbox-host process independently of daemon restarts and
-stop it before removing fixture data. All cases remove their sandboxes.
+`docker,boxlite,microsandbox,k8s`. Docker, BoxLite, and Microsandbox cases run
+in the default Docker deployment and use a local file workspace. The `k8s` case
+starts the daemon with `DEPLOYMENT_MODE=k8s` and no `RUNTIME_DRIVER`, declares
+no agent driver or workspace, and reads the fixture from the guest image. VM
+cases require the full Linux daemon build, its native runtime artifacts, and
+usable KVM. Kubernetes requires a reachable cluster with the selected guest
+image available to its nodes; set `AGENT_COMPOSE_E2E_RUN_LOG_KUBECONFIG` and
+optionally `AGENT_COMPOSE_E2E_RUN_LOG_NAMESPACE` to select an isolated
+cluster/namespace. These are deployment settings; agents do not carry per-agent
+Kubernetes context or namespace. The tests own the VM sandbox-host process
+independently of daemon restarts and stop it before removing fixture data. All
+cases remove their sandboxes.
 
 The matrix verifies ordinary completion, hard daemon restart during streamed
 output, injected log-checkpoint failure followed by restart, interactive

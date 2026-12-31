@@ -128,6 +128,7 @@ func TestDockerComposeKVMOverlayContract(t *testing.T) {
 	overlayData := readRepoFileForComposeEnvTest(t, root, "docker-compose.kvm.yml")
 	localOverride := string(readRepoFileForComposeEnvTest(t, root, "docker-compose.override.yml.example"))
 	dockerfile := string(readRepoFileForComposeEnvTest(t, root, "Dockerfile"))
+	localDockerfile := string(readRepoFileForComposeEnvTest(t, root, "Dockerfile.agent-compose-local"))
 
 	var base composeEnvContractFile
 	if err := yaml.Unmarshal(baseData, &base); err != nil {
@@ -153,10 +154,18 @@ func TestDockerComposeKVMOverlayContract(t *testing.T) {
 		t.Fatal("base Compose must not require /dev/kvm")
 	}
 	if _, ok := baseService.Environment["RUNTIME_DRIVER"]; ok {
-		t.Fatal("base Compose must preserve the image-level RUNTIME_DRIVER default")
+		t.Fatal("base Compose must not inject RUNTIME_DRIVER; the Docker deployment mode already defaults to docker")
 	}
-	if !strings.Contains(dockerfile, "ENV RUNTIME_DRIVER=docker") {
-		t.Fatal("Dockerfile must keep Docker as the image-level runtime default")
+	if _, ok := baseService.Environment["DEPLOYMENT_MODE"]; ok {
+		t.Fatal("base Compose must not inject DEPLOYMENT_MODE; the Docker deployment mode is the default")
+	}
+	for name, content := range map[string]string{
+		"Dockerfile":                     dockerfile,
+		"Dockerfile.agent-compose-local": localDockerfile,
+	} {
+		if strings.Contains(content, "ENV RUNTIME_DRIVER") {
+			t.Fatalf("%s must not bake RUNTIME_DRIVER into the image: k8s deployments require it unset, and the code default is docker", name)
+		}
 	}
 	if !stringSliceContains(baseService.Ports, "127.0.0.1:7410:7410") {
 		t.Fatalf("base agent-compose ports = %#v, want loopback daemon port", baseService.Ports)

@@ -25,6 +25,11 @@ The repository enforces this policy with a machine-readable `v2608.1.0` field co
 
 This example shows where the available fields belong. Real projects should keep only the sections they need.
 
+This structure targets the default Docker deployment mode. Kubernetes
+deployment mode rejects its local inputs (the file workspace, local file skill,
+bind mount, local build, local volume driver, and retained stopped runtime);
+see Deployment modes below.
+
 ```yaml
 name: review-pipeline
 
@@ -173,6 +178,58 @@ agents:
 
 ```
 
+## Deployment modes
+
+The daemon runs in one of two deployment modes, selected by `DEPLOYMENT_MODE`:
+`docker` (the default) or `k8s`. Deployment mode decides which runtime driver
+and local-path requirements the daemon enforces; it is distinct from an agent's
+`driver` field.
+
+| Deployment mode | How it is deployed | Sandbox runtime | Agent `driver` | Project volumes | Local paths |
+| --- | --- | --- | --- | --- | --- |
+| `docker` (default) | Docker Compose or a native host daemon | Default `RUNTIME_DRIVER` (`docker`, `boxlite`, or `microsandbox`) | Optional; omitted inherits the daemon default | Default `local` | Allowed |
+| `k8s` | `charts/agent-compose` Helm chart, which sets `DEPLOYMENT_MODE=k8s` | Fixed to `k8s` (Kubernetes Pods) | Must be omitted | Default `k8s` | Rejected |
+
+`DEPLOYMENT_MODE=k8s` is the only way to run on Kubernetes. `k8s` is not a
+runtime driver selected through `RUNTIME_DRIVER` or `agents.<name>.driver`:
+there is no `RUNTIME_DRIVER=k8s` compatibility alias in Docker deployment mode,
+and setting `RUNTIME_DRIVER` in Kubernetes deployment mode fails daemon startup.
+
+In Kubernetes deployment mode the daemon rejects configuration that depends on
+the daemon host's filesystem or a local runtime:
+
+- `agents.<name>.volumes` bind mounts (`type: bind`) and `agents.<name>.build`.
+- `workspaces.<key>.provider: file` and inline agent workspaces with
+  `provider: file`, whether `mode: copy` or `mode: mount`. An unused top-level
+  local workspace definition only produces a warning.
+- `skills` entries with `provider: file`, and local Git URLs (including
+  `file://`) for workspaces and skills.
+- Project volumes with the `local` driver.
+- `policy.stopped_runtime_policy: retain`.
+
+These rules also apply to Settings workspace presets: creating or updating a
+`file` preset or a preset with a local Git URL is rejected in Kubernetes
+deployment mode, and a previously stored local preset cannot be used by a
+scheduler or sandbox request.
+
+These stay valid in Kubernetes deployment mode: `env_file`, inline `variables`,
+the project source path, guest `target` paths, MCP and OctoBus configuration
+including guest MCP commands, and scheduler scripts loaded by the CLI from
+`provider: file` or inline `script` content (the CLI sends the script text to
+the daemon, so a `scheduler.script` file source is not a local-path rejection).
+
+Kubernetes context and namespace are deployment settings, not per-agent
+settings: the daemon uses `K8S_KUBECONFIG`/`KUBECONFIG` (or in-cluster
+configuration) and `K8S_NAMESPACE` (the Helm chart's
+`runtime.sandboxNamespace`). An agent must not declare
+`agents.<name>.driver.k8s`; that legacy shape is still parsed so validation can
+report a migration error.
+
+Runtime and sandbox records report the effective driver actually used, which
+may be `k8s` in Kubernetes deployment mode. An omitted agent `driver` stays
+empty in normalized output and project APIs (meaning "inherit"), and `agent ls`
+renders that column as `inherit`.
+
 ## General authoring rules
 
 ### Strict parsing
@@ -314,6 +371,11 @@ Each `workspaces.<key>` accepts:
 
 A local workspace defaults to `mode: copy`: it is copied into an isolated snapshot for each project run, and Agent changes do not modify the source directory. Omitting `mode` and explicitly setting `copy` have the same behavior.
 
+In Kubernetes deployment mode, `provider: file` workspaces (`copy` and `mount`)
+are rejected, including inline agent workspaces; use a `git` or `http`
+workspace instead. A top-level local workspace definition that no agent selects
+produces a warning rather than an error.
+
 ```yaml
 workspaces:
   source:
@@ -386,7 +448,7 @@ agents:
 
 The example exposes the source at `/workspace/inputs` with the default guest paths. The remaining workspace stays writable for outputs. `target: .` mounts the source at the whole workspace root; when this mount is read-only, programs must write outputs elsewhere. Targets must stay inside the workspace and cannot overlap an agent volume mount. Additional volumes declared by the guest image must also stay outside the mounted subtree; overlapping image volumes cause startup to fail, while unrelated image volumes remain supported.
 
-Mount mode supports `provider: file` with the Docker runtime only. Git sources and BoxLite, Microsandbox, or Kubernetes runtimes are rejected; an unsupported mount does not fall back to copying. The recorded project source path must identify an existing directory or compose file. The source must already exist inside the project's source directory and be visible in the agent-compose daemon's filesystem. Paths on a remote CLI client are not uploaded automatically.
+Mount mode supports `provider: file` with the Docker runtime driver in Docker deployment mode only. Git sources, BoxLite and Microsandbox runtimes, and Kubernetes deployment mode are rejected; an unsupported mount does not fall back to copying. The recorded project source path must identify an existing directory or compose file. The source must already exist inside the project's source directory and be visible in the agent-compose daemon's filesystem. Paths on a remote CLI client are not uploaded automatically.
 
 For a native agent-compose daemon, supported Docker connections use a local Unix socket and Linux containers: on Linux, the Docker Engine name must match the local hostname; on macOS, the Engine must identify itself as Docker Desktop or OrbStack. Native connections over TCP (including localhost) or SSH, forwarded sockets, and other VM integrations are unsupported. For a containerized agent-compose daemon, the connected Engine must be able to inspect that container by its hostname, and the source must lie within one of its existing bind or volume mounts. The most specific containing mount determines the host source path; an unshareable nested mount, such as tmpfs, blocks mapping through its parent. Sources that exist only in the daemon container's writable layer are rejected. `DOCKER_HOST_SANDBOX_ROOT` explicitly translates sources inside `SANDBOX_ROOT`, including a workspace located there, and says nothing about any other path. Workspace mounts, bind volumes, and `local` project volumes share this path-resolution implementation. When `DOCKER_HOST_SANDBOX_ROOT` is set, any of them outside `SANDBOX_ROOT` must map through a shared daemon container mount (or, for a native daemon, a verified local Engine) as described above, and is rejected otherwise. A `local` project volume lives under `DATA_ROOT`, beside `SANDBOX_ROOT`, so in the published Compose deployment it maps through the daemon's data mount. Without `DOCKER_HOST_SANDBOX_ROOT`, bind and project volumes retain their configured host-path behavior; workspace mount additionally requires the source-sharing guarantee described above.
 
@@ -511,12 +573,22 @@ volumes:
 | Field | Type | Default | Purpose |
 | --- | --- | --- | --- |
 | `name` | string | Derived from project and key | Explicit underlying volume name. |
-| `driver` | string | `local` | Volume driver. `local` uses a daemon-host directory; `k8s` creates a Kubernetes PersistentVolumeClaim when the agent uses the k8s runtime. |
+| `driver` | string | Deployment default: `local` in Docker deployment mode, `k8s` in Kubernetes deployment mode | Volume driver. `local` uses a daemon-host directory; `k8s` creates a Kubernetes PersistentVolumeClaim. Omitted inherits the deployment default. |
 | `external` | bool | `false` | References an existing volume instead of creating a project-owned volume. |
 | `labels` | map[string]string | Empty | Volume labels. Keys and values are trimmed. |
 | `options` | map[string]string | Empty | Driver options. For `k8s`, supported keys are `size` (default `1Gi`), `storage_class`, `access_mode` (default `ReadWriteOnce`), and `namespace` (default `K8S_NAMESPACE`/`default`). PVCs use the daemon's Kubernetes cluster. |
 
 The volume map key must be a stable identifier. Agents mount project volumes through `agents.<name>.volumes`.
+
+Volume drivers follow deployment mode. Docker deployment mode allows only the
+`local` driver and rejects an explicit `k8s` volume driver; Kubernetes
+deployment mode allows only `k8s` and rejects `local`. An omitted volume driver
+inherits the deployment default (`local` for Docker, `k8s` for Kubernetes). The
+allowed Kubernetes volume-driver set is defined so future Pod-backed volume
+types can be added; `k8s` is currently the only member. A project whose volume
+driver does not match the deployment is rejected before apply, including an
+existing daemon volume whose recorded driver belongs to another deployment
+mode.
 
 ## `policies`: project policies
 
@@ -577,7 +649,7 @@ agents:
 | `system_prompt` | string | Empty | Additional system instructions; YAML block scalars are recommended for multiline text. |
 | `image` | string | Daemon default image | Guest image reference and an output tag when `build` is used. |
 | `build` | string/object | None | Image build configuration used by `agent-compose build`. |
-| `driver` | object | Docker | Runtime driver. Exactly one runtime key is allowed. |
+| `driver` | object | Inherit daemon default | Runtime driver. Omit it to inherit the deployment's default driver; when present, exactly one runtime key is allowed. See `driver` below. |
 | `env` | map | Empty | Environment variables injected into the sandbox. |
 | `mcp_servers` | scalar/object/list | Empty | References project MCP servers or declares agent-private servers. |
 | `capset_ids` | string[] | Empty | OctoBus capability set declarations allowed for this agent's sandboxes; entries may select a project server as `<server>/<capset>`. |
@@ -851,14 +923,21 @@ build:
 
 ### `driver`
 
-Omitting `driver` is equivalent to:
+`driver` is optional. Omitting it means the agent inherits the daemon's
+deployment default runtime driver instead of a hard-coded one:
 
-```yaml
-driver:
-  docker: {}
-```
+- Docker deployment mode (`DEPLOYMENT_MODE` unset or `docker`): the default is
+  `RUNTIME_DRIVER`, which is `docker` unless the daemon sets `boxlite` or
+  `microsandbox`. An omitted `driver` inherits that daemon default.
+- Kubernetes deployment mode (`DEPLOYMENT_MODE=k8s`): the runtime is fixed to
+  Kubernetes, so agents must omit `driver`; declaring any driver is rejected.
 
-Exactly one runtime may be selected:
+An omitted `driver` stays empty in normalized output and project APIs, and
+`agent ls` displays it as `inherit`. Runtime and sandbox records report the
+effective driver actually used (`docker`, `boxlite`, `microsandbox`, or `k8s`).
+
+When present, exactly one runtime key may be selected, and it must be a
+selectable local driver: `docker`, `boxlite`, or `microsandbox`.
 
 ```yaml
 driver:
@@ -879,28 +958,26 @@ driver:
     profile: secure
 ```
 
-```yaml
-driver:
-  k8s:
-    context: production
-    namespace: agent-compose
-```
-
 | Driver | Child fields | Current status |
 | --- | --- | --- |
 | `docker` | `host` | Stable supported driver. `host` is parsed and retained; the daemon's Docker boundary is still controlled by deployment configuration. |
 | `boxlite` | `kernel`, `rootfs` | Compiled into full Linux builds; runtime initialization is lazy. Child strings are trimmed. |
 | `microsandbox` | `profile` | Compiled into full Linux builds; runtime initialization is lazy. The profile string is trimmed. |
-| `k8s` | `context`, `namespace` | Creates sandbox Pods through Kubernetes. `context` selects a kubeconfig context; when omitted, client-go uses the kubeconfig current context or in-cluster configuration. `namespace` overrides `K8S_NAMESPACE`, whose final fallback is `default`. |
+| `k8s` | `context`, `namespace` | Parse-only tombstone. `k8s` is a deployment mode, not an agent driver: normalization rejects this block with a migration error that tells you to remove `agents.<name>.driver` and set `DEPLOYMENT_MODE=k8s`. The legacy `context` and `namespace` fields are accepted by the parser only so old files get that error instead of an unknown-field error. |
 | `firecracker` | `kernel`, `rootfs` | Reserved in the parser schema. Normalization currently returns `unsupported runtime driver firecracker`, so it cannot be used. |
 
-The k8s driver builds its client from kubeconfig: it uses an explicit
-`K8S_KUBECONFIG`/`KUBECONFIG` path when set, otherwise the `~/.kube/config`
-loading rules, and falls back to in-cluster configuration only when neither
-resolves to a configuration. Sandbox Pods reach the daemon through the URL
-configured by `K8S_RUNTIME_BASE_URL`, which overrides
-`AGENT_COMPOSE_RUNTIME_BASE_URL`. The supported installation entry point is the
-Helm chart at `charts/agent-compose`:
+Running on Kubernetes is selected by deployment mode, not by a driver block.
+The Kubernetes runtime builds its client from `K8S_KUBECONFIG`/`KUBECONFIG`
+when set, otherwise the `~/.kube/config` loading rules, and falls back to
+in-cluster configuration only when neither resolves to a configuration. Sandbox
+Pods use the deployment namespace: `K8S_NAMESPACE`, which the Helm chart sets
+from `runtime.sandboxNamespace` and defaults to the release namespace; the
+final fallback is `default`. Pods reach the daemon through the URL configured
+by `K8S_RUNTIME_BASE_URL`, which overrides `AGENT_COMPOSE_RUNTIME_BASE_URL`.
+Per-agent `driver.k8s.context` and `driver.k8s.namespace` are removed; the
+daemon's deployment configuration owns both. `RUNTIME_DRIVER=k8s` is not a
+compatibility alias and is rejected; use `DEPLOYMENT_MODE=k8s` instead. The
+supported installation entry point is the Helm chart at `charts/agent-compose`:
 
 ```bash
 helm install agent-compose ./charts/agent-compose \
@@ -909,11 +986,12 @@ helm install agent-compose ./charts/agent-compose \
   --create-namespace
 ```
 
-The release namespace becomes the default `K8S_NAMESPACE`; the chart also
-renders the daemon Service DNS callback URL and the ClusterRoleBinding subject
-from that namespace. Sandbox Pods do not mount the daemon data PVC or use
-`hostPath`; provisioned workspace and provider home configuration are
-streamed into the Pod over Kubernetes Exec.
+The chart sets `DEPLOYMENT_MODE=k8s` and does not set `RUNTIME_DRIVER` (which
+must stay unset in Kubernetes deployment mode). The release namespace becomes
+the default `K8S_NAMESPACE`; the chart also renders the daemon Service DNS
+callback URL and the ClusterRoleBinding subject from that namespace. Sandbox
+Pods do not mount the daemon data PVC or use `hostPath`; provisioned workspace
+and provider home configuration are streamed into the Pod over Kubernetes Exec.
 
 For completeness, this shape is recognized by the parser but is currently invalid during normalization:
 
@@ -1076,10 +1154,10 @@ volumes:
 
 An agent cannot mount multiple entries at the same target. Because short syntax uses `:`, use the long form when a source or target contains a colon.
 
-The Kubernetes (`k8s`) driver does not support local `bind` mounts. Bind sources
-refer to paths on the daemon host, which are not available inside a Pod. Use a
-named project volume with `driver: k8s` (backed by a PVC) instead; a bind mount
-is rejected during project validation.
+Kubernetes deployment mode rejects local `bind` mounts. Bind sources refer to
+paths on the daemon host, which are not available inside a Pod. Use a named
+project volume with `driver: k8s` (backed by a PVC) instead; a bind mount is
+rejected during project validation.
 
 ### `workspace`: agent selection or inline workspace
 
@@ -1145,7 +1223,7 @@ policy:
 - `retain` keeps the stopped runtime and its private writable layer. Resume requires that same runtime; unexpected runtime loss is not silently recreated.
 - `remove` explicitly deletes the stopped container, BoxLite box/private disk, or Microsandbox sandbox/private qcow2 overlay. Sandbox metadata, events, logs, workspace, and declared durable mounts remain. Resume creates a new runtime, so data stored only in the private writable layer is lost.
 
-The Kubernetes driver does not accept `retain`: Kubernetes Pods have no
+Kubernetes deployment mode does not accept `retain`: Kubernetes Pods have no
 stopped-but-retained state, so stopping a sandbox deletes its Pod. Use `remove`
 to recreate a Pod from its image and durable mounts on resume. When subsequent
 scheduler runs must reuse the same running Pod, use `sandbox_policy: sticky`;
@@ -1704,9 +1782,45 @@ To reuse deployment environment values, both locations may contain `${API_URL}`,
 
 Top-level `workspaces` are never selected automatically. An agent that omits `workspace` has no configured workspace, even when the project defines exactly one entry. Set `workspace.name` or define an inline workspace when the agent needs one. Use omission, not `workspace: {}`, to configure no workspace.
 
+### Agents that omit `driver` after upgrading
+
+An omitted `agents.<name>.driver` no longer canonicalizes as an explicit
+`driver: docker`. The normalized spec keeps the field empty, so the agent
+inherits the daemon's default driver: `RUNTIME_DRIVER` in Docker deployment mode
+and the Kubernetes runtime in Kubernetes deployment mode. Because the canonical
+spec no longer contains a synthetic driver default, re-applying a project whose
+YAML omits `driver` changes its spec hash once and creates a new revision.
+Projects that declare `driver` explicitly keep their previous canonical output
+and hash. `RUNTIME_DRIVER` now actually selects the driver for agents that omit
+`driver`; an explicit agent `driver` still overrides it. A project that was
+already applied keeps the driver recorded in its revision; re-apply it to
+inherit a changed `RUNTIME_DRIVER`. Changing `DEPLOYMENT_MODE` on an existing
+data root is not a migration: re-apply projects so they are validated under the
+new mode. Volume records keep their stored driver, and the current deployment
+mode only lists and manages the volume drivers it allows, so a volume created
+under the other mode stays hidden until you switch back to that mode.
+
+### Removing per-agent Kubernetes driver configuration
+
+`k8s` is a deployment mode, not an agent driver. For a Kubernetes deployment,
+remove every `agents.<name>.driver` block (including `driver.k8s` with its
+former `context` and `namespace` fields) and set `DEPLOYMENT_MODE=k8s` on the
+daemon; the Helm chart does this. Kubernetes context and namespace now come only
+from deployment configuration (`K8S_KUBECONFIG`/`KUBECONFIG` and
+`K8S_NAMESPACE`, or the chart's `runtime.sandboxNamespace`). Legacy per-agent
+Kubernetes driver configuration is not migrated. Upgrading a Kubernetes
+deployment also requires upgrading the CLI in step with the daemon: an older
+CLI that still fills a default `docker` driver for omitted agent drivers sends
+a driver the Kubernetes daemon rejects.
+
 ### Selecting an unavailable runtime driver
 
-Schema validation does not prove that a runtime can start. BoxLite and Microsandbox are compiled only in full Linux builds and require KVM plus their runtime artifacts. Docker requires a reachable Docker daemon.
+Schema validation does not prove that a runtime can start. In Docker deployment
+mode, BoxLite and Microsandbox are compiled only in full Linux builds and
+require KVM plus their runtime artifacts, Docker requires a reachable Docker
+daemon, and `k8s` cannot be selected as an agent driver at all. In Kubernetes
+deployment mode the runtime is fixed to `k8s` and requires a reachable
+Kubernetes API plus the chart's RBAC.
 
 ## Minimal example
 

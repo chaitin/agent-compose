@@ -83,6 +83,62 @@ agents:
 	}
 }
 
+func TestCLIAgentListDisplaysInheritedDriver(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "agent-omitted-driver")
+	composePath := writeComposeFile(t, dir, `
+name: agent-omitted-driver
+agents:
+  reviewer:
+    provider: codex
+`)
+	project := testCLIProject("project-omitted-driver", "agent-omitted-driver", composePath)
+	project.Agents[0].Driver = ""
+	server := newComposeServiceStubServer(t, composeServiceStubs{project: projectServiceStub{
+		getProject: func(_ context.Context, _ *connect.Request[agentcomposev2.GetProjectRequest]) (*connect.Response[agentcomposev2.GetProjectResponse], error) {
+			return connect.NewResponse(&agentcomposev2.GetProjectResponse{Project: project}), nil
+		},
+	}})
+	defer server.Close()
+
+	stdout, stderr, _, code := executeCLICommand("agent", "ls", "--file", composePath, "--host", server.URL)
+	if code != 0 || stderr != "" {
+		t.Fatalf("agent ls code/stderr = %d / %q", code, stderr)
+	}
+	for _, want := range []string{"DRIVER", "reviewer", "inherit", "boxlite"} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("agent ls stdout = %q, want %q", stdout, want)
+		}
+	}
+	reviewerLine := ""
+	for _, line := range strings.Split(stdout, "\n") {
+		if strings.HasPrefix(line, "reviewer") {
+			reviewerLine = line
+			break
+		}
+	}
+	if reviewerLine == "" || !strings.Contains(reviewerLine, "inherit") {
+		t.Fatalf("reviewer row = %q, want inherit driver label", reviewerLine)
+	}
+
+	jsonOut, jsonErr, _, jsonCode := executeCLICommand("agent", "ls", "--file", composePath, "--host", server.URL, "--json")
+	if jsonCode != 0 || jsonErr != "" {
+		t.Fatalf("agent ls --json code/stderr = %d / %q", jsonCode, jsonErr)
+	}
+	if strings.Contains(jsonOut, "inherit") {
+		t.Fatalf("agent ls JSON must keep the inherited driver empty instead of rendering a label: %s", jsonOut)
+	}
+	var output composeAgentListOutput
+	if err := json.Unmarshal([]byte(jsonOut), &output); err != nil {
+		t.Fatalf("decode agent list JSON: %v; stdout=%q", err, jsonOut)
+	}
+	if reviewer := output.Agents[0]; reviewer.Name != "reviewer" || reviewer.Driver != "" {
+		t.Fatalf("reviewer output = %#v, want empty driver meaning inherit", reviewer)
+	}
+	if worker := output.Agents[1]; worker.Driver != "boxlite" {
+		t.Fatalf("worker driver = %q, want boxlite", worker.Driver)
+	}
+}
+
 func TestCLIProjectListUsesFormerTopLevelListBehavior(t *testing.T) {
 	server := newComposeServiceStubServer(t, composeServiceStubs{project: projectServiceStub{
 		listProjects: func(_ context.Context, req *connect.Request[agentcomposev2.ListProjectsRequest]) (*connect.Response[agentcomposev2.ListProjectsResponse], error) {

@@ -35,7 +35,7 @@ Concretely, agent-compose provides:
 
 - A **declarative compose model** (`agent-compose.yml`) with `${ENV}` interpolation.
 - **Multi-provider guest agents**: Codex, Claude Code, OpenCode, Pi, and DSH CLIs.
-- **Four runtime drivers**: `docker` (default), `boxlite` (microVM), `microsandbox`, and `k8s` (Kubernetes Pods).
+- **Two deployment modes**: `docker` (default; selectable `docker`, `boxlite`, or `microsandbox` runtime drivers) and `k8s` (Kubernetes Pods).
 - A **scheduler** with `cron`, `interval`, `timeout`, and `event` triggers — or full inline JavaScript scheduler scripts.
 - **Event triggers and webhooks** for event-driven agent runs.
 - **Workspaces** provisioned from a local directory or a Git repository.
@@ -195,7 +195,8 @@ More runnable examples (cron, timeout, scheduler scripts) live in
 **Top-level fields:** `name`, `env_file`, `variables`, `workspaces`, `agents`, `mcp_servers`, `octobus_servers`, `volumes`.
 
 **Common agent fields:** `provider`, `model`, `system_prompt`, `image`,
-`driver`, `env` (scalars or `{ value, secret }`), `workspace`, `scheduler`,
+`driver` (optional; omit to inherit the daemon default), `env` (scalars or
+`{ value, secret }`), `workspace`, `scheduler`,
 `mcp_servers`, `skills`, and `volumes`.
 
 Provision an agent's workspace from a local path (`provider: file`) or a Git
@@ -306,16 +307,45 @@ can be captured and replayed. A UI server or reverse proxy that calls the
 protected daemon control-plane API must also inject the same
 `Authorization: Bearer <token>` header.
 
-## Runtime drivers
+## Deployment modes and runtime drivers
 
-- **`k8s`**: runs each guest as a Kubernetes Pod. The driver builds its client from kubeconfig (`K8S_KUBECONFIG`/`KUBECONFIG`, then `~/.kube/config`, then in-cluster configuration only as the last fallback), and Pods reach the daemon through `K8S_RUNTIME_BASE_URL`. The supported installation entry point is the Helm chart at `charts/agent-compose`.
+The daemon runs in one of two deployment modes, selected by `DEPLOYMENT_MODE`:
+`docker` (the default) or `k8s`. The Helm chart sets `k8s`.
 
-- **`docker`** (default): runs guests in Docker containers; requires a working Docker daemon.
-- **`boxlite`**: runs guests as microVMs using BoxLite runtime artifacts.
-- **`microsandbox`**: runs guests using the Microsandbox VM runtime.
+- **Docker deployment mode** runs sandboxes through a local runtime driver.
+  `RUNTIME_DRIVER` selects the daemon's default driver: `docker` (default),
+  `boxlite` (microVM), or `microsandbox`. Agents may declare `driver`; omitting
+  it inherits the daemon default. `firecracker` remains reserved in the parser
+  schema and is not selectable. `k8s` is not a Docker-mode driver, and
+  `RUNTIME_DRIVER=k8s` is rejected.
+- **Kubernetes deployment mode** runs every sandbox as a Kubernetes Pod. The
+  runtime is fixed to `k8s`, `RUNTIME_DRIVER` must be unset (setting it fails
+  startup), and agents, runs, and the CLI cannot select another driver. Agents
+  omit `driver` and inherit Kubernetes. Local paths are rejected: bind mounts,
+  file-backed workspaces and skills, local Git URLs, local agent builds, local
+  volumes, and `stopped_runtime_policy: retain`. The same local-source rule
+  applies to workspace presets managed through Settings. Project volumes
+  default to the `k8s` volume driver.
 
-The four names describe product-supported drivers; a particular artifact may
-compile a subset:
+The Kubernetes client uses `K8S_KUBECONFIG`/`KUBECONFIG`, then `~/.kube/config`,
+then in-cluster configuration only as the last fallback. `K8S_NAMESPACE` selects
+the sandbox namespace; Pods reach the daemon through `K8S_RUNTIME_BASE_URL`. The
+supported installation entry point is the Helm chart at `charts/agent-compose`.
+Per-agent `driver.k8s` configuration is removed: the old YAML shape is a
+parse-only tombstone that fails with a migration error.
+
+An omitted agent `driver` stays empty in normalized output and APIs, and
+`agent ls` shows it as `inherit`. Runtime and sandbox records report the
+resolved driver actually used, which can be `k8s`. Omitting `driver` is not the
+same as declaring `driver: docker`: re-applying a project that omitted `driver`
+changes its spec hash once as the synthetic default disappears, while projects
+with explicit drivers keep their previous spec. An already-applied project
+keeps its revision's recorded driver until it is re-applied; changing
+`DEPLOYMENT_MODE` on an existing data root is not a migration and also requires
+re-applying projects.
+
+The four driver implementations describe product-supported runtime names; a
+particular artifact may compile a subset:
 
 | Artifact | Compiled drivers |
 | --- | --- |
@@ -327,8 +357,9 @@ Inspect an artifact with `agent-compose --json version` or `/api/version`.
 The `compiled_drivers` field reports build capability only—it does not probe the
 Docker daemon, KVM, or native runtime artifacts, and it is not a runtime health
 or availability list. The full Linux image still defaults to `docker` and works
-in Docker mode on macOS Docker Desktop; KVM is needed only when actually using
-BoxLite or Microsandbox.
+in Docker deployment mode on macOS Docker Desktop; KVM is needed only when
+actually using BoxLite or Microsandbox. The `k8s` implementation is used only in
+Kubernetes deployment mode.
 
 Image handling is selected by `IMAGE_STORE_MODE` (`auto` / `docker` / `oci`,
 where `oci` uses a daemonless image cache). New sandboxes use the image set by
@@ -387,7 +418,13 @@ helm install agent-compose ./charts/agent-compose \
 The release namespace becomes the default sandbox namespace. The chart renders
 the Service DNS callback URL and RBAC subject from the selected namespace; see
 [`charts/agent-compose/README.md`](charts/agent-compose/README.md) for image,
-PVC, and upgrade options.
+PVC, and upgrade options. The chart sets `DEPLOYMENT_MODE=k8s` and does not set
+`RUNTIME_DRIVER`: agents inherit the Kubernetes runtime and must omit `driver`,
+project volumes default to the `k8s` volume driver, and local bind mounts, file
+workspaces and skills, local builds, and local volumes are rejected. To target a
+namespace other than the release namespace, set `runtime.sandboxNamespace`.
+Legacy per-agent `driver.k8s` configuration is not migrated; remove those
+blocks and upgrade the CLI together with the daemon.
 
 For a server deployment with published images:
 
@@ -419,13 +456,20 @@ deployment selection, not proof that KVM or either native runtime is healthy.
 See [deploy/README.md](deploy/README.md) for manual selection and upgrade
 behavior.
 
+Docker Compose and native daemons use the default `DEPLOYMENT_MODE=docker`.
+`RUNTIME_DRIVER` sets the daemon's default runtime driver (`docker`, `boxlite`,
+or `microsandbox`; `docker` when unset), and an agent that omits `driver`
+inherits it. The daemon image no longer bakes `RUNTIME_DRIVER`; the code default
+is Docker.
+
 **[`.env.example`](.env.example) is the authoritative, fully commented
 configuration reference.** At minimum, review these before exposing a deployment:
 
 - `AUTH_PASSWORD`, `AUTH_SECRET` — required UI server login secrets; generate them with `openssl rand` (see above) instead of leaving them unset.
 - `AGENT_COMPOSE_AUTH_TOKEN` — optional shared Bearer token for daemon HTTP(S) control-plane access.
 - `AGENT_COMPOSE_HTTP_PORT` — host port for the web UI / reverse proxy (`with-ui`).
-- `RUNTIME_DRIVER` — default runtime driver.
+- `DEPLOYMENT_MODE` — `docker` (default) or `k8s`; the Helm chart sets `k8s`.
+- `RUNTIME_DRIVER` — default runtime driver in Docker deployment mode; must be unset in Kubernetes deployment mode.
 - `DB_DRIVER`, `DB_URL` — optional external PostgreSQL backend; SQLite remains the default.
 
 ## Web UI

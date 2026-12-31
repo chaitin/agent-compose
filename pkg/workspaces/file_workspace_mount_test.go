@@ -128,11 +128,30 @@ func TestWorkspaceMountRuntimeMatrix(t *testing.T) {
 		for _, provider := range []string{"file", "git"} {
 			for _, config := range []string{"{}", raw} {
 				err := ValidateWorkspaceRuntimeDriver(&domain.SandboxWorkspace{Type: provider, ConfigJSON: config}, driver)
-				valid := config == "{}" || provider == "file" && driver == "docker"
+				valid := config == "{}" && (provider != "file" || driver != "k8s") ||
+					provider == "file" && config != "{}" && driver == "docker"
 				if (err == nil) != valid {
 					t.Fatalf("provider=%s driver=%s config=%s: %v", provider, driver, config, err)
 				}
 			}
 		}
+	}
+}
+
+func TestWorkspaceRuntimeDriverRejectsLocalSourcesInKubernetesMode(t *testing.T) {
+	localGit := domain.SandboxWorkspace{Type: "git", ConfigJSON: `{"provider":"git","url":"/local/repo"}`}
+	if err := ValidateWorkspaceRuntimeDriver(&localGit, "k8s"); err == nil {
+		t.Fatal("local git workspace was accepted in k8s deployment mode")
+	}
+	if err := ValidateWorkspaceRuntimeDriver(&localGit, "docker"); err != nil {
+		t.Fatalf("local git workspace rejected in docker deployment mode: %v", err)
+	}
+	remoteGit := domain.SandboxWorkspace{Type: "git", ConfigJSON: `{"provider":"git","url":"https://example.com/repo.git"}`}
+	if err := ValidateWorkspaceRuntimeDriver(&remoteGit, "k8s"); err != nil {
+		t.Fatalf("remote git workspace rejected in k8s deployment mode: %v", err)
+	}
+	copyFile := domain.SandboxWorkspace{Type: "file", ConfigJSON: `{"root":"/data/workspaces/file"}`}
+	if err := ValidateWorkspaceRuntimeDriver(&copyFile, "k8s"); err == nil {
+		t.Fatal("file workspace was accepted in k8s deployment mode")
 	}
 }

@@ -19,6 +19,8 @@ import (
 
 // This matrix exercises real drivers and the checked-out guest runtime. The
 // provider subprocess alone is a fixture; no credentials or model are needed.
+// k8s runs in Kubernetes deployment mode (no RUNTIME_DRIVER, agents omit their
+// driver); the local drivers run in the default Docker deployment.
 func TestE2ERunLogHostDaemon(t *testing.T) {
 	drivers := strings.TrimSpace(os.Getenv("AGENT_COMPOSE_E2E_RUN_LOG_DRIVERS"))
 	if drivers == "" {
@@ -84,10 +86,19 @@ func newRunLogE2E(t *testing.T, driver, image string) *runLogE2E {
 	f.address = unusedLoopbackAddress(t)
 	f.baseURL = "http://" + f.address
 	f.env = map[string]string{
-		"RUNTIME_DRIVER": driver, "SANDBOX_START_TIMEOUT": "10m",
+		"SANDBOX_START_TIMEOUT":             "10m",
 		"AGENT_COMPOSE_SANDBOX_HOST_MODE":   "managed",
 		"AGENT_COMPOSE_SANDBOX_HOST_SOCKET": filepath.Join(root, "sandbox-host.sock"),
 		"MICROSANDBOX_DEFAULT_IMAGE":        image, "K8S_DEFAULT_IMAGE": image,
+	}
+	if driver == "k8s" {
+		// Kubernetes is a deployment mode, not an agent driver. The deployment
+		// fixes the runtime to k8s and RUNTIME_DRIVER must stay unset.
+		f.env["DEPLOYMENT_MODE"] = "k8s"
+	} else if driver != "docker" {
+		// Select the non-default local runtime driver as the Docker deployment
+		// default; docker needs no setting.
+		f.env["RUNTIME_DRIVER"] = driver
 	}
 	if cache := strings.TrimSpace(os.Getenv("AGENT_COMPOSE_E2E_RUN_LOG_CACHE")); cache != "" {
 		f.env["IMAGE_CACHE_ROOT"] = cache
@@ -135,46 +146,28 @@ func (f *runLogE2E) restart(t *testing.T) {
 func (f *runLogE2E) apply(t *testing.T) {
 	t.Helper()
 	project := filepath.Join(f.root, "project")
-	workspace := filepath.Join(project, "workspace")
-	if err := os.MkdirAll(workspace, 0o755); err != nil {
+	if err := os.MkdirAll(project, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	fixture, err := os.ReadFile(filepath.Join(f.repo, "test/e2e/testdata/runlog-codex.cjs"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(workspace, "runlog-codex.cjs"), fixture, 0o755); err != nil {
-		t.Fatal(err)
+	// The local drivers keep a file workspace to cover that path. Kubernetes
+	// deployment mode rejects daemon-local file workspaces, so its fixture image
+	// carries the provider fixture at a fixed guest path instead.
+	if f.driver != "k8s" {
+		workspace := filepath.Join(project, "workspace")
+		if err := os.MkdirAll(workspace, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		fixture, err := os.ReadFile(filepath.Join(f.repo, "test/e2e/testdata/runlog-codex.cjs"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(workspace, "runlog-codex.cjs"), fixture, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	writeE2EHostFile(t, filepath.Join(project, "workflow.js"), runLogE2ESchedulerScript)
-	policy := "retain"
-	if f.driver == "k8s" {
-		policy = "remove"
-	}
-	yaml := fmt.Sprintf(`name: run-log-e2e
-workspaces:
-  default:
-    provider: file
-    path: ./workspace
-agents:
-  worker:
-    provider: codex
-    image: %s
-    driver:
-      %s: {}
-    workspace:
-      name: default
-    env:
-      CODEX_BIN: /workspace/runlog-codex.cjs
-    sandbox:
-      stopped_runtime_policy: %s
-    scheduler:
-      script:
-        provider: file
-        path: ./workflow.js
-`, f.image, f.driver, policy)
 	file := filepath.Join(project, "agent-compose.yml")
-	writeE2EHostFile(t, file, yaml)
+	writeE2EHostFile(t, file, runLogE2EProjectYAML(f.driver, f.image))
 	command := exec.CommandContext(f.ctx, f.binary, "up", "--host", f.baseURL, "--file", file)
 	command.Env = overrideE2EEnv(os.Environ(), map[string]string{"AGENT_COMPOSE_AUTH_TOKEN": "", "AUTH_PASSWORD": "", "AUTH_USERNAME": ""})
 	if output, err := command.CombinedOutput(); err != nil {
@@ -185,6 +178,42 @@ agents:
 		t.Fatal(err)
 	}
 	f.projectID = response.Msg.GetProject().GetSummary().GetProjectId()
+}
+
+// runLogE2EProjectYAML renders the run-log fixture project. A Kubernetes
+// deployment fixes the runtime and rejects local paths, so its agent omits the
+// driver and file workspace and reads the provider fixture from the guest
+// image; the local drivers exercise explicit driver selection and the file
+// workspace. Both write phase files under /workspace.
+func runLogE2EProjectYAML(driver, image string) string {
+	workspaceBlock := ""
+	agentWorkspaceBlock := ""
+	driverBlock := ""
+	codexBin := "/workspace/runlog-codex.cjs"
+	policy := "retain"
+	if driver == "k8s" {
+		// A Kubernetes Pod is deleted when its sandbox stops, so it cannot retain.
+		policy = "remove"
+		codexBin = "/opt/agent-compose-e2e/runlog-codex.cjs"
+	} else {
+		workspaceBlock = "workspaces:\n  default:\n    provider: file\n    path: ./workspace\n"
+		agentWorkspaceBlock = "    workspace:\n      name: default\n"
+		driverBlock = fmt.Sprintf("    driver:\n      %s: {}\n", driver)
+	}
+	return fmt.Sprintf(`name: run-log-e2e
+%sagents:
+  worker:
+    provider: codex
+    image: %s
+%s%s    env:
+      CODEX_BIN: %s
+    sandbox:
+      stopped_runtime_policy: %s
+    scheduler:
+      script:
+        provider: file
+        path: ./workflow.js
+`, workspaceBlock, image, driverBlock, agentWorkspaceBlock, codexBin, policy)
 }
 
 func (f *runLogE2E) exerciseAgent(t *testing.T, scenario string) {

@@ -99,7 +99,6 @@ func spawnE2ESandboxHost(binary, cwd, dataRoot, socketPath string, extraEnv map[
 		"SANDBOX_ROOT":                      filepath.Join(dataRoot, "sandboxes"),
 		"AGENT_COMPOSE_SANDBOX_HOST_SOCKET": socketPath,
 		"DEFAULT_IMAGE":                     "debian:bookworm-slim",
-		"RUNTIME_DRIVER":                    "docker",
 	}
 	for name, value := range extraEnv {
 		env[name] = value

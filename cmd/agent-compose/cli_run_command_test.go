@@ -38,6 +38,8 @@ func TestRunHelpHidesOptionalModeFlagSentinel(t *testing.T) {
 		"--command string",
 		"Prompt to send to the agent",
 		"Bash command to execute in the agent sandbox",
+		"docker, boxlite, or microsandbox",
+		"Omit to inherit the daemon default",
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("run --help does not contain %q:\n%s", want, stdout)
@@ -113,6 +115,16 @@ agents:
 		{
 			name: "bad driver",
 			args: []string{"run", "--host", server.URL, "--file", composePath, "reviewer", "--driver", "bad", "--prompt", "check"},
+			want: "unsupported agent-compose runtime driver",
+		},
+		{
+			name: "k8s driver is a deployment mode",
+			args: []string{"run", "--host", server.URL, "--file", composePath, "reviewer", "--driver", "k8s", "--prompt", "check"},
+			want: "k8s is a deployment mode, not an agent runtime driver",
+		},
+		{
+			name: "firecracker is not selectable",
+			args: []string{"run", "--host", server.URL, "--file", composePath, "reviewer", "--driver", "firecracker", "--prompt", "check"},
 			want: "unsupported agent-compose runtime driver",
 		},
 		{

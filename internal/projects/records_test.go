@@ -2,6 +2,7 @@ package projects
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,6 +10,54 @@ import (
 	"github.com/chaitin/agent-compose/pkg/compose"
 	domain "github.com/chaitin/agent-compose/pkg/model"
 )
+
+func TestNewAgentDefinitionFromSpecKeepsOmittedDriverAndDropsK8sOverrides(t *testing.T) {
+	project := domain.ProjectRecord{ID: "project-1", Name: "project"}
+
+	omitted := compose.NormalizedAgentSpec{Name: "worker", Enabled: true, Provider: "codex"}
+	record, err := NewAgentRecordFromSpec(project.ID, 1, omitted)
+	if err != nil {
+		t.Fatalf("NewAgentRecordFromSpec returned error: %v", err)
+	}
+	if record.Driver != "" {
+		t.Fatalf("omitted driver record = %q, want empty inheritance", record.Driver)
+	}
+	definition, err := NewAgentDefinitionFromSpec(project, 1, omitted, AgentDefinitionProjectRefs{})
+	if err != nil {
+		t.Fatalf("NewAgentDefinitionFromSpec returned error: %v", err)
+	}
+	if definition.Driver != "" {
+		t.Fatalf("omitted driver definition = %q, want empty inheritance", definition.Driver)
+	}
+	if definition.ConfigJSON != "{}" {
+		t.Fatalf("config json = %s, want empty object", definition.ConfigJSON)
+	}
+
+	// Per-agent k8s context/namespace overrides are no longer persisted in the
+	// definition config; the deployment owns the kubeconfig and namespace.
+	withK8s := compose.NormalizedAgentSpec{
+		Name:     "worker",
+		Enabled:  true,
+		Provider: "codex",
+		Driver: &compose.NormalizedDriverSpec{
+			Name: "docker",
+			K8s:  &compose.K8sDriverSpec{Context: "cluster-a", Namespace: "namespace-a"},
+		},
+	}
+	definition, err = NewAgentDefinitionFromSpec(project, 1, withK8s, AgentDefinitionProjectRefs{})
+	if err != nil {
+		t.Fatalf("NewAgentDefinitionFromSpec with k8s override returned error: %v", err)
+	}
+	if definition.Driver != "docker" {
+		t.Fatalf("explicit driver definition = %q, want docker", definition.Driver)
+	}
+	if strings.Contains(definition.ConfigJSON, "driver_k8s") {
+		t.Fatalf("config json = %s, must not carry driver_k8s", definition.ConfigJSON)
+	}
+	if definition.ConfigJSON != "{}" {
+		t.Fatalf("config json = %s, want empty object", definition.ConfigJSON)
+	}
+}
 
 func TestNewAgentDefinitionFromSpecPreservesJupyterConfig(t *testing.T) {
 	project := domain.ProjectRecord{ID: "project-1", Name: "project"}

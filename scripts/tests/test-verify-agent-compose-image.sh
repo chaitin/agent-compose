@@ -37,11 +37,11 @@ case "${1:-}:${2:-}" in
     [[ $mode != image-inspect-fail ]] || exit 40
     os=linux
     arch=amd64
-    runtime_driver=docker
+    runtime_driver=
     boxlite_runtime_dir=/app/boxlite/runtime
     [[ $mode != bad-image-os ]] || os=darwin
     [[ $mode != bad-image-arch ]] || arch=arm64
-    [[ $mode != bad-image-env ]] || runtime_driver=boxlite
+    [[ $mode != bad-image-env ]] || runtime_driver=docker
     [[ $mode != bad-image-path ]] || boxlite_runtime_dir=/wrong/boxlite
     jq -cn \
       --arg os "$os" \
@@ -49,13 +49,13 @@ case "${1:-}:${2:-}" in
       --arg runtime_driver "$runtime_driver" \
       --arg boxlite_runtime_dir "$boxlite_runtime_dir" \
       '{Os:$os, Architecture:$arch, Config:{Env:[
-        ("RUNTIME_DRIVER=" + $runtime_driver),
-        ("BOXLITE_RUNTIME_DIR=" + $boxlite_runtime_dir),
-        "MICROSANDBOX_HOME=/data/microsandbox",
-        "MICROSANDBOX_MSB_PATH=/app/microsandbox/bin/msb",
-        "MICROSANDBOX_LIB_PATH=/app/microsandbox/lib/libmicrosandbox_go_ffi.so",
-        "LD_LIBRARY_PATH=/app/boxlite/lib:/app/boxlite/runtime:/app/microsandbox/lib"
-      ]}}'
+        (if $runtime_driver == "" then [] else ["RUNTIME_DRIVER=" + $runtime_driver] end),
+        [("BOXLITE_RUNTIME_DIR=" + $boxlite_runtime_dir),
+         "MICROSANDBOX_HOME=/data/microsandbox",
+         "MICROSANDBOX_MSB_PATH=/app/microsandbox/bin/msb",
+         "MICROSANDBOX_LIB_PATH=/app/microsandbox/lib/libmicrosandbox_go_ffi.so",
+         "LD_LIBRARY_PATH=/app/boxlite/lib:/app/boxlite/runtime:/app/microsandbox/lib"]
+      ] | add}}'
     ;;
   create:*)
     name=''

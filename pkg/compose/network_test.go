@@ -19,9 +19,14 @@ import (
 // the block necessarily changed key, so one reconciliation is expected per agent
 // that declares a policy. A spec that declares no policy block is unaffected,
 // which undeclaredNetworkGoldenHash still pins.
+//
+// Both hashes were re-baselined again when the agent driver became optional:
+// an omitted driver is preserved as omitted, so the canonical JSON no longer
+// carries a synthesized default docker driver. The declarations below still
+// omit their network policy, which is what these goldens pin.
 const (
-	undeclaredNetworkGoldenHash = "sha256:f08cbeba0de6afd597bc83977f5ada85d4a10ccdc7d0afe070aa4c9a84899534"
-	stoppedRuntimeGoldenHash    = "sha256:020d1dce179d7a8f38ae1341bc1a03267018bc4588947c56473c65ed1802248a"
+	undeclaredNetworkGoldenHash = "sha256:367ea9bacbd44f8db996a3f619c57a1d1a8862025037b13cd3bc400426829d26"
+	stoppedRuntimeGoldenHash    = "sha256:296e0904059c4563d72198166fe8014893c646c75a4424b25ee2f95a8511a36b"
 )
 
 func TestUndeclaredSandboxNetworkKeepsCanonicalHash(t *testing.T) {

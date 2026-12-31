@@ -29,14 +29,14 @@ const k8sAPIServerProbeTimeout = 10 * time.Second
 // The check deliberately does not cache a failure, matching client(): a
 // kubeconfig mounted after a first attempt must still be picked up by a later
 // start, so this only ever caches the client a successful probe built.
-func (r *k8sRuntime) PreflightSandboxRuntime(ctx context.Context, sandbox *Sandbox, vmState VMState) error {
+func (r *k8sRuntime) PreflightSandboxRuntime(ctx context.Context, sandbox *Sandbox, _ VMState) error {
 	subject := "this sandbox"
 	if sandbox != nil {
 		if id := strings.TrimSpace(sandbox.Summary.ID); id != "" {
 			subject = fmt.Sprintf("sandbox %s", id)
 		}
 	}
-	clientset, _, err := r.client(vmState.K8sContext)
+	clientset, _, err := r.client()
 	if err != nil {
 		return domain.ClassifyError(domain.ErrFailedPrecondition,
 			fmt.Sprintf("kubernetes runtime is not usable for %s: verify K8S_KUBECONFIG/KUBECONFIG", subject), err)

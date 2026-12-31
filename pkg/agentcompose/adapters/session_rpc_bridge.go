@@ -231,7 +231,7 @@ func (b *SandboxRPCBridge) resolveSandboxCreateAgentConfig(ctx context.Context, 
 		workspaceSnapshot = toSandboxWorkspaceSnapshot(workspaceConfig)
 	}
 
-	driver, err := driverpkg.ResolveSandboxRuntimeDriver(req.Driver, b.config.RuntimeDriver)
+	driver, err := b.config.SelectRuntimeDriver(req.Driver)
 	if err != nil {
 		return resolvedSandboxCreateAgentConfig{}, connect.NewError(connect.CodeInvalidArgument, err)
 	}

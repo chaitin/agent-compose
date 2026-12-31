@@ -194,9 +194,10 @@ label.
 
 ### 3.2 Commands required by the control plane
 
-For all four runtime drivers, the image **MUST** provide `sh` with `-lc`
-support. A cross-driver image **MUST** also provide these commands in the fixed
-runtime `PATH`:
+For all four runtime drivers (Docker, BoxLite, Microsandbox, and the Kubernetes
+runtime used in Kubernetes deployment mode), the image **MUST** provide `sh`
+with `-lc` support. A cross-driver image **MUST** also provide these commands
+in the fixed runtime `PATH`:
 
 ```text
 mkdir  test  rm  ln  readlink  mountpoint  tail  sleep
@@ -847,7 +848,7 @@ home is initialized. Those two must therefore match.
 - A sandbox therefore runs the profile of the daemon that **first seeded its
   home**, not of the daemon that is deployed now. Upgrading the daemon does not
   refresh an existing sandbox.
-- The k8s driver pushes the same host-side home snapshot into the guest on
+- The Kubernetes runtime pushes the same host-side home snapshot into the guest on
   demand, so this applies to every driver.
 
 Consequences:
