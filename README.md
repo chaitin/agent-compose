@@ -339,10 +339,16 @@ An omitted agent `driver` stays empty in normalized output and APIs, and
 resolved driver actually used, which can be `k8s`. Omitting `driver` is not the
 same as declaring `driver: docker`: re-applying a project that omitted `driver`
 changes its spec hash once as the synthetic default disappears, while projects
-with explicit drivers keep their previous spec. An already-applied project
-keeps its revision's recorded driver until it is re-applied; changing
-`DEPLOYMENT_MODE` on an existing data root is not a migration and also requires
-re-applying projects.
+with explicit drivers keep their previous spec. A project applied before this
+change recorded a synthesized `docker` driver and keeps using it until it is
+re-applied. A project applied with `driver` omitted records no driver, so its
+new runs resolve the daemon's current default
+(`RUNTIME_DRIVER` in Docker deployment mode or `k8s` in Kubernetes deployment
+mode); changing `RUNTIME_DRIVER` affects those runs without re-applying, while
+existing sandboxes and scheduler sticky bindings keep the driver they were
+created with. Changing `DEPLOYMENT_MODE` on an existing data root is not a
+migration: re-apply projects so they are validated under the new mode, because
+recorded drivers and volume records from the old mode are not converted.
 
 The four driver implementations describe product-supported runtime names; a
 particular artifact may compile a subset:

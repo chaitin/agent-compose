@@ -277,8 +277,13 @@ Helm Chart。Agent 级 `driver.k8s` 配置已移除：该旧 YAML 结构仅作�
 `inherit`。运行记录和 sandbox 记录返回实际解析出的 driver，可以是 `k8s`。
 省略 `driver` 不等同于显式写 `driver: docker`：省略 driver 的项目重新 apply 时，
 合成的默认值消失会让 spec hash 变化一次；显式写 driver 的项目保持原有 spec。
-已经 apply 的项目会保留 revision 中记录的 driver，直到重新 apply；在已有数据目录
-上切换 `DEPLOYMENT_MODE` 也不属于迁移，同样需要重新 apply 项目。
+升级前 apply 的 revision 记录了合成的 `docker` driver，在重新 apply 前会继续使用
+它。新版本中省略 `driver` 的 revision 不记录 driver，其新运行会解析 daemon 当前
+的默认 driver（Docker 部署模式为 `RUNTIME_DRIVER`，Kubernetes 部署模式为 `k8s`）；
+因此修改 `RUNTIME_DRIVER` 无需重新 apply 就会作用于这些新运行，而已有 sandbox 和
+scheduler sticky 绑定仍保留创建时的 driver。在已有数据目录上切换 `DEPLOYMENT_MODE`
+不属于迁移：请重新 apply 项目，让它们按新的部署模式重新校验，旧模式记录的 driver
+和 volume 记录不会被转换。
 
 四种 driver 实现描述的是产品支持的 runtime 名称，不同产物编译的能力并不相同：macOS 原生二进制只编译 `docker`；Linux 原生二进制和发布的 Linux daemon 镜像编译 `docker`、`boxlite`、`microsandbox`、`k8s`。`agent-compose --json version` 和 `/api/version` 中的 `compiled_drivers` 只表示真实 driver 实现已编入当前产物，不代表 Docker daemon、KVM、native artifact 或 runtime 本身当前可用或健康。BoxLite 和 Microsandbox 的真实运行仍要求 Linux/KVM 及对应 runtime artifact；完整 Linux 镜像可以在 macOS Docker Desktop 中以 Docker 部署模式运行（默认 driver 为 `docker`），但不承诺在该环境运行两种 KVM driver。`k8s` 实现只在 Kubernetes 部署模式下使用。
 

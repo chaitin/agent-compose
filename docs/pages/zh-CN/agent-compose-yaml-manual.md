@@ -1735,11 +1735,14 @@ agents:
 spec 不再包含合成的默认 driver，YAML 中省略 `driver` 的项目重新 apply 时 spec
 hash 会变化一次并产生一次新的 revision。显式声明 `driver` 的项目保持原有的
 canonical 输出和 hash。`RUNTIME_DRIVER` 现在会真正作用于省略 `driver` 的 Agent；
-显式的 Agent `driver` 仍然覆盖它。已经 apply 的项目会保留其 revision 中记录的
-driver；要继承新的 `RUNTIME_DRIVER`，需要重新 apply。在已有数据目录上切换
-`DEPLOYMENT_MODE` 不属于迁移：请重新 apply 项目，让它们按新的部署模式重新校验。
-Volume 记录保留已存储的 driver，当前部署模式只列出并管理它允许的 volume
-driver；在另一种模式下创建的 volume 在切回对应模式前不会显示。
+显式的 Agent `driver` 仍然覆盖它。升级前 apply 的 revision 记录了合成的
+`docker` driver，在重新 apply 前会继续使用它。新版本中省略 `driver` 的 revision
+不记录 driver，其新运行会解析 daemon 当前的默认 driver：修改 `RUNTIME_DRIVER`
+无需重新 apply 就会作用于这些新运行，而已有 sandbox 和 scheduler sticky 绑定仍
+保留创建时的 driver。在已有数据目录上切换 `DEPLOYMENT_MODE` 不属于迁移：请重新
+apply 项目，让它们按新的部署模式重新校验，旧模式记录的 driver 和 volume 记录不会
+被转换。Volume 记录保留已存储的 driver，当前部署模式只列出并管理它允许的
+volume driver；在另一种模式下创建的 volume 在切回对应模式前不会显示。
 
 ### 移除 Agent 级 Kubernetes driver 配置
 

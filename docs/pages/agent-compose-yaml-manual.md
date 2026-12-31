@@ -1793,10 +1793,15 @@ YAML omits `driver` changes its spec hash once and creates a new revision.
 Projects that declare `driver` explicitly keep their previous canonical output
 and hash. `RUNTIME_DRIVER` now actually selects the driver for agents that omit
 `driver`; an explicit agent `driver` still overrides it. A project that was
-already applied keeps the driver recorded in its revision; re-apply it to
-inherit a changed `RUNTIME_DRIVER`. Changing `DEPLOYMENT_MODE` on an existing
-data root is not a migration: re-apply projects so they are validated under the
-new mode. Volume records keep their stored driver, and the current deployment
+applied before this change recorded a synthesized `docker` driver and keeps
+using it until the project is re-applied. A revision applied with `driver`
+omitted records no driver, so its new runs resolve the daemon's current
+default: changing `RUNTIME_DRIVER` then takes effect on those runs without
+re-applying, while existing sandboxes and scheduler sticky bindings keep the
+driver they were created with. Changing `DEPLOYMENT_MODE` on an existing data
+root is not a migration: re-apply projects so they are validated under the new
+mode, because recorded drivers and volume records from the old mode are not
+converted. Volume records keep their stored driver, and the current deployment
 mode only lists and manages the volume drivers it allows, so a volume created
 under the other mode stays hidden until you switch back to that mode.
 
