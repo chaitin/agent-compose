@@ -110,3 +110,59 @@ func TestSplitRuntimeDerivedLoopback(t *testing.T) {
 		}
 	}
 }
+
+func TestDeploymentRuntimeBaseURLValidation(t *testing.T) {
+	t.Run("kubernetes shared listener validates K8S_RUNTIME_BASE_URL", func(t *testing.T) {
+		for _, tc := range []struct{ name, base, problem string }{
+			{name: "not a URL", base: "not-a-valid-url", problem: "concrete HTTP URL"},
+			{name: "https rejected", base: "https://engine.example:7410", problem: "concrete HTTP URL"},
+			{name: "path rejected", base: "http://engine.example:7410/prefix", problem: "path"},
+			{name: "query rejected", base: "http://engine.example:7410?v=1", problem: "query"},
+			{name: "loopback rejected", base: "http://127.0.0.1:7410", problem: "loopback"},
+			{name: "localhost rejected", base: "http://localhost:7410", problem: "loopback"},
+			{name: "unspecified rejected", base: "http://0.0.0.0:7410", problem: "guest-reachable"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Setenv("DATA_ROOT", t.TempDir())
+				t.Setenv("DEPLOYMENT_MODE", "k8s")
+				t.Setenv("RUNTIME_DRIVER", "")
+				t.Setenv("HTTP_LISTEN", "127.0.0.1:7410")
+				t.Setenv(RuntimeListenAddrEnvName, "")
+				t.Setenv("AGENT_COMPOSE_RUNTIME_BASE_URL", "")
+				t.Setenv("K8S_RUNTIME_BASE_URL", tc.base)
+				_, err := NewConfig(newConfigTestInjector())
+				if err == nil || !strings.Contains(err.Error(), "K8S_RUNTIME_BASE_URL") || !strings.Contains(err.Error(), tc.problem) {
+					t.Fatalf("NewConfig error = %v, want K8S_RUNTIME_BASE_URL error mentioning %q", err, tc.problem)
+				}
+			})
+		}
+
+		t.Setenv("DATA_ROOT", t.TempDir())
+		t.Setenv("DEPLOYMENT_MODE", "k8s")
+		t.Setenv("RUNTIME_DRIVER", "")
+		t.Setenv("HTTP_LISTEN", "127.0.0.1:7410")
+		t.Setenv(RuntimeListenAddrEnvName, "")
+		t.Setenv("AGENT_COMPOSE_RUNTIME_BASE_URL", "")
+		t.Setenv("K8S_RUNTIME_BASE_URL", "http://agent-compose.team-a.svc.cluster.local:7410")
+		cfg, err := NewConfig(newConfigTestInjector())
+		if err != nil {
+			t.Fatalf("NewConfig rejected a valid Kubernetes callback URL: %v", err)
+		}
+		if cfg.K8sRuntimeBaseURL != "http://agent-compose.team-a.svc.cluster.local:7410" {
+			t.Fatalf("K8sRuntimeBaseURL = %q", cfg.K8sRuntimeBaseURL)
+		}
+	})
+
+	t.Run("docker deployment ignores a stale Kubernetes callback", func(t *testing.T) {
+		t.Setenv("DATA_ROOT", t.TempDir())
+		t.Setenv("DEPLOYMENT_MODE", "docker")
+		t.Setenv("RUNTIME_DRIVER", "")
+		t.Setenv("HTTP_LISTEN", "127.0.0.1:7410")
+		t.Setenv(RuntimeListenAddrEnvName, "")
+		t.Setenv("AGENT_COMPOSE_RUNTIME_BASE_URL", "")
+		t.Setenv("K8S_RUNTIME_BASE_URL", "not-a-valid-url")
+		if _, err := NewConfig(newConfigTestInjector()); err != nil {
+			t.Fatalf("NewConfig rejected a Kubernetes-only setting in Docker deployment mode: %v", err)
+		}
+	})
+}

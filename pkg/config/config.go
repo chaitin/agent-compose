@@ -316,6 +316,9 @@ func NewConfig(di do.Injector) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := validateDeploymentRuntimeBaseURL(sources.Drivers.DeploymentMode, sources.DaemonHTTP); err != nil {
+		return nil, err
+	}
 	warnPublicHTTPListen(logger, sources.DaemonHTTP.HttpListen)
 
 	normalized, err := normalizeConfigPaths(configPathsToNormalize{

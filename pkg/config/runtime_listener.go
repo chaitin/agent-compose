@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/chaitin/agent-compose/pkg/deployment"
 	"github.com/chaitin/agent-compose/pkg/egress"
 )
 
@@ -63,10 +64,9 @@ func (c *daemonHTTPConfig) resolveSplitRuntimeURLs() error {
 }
 
 func splitRuntimeBaseURL(name, base string, port int) (string, error) {
-	u, err := url.Parse(base)
-	if err != nil || !strings.EqualFold(u.Scheme, "http") || u.User != nil || u.Path != "" ||
-		u.RawQuery != "" || u.ForceQuery || strings.Contains(base, "#") || strings.Contains(u.Hostname(), "*") {
-		return "", fmt.Errorf("%s must be a concrete HTTP URL without credentials, path, query or fragment", name)
+	u, err := parseConcreteRuntimeBaseURL(name, base)
+	if err != nil {
+		return "", err
 	}
 	host := strings.TrimSuffix(u.Hostname(), ".")
 	ip := net.ParseIP(host)
@@ -83,4 +83,39 @@ func splitRuntimeBaseURL(name, base string, port int) (string, error) {
 	u.Host = net.JoinHostPort(u.Hostname(), strconv.Itoa(port))
 	u.Scheme = "http"
 	return u.String(), nil
+}
+
+func parseConcreteRuntimeBaseURL(name, base string) (*url.URL, error) {
+	u, err := url.Parse(base)
+	if err != nil || !strings.EqualFold(u.Scheme, "http") || u.User != nil || u.Path != "" ||
+		u.RawQuery != "" || u.ForceQuery || strings.Contains(base, "#") || strings.Contains(u.Hostname(), "*") {
+		return nil, fmt.Errorf("%s must be a concrete HTTP URL without credentials, path, query or fragment", name)
+	}
+	return u, nil
+}
+
+// validateDeploymentRuntimeBaseURL validates the Kubernetes sandbox callback
+// origin when the daemon uses one shared HTTP listener. Split listener mode
+// validates both guest URLs in resolveSplitRuntimeURLs; without a split
+// listener an invalid or guest-unreachable K8S_RUNTIME_BASE_URL would
+// otherwise be written into every sandbox Pod and only fail when the guest
+// tries to call back. Docker deployment mode ignores K8S_RUNTIME_BASE_URL, so
+// a stale value left in its environment is not an error.
+func validateDeploymentRuntimeBaseURL(mode deployment.Mode, http daemonHTTPConfig) error {
+	if !mode.IsKubernetes() || http.RuntimeListenAddr != "" || http.K8sRuntimeBaseURL == "" {
+		return nil
+	}
+	u, err := parseConcreteRuntimeBaseURL("K8S_RUNTIME_BASE_URL", http.K8sRuntimeBaseURL)
+	if err != nil {
+		return err
+	}
+	host := strings.TrimSuffix(u.Hostname(), ".")
+	ip := net.ParseIP(host)
+	if strings.EqualFold(host, "localhost") || ip.IsLoopback() {
+		return fmt.Errorf("K8S_RUNTIME_BASE_URL must use a guest-reachable host: loopback points to the guest itself and skips egress proxy injection, which can silently disable policy enforcement")
+	}
+	if host == "" || ip.IsUnspecified() {
+		return fmt.Errorf("K8S_RUNTIME_BASE_URL must name a guest-reachable host")
+	}
+	return nil
 }
