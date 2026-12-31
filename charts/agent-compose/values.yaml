@@ -57,10 +57,11 @@ nodeSelector: {}
 tolerations: []
 affinity: {}
 
-# Additional daemon environment variables. Do not override the managed
-# DEPLOYMENT_MODE, K8S_NAMESPACE, DATA_ROOT, HTTP_LISTEN,
-# AGENT_COMPOSE_RUNTIME_LISTEN_ADDR, AGENT_COMPOSE_RUNTIME_BASE_URL,
-# K8S_RUNTIME_BASE_URL, or DEFAULT_IMAGE entries. Do not set RUNTIME_DRIVER:
-# Kubernetes deployment mode requires it to be unset.
+# Additional daemon environment variables. The chart rejects entries that
+# override the managed DEPLOYMENT_MODE, K8S_NAMESPACE, DATA_ROOT, HTTP_LISTEN,
+# AGENT_COMPOSE_RUNTIME_LISTEN_ADDR, AGENT_COMPOSE_RUNTIME_BASE_URL, or
+# DEFAULT_IMAGE entries; configure those through chart values.
+# K8S_RUNTIME_BASE_URL may be overridden for a Pod-specific callback address.
+# Do not set RUNTIME_DRIVER: Kubernetes deployment mode requires it to be unset.
 extraEnv: []
 extraEnvFrom: []

@@ -46,6 +46,12 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- $managedEnv := list "DEPLOYMENT_MODE" "K8S_NAMESPACE" "DATA_ROOT" "HTTP_LISTEN" "AGENT_COMPOSE_RUNTIME_LISTEN_ADDR" "AGENT_COMPOSE_RUNTIME_BASE_URL" "DEFAULT_IMAGE" }}
+      {{- range .Values.extraEnv }}
+      {{- if has .name $managedEnv }}
+      {{- fail (printf "extraEnv must not override chart-managed environment variable %q; configure it through the chart values instead" .name) }}
+      {{- end }}
+      {{- end }}
       containers:
         - name: agent-compose
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"

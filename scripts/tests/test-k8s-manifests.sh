@@ -117,6 +117,12 @@ if command -v helm >/dev/null 2>&1; then
   if grep -Fq 'resources: ["networkpolicies"]' "$rendered"; then
     fail 'rbac.create=false must not grant NetworkPolicy permissions'
   fi
+  for managed in DEPLOYMENT_MODE K8S_NAMESPACE DATA_ROOT HTTP_LISTEN AGENT_COMPOSE_RUNTIME_LISTEN_ADDR AGENT_COMPOSE_RUNTIME_BASE_URL DEFAULT_IMAGE; do
+    if helm template agent-compose "$CHART_DIR" --namespace team-a \
+      --set "extraEnv[0].name=$managed" --set 'extraEnv[0].value=override' >/dev/null 2>&1; then
+      fail "extraEnv must not override the chart-managed $managed"
+    fi
+  done
   if helm template agent-compose "$CHART_DIR" --set runtime.listenerPort=7410 >/dev/null 2>&1; then
     fail 'workload and management ports must differ'
   fi

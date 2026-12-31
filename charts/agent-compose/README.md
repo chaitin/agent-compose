@@ -107,7 +107,9 @@ By default both runtime URLs use the Service DNS name on the workload port.
 Use `runtime.runtimeBaseURL` to change the common address or set
 `K8S_RUNTIME_BASE_URL` in `extraEnv` for a Pod-specific address. In split mode
 both must be non-loopback HTTP origins on the workload port. Test reachability
-from the sandbox namespace and recreate sandboxes retaining the old URL.
+from the sandbox namespace and recreate sandboxes retaining the old URL. When
+the listeners are shared, an explicit `K8S_RUNTIME_BASE_URL` must still be a
+concrete non-loopback HTTP origin or the daemon rejects startup.
 
 For split deployments with `rbac.create`, the chart grants the daemon
 `get`, `create` and `update` on NetworkPolicies in the configured sandbox
@@ -159,7 +161,10 @@ If you already import a full Compose `.env` file, Kubernetes gives explicit
 `AGENT_COMPOSE_RUNTIME_BASE_URL` and `K8S_RUNTIME_BASE_URL`. Listener settings
 from the Secret cannot enable split mode or redirect Pod callbacks. Do not
 import `RUNTIME_DRIVER` through the Secret: Kubernetes deployment mode requires
-it to be unset. Other unmanaged keys are still imported.
+it to be unset. The template rejects `extraEnv` entries that would override
+these chart-managed names, except `K8S_RUNTIME_BASE_URL`, which may be set in
+`extraEnv` for a Pod-specific callback address; configure the other settings
+through chart values. Other unmanaged keys are still imported.
 
 For multiple providers or per-model metadata, use `$DATA_ROOT/models.json`
 instead (see the [agent-compose.yml manual's "Daemon `models.json`"
