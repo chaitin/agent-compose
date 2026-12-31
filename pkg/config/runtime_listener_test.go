@@ -153,6 +153,70 @@ func TestDeploymentRuntimeBaseURLValidation(t *testing.T) {
 		}
 	})
 
+	t.Run("kubernetes shared listener validates the fallback RuntimeBaseURL", func(t *testing.T) {
+		for _, tc := range []struct{ name, base, problem string }{
+			{name: "not a URL", base: "not-a-valid-url", problem: "concrete HTTP URL"},
+			{name: "https rejected", base: "https://engine.example:7410", problem: "concrete HTTP URL"},
+			{name: "path rejected", base: "http://engine.example:7410/prefix", problem: "path"},
+			{name: "query rejected", base: "http://engine.example:7410?v=1", problem: "query"},
+			{name: "loopback rejected", base: "http://127.0.0.1:7410", problem: "loopback"},
+			{name: "localhost rejected", base: "http://localhost:7410", problem: "loopback"},
+			{name: "unspecified rejected", base: "http://0.0.0.0:7410", problem: "guest-reachable"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Setenv("DATA_ROOT", t.TempDir())
+				t.Setenv("DEPLOYMENT_MODE", "k8s")
+				t.Setenv("RUNTIME_DRIVER", "")
+				t.Setenv("HTTP_LISTEN", "127.0.0.1:7410")
+				t.Setenv(RuntimeListenAddrEnvName, "")
+				t.Setenv("AGENT_COMPOSE_RUNTIME_BASE_URL", tc.base)
+				t.Setenv("K8S_RUNTIME_BASE_URL", "")
+				_, err := NewConfig(newConfigTestInjector())
+				if err == nil || !strings.Contains(err.Error(), "AGENT_COMPOSE_RUNTIME_BASE_URL") || !strings.Contains(err.Error(), tc.problem) {
+					t.Fatalf("NewConfig error = %v, want AGENT_COMPOSE_RUNTIME_BASE_URL error mentioning %q", err, tc.problem)
+				}
+			})
+		}
+
+		// A valid fallback is accepted and is the origin Pods receive.
+		t.Setenv("DATA_ROOT", t.TempDir())
+		t.Setenv("DEPLOYMENT_MODE", "k8s")
+		t.Setenv("RUNTIME_DRIVER", "")
+		t.Setenv("HTTP_LISTEN", "127.0.0.1:7410")
+		t.Setenv(RuntimeListenAddrEnvName, "")
+		t.Setenv("AGENT_COMPOSE_RUNTIME_BASE_URL", "http://agent-compose.team-a.svc.cluster.local:7410")
+		t.Setenv("K8S_RUNTIME_BASE_URL", "")
+		cfg, err := NewConfig(newConfigTestInjector())
+		if err != nil {
+			t.Fatalf("NewConfig rejected a valid fallback callback URL: %v", err)
+		}
+		if cfg.K8sRuntimeBaseURL != "" || cfg.RuntimeBaseURLForDriver("k8s") != "http://agent-compose.team-a.svc.cluster.local:7410" {
+			t.Fatalf("effective Kubernetes callback = %q (K8sRuntimeBaseURL=%q), want the RuntimeBaseURL fallback", cfg.RuntimeBaseURLForDriver("k8s"), cfg.K8sRuntimeBaseURL)
+		}
+
+		// No callback URL at all remains accepted: Pods simply receive none.
+		t.Setenv("AGENT_COMPOSE_RUNTIME_BASE_URL", "")
+		cfg, err = NewConfig(newConfigTestInjector())
+		if err != nil {
+			t.Fatalf("NewConfig rejected empty callback URLs: %v", err)
+		}
+		if got := cfg.RuntimeBaseURLForDriver("k8s"); got != "" {
+			t.Fatalf("effective Kubernetes callback = %q, want empty", got)
+		}
+
+		// K8S_RUNTIME_BASE_URL wins when set, so an unused invalid fallback is
+		// not the Pod callback origin and must not block startup.
+		t.Setenv("AGENT_COMPOSE_RUNTIME_BASE_URL", "http://127.0.0.1:7410")
+		t.Setenv("K8S_RUNTIME_BASE_URL", "http://agent-compose.team-a.svc.cluster.local:7410")
+		cfg, err = NewConfig(newConfigTestInjector())
+		if err != nil {
+			t.Fatalf("NewConfig rejected a valid K8S_RUNTIME_BASE_URL with an unused fallback: %v", err)
+		}
+		if got := cfg.RuntimeBaseURLForDriver("k8s"); got != "http://agent-compose.team-a.svc.cluster.local:7410" {
+			t.Fatalf("effective Kubernetes callback = %q, want K8S_RUNTIME_BASE_URL", got)
+		}
+	})
+
 	t.Run("docker deployment ignores a stale Kubernetes callback", func(t *testing.T) {
 		t.Setenv("DATA_ROOT", t.TempDir())
 		t.Setenv("DEPLOYMENT_MODE", "docker")

@@ -94,28 +94,38 @@ func parseConcreteRuntimeBaseURL(name, base string) (*url.URL, error) {
 	return u, nil
 }
 
-// validateDeploymentRuntimeBaseURL validates the Kubernetes sandbox callback
-// origin when the daemon uses one shared HTTP listener. Split listener mode
-// validates both guest URLs in resolveSplitRuntimeURLs; without a split
-// listener an invalid or guest-unreachable K8S_RUNTIME_BASE_URL would
+// validateDeploymentRuntimeBaseURL validates the effective Kubernetes sandbox
+// callback origin when the daemon uses one shared HTTP listener. Split
+// listener mode validates both guest URLs in resolveSplitRuntimeURLs; without
+// a split listener an invalid or guest-unreachable callback URL would
 // otherwise be written into every sandbox Pod and only fail when the guest
-// tries to call back. Docker deployment mode ignores K8S_RUNTIME_BASE_URL, so
-// a stale value left in its environment is not an error.
+// tries to call back. The effective origin follows RuntimeBaseURLForDriver:
+// K8S_RUNTIME_BASE_URL when set, otherwise the RuntimeBaseURL fallback
+// (AGENT_COMPOSE_RUNTIME_BASE_URL). Both empty is allowed: no callback URL is
+// written to the Pod. Docker deployment mode ignores them for guest callbacks,
+// so stale values left in its environment are not an error.
 func validateDeploymentRuntimeBaseURL(mode deployment.Mode, http daemonHTTPConfig) error {
-	if !mode.IsKubernetes() || http.RuntimeListenAddr != "" || http.K8sRuntimeBaseURL == "" {
+	if !mode.IsKubernetes() || http.RuntimeListenAddr != "" {
 		return nil
 	}
-	u, err := parseConcreteRuntimeBaseURL("K8S_RUNTIME_BASE_URL", http.K8sRuntimeBaseURL)
+	name, base := "K8S_RUNTIME_BASE_URL", http.K8sRuntimeBaseURL
+	if base == "" {
+		name, base = "AGENT_COMPOSE_RUNTIME_BASE_URL", http.RuntimeBaseURL
+	}
+	if base == "" {
+		return nil
+	}
+	u, err := parseConcreteRuntimeBaseURL(name, base)
 	if err != nil {
 		return err
 	}
 	host := strings.TrimSuffix(u.Hostname(), ".")
 	ip := net.ParseIP(host)
 	if strings.EqualFold(host, "localhost") || ip.IsLoopback() {
-		return fmt.Errorf("K8S_RUNTIME_BASE_URL must use a guest-reachable host: loopback points to the guest itself and skips egress proxy injection, which can silently disable policy enforcement")
+		return fmt.Errorf("%s must use a guest-reachable host: loopback points to the guest itself and skips egress proxy injection, which can silently disable policy enforcement", name)
 	}
 	if host == "" || ip.IsUnspecified() {
-		return fmt.Errorf("K8S_RUNTIME_BASE_URL must name a guest-reachable host")
+		return fmt.Errorf("%s must name a guest-reachable host", name)
 	}
 	return nil
 }
