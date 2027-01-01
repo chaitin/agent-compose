@@ -67,6 +67,7 @@ export interface WorkflowRunSnapshot {
   result?: unknown;
   error?: WorkflowErrorData;
   agentCount: number;
+  failedAgentCount: number;
   startedAt: string;
   completedAt?: string;
   durationMs?: number;
@@ -101,7 +102,7 @@ export type WorkflowEvent =
   | { type: "phase"; runId: string; title: string }
   | { type: "log"; runId: string; message: string }
   | { type: "agent_start" | "agent_cached" | "agent_end"; runId: string; agent: WorkflowAgentSummary }
-  | { type: "workflow_complete"; runId: string; status: "completed"; durationMs: number }
+  | { type: "workflow_complete"; runId: string; status: "completed"; failedAgentCount: number; durationMs: number }
   | { type: "workflow_error"; runId: string; status: "failed" | "aborted"; message: string };
 
 export interface WorkflowErrorData {
@@ -119,6 +120,7 @@ export interface WorkflowCompletedPayload {
   logs: string[];
   agents: WorkflowAgentRecord[];
   agentCount: number;
+  failedAgentCount: number;
   durationMs: number;
 }
 

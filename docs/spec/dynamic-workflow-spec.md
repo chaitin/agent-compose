@@ -325,6 +325,7 @@ type WorkflowResultPayload = {
   logs: string[]
   agents: WorkflowAgentRecord[]
   agentCount: number
+  failedAgentCount: number
   durationMs: number
 }
 ```
@@ -368,7 +369,7 @@ type RuntimeWorkflowEvent =
   | { type: "agent_start"; runId: string; agent: WorkflowAgentSummary }
   | { type: "agent_cached"; runId: string; agent: WorkflowAgentSummary }
   | { type: "agent_end"; runId: string; agent: WorkflowAgentSummary }
-  | { type: "workflow_complete"; runId: string; status: "completed"; durationMs: number }
+  | { type: "workflow_complete"; runId: string; status: "completed"; failedAgentCount: number; durationMs: number }
   | { type: "workflow_error"; runId: string; status: "failed" | "aborted"; message: string }
 ```
 
@@ -740,7 +741,7 @@ workflow token budget exhausted
 9. 成功时写 result、provider session id、duration、git status，状态为 `done`。
 10. 失败时写 error，状态为 `error` 并 reject；是否将非 abort 错误转换为 `null` 由 `parallel()` / `pipeline()` 决定。
 
-非结构化 agent 返回 `finalText` string。结构化 agent 返回 JSON object。结构化 JSON 解析失败、provider 不支持 schema 或 option 不受支持均作为明确错误 reject，不在 `agent()` 内静默转换为 `null`。
+非结构化 agent 返回 `finalText` string。结构化 agent（设置了 `schema` / `outputSchema`）由各 provider adapter（如 `ClaudeRunner`、`CodexRunner`）优先将 provider 结构化输出规范化为 JSON 字符串写入 `finalText`；workflow `parseStructuredResult` 在解析前兼容剥离 Markdown ```json 代码围栏及前后附带散文的首个平衡 JSON 值。若仍非合法 JSON、provider 不支持 schema 或 option 不受支持，均作为明确错误 reject（`record.status = "error"`），不在 `agent()` 内静默转换为 `null`。当该失败被 `parallel()` 或 `pipeline()` 按 settle 语义捕获并降级为 `null` 时，除了发出 `log` 事件外，顶层 `WorkflowCompletedPayload`、`WorkflowRunSnapshot` 与 `workflow_complete` 事件均通过 `failedAgentCount`（`status === "error"` 的 agent 数量）显式暴露分支失败计数，使调用方无需仅凭 `status: "completed"` 误判为全部成功。
 
 ### resume 缓存
 
