@@ -44,6 +44,7 @@ describe("runtime.workflow", () => {
         expect(result).toMatchObject({
           status: "completed",
           result: { ok: true },
+          failedAgentCount: 0,
           stderr: "provider transcript\n",
         });
         expect(result.events).toEqual([{ type: "phase", runId: "run_sdk", title: "Scan" }]);
@@ -170,6 +171,37 @@ describe("runtime.workflow", () => {
             name: "RuntimeWorkflowError",
             outcome: { runId: "run_aborted", status: "aborted" },
           });
+      } finally {
+        restorePath();
+      }
+    });
+  });
+
+  it("propagates failedAgentCount from completed workflow payloads and events", async () => {
+    await withTempDir(async (root) => {
+      const agents = [
+        { agentId: "a1", invocationKey: "root/parallel:0", label: "ok", phase: "", provider: "codex", status: "done" },
+        { agentId: "a2", invocationKey: "root/parallel:1", label: "bad", phase: "", provider: "codex", status: "error", error: { message: "invalid JSON" } },
+      ];
+      let restorePath = await installFakeRuntime(root, [
+        `process.stderr.write('__WORKFLOW_EVENT__' + JSON.stringify({ type: 'workflow_complete', runId: 'run_partial', status: 'completed', failedAgentCount: 1, durationMs: 5 }) + '\\n');`,
+        `process.stdout.write('__WORKFLOW_RESULT__' + JSON.stringify({ runId: 'run_partial', status: 'completed', meta: { name: 'partial', description: 'test' }, result: [1, null], phases: [], logs: ['parallel branch 1 failed'], agents: ${JSON.stringify(agents)}, agentCount: 2, failedAgentCount: 1, durationMs: 5 }) + '\\n');`,
+      ]);
+      try {
+        const res = await runtime.workflow("export const meta = { name: 'partial', description: 'test' }", { workspace: root });
+        expect(res.failedAgentCount).toBe(1);
+        expect(res.events).toEqual([{ type: "workflow_complete", runId: "run_partial", status: "completed", failedAgentCount: 1, durationMs: 5 }]);
+      } finally {
+        restorePath();
+      }
+
+      // Backward-compatible derivation when an older runtime omits failedAgentCount.
+      restorePath = await installFakeRuntime(root, [
+        `process.stdout.write('__WORKFLOW_RESULT__' + JSON.stringify({ runId: 'run_legacy', status: 'completed', meta: { name: 'legacy', description: 'test' }, result: [null], phases: [], logs: [], agents: ${JSON.stringify([agents[1]])}, agentCount: 1, durationMs: 2 }) + '\\n');`,
+      ]);
+      try {
+        const res = await runtime.workflow("export const meta = { name: 'legacy', description: 'test' }", { workspace: root });
+        expect(res.failedAgentCount).toBe(1);
       } finally {
         restorePath();
       }

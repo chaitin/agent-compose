@@ -265,6 +265,91 @@ describe("workflow runtime", () => {
     });
   });
 
+  it("parses fenced or prose-wrapped structured outputs and surfaces genuine JSON parse failures", async () => {
+    await withTempSession(async (root) => {
+      const schema = { type: "object", properties: { a: { type: "number" } } };
+      const runPrompt = vi.fn(async ({ promptText }: { promptText?: string }): Promise<AgentResult> => {
+        switch (promptText) {
+          case "fenced":
+            return agentResult("```json\n{\"a\": 1, \"note\": \"brace } and \\\"quote\\\"\"}\n```");
+          case "prose":
+            return agentResult("Evaluated hypothesis [not-json} first, then [1, 2] or {\"a\":2} with trailing notes.");
+          case "prose_object":
+            return agentResult("**Investigation** result: {\"a\": 3} (verified)");
+          default:
+            return agentResult("```json\n{unclosed\n```\n**Investigation** prose without valid JSON {broken]");
+        }
+      });
+
+      const okRuntime = await createRuntime(root, "run_structured_ok", `export const meta = { name: "structured-ok", description: "test" }
+        const schema = ${JSON.stringify(schema)};
+        const a = await agent("fenced", { key: "fenced", schema });
+        const b = await agent("prose", { key: "prose", schema });
+        const c = await agent("prose_object", { key: "prose_obj", schema });
+        return { a, b, c }`, runPrompt as never);
+      await expect(okRuntime.execute()).resolves.toEqual({
+        a: { a: 1, note: "brace } and \"quote\"" },
+        b: [1, 2],
+        c: { a: 3 },
+      });
+      expect(okRuntime.agents.every((agent) => agent.status === "done")).toBe(true);
+
+      const settledEvents: Array<Record<string, unknown>> = [];
+      const stateRoot = path.join(root, "state");
+      const store = await WorkflowStateStore.create(stateRoot, "run_structured_settled");
+      const events = new WorkflowEventWriter(store.eventsPath, {
+        write: (chunk: string) => {
+          for (const line of chunk.trim().split("\n")) {
+            if (line.startsWith("__WORKFLOW_EVENT__")) {
+              settledEvents.push(JSON.parse(line.slice("__WORKFLOW_EVENT__".length)) as Record<string, unknown>);
+            }
+          }
+          return true;
+        },
+      } as never);
+      const settledSource = `export const meta = { name: "structured-settled", description: "test" }
+        const schema = ${JSON.stringify(schema)};
+        const par = await parallel([
+          () => agent("prose_object", { key: "ok", schema }),
+          () => agent("bad", { key: "bad_par", schema }),
+        ]);
+        const pipe = await pipeline(["bad"], (item) => agent(item, { key: "bad_pipe", schema }));
+        return { par, pipe }`;
+      const scriptFile = path.join(root, "run_structured_settled.js");
+      await fs.writeFile(scriptFile, settledSource, "utf8");
+      const settledRuntime = new WorkflowRuntime({
+        runId: "run_structured_settled",
+        parsed: parseWorkflowScript(settledSource),
+        args: null,
+        scriptFile,
+        stateRoot,
+        workspace: path.join(root, "workspace"),
+        home: path.join(root, "home"),
+        provider: "codex",
+        concurrency: 2,
+        abortController: new AbortController(),
+        store,
+        events,
+        runPrompt: runPrompt as never,
+      });
+
+      await expect(settledRuntime.execute()).resolves.toEqual({
+        par: [{ a: 3 }, null],
+        pipe: [null],
+      });
+      const failedRecords = settledRuntime.agents.filter((agent) => agent.status === "error");
+      expect(failedRecords).toHaveLength(2);
+      for (const rec of failedRecords) {
+        expect(rec.error?.message).toContain("workflow agent structured result is not valid JSON");
+      }
+      const logMessages = settledEvents.filter((ev) => ev.type === "log").map((ev) => String(ev.message));
+      expect(logMessages).toEqual(expect.arrayContaining([
+        expect.stringContaining("parallel branch 1 failed: workflow agent structured result is not valid JSON"),
+        expect.stringContaining("pipeline item 0 failed: workflow agent structured result is not valid JSON"),
+      ]));
+    });
+  });
+
   // 1000 agent invocations is by far the heaviest case in this file, and vitest
   // runs test files in parallel workers. The default 5s budget is close enough
   // to the real runtime that a loaded CI runner times the test out rather than

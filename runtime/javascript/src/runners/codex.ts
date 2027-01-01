@@ -5,6 +5,7 @@ import { codexThreadStateMetadata, hashSystemContext } from "../codex-thread-sta
 import { providerEnv, stringEnv } from "../env.js";
 import { uniqueDirectories } from "../paths.js";
 import { readStoredThread, writeStoredThread } from "../session-state.js";
+import { extractStructuredJSON } from "../structured-json.js";
 import { extractText, jsonString } from "../text.js";
 import { appendDelta, TranscriptWriter, type TextWriter } from "../transcript.js";
 import type { AgentEvent, AgentEventSink } from "../agent-event.js";
@@ -68,6 +69,7 @@ export class CodexRunner {
   private reconnectMessage?: string;
   private reconnectAttempt = 0;
   private turnCompleted = false;
+  private structuredOutputCaptured = false;
 
   constructor(
     private readonly options: RunnerOptions,
@@ -90,6 +92,7 @@ export class CodexRunner {
     this.reconnectMessage = undefined;
     this.reconnectAttempt = 0;
     this.turnCompleted = false;
+    this.structuredOutputCaptured = false;
     try {
       const turnOptions = this.options.outputSchema || this.options.abortController
         ? {
@@ -305,6 +308,11 @@ export class CodexRunner {
     }
     if (event.type === "turn.completed") {
       this.turnCompleted = true;
+      if (hasStructuredOutput(event)) {
+        result.finalText = JSON.stringify(event.structured_output);
+        result.finalTextSource = "provider_message";
+        this.structuredOutputCaptured = true;
+      }
       // Codex already reports inclusive input and output totals per turn.
       const usage = event.usage as Record<string, unknown> | null | undefined;
       if (!usage) {
@@ -365,10 +373,28 @@ export class CodexRunner {
         this.emitTextDelta("text_delta", item.id, String(item.text || ""));
         appendDelta(this.writer, this.itemState as Map<string, string>, item.id, String(item.text || ""));
         if (event.type === "item.completed") {
-          const finalText = String(item.text || "");
-          if (finalText) {
-            result.finalText = finalText;
+          if (hasStructuredOutput(item)) {
+            result.finalText = JSON.stringify(item.structured_output);
             result.finalTextSource = "provider_message";
+            this.structuredOutputCaptured = true;
+          } else {
+            const finalText = String(item.text || "");
+            if (finalText) {
+              if (this.options.outputSchema) {
+                const extracted = extractStructuredJSON(finalText);
+                if (extracted.ok) {
+                  result.finalText = extracted.json;
+                  result.finalTextSource = "provider_message";
+                  this.structuredOutputCaptured = true;
+                } else if (!this.structuredOutputCaptured) {
+                  result.finalText = finalText;
+                  result.finalTextSource = "provider_message";
+                }
+              } else {
+                result.finalText = finalText;
+                result.finalTextSource = "provider_message";
+              }
+            }
           }
         }
         break;
@@ -468,4 +494,8 @@ export class CodexRunner {
     }
     return result;
   }
+}
+
+function hasStructuredOutput(record: Record<string, unknown>): boolean {
+  return Object.prototype.hasOwnProperty.call(record, "structured_output") && record.structured_output !== undefined;
 }

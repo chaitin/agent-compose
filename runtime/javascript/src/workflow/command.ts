@@ -10,6 +10,7 @@ import { parseWorkflowScript } from "./parser.js";
 import { WorkflowRuntime } from "./runtime.js";
 import { WorkflowStateStore, validateWorkflowID } from "./state.js";
 import type {
+  WorkflowAgentRecord,
   WorkflowCommandOptions,
   WorkflowMeta,
   WorkflowResultPayload,
@@ -77,6 +78,7 @@ export async function runWorkflowCommand(options: WorkflowCommandOptions): Promi
     await events.emit({ type: "workflow_start", runId, meta });
     const result = await runtime.execute();
     const completed = Date.now();
+    const failedAgentCount = countFailedAgents(runtime.agents);
     const snapshot = runSnapshot({
       runId,
       resumedFrom: options.resumeRunId,
@@ -90,7 +92,13 @@ export async function runWorkflowCommand(options: WorkflowCommandOptions): Promi
       runtime,
     });
     await store.writeRun(snapshot);
-    await events.emit({ type: "workflow_complete", runId, status: "completed", durationMs: completed - started });
+    await events.emit({
+      type: "workflow_complete",
+      runId,
+      status: "completed",
+      failedAgentCount,
+      durationMs: completed - started,
+    });
     await events.flush();
     return {
       runId,
@@ -101,6 +109,7 @@ export async function runWorkflowCommand(options: WorkflowCommandOptions): Promi
       logs: runtime.logs,
       agents: runtime.agents,
       agentCount: runtime.agents.length,
+      failedAgentCount,
       durationMs: completed - started,
     };
   } catch (error) {
@@ -172,10 +181,15 @@ function runSnapshot(input: {
     ...(input.result !== undefined ? { result: input.result } : {}),
     ...(input.error ? { error: input.error } : {}),
     agentCount: input.runtime?.agents.length ?? 0,
+    failedAgentCount: countFailedAgents(input.runtime?.agents),
     startedAt: new Date(input.started).toISOString(),
     ...(input.completed !== undefined ? {
       completedAt: new Date(input.completed).toISOString(),
       durationMs: input.completed - input.started,
     } : {}),
   };
+}
+
+function countFailedAgents(agents: WorkflowAgentRecord[] | undefined): number {
+  return (agents ?? []).filter((agent) => agent.status === "error").length;
 }

@@ -198,6 +198,52 @@ describe("CodexRunner", () => {
       expect(() => runner.handleEvent({ type: "error", message: "fatal stream error" }, result)).toThrow("fatal stream error");
     });
   });
+
+  it("normalizes Codex structured_output and fenced or prose-wrapped JSON when outputSchema is set", async () => {
+    await withTempSession(async (root) => {
+      const schema = { type: "object", properties: { a: { type: "number" } } };
+      const stdio = captureStdio();
+      try {
+        const turnRunner = new CodexRunner({ ...runnerOptions(root), outputSchema: schema });
+        const turnResult = {
+          provider: "codex" as const,
+          threadId: "",
+          stopReason: "completed",
+          finalText: "",
+          finalTextSource: "none" as const,
+          transcript: "",
+          stderr: "",
+        };
+        turnRunner.handleEvent({ type: "item.completed", item: { id: "m1", type: "agent_message", text: "prose summary" } }, turnResult);
+        turnRunner.handleEvent({ type: "turn.completed", structured_output: { a: 1, ok: true } }, turnResult);
+        expect(turnResult.finalText).toBe("{\"a\":1,\"ok\":true}");
+        expect(turnResult.finalTextSource).toBe("provider_message");
+
+        const itemStructuredRunner = new CodexRunner({ ...runnerOptions(root), outputSchema: schema });
+        const itemStructuredResult = { ...turnResult, finalText: "", finalTextSource: "none" as const };
+        itemStructuredRunner.handleEvent({
+          type: "item.completed",
+          item: { id: "m2", type: "agent_message", text: "ignored prose", structured_output: { a: 2 } },
+        }, itemStructuredResult);
+        // Trailing prose without structured output must not clobber captured structured JSON.
+        itemStructuredRunner.handleEvent({
+          type: "item.completed",
+          item: { id: "m3", type: "agent_message", text: "trailing commentary without json" },
+        }, itemStructuredResult);
+        expect(itemStructuredResult.finalText).toBe("{\"a\":2}");
+
+        const fencedRunner = new CodexRunner({ ...runnerOptions(root), outputSchema: schema });
+        const fencedResult = { ...turnResult, finalText: "", finalTextSource: "none" as const };
+        fencedRunner.handleEvent({
+          type: "item.completed",
+          item: { id: "m4", type: "agent_message", text: "Here is the JSON:\n```json\n{\"a\": 3}\n```" },
+        }, fencedResult);
+        expect(fencedResult.finalText).toBe("{\"a\":3}");
+      } finally {
+        stdio.restore();
+      }
+    });
+  });
 });
 
 describe("ClaudeRunner", () => {

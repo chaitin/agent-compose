@@ -95,6 +95,7 @@ describe("commander CLI", () => {
       logs: [],
       agents: [],
       agentCount: 0,
+      failedAgentCount: 0,
       durationMs: 1,
     });
     const stdio = captureStdio();
@@ -141,7 +142,7 @@ describe("commander CLI", () => {
       resumeRunId: "run_previous",
       abortController: expect.any(AbortController),
     });
-    expect(stdio.stdout).toBe(`${WORKFLOW_RESULT_PREFIX}{"runId":"run_cli","status":"completed","meta":{"name":"cli","description":"CLI workflow"},"result":{"ok":true},"phases":[],"logs":[],"agents":[],"agentCount":0,"durationMs":1}\n`);
+    expect(stdio.stdout).toBe(`${WORKFLOW_RESULT_PREFIX}{"runId":"run_cli","status":"completed","meta":{"name":"cli","description":"CLI workflow"},"result":{"ok":true},"phases":[],"logs":[],"agents":[],"agentCount":0,"failedAgentCount":0,"durationMs":1}\n`);
   });
 
   it("rejects an empty prompt provider", async () => {

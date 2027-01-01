@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import os from "node:os";
 import vm from "node:vm";
 import { runPromptCommand } from "../prompt.js";
+import { extractStructuredJSON } from "../structured-json.js";
 import type { AgentResult } from "../types.js";
 import {
   agentSummary,
@@ -478,12 +479,12 @@ function normalizeConcurrency(value: number | undefined): number {
   return Math.max(1, Math.min(Math.trunc(candidate), 16));
 }
 
-function parseStructuredResult(value: string): unknown {
-  try {
-    return JSON.parse(value);
-  } catch (error) {
-    throw new Error(`workflow agent structured result is not valid JSON: ${errorMessage(error)}`);
+export function parseStructuredResult(value: string): unknown {
+  const extracted = extractStructuredJSON(value);
+  if (extracted.ok) {
+    return extracted.value;
   }
+  throw new Error(`workflow agent structured result is not valid JSON: ${errorMessage(extracted.error)}`);
 }
 
 function assertJSONSerializable(value: unknown): unknown {

@@ -38,7 +38,7 @@ export type RuntimeWorkflowEvent =
   | { type: "phase"; runId: string; title: string }
   | { type: "log"; runId: string; message: string }
   | { type: "agent_start" | "agent_cached" | "agent_end"; runId: string; agent: RuntimeWorkflowAgent }
-  | { type: "workflow_complete"; runId: string; status: "completed"; durationMs: number }
+  | { type: "workflow_complete"; runId: string; status: "completed"; failedAgentCount?: number; durationMs: number }
   | { type: "workflow_error"; runId: string; status: "failed" | "aborted"; message: string };
 
 export interface RuntimeWorkflowOptions {
@@ -65,6 +65,7 @@ export interface RuntimeWorkflowCompleted<T = unknown> {
   logs: string[];
   agents: RuntimeWorkflowAgent[];
   agentCount: number;
+  failedAgentCount: number;
   durationMs: number;
   events: RuntimeWorkflowEvent[];
   stderr: string;
@@ -249,11 +250,16 @@ async function runWorkflowFile<T>(
       rawStderr,
     );
   }
-  const outcome = { ...resultPayloads[0], events, stderr: rawStderr } as RuntimeWorkflowOutcome<T>;
-  if (outcome.status !== "completed") {
-    throw new RuntimeWorkflowError(outcome);
+  const rawOutcome = resultPayloads[0];
+  if (rawOutcome.status !== "completed") {
+    throw new RuntimeWorkflowError({ ...rawOutcome, events, stderr: rawStderr });
   }
-  return outcome;
+  return {
+    ...rawOutcome,
+    failedAgentCount: rawOutcome.failedAgentCount ?? rawOutcome.agents.filter((agent) => agent.status === "error").length,
+    events,
+    stderr: rawStderr,
+  };
 }
 
 class LineDecoder {
@@ -288,7 +294,10 @@ function isWorkflowOutcome(value: unknown): value is RuntimeWorkflowOutcome<unkn
     return false;
   }
   if (value.status === "completed") {
-    return isWorkflowMeta(value.meta) && typeof value.agentCount === "number" && "result" in value;
+    return isWorkflowMeta(value.meta) &&
+      typeof value.agentCount === "number" &&
+      (value.failedAgentCount === undefined || typeof value.failedAgentCount === "number") &&
+      "result" in value;
   }
   return (value.status === "failed" || value.status === "aborted") &&
     isRecord(value.error) && typeof value.error.message === "string";
@@ -305,7 +314,10 @@ function isWorkflowEvent(value: unknown): value is RuntimeWorkflowEvent {
     case "agent_start":
     case "agent_cached":
     case "agent_end": return isWorkflowAgent(value.agent);
-    case "workflow_complete": return value.status === "completed" && typeof value.durationMs === "number";
+    case "workflow_complete":
+      return value.status === "completed" &&
+        typeof value.durationMs === "number" &&
+        (value.failedAgentCount === undefined || typeof value.failedAgentCount === "number");
     case "workflow_error": return (value.status === "failed" || value.status === "aborted") && typeof value.message === "string";
     default: return false;
   }

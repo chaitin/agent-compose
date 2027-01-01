@@ -35,9 +35,12 @@ describe("workflow command integration", () => {
         logs: ["hello"],
       });
       const snapshot = JSON.parse(await fs.readFile(path.join(stateRoot, "workflows", "runs", "run_echo", "run.json"), "utf8"));
-      expect(snapshot).toMatchObject({ status: "completed", agentCount: 0 });
+      expect(snapshot).toMatchObject({ status: "completed", agentCount: 0, failedAgentCount: 0 });
       const eventLines = (await fs.readFile(path.join(stateRoot, "workflows", "runs", "run_echo", "events.jsonl"), "utf8")).trim().split("\n");
-      expect(eventLines.map((line) => JSON.parse(line).type)).toEqual(["workflow_start", "phase", "log", "workflow_complete"]);
+      const parsedEvents = eventLines.map((line) => JSON.parse(line));
+      expect(parsedEvents.map((event) => event.type)).toEqual(["workflow_start", "phase", "log", "workflow_complete"]);
+      expect(parsedEvents.at(-1)).toMatchObject({ type: "workflow_complete", status: "completed", failedAgentCount: 0 });
+      expect(result).toMatchObject({ failedAgentCount: 0 });
     });
   });
 
@@ -65,7 +68,7 @@ describe("workflow command integration", () => {
       const store = await WorkflowStateStore.create(stateRoot, "run_interrupted");
       await store.writeRun({
         schemaVersion: 1, runId: "run_interrupted", status: "running", argsHash: "a", scriptHash: "s",
-        phases: [], logs: [], agentCount: 1, startedAt: new Date(0).toISOString(),
+        phases: [], logs: [], agentCount: 1, failedAgentCount: 0, startedAt: new Date(0).toISOString(),
       });
       await store.writeAgent({
         schemaVersion: 1, agentId: "a1", invocationKey: "root/agent:0", index: 1, inputHash: "h",
